@@ -83,9 +83,10 @@ except Exception:
 DIRECT_ENGINE_SCRIPT = Path(__file__).parent / "direct_engine.py"
 
 _MODEL_HF_REPOS = {
-    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 30.9, []),
-    "krea": ("unsloth/Krea-2-Turbo", 20.0, []),
-    "flux": ("unsloth/FLUX.2-klein-9B", 33.3, ["flux-2-klein-9b.safetensors"]),
+    "qwen-image-2.1-turbo": ("unsloth/Qwen-Image-2.1", 16.1, ["qwen_image_2.1_turbo_int8_convrot.safetensors"], ["qwen3vl_8b_int8_convrot.safetensors"]),
+    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 16.1, ["qwen_image_2.1_int8_convrot.safetensors"], ["qwen3vl_8b_int8_convrot.safetensors"]),
+    "krea": ("unsloth/Krea-2-Turbo", 20.0, [], []),
+    "flux": ("unsloth/FLUX.2-klein-9B", 32.3, ["flux-2-klein-9b.safetensors"], []),
 }
 
 _SINGLE_FILE_CHECKPOINTS = {
@@ -93,8 +94,12 @@ _SINGLE_FILE_CHECKPOINTS = {
 }
 
 
-def _find_hf_snapshot_stats(hf_repo: str, local_tr_files: Optional[List[str]] = None) -> Optional[float]:
-    """Restituisce i GB occupati dallo snapshot Diffusers integro (o ibrido con transformer locale), oppure None."""
+def _find_hf_snapshot_stats(
+    hf_repo: str,
+    local_tr_files: Optional[List[str]] = None,
+    local_te_files: Optional[List[str]] = None,
+) -> Optional[float]:
+    """Restituisce i GB occupati dallo snapshot Diffusers integro (o ibrido ConvRot/BF16 locale), oppure None."""
     hub_folder = f"models--{hf_repo.replace('/', '--')}"
     try:
         search_dirs = list(get_all_models_dirs())
@@ -108,6 +113,7 @@ def _find_hf_snapshot_stats(hf_repo: str, local_tr_files: Optional[List[str]] = 
     search_dirs.extend([home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\AI_Model_GVHMR\models")])
 
     local_tr = find_local_checkpoint(local_tr_files, search_dirs) if local_tr_files else None
+    local_te = find_local_checkpoint(local_te_files, search_dirs) if local_te_files else None
 
     seen = set()
     for base in search_dirs:
@@ -119,17 +125,30 @@ def _find_hf_snapshot_stats(hf_repo: str, local_tr_files: Optional[List[str]] = 
         if not snaps.is_dir():
             continue
         for snap in sorted(snaps.iterdir(), reverse=True):
-            full_ok = is_hf_snapshot_healthy(snap, require_transformer=True)
-            hybrid_ok = (local_tr is not None) and is_hf_snapshot_healthy(snap, require_transformer=False)
+            full_ok = is_hf_snapshot_healthy(snap, require_transformer=True, require_text_encoder=True)
+            hybrid_ok = is_hf_snapshot_healthy(
+                snap,
+                require_transformer=(local_tr is None),
+                require_text_encoder=(local_te is None),
+            )
             if not (full_ok or hybrid_ok):
                 continue
-            weight_bytes = sum(
-                f.stat().st_size
-                for pat in ("*.safetensors", "*.bin")
-                for f in snap.rglob(pat)
-            )
-            if hybrid_ok and local_tr is not None:
-                weight_bytes += local_tr.stat().st_size
+            if full_ok:
+                weight_bytes = sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in snap.rglob(pat))
+            else:
+                weight_bytes = sum(
+                    f.stat().st_size
+                    for pat in ("*.safetensors", "*.bin")
+                    for f in (snap / "vae").rglob(pat)
+                ) if (snap / "vae").is_dir() else 0
+                if local_tr is not None:
+                    weight_bytes += local_tr.stat().st_size
+                elif (snap / "transformer").is_dir():
+                    weight_bytes += sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in (snap / "transformer").rglob(pat))
+                if local_te is not None:
+                    weight_bytes += local_te.stat().st_size
+                elif (snap / "text_encoder").is_dir():
+                    weight_bytes += sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in (snap / "text_encoder").rglob(pat))
             if weight_bytes > 50 * 1024 * 1024:
                 return round(weight_bytes / (1024 ** 3), 1)
     return None
@@ -151,9 +170,9 @@ def get_model_cache_info(repo_id: str) -> Dict[str, Any]:
                 return {"is_cached": True, "cached_gb": gb, "total_gb": gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
 
-    for key, (hf_repo, est_gb, local_tr_files) in _MODEL_HF_REPOS.items():
+    for key, (hf_repo, est_gb, local_tr_files, local_te_files) in _MODEL_HF_REPOS.items():
         if key in clean_id:
-            cached_gb = _find_hf_snapshot_stats(hf_repo, local_tr_files=local_tr_files)
+            cached_gb = _find_hf_snapshot_stats(hf_repo, local_tr_files=local_tr_files, local_te_files=local_te_files)
             if cached_gb is not None:
                 return {"is_cached": True, "cached_gb": cached_gb, "total_gb": cached_gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
@@ -192,17 +211,30 @@ AVAILABLE_IMAGE_MODELS = [
         "tags": ["Anteprima 2s", "Diffusers CUDA", "FP16", "512px"]
     },
     {
+        "id": "Qwen-Image-2.1-Turbo",
+        "aliases": ["qwen-image-2.1-turbo", "qwen_image_2.1_turbo"],
+        "name": "Qwen-Image 2.1 Turbo (8-Step)",
+        "badge": "ConvRot Locale 1024px (8 Step)",
+        "family": "qwen-image-2.1",
+        "description": "Qwen-Image 2.1 Turbo caricato direttamente dai pesi locali INT8 ConvRot + Qwen3-VL 8B senza ComfyUI (zero download). Fotorealismo e editing in 8 passi.",
+        "vram_mb": 16000,
+        "default_steps": 8,
+        "default_guidance": 1.0,
+        "recommended": False,
+        "tags": ["Qwen 2.1 Turbo", "INT8 ConvRot", "8-Step", "Pronto in locale"]
+    },
+    {
         "id": "Qwen-Image-2.1",
         "aliases": ["unsloth/Qwen-Image-2.1", "qwen-image-2.1"],
         "name": "Qwen-Image 2.1",
-        "badge": "100% Standalone (Diffusers CUDA)",
+        "badge": "ConvRot Locale 1024px (28 Step)",
         "family": "qwen-image-2.1",
-        "description": "Modello Alibaba Qwen 2.1 eseguito nativamente via Hugging Face Diffusers + PyTorch CUDA (richiede cache HF integra). Fotorealismo, testo e image editing multimodale.",
+        "description": "Modello Alibaba Qwen 2.1 caricato direttamente dai tuoi pesi locali INT8 ConvRot + Qwen3-VL 8B in Diffusers CUDA (zero ComfyUI, zero download). Fotorealismo, testo e editing multimodale.",
         "vram_mb": 16000,
         "default_steps": 28,
-        "default_guidance": 1.0,
+        "default_guidance": 4.0,
         "recommended": False,
-        "tags": ["Qwen 2.1", "Diffusers CUDA", "Fotorealismo", "Image Editing"]
+        "tags": ["Qwen 2.1", "INT8 ConvRot", "Fotorealismo", "Pronto in locale"]
     },
     {
         "id": "Krea-2-Turbo",

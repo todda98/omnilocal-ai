@@ -35,6 +35,7 @@ CORE_DIFFUSERS_PACKAGES = [
     "sentencepiece",
     "protobuf",
     "psutil>=5.9.0",
+    "comfy-kitchen>=0.2.42",
 ]
 
 _install_lock = threading.Lock()
@@ -382,11 +383,15 @@ def is_safetensors_shard_healthy(path: Path, min_size_bytes: int = 1024 * 1024) 
         return False
 
 
-def is_hf_snapshot_healthy(snap: Path, require_transformer: bool = True) -> bool:
+def is_hf_snapshot_healthy(snap: Path, require_transformer: bool = True, require_text_encoder: bool = True) -> bool:
     """Controlla presenza dei componenti Diffusers e integrita' degli shard principali."""
     if not (snap / "model_index.json").is_file():
         return False
-    parts = ("transformer", "text_encoder", "vae") if require_transformer else ("text_encoder", "vae")
+    parts = ["vae"]
+    if require_transformer:
+        parts.append("transformer")
+    if require_text_encoder:
+        parts.append("text_encoder")
     required_parts = [d for d in parts if (snap / d).is_dir()]
     if not required_parts:
         return False
@@ -404,6 +409,8 @@ def is_hf_snapshot_healthy(snap: Path, require_transformer: bool = True) -> bool
                 logger.warning(f"[cache_health] Shard corrotto/azzerato rilevato: {sf}")
                 return False
     if not require_transformer and not (snap / "transformer" / "config.json").is_file():
+        return False
+    if not require_text_encoder and not (snap / "text_encoder" / "config.json").is_file():
         return False
     return True
 
