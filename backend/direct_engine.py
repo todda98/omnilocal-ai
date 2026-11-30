@@ -44,7 +44,12 @@ import torch
 from PIL import Image
 import diffusers
 from safetensors import safe_open
-from media_bootstrap import is_hf_snapshot_healthy, is_safetensors_shard_healthy, find_local_checkpoint
+from media_bootstrap import (
+    is_hf_snapshot_healthy,
+    is_safetensors_shard_healthy,
+    find_local_checkpoint,
+    detect_checkpoint_architecture,
+)
 
 
 MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
@@ -64,6 +69,15 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "supports_edit": True,
         "uses_true_cfg": True,
     },
+    "z-image-turbo": {
+        "repo_id": "Tongyi-MAI/Z-Image-Turbo",
+        "pipeline_cls": "ZImagePipeline",
+        "local_transformer_files": ["z_image_turbo_bf16.safetensors"],
+        "local_text_encoder_files": ["qwen_3_4b.safetensors"],
+        "local_vae_files": ["ae.safetensors"],
+        "supports_edit": False,
+        "uses_true_cfg": False,
+    },
     "krea-2-turbo": {
         "repo_id": "unsloth/Krea-2-Turbo",
         "pipeline_cls": "Krea2Pipeline",
@@ -76,6 +90,21 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "local_transformer_files": ["flux-2-klein-9b.safetensors"],
         "supports_edit": True,
         "uses_true_cfg": False,
+    },
+    "sdxl-turbo": {
+        "repo_id": "stabilityai/sdxl-turbo",
+        "pipeline_cls": "StableDiffusionXLPipeline",
+        "supports_edit": True,
+        "uses_true_cfg": False,
+        "prefer_fp16": True,
+        "is_turbo": True,
+    },
+    "sdxl": {
+        "repo_id": "stabilityai/stable-diffusion-xl-base-1.0",
+        "pipeline_cls": "StableDiffusionXLPipeline",
+        "supports_edit": True,
+        "uses_true_cfg": False,
+        "prefer_fp16": True,
     },
     "realistic-vision-v5.1": {
         "repo_id": "SG161222/Realistic_Vision_V5.1_noVAE",
@@ -94,10 +123,66 @@ def emit(event_type: str, **kwargs):
     print(f"__EVENT__{json.dumps(payload)}", flush=True)
 
 
-def _resolve_model_spec(model_name: str) -> Dict[str, Any]:
-    key = (model_name or "").strip().lower()
-    if "realistic" in key or "sd15" in key or "sd1.5" in key:
+def _resolve_model_spec(model_name: str, models_dir: Optional[str] = None) -> Dict[str, Any]:
+    raw = (model_name or "").strip()
+    key = raw.lower()
+
+    # 1) Risoluzione diretta per checkpoint .safetensors/.ckpt locali (prioritaria rispetto ai match per sottostringa)
+    ckpt_candidate: Optional[Path] = None
+    if os.path.isfile(raw):
+        ckpt_candidate = Path(raw)
+    elif key.endswith(".safetensors") or key.endswith(".ckpt"):
+        ckpt_candidate = find_local_checkpoint([raw], _collect_model_search_dirs(models_dir))
+
+    if ckpt_candidate is not None and ckpt_candidate.is_file():
+        arch = detect_checkpoint_architecture(ckpt_candidate)
+        if arch == "sdxl":
+            return {
+                "repo_id": str(ckpt_candidate),
+                "pipeline_cls": "StableDiffusionXLPipeline",
+                "local_filenames": [ckpt_candidate.name],
+                "resolved_single_file": str(ckpt_candidate),
+                "single_file": True,
+                "supports_edit": True,
+                "uses_true_cfg": False,
+                "prefer_fp16": True,
+            }
+        if arch == "sd15":
+            return {
+                "repo_id": str(ckpt_candidate),
+                "pipeline_cls": "StableDiffusionPipeline",
+                "local_filenames": [ckpt_candidate.name],
+                "resolved_single_file": str(ckpt_candidate),
+                "single_file": True,
+                "supports_edit": True,
+                "uses_true_cfg": False,
+                "prefer_fp16": True,
+            }
+        if arch == "zimage":
+            spec_z = dict(MODEL_REGISTRY["z-image-turbo"])
+            spec_z["local_transformer_files"] = [ckpt_candidate.name]
+            spec_z["resolved_transformer_file"] = str(ckpt_candidate)
+            return spec_z
+        if arch == "flux2":
+            spec_f = dict(MODEL_REGISTRY["flux.2-klein"])
+            spec_f["local_transformer_files"] = [ckpt_candidate.name]
+            spec_f["resolved_transformer_file"] = str(ckpt_candidate)
+            return spec_f
+        if arch == "qwen21_convrot":
+            spec_q = dict(MODEL_REGISTRY["qwen-image-2.1"])
+            spec_q["local_transformer_files"] = [ckpt_candidate.name]
+            spec_q["resolved_transformer_file"] = str(ckpt_candidate)
+            return spec_q
+
+    # 2) Risoluzione da registry built-in
+    if "realistic" in key:
         return dict(MODEL_REGISTRY["realistic-vision-v5.1"])
+    if "sdxl" in key and "turbo" in key:
+        return dict(MODEL_REGISTRY["sdxl-turbo"])
+    if key in ("sdxl", "stabilityai/stable-diffusion-xl-base-1.0"):
+        return dict(MODEL_REGISTRY["sdxl"])
+    if "z-image" in key or "z_image" in key or "zimage" in key:
+        return dict(MODEL_REGISTRY["z-image-turbo"])
     if "krea" in key:
         return dict(MODEL_REGISTRY["krea-2-turbo"])
     if "flux" in key:
@@ -106,8 +191,9 @@ def _resolve_model_spec(model_name: str) -> Dict[str, Any]:
         return dict(MODEL_REGISTRY["qwen-image-2.1-turbo"])
     if "qwen" in key:
         return dict(MODEL_REGISTRY["qwen-image-2.1"])
+
     return {
-        "repo_id": model_name,
+        "repo_id": raw,
         "pipeline_cls": None,
         "supports_edit": True,
         "uses_true_cfg": False,
@@ -135,7 +221,12 @@ def _collect_model_search_dirs(models_dir: Optional[str] = None) -> List[Path]:
 
 
 def _find_local_transformer_ckpt(spec: Optional[Dict[str, Any]], models_dir: Optional[str] = None) -> Optional[Path]:
-    if not spec or not spec.get("local_transformer_files"):
+    if not spec:
+        return None
+    resolved = spec.get("resolved_transformer_file")
+    if resolved and os.path.isfile(resolved):
+        return Path(resolved)
+    if not spec.get("local_transformer_files"):
         return None
     return find_local_checkpoint(spec["local_transformer_files"], _collect_model_search_dirs(models_dir))
 
@@ -146,6 +237,12 @@ def _find_local_text_encoder_ckpt(spec: Optional[Dict[str, Any]], models_dir: Op
     return find_local_checkpoint(spec["local_text_encoder_files"], _collect_model_search_dirs(models_dir))
 
 
+def _find_local_vae_ckpt(spec: Optional[Dict[str, Any]], models_dir: Optional[str] = None) -> Optional[Path]:
+    if not spec or not spec.get("local_vae_files"):
+        return None
+    return find_local_checkpoint(spec["local_vae_files"], _collect_model_search_dirs(models_dir), min_size_mb=50)
+
+
 def _find_complete_hf_snapshot(repo_id: str, models_dir: Optional[str] = None, spec: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """Cerca uno snapshot Hugging Face locale completo (o ibrido con pesi locali ConvRot/BF16 su disco)."""
     if os.path.isdir(repo_id) and os.path.isfile(os.path.join(repo_id, "model_index.json")):
@@ -154,6 +251,7 @@ def _find_complete_hf_snapshot(repo_id: str, models_dir: Optional[str] = None, s
     hub_folder = f"models--{repo_id.replace('/', '--')}"
     has_local_tr = _find_local_transformer_ckpt(spec, models_dir=models_dir) is not None
     has_local_te = _find_local_text_encoder_ckpt(spec, models_dir=models_dir) is not None
+    has_local_vae = _find_local_vae_ckpt(spec, models_dir=models_dir) is not None
     candidates = _collect_model_search_dirs(models_dir)
 
     seen = set()
@@ -171,9 +269,14 @@ def _find_complete_hf_snapshot(repo_id: str, models_dir: Optional[str] = None, s
             continue
 
         for snap in sorted(snaps_dir.iterdir(), reverse=True):
-            if is_hf_snapshot_healthy(snap, require_transformer=True, require_text_encoder=True):
+            if is_hf_snapshot_healthy(snap, require_transformer=True, require_text_encoder=True, require_vae=True):
                 return str(snap)
-            if is_hf_snapshot_healthy(snap, require_transformer=not has_local_tr, require_text_encoder=not has_local_te):
+            if is_hf_snapshot_healthy(
+                snap,
+                require_transformer=not has_local_tr,
+                require_text_encoder=not has_local_te,
+                require_vae=not has_local_vae,
+            ):
                 return str(snap)
 
     return None
@@ -184,6 +287,7 @@ def _has_corrupt_hf_snapshot(
     models_dir: Optional[str] = None,
     require_transformer: bool = True,
     require_text_encoder: bool = True,
+    require_vae: bool = True,
 ) -> bool:
     hub_folder = f"models--{repo_id.replace('/', '--')}"
     candidates = _collect_model_search_dirs(models_dir)
@@ -192,7 +296,10 @@ def _has_corrupt_hf_snapshot(
         if snaps.is_dir():
             for snap in snaps.iterdir():
                 if (snap / "model_index.json").is_file() and not is_hf_snapshot_healthy(
-                    snap, require_transformer=require_transformer, require_text_encoder=require_text_encoder
+                    snap,
+                    require_transformer=require_transformer,
+                    require_text_encoder=require_text_encoder,
+                    require_vae=require_vae,
                 ):
                     return True
     return False
@@ -204,26 +311,40 @@ def _ensure_local_snapshot(repo_id: str, models_dir: Optional[str] = None, spec:
         return snap, True
     has_local_tr = _find_local_transformer_ckpt(spec, models_dir=models_dir) is not None
     has_local_te = _find_local_text_encoder_ckpt(spec, models_dir=models_dir) is not None
+    has_local_vae = _find_local_vae_ckpt(spec, models_dir=models_dir) is not None
+    all_local_weights = has_local_tr and has_local_te and has_local_vae
     saw_corrupt = _has_corrupt_hf_snapshot(
         repo_id,
         models_dir=models_dir,
         require_transformer=not has_local_tr,
         require_text_encoder=not has_local_te,
+        require_vae=not has_local_vae,
     )
+    from huggingface_hub import snapshot_download
+    if all_local_weights:
+        emit("status", phase="downloading", message=f"Download metadati/tokenizer leggeri per {repo_id} (~2 MB)...")
+        dl_dir = snapshot_download(
+            repo_id=repo_id,
+            allow_patterns=["model_index.json", "*.json", "*.jinja", "*.txt", "scheduler/*", "tokenizer/*", "transformer/*.json", "text_encoder/*.json", "vae/*.json"],
+        )
+        return dl_dir, False
+
     msg = (
         f"Cache locale corrotta o incompleta per {repo_id}: nuovo download pulito da Hugging Face Hub..."
         if saw_corrupt
         else f"Download {repo_id} da Hugging Face Hub..."
     )
     emit("status", phase="downloading", message=msg)
-    from huggingface_hub import snapshot_download
     dl_dir = snapshot_download(repo_id=repo_id, force_download=saw_corrupt)
     return dl_dir, False
 
 
 def _from_single_file_compat(pipe_cls, ckpt_path: str, dtype: torch.dtype):
     sig = inspect.signature(pipe_cls.from_single_file).parameters
-    kwargs: Dict[str, Any] = {"safety_checker": None}
+    init_sig = inspect.signature(pipe_cls.__init__).parameters
+    kwargs: Dict[str, Any] = {}
+    if "safety_checker" in init_sig:
+        kwargs["safety_checker"] = None
     if "dtype" in sig:
         kwargs["dtype"] = dtype
     else:
@@ -337,6 +458,12 @@ def _remap_qwen3vl_te_key(key: str, tensor: torch.Tensor) -> List[Tuple[str, tor
     return [(key, tensor)]
 
 
+def _remap_strip_model_prefix(key: str, tensor: torch.Tensor) -> List[Tuple[str, torch.Tensor]]:
+    if key.startswith("model."):
+        return [(key[len("model."):], tensor)]
+    return [(key, tensor)]
+
+
 def _load_convrot_model_to_cuda(
     ckpt_path: Path,
     empty_model,
@@ -344,15 +471,13 @@ def _load_convrot_model_to_cuda(
     key_remap_fn=None,
 ):
     """
-    Carica in modo sequenziale (zero mmap) un modello quantizzato INT8 ConvRot (.comfy_quant)
-    su VRAM CUDA dequantizzando/ruotando ogni layer con comfy_kitchen direttamente in BF16/FP16.
+    Carica in modo sequenziale (zero mmap) un modello .safetensors (INT8 ConvRot o BF16/FP16)
+    su VRAM CUDA dequantizzando/ruotando on-the-fly ogni layer in target_dtype.
     """
-    import comfy_kitchen as ck
+    from contextlib import nullcontext
     from accelerate.utils import set_module_tensor_to_device
 
     _ = torch.empty(1, device="cuda:0")
-    cap = torch.cuda.get_device_capability(0) if torch.cuda.is_available() else (0, 0)
-    ck_backend = "cuda" if cap >= (7, 5) else "eager"
     dtype_code = {torch.float32: 0, torch.float16: 1, torch.bfloat16: 2}.get(target_dtype, 2)
     target_keys = set(empty_model.state_dict().keys())
 
@@ -366,7 +491,6 @@ def _load_convrot_model_to_cuda(
             key=lambda x: x[0],
         )
 
-        # Pass 1: carica metadati compatti .comfy_quant e .weight_scale
         quant_map: Dict[str, Dict[str, Any]] = {}
         scale_map: Dict[str, torch.Tensor] = {}
         main_items = []
@@ -382,9 +506,15 @@ def _load_convrot_model_to_cuda(
             else:
                 main_items.append((s, e, k, m))
 
-        # Pass 2: streaming sequenziale ordinato + dequantizzazione ConvRot in place su VRAM
+        if quant_map:
+            import comfy_kitchen as ck
+            cap = torch.cuda.get_device_capability(0) if torch.cuda.is_available() else (0, 0)
+            ck_ctx = ck.use_backend("cuda" if cap >= (7, 5) else "eager")
+        else:
+            ck_ctx = nullcontext()
+
         cur = -1
-        with ck.use_backend(ck_backend):
+        with ck_ctx:
             for s, e, k, m in main_items:
                 if base + s != cur:
                     fp.seek(base + s)
@@ -415,7 +545,6 @@ def _load_convrot_model_to_cuda(
                         set_module_tensor_to_device(empty_model, tgt_k, "cuda:0", value=tgt_v, dtype=target_dtype)
                 del val, pairs
 
-    # Sposta eventuali buffer calcolati non-persistent (freqs, inv_freq) su CUDA mantenendo FP32
     for mod in empty_model.modules():
         for bname, buf in list(mod._buffers.items()):
             if buf is not None and buf.device.type == "cpu":
@@ -505,11 +634,56 @@ def _load_convrot_text_encoder(ckpt_path: Path, snapshot_dir: str, dtype: torch.
     import transformers
     from accelerate import init_empty_weights
 
+    model_index_path = Path(snapshot_dir) / "model_index.json"
+    model_index = json.loads(model_index_path.read_text(encoding="utf-8")) if model_index_path.is_file() else {}
+    te_entry = model_index.get("text_encoder") or []
+    te_cls_name = te_entry[1] if len(te_entry) == 2 else ""
+
     te_dir = Path(snapshot_dir) / "text_encoder"
     te_cfg = transformers.AutoConfig.from_pretrained(str(te_dir), local_files_only=True)
     with init_empty_weights():
-        te_model = transformers.Qwen3VLForConditionalGeneration(te_cfg)
-    return _load_convrot_model_to_cuda(ckpt_path, te_model, dtype, key_remap_fn=_remap_qwen3vl_te_key)
+        if te_cls_name == "Qwen3Model":
+            te_model = transformers.Qwen3Model(te_cfg)
+            remap = _remap_strip_model_prefix
+        elif te_cls_name == "Qwen3ForCausalLM":
+            te_model = transformers.Qwen3ForCausalLM(te_cfg)
+            remap = None
+        else:
+            te_model = transformers.Qwen3VLForConditionalGeneration(te_cfg)
+            remap = _remap_qwen3vl_te_key
+    return _load_convrot_model_to_cuda(ckpt_path, te_model, dtype, key_remap_fn=remap)
+
+
+def _to_device_tree(val, device: str):
+    if isinstance(val, list):
+        return [_to_device_tree(x, device) for x in val]
+    if isinstance(val, tuple):
+        return tuple(_to_device_tree(x, device) for x in val)
+    if isinstance(val, torch.Tensor):
+        return val.to(device)
+    return val
+
+
+def _apply_sd_quality_defaults(pipe, compute_dtype: torch.dtype, has_cuda: bool, is_turbo: bool = False):
+    if not is_turbo:
+        try:
+            pipe.scheduler = diffusers.DPMSolverMultistepScheduler.from_config(
+                pipe.scheduler.config,
+                use_karras_sigmas=True,
+                algorithm_type="dpmsolver++",
+            )
+        except Exception:
+            pass
+    if has_cuda and hasattr(pipe, "vae") and pipe.vae is not None and compute_dtype == torch.float16:
+        pipe.vae.to(dtype=torch.float32)
+
+
+def _get_bnb_4bit_config(compute_dtype: torch.dtype):
+    try:
+        from diffusers import BitsAndBytesConfig as DiffusersBnBConfig
+        return DiffusersBnBConfig(load_in_4bit=True, bnb_4bit_compute_dtype=compute_dtype, bnb_4bit_quant_type="nf4")
+    except Exception:
+        return None
 
 
 def _load_and_encode_sequential(
@@ -526,7 +700,8 @@ def _load_and_encode_sequential(
     local_te_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Fase 1: carica solo il Text Encoder su GPU, calcola gli embeddings e termina."""
-    te_dir_healthy = is_hf_snapshot_healthy(Path(source_path), require_transformer=False, require_text_encoder=True)
+    te_dir_healthy = is_hf_snapshot_healthy(Path(source_path), require_transformer=False, require_text_encoder=True, require_vae=False)
+    total_vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
     if (not te_dir_healthy) and local_te_path is not None:
         emit("status", phase="loading_encoder", message=f"Caricamento Text Encoder locale {local_te_path.name} in VRAM...")
         te_obj = _load_convrot_text_encoder(local_te_path, source_path, compute_dtype)
@@ -542,15 +717,17 @@ def _load_and_encode_sequential(
         te_obj = None
     else:
         emit("status", phase="loading_encoder", message=f"Caricamento Text Encoder ({repo_id})...")
-        enc_pipe = _from_pretrained_compat(
-            pipe_cls,
-            source_path,
-            compute_dtype,
-            transformer=None,
-            vae=None,
-            device_map="cuda",
-            local_files_only=True,
-        )
+        enc_kw_load: Dict[str, Any] = {
+            "transformer": None,
+            "vae": None,
+            "device_map": "auto" if total_vram_gb < 20.0 else "cuda",
+            "local_files_only": True,
+        }
+        if 0 < total_vram_gb < 18.0:
+            bnb_cfg = _get_bnb_4bit_config(compute_dtype)
+            if bnb_cfg is not None:
+                enc_kw_load["quantization_config"] = bnb_cfg
+        enc_pipe = _from_pretrained_compat(pipe_cls, source_path, compute_dtype, **enc_kw_load)
 
     eff_prompt = prompt
     cond_imgs = None
@@ -567,6 +744,11 @@ def _load_and_encode_sequential(
     enc_kw: Dict[str, Any] = {"prompt": eff_prompt, "device": torch.device("cuda")}
     if cond_imgs is not None and "image" in enc_sig:
         enc_kw["image"] = cond_imgs
+    if "do_classifier_free_guidance" in enc_sig:
+        do_cfg = float(cfg) > 1.0
+        enc_kw["do_classifier_free_guidance"] = do_cfg
+        if do_cfg and "negative_prompt" in enc_sig:
+            enc_kw["negative_prompt"] = negative_prompt if negative_prompt else ""
 
     with torch.no_grad():
         pos_out = enc_pipe.encode_prompt(**enc_kw)
@@ -577,6 +759,10 @@ def _load_and_encode_sequential(
         neg_kw["prompt"] = negative_prompt if negative_prompt else " "
         with torch.no_grad():
             neg_out = enc_pipe.encode_prompt(**neg_kw)
+    elif (not use_true_cfg) and ("do_classifier_free_guidance" in enc_sig) and isinstance(pos_out, tuple) and len(pos_out) == 2 and float(cfg) > 1.0:
+        pos_only, neg_only = pos_out
+        pos_out = (pos_only,)
+        neg_out = (neg_only,)
 
     def _to_cpu(val):
         if isinstance(val, (tuple, list)):
@@ -663,12 +849,15 @@ def run_diffusion_engine(
     denoise: float = 1.0,
     model_name: str = "qwen-image-2.1",
     models_dir: str = None,
+    lora_path: str = None,
+    lora_scale: float = 1.0,
 ):
-    spec = _resolve_model_spec(model_name)
+    spec = _resolve_model_spec(model_name, models_dir=models_dir)
     repo_id = spec["repo_id"]
     w, h, ref_pil = _prepare_dimensions(width, height, input_image_path)
 
     has_cuda = torch.cuda.is_available()
+    total_vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if has_cuda else 0.0
     prefer_fp16 = bool(spec.get("prefer_fp16"))
     if has_cuda:
         compute_dtype = torch.float16 if prefer_fp16 else torch.bfloat16
@@ -678,44 +867,31 @@ def run_diffusion_engine(
         compute_dtype = torch.float32
 
     local_single_ckpt: Optional[Path] = None
-    if spec.get("single_file") and spec.get("local_filenames"):
-        ckpt_search_dirs: List[Path] = []
-        if models_dir:
-            ckpt_search_dirs.append(Path(models_dir))
-        try:
-            from config import get_all_models_dirs
-            ckpt_search_dirs.extend(get_all_models_dirs())
-        except Exception:
-            pass
-        local_single_ckpt = find_local_checkpoint(spec["local_filenames"], ckpt_search_dirs)
+    if spec.get("resolved_single_file") and os.path.isfile(spec["resolved_single_file"]):
+        local_single_ckpt = Path(spec["resolved_single_file"])
+    elif spec.get("single_file") and spec.get("local_filenames"):
+        local_single_ckpt = find_local_checkpoint(spec["local_filenames"], _collect_model_search_dirs(models_dir))
 
     encoded_cache = None
     pipe = None
 
     if local_single_ckpt is not None:
-        pipe_cls = (
-            diffusers.StableDiffusionImg2ImgPipeline
-            if ref_pil is not None
-            else diffusers.StableDiffusionPipeline
-        )
+        base_pipe_name = spec.get("pipeline_cls") or "StableDiffusionPipeline"
+        if "XL" in base_pipe_name:
+            pipe_cls = diffusers.StableDiffusionXLImg2ImgPipeline if ref_pil is not None else diffusers.StableDiffusionXLPipeline
+        else:
+            pipe_cls = diffusers.StableDiffusionImg2ImgPipeline if ref_pil is not None else diffusers.StableDiffusionPipeline
         call_sig = inspect.signature(pipe_cls.__call__).parameters
         emit("status", phase="init", message=f"Caricamento {local_single_ckpt.name} (Diffusers CUDA)...")
         pipe = _from_single_file_compat(pipe_cls, str(local_single_ckpt), compute_dtype)
-        try:
-            pipe.scheduler = diffusers.DPMSolverMultistepScheduler.from_config(
-                pipe.scheduler.config,
-                use_karras_sigmas=True,
-                algorithm_type="dpmsolver++",
-            )
-        except Exception:
-            pass
-        if has_cuda:
+        if has_cuda and total_vram_gb < 10.0 and hasattr(pipe, "enable_model_cpu_offload"):
+            pipe.enable_model_cpu_offload()
+        elif has_cuda:
             pipe.to("cuda")
         elif compute_dtype == torch.float16:
             pipe.to("mps")
-        if hasattr(pipe, "vae") and pipe.vae is not None:
-            pipe.vae.to(dtype=torch.float32)
-        if not negative_prompt:
+        _apply_sd_quality_defaults(pipe, compute_dtype, has_cuda, is_turbo=bool(spec.get("is_turbo")))
+        if not negative_prompt and not spec.get("is_turbo"):
             negative_prompt = (
                 "lowres, bad anatomy, bad hands, blurry, ugly, tiling, watermark, "
                 "signature, deformed, mutated, oversaturated, plastic skin, artifacts"
@@ -727,8 +903,18 @@ def run_diffusion_engine(
             emit("status", phase="init", message=f"Caricamento {repo_id} dalla cache locale (Diffusers standalone)...")
 
         pipe_cls = getattr(diffusers, spec.get("pipeline_cls") or "", None) or diffusers.DiffusionPipeline
+        if ref_pil is not None and spec.get("pipeline_cls") == "StableDiffusionPipeline":
+            pipe_cls = diffusers.StableDiffusionImg2ImgPipeline
+        elif ref_pil is not None and spec.get("pipeline_cls") == "StableDiffusionXLPipeline":
+            pipe_cls = diffusers.StableDiffusionXLImg2ImgPipeline
+
         call_sig = inspect.signature(pipe_cls.__call__).parameters
-        can_sequential = has_cuda and "prompt_embeds" in call_sig and hasattr(pipe_cls, "encode_prompt")
+        can_sequential = (
+            has_cuda
+            and "prompt_embeds" in call_sig
+            and hasattr(pipe_cls, "encode_prompt")
+            and "unet" not in inspect.signature(pipe_cls.__init__).parameters
+        )
 
         if can_sequential:
             encoded_cache = _encode_via_clean_subprocess(
@@ -742,7 +928,7 @@ def run_diffusion_engine(
                 snapshot_dir=snapshot_dir,
             )
 
-            emit("status", phase="loading_model", message=f"Caricamento Transformer e VAE ({repo_id}) direttamente in VRAM...")
+            emit("status", phase="loading_model", message=f"Caricamento Transformer e VAE ({repo_id})...")
             model_index_path = Path(snapshot_dir) / "model_index.json"
             model_index = json.loads(model_index_path.read_text(encoding="utf-8")) if model_index_path.is_file() else {}
 
@@ -751,11 +937,14 @@ def run_diffusion_engine(
                 "local_files_only": True,
             }
 
+            use_low_vram_4bit = (total_vram_gb > 0) and (total_vram_gb < 18.0)
             tr_entry = model_index.get("transformer")
             if isinstance(tr_entry, list) and len(tr_entry) == 2 and tr_entry[0] == "diffusers":
-                tr_hf_ok = is_hf_snapshot_healthy(Path(snapshot_dir), require_transformer=True, require_text_encoder=False)
-                tr_obj = _load_component_direct_cuda(snapshot_dir, "transformer", tr_entry[1], compute_dtype) if tr_hf_ok else None
-                if tr_obj is None:
+                tr_hf_ok = is_hf_snapshot_healthy(Path(snapshot_dir), require_transformer=True, require_text_encoder=False, require_vae=False)
+                tr_obj = None
+                if tr_hf_ok and not use_low_vram_4bit:
+                    tr_obj = _load_component_direct_cuda(snapshot_dir, "transformer", tr_entry[1], compute_dtype)
+                elif not tr_hf_ok:
                     local_tr = _find_local_transformer_ckpt(spec, models_dir=models_dir)
                     if local_tr is not None:
                         emit("status", phase="loading_model", message=f"Streaming {local_tr.name} direttamente in VRAM...")
@@ -766,14 +955,29 @@ def run_diffusion_engine(
             vae_entry = model_index.get("vae")
             if isinstance(vae_entry, list) and len(vae_entry) == 2 and vae_entry[0] == "diffusers":
                 vae_dtype = torch.float32 if has_cuda else compute_dtype
-                vae_obj = _load_component_direct_cuda(snapshot_dir, "vae", vae_entry[1], vae_dtype)
+                vae_hf_ok = is_hf_snapshot_healthy(Path(snapshot_dir), require_transformer=False, require_text_encoder=False, require_vae=True)
+                vae_obj = _load_component_direct_cuda(snapshot_dir, "vae", vae_entry[1], vae_dtype) if vae_hf_ok else None
+                if vae_obj is None:
+                    local_vae = _find_local_vae_ckpt(spec, models_dir=models_dir)
+                    if local_vae is not None and vae_entry[1] == "AutoencoderKL":
+                        vae_obj = diffusers.AutoencoderKL.from_single_file(
+                            str(local_vae), config=snapshot_dir, subfolder="vae", dtype=vae_dtype, local_files_only=True
+                        ).to("cuda")
                 if vae_obj is not None:
                     load_kw["vae"] = vae_obj
 
             if "transformer" not in load_kw or "vae" not in load_kw:
-                load_kw["device_map"] = "cuda"
+                if use_low_vram_4bit:
+                    bnb_cfg = _get_bnb_4bit_config(compute_dtype)
+                    if bnb_cfg is not None:
+                        load_kw["quantization_config"] = bnb_cfg
+                    load_kw["device_map"] = "auto"
+                else:
+                    load_kw["device_map"] = "cuda"
 
             pipe = _from_pretrained_compat(pipe_cls, snapshot_dir, compute_dtype, **load_kw)
+            if use_low_vram_4bit and "device_map" not in load_kw and hasattr(pipe, "enable_model_cpu_offload"):
+                pipe.enable_model_cpu_offload()
             load_kw.pop("transformer", None)
             load_kw.pop("vae", None)
             tr_obj = None
@@ -782,12 +986,27 @@ def run_diffusion_engine(
             emit("status", phase="loading_model", message=f"Caricamento {repo_id}...")
             extra_kw: Dict[str, Any] = {"local_files_only": True}
             if has_cuda and "transformer" in inspect.signature(pipe_cls.__init__).parameters:
-                extra_kw["device_map"] = "cuda"
+                extra_kw["device_map"] = "auto" if total_vram_gb < 18.0 else "cuda"
             pipe = _from_pretrained_compat(pipe_cls, snapshot_dir, compute_dtype, **extra_kw)
-            if has_cuda and "device_map" not in extra_kw:
+            if has_cuda and total_vram_gb < 10.0 and hasattr(pipe, "enable_model_cpu_offload"):
+                pipe.enable_model_cpu_offload()
+            elif has_cuda and "device_map" not in extra_kw:
                 pipe.to("cuda")
             elif not has_cuda and compute_dtype == torch.float16:
                 pipe.to("mps")
+            if prefer_fp16:
+                _apply_sd_quality_defaults(pipe, compute_dtype, has_cuda, is_turbo=bool(spec.get("is_turbo")))
+                if not negative_prompt and not spec.get("is_turbo"):
+                    negative_prompt = (
+                        "lowres, bad anatomy, bad hands, blurry, ugly, tiling, watermark, "
+                        "signature, deformed, mutated, oversaturated, plastic skin, artifacts"
+                    )
+
+    if lora_path and os.path.isfile(lora_path) and hasattr(pipe, "load_lora_weights"):
+        emit("status", phase="loading_model", message=f"Caricamento LoRA {os.path.basename(lora_path)}...")
+        pipe.load_lora_weights(lora_path)
+        if hasattr(pipe, "fuse_lora"):
+            pipe.fuse_lora(lora_scale=float(lora_scale))
 
     if hasattr(pipe, "vae") and pipe.vae is not None:
         if hasattr(pipe.vae, "enable_slicing"):
@@ -836,9 +1055,9 @@ def run_diffusion_engine(
 
     if encoded_cache is not None:
         pos = encoded_cache["pos"]
-        pos_embeds = pos[0].to("cuda")
-        pos_mask = pos[1].to("cuda") if len(pos) > 1 and pos[1] is not None else None
-        pos_img_pad = pos[2].to("cuda") if len(pos) > 2 and pos[2] is not None else None
+        pos_embeds = _to_device_tree(pos[0], "cuda")
+        pos_mask = _to_device_tree(pos[1], "cuda") if len(pos) > 1 and pos[1] is not None else None
+        pos_img_pad = _to_device_tree(pos[2], "cuda") if len(pos) > 2 and pos[2] is not None else None
 
         call_kwargs["prompt"] = None
         call_kwargs["prompt_embeds"] = pos_embeds
@@ -852,7 +1071,7 @@ def run_diffusion_engine(
 
         if pos_img_pad is not None:
             neg_img_pad = (
-                encoded_cache["neg"][2].to("cuda")
+                _to_device_tree(encoded_cache["neg"][2], "cuda")
                 if encoded_cache.get("neg") and len(encoded_cache["neg"]) > 2 and encoded_cache["neg"][2] is not None
                 else None
             )
@@ -863,7 +1082,7 @@ def run_diffusion_engine(
                 if call_idx["n"] == 1:
                     return pos_embeds, pos_mask, pos_img_pad
                 neg_t = encoded_cache["neg"]
-                return neg_t[0].to("cuda"), (neg_t[1].to("cuda") if neg_t[1] is not None else None), neg_img_pad
+                return _to_device_tree(neg_t[0], "cuda"), (_to_device_tree(neg_t[1], "cuda") if neg_t[1] is not None else None), neg_img_pad
 
             pipe.encode_prompt = _cached_encode_prompt
 
@@ -872,11 +1091,15 @@ def run_diffusion_engine(
             if encoded_cache.get("neg") is not None:
                 neg = encoded_cache["neg"]
                 call_kwargs["negative_prompt"] = None
-                call_kwargs["negative_prompt_embeds"] = neg[0].to("cuda")
+                call_kwargs["negative_prompt_embeds"] = _to_device_tree(neg[0], "cuda")
                 if len(neg) > 1 and neg[1] is not None and "negative_prompt_embeds_mask" in call_sig:
-                    call_kwargs["negative_prompt_embeds_mask"] = neg[1].to("cuda")
-        elif "guidance_scale" in call_sig:
-            call_kwargs["guidance_scale"] = float(cfg)
+                    call_kwargs["negative_prompt_embeds_mask"] = _to_device_tree(neg[1], "cuda")
+        else:
+            if "guidance_scale" in call_sig:
+                call_kwargs["guidance_scale"] = float(cfg)
+            if encoded_cache.get("neg") is not None and "negative_prompt_embeds" in call_sig:
+                call_kwargs["negative_prompt"] = None
+                call_kwargs["negative_prompt_embeds"] = _to_device_tree(encoded_cache["neg"][0], "cuda")
     else:
         call_kwargs["prompt"] = prompt
         if ref_pil is not None and "image" in call_sig and spec.get("supports_edit", True):
@@ -963,13 +1186,15 @@ def main():
     parser.add_argument("--input-image", type=str, default=None, help="Reference input image path for editing")
     parser.add_argument("--denoise", type=float, default=1.0, help="Denoising strength (0.0 to 1.0)")
     parser.add_argument("--models-dir", type=str, default=None, help="Custom models / HF hub root directory")
+    parser.add_argument("--lora", type=str, default=None, help="Optional LoRA .safetensors file path")
+    parser.add_argument("--lora-scale", type=float, default=1.0, help="LoRA adapter scale")
     parser.add_argument("--stage-encode-out", type=str, default=None, help="Internal: run text encoding only and save .pt")
 
     args = parser.parse_args()
 
     try:
         if args.stage_encode_out:
-            spec = _resolve_model_spec(args.model)
+            spec = _resolve_model_spec(args.model, models_dir=args.models_dir)
             repo_id = spec["repo_id"]
             snap = args.models_dir if (args.models_dir and os.path.isfile(os.path.join(args.models_dir, "model_index.json"))) else _find_complete_hf_snapshot(repo_id, models_dir=args.models_dir, spec=spec)
             if not snap:
@@ -1006,6 +1231,8 @@ def main():
             denoise=args.denoise,
             model_name=args.model,
             models_dir=args.models_dir,
+            lora_path=args.lora,
+            lora_scale=args.lora_scale,
         )
     except Exception as e:
         import traceback

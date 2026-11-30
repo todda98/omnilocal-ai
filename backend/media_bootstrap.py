@@ -383,20 +383,34 @@ def is_safetensors_shard_healthy(path: Path, min_size_bytes: int = 1024 * 1024) 
         return False
 
 
-def is_hf_snapshot_healthy(snap: Path, require_transformer: bool = True, require_text_encoder: bool = True) -> bool:
-    """Controlla presenza dei componenti Diffusers e integrita' degli shard principali."""
+def is_hf_snapshot_healthy(
+    snap: Path,
+    require_transformer: bool = True,
+    require_text_encoder: bool = True,
+    require_vae: bool = True,
+) -> bool:
+    """Controlla presenza dei componenti Diffusers (DiT o UNet/SDXL) e integrita' degli shard."""
     if not (snap / "model_index.json").is_file():
         return False
-    parts = ["vae"]
+    backbone = "unet" if ((snap / "unet").is_dir() and not (snap / "transformer").is_dir()) else "transformer"
+    parts = []
+    if require_vae and (snap / "vae").is_dir():
+        parts.append("vae")
     if require_transformer:
-        parts.append("transformer")
+        parts.append(backbone)
     if require_text_encoder:
         parts.append("text_encoder")
-    required_parts = [d for d in parts if (snap / d).is_dir()]
-    if not required_parts:
-        return False
-    for part in required_parts:
+    if not parts:
+        # Solo config JSON (quando tutti i pesi sono forniti come file singoli locali)
+        return (
+            (snap / backbone / "config.json").is_file()
+            and (snap / "text_encoder" / "config.json").is_file()
+            and (snap / "vae" / "config.json").is_file()
+        )
+    for part in parts:
         part_dir = snap / part
+        if not part_dir.is_dir():
+            return False
         shards = sorted(
             [f for pat in ("*.safetensors", "*.bin") for f in part_dir.rglob(pat)],
             key=lambda p: p.name,
@@ -408,11 +422,42 @@ def is_hf_snapshot_healthy(snap: Path, require_transformer: bool = True, require
             if sf.suffix == ".safetensors" and not is_safetensors_shard_healthy(sf):
                 logger.warning(f"[cache_health] Shard corrotto/azzerato rilevato: {sf}")
                 return False
-    if not require_transformer and not (snap / "transformer" / "config.json").is_file():
+    if not require_transformer and not (snap / backbone / "config.json").is_file():
         return False
     if not require_text_encoder and not (snap / "text_encoder" / "config.json").is_file():
         return False
+    if not require_vae and not (snap / "vae" / "config.json").is_file():
+        return False
     return True
+
+
+def detect_checkpoint_architecture(ckpt_path: Path) -> str:
+    """Rileva l'architettura di un file .safetensors dall'header (<1ms) senza caricare i pesi."""
+    try:
+        with open(ckpt_path, "rb") as fp:
+            raw_len = fp.read(8)
+            if len(raw_len) < 8:
+                return "unknown"
+            hlen = struct.unpack("<Q", raw_len)[0]
+            if hlen <= 2 or hlen > 100 * 1024 * 1024:
+                return "unknown"
+            keys = set(json.loads(fp.read(hlen).decode("utf-8")).keys())
+    except Exception:
+        return "unknown"
+
+    if any(k.endswith(".comfy_quant") for k in keys) and any("img_mlp.gate_up" in k for k in keys):
+        return "qwen21_convrot"
+    if any(k.startswith("cap_embedder.") or "context_refiner." in k for k in keys):
+        return "zimage"
+    if any("single_stream_modulation" in k for k in keys):
+        return "flux2"
+    if any(k.startswith("double_blocks.") or k.startswith("model.diffusion_model.double_blocks.") for k in keys):
+        return "flux1"
+    if any("conditioner.embedders.1." in k for k in keys):
+        return "sdxl"
+    if any("cond_stage_model.transformer." in k or "model.diffusion_model.input_blocks." in k for k in keys):
+        return "sd15"
+    return "unknown"
 
 
 def find_local_checkpoint(filenames: List[str], search_dirs: List[Path], min_size_mb: int = 100) -> Optional[Path]:

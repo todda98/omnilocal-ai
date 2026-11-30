@@ -68,13 +68,14 @@ def resolve_or_save_input_image(input_img: Optional[str]) -> Optional[str]:
     return None
 
 try:
-    from config import load_config, get_all_models_dirs, get_python_executable
+    from config import load_config, get_all_models_dirs, get_python_executable, scan_discovered_models
     from media_bootstrap import (
         is_media_engine_installed,
         install_media_engine,
         get_media_venv_python,
         is_hf_snapshot_healthy,
         find_local_checkpoint,
+        detect_checkpoint_architecture,
     )
     app_config = load_config()
 except Exception:
@@ -83,14 +84,17 @@ except Exception:
 DIRECT_ENGINE_SCRIPT = Path(__file__).parent / "direct_engine.py"
 
 _MODEL_HF_REPOS = {
-    "qwen-image-2.1-turbo": ("unsloth/Qwen-Image-2.1", 16.1, ["qwen_image_2.1_turbo_int8_convrot.safetensors"], ["qwen3vl_8b_int8_convrot.safetensors"]),
-    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 16.1, ["qwen_image_2.1_int8_convrot.safetensors"], ["qwen3vl_8b_int8_convrot.safetensors"]),
-    "krea": ("unsloth/Krea-2-Turbo", 20.0, [], []),
-    "flux": ("unsloth/FLUX.2-klein-9B", 32.3, ["flux-2-klein-9b.safetensors"], []),
+    "qwen-image-2.1-turbo": ("unsloth/Qwen-Image-2.1", 16.7, ["qwen_image_2.1_turbo_int8_convrot.safetensors"], ["qwen3vl_8b_int8_convrot.safetensors"], []),
+    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 16.7, ["qwen_image_2.1_int8_convrot.safetensors"], ["qwen3vl_8b_int8_convrot.safetensors"], []),
+    "z-image": ("Tongyi-MAI/Z-Image-Turbo", 19.2, ["z_image_turbo_bf16.safetensors"], ["qwen_3_4b.safetensors"], ["ae.safetensors"]),
+    "sdxl-turbo": ("stabilityai/sdxl-turbo", 6.9, [], [], []),
+    "sdxl": ("stabilityai/stable-diffusion-xl-base-1.0", 6.9, [], [], []),
+    "krea": ("unsloth/Krea-2-Turbo", 20.0, [], [], []),
+    "flux": ("unsloth/FLUX.2-klein-9B", 32.3, ["flux-2-klein-9b.safetensors"], [], []),
 }
 
 _SINGLE_FILE_CHECKPOINTS = {
-    "realistic": (["Realistic_Vision_V5.1_fp16.safetensors", "Realistic_Vision_V5.1.safetensors"], 2.1),
+    "realistic": (["Realistic_Vision_V5.1_fp16.safetensors", "Realistic_Vision_V5.1.safetensors"], 2.0),
 }
 
 
@@ -98,8 +102,9 @@ def _find_hf_snapshot_stats(
     hf_repo: str,
     local_tr_files: Optional[List[str]] = None,
     local_te_files: Optional[List[str]] = None,
+    local_vae_files: Optional[List[str]] = None,
 ) -> Optional[float]:
-    """Restituisce i GB occupati dallo snapshot Diffusers integro (o ibrido ConvRot/BF16 locale), oppure None."""
+    """Restituisce i GB occupati dallo snapshot Diffusers integro (o ibrido locale su disco), oppure None."""
     hub_folder = f"models--{hf_repo.replace('/', '--')}"
     try:
         search_dirs = list(get_all_models_dirs())
@@ -114,6 +119,10 @@ def _find_hf_snapshot_stats(
 
     local_tr = find_local_checkpoint(local_tr_files, search_dirs) if local_tr_files else None
     local_te = find_local_checkpoint(local_te_files, search_dirs) if local_te_files else None
+    local_vae = find_local_checkpoint(local_vae_files, search_dirs, min_size_mb=50) if local_vae_files else None
+
+    if local_tr is not None and local_te is not None and local_vae is not None:
+        return round((local_tr.stat().st_size + local_te.stat().st_size + local_vae.stat().st_size) / (1024 ** 3), 1)
 
     seen = set()
     for base in search_dirs:
@@ -125,26 +134,29 @@ def _find_hf_snapshot_stats(
         if not snaps.is_dir():
             continue
         for snap in sorted(snaps.iterdir(), reverse=True):
-            full_ok = is_hf_snapshot_healthy(snap, require_transformer=True, require_text_encoder=True)
+            full_ok = is_hf_snapshot_healthy(snap, require_transformer=True, require_text_encoder=True, require_vae=True)
             hybrid_ok = is_hf_snapshot_healthy(
                 snap,
                 require_transformer=(local_tr is None),
                 require_text_encoder=(local_te is None),
+                require_vae=(local_vae is None),
             )
             if not (full_ok or hybrid_ok):
                 continue
             if full_ok:
                 weight_bytes = sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in snap.rglob(pat))
             else:
-                weight_bytes = sum(
-                    f.stat().st_size
-                    for pat in ("*.safetensors", "*.bin")
-                    for f in (snap / "vae").rglob(pat)
-                ) if (snap / "vae").is_dir() else 0
+                weight_bytes = 0
+                if local_vae is not None:
+                    weight_bytes += local_vae.stat().st_size
+                elif (snap / "vae").is_dir():
+                    weight_bytes += sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in (snap / "vae").rglob(pat))
                 if local_tr is not None:
                     weight_bytes += local_tr.stat().st_size
-                elif (snap / "transformer").is_dir():
-                    weight_bytes += sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in (snap / "transformer").rglob(pat))
+                else:
+                    bb = "unet" if ((snap / "unet").is_dir() and not (snap / "transformer").is_dir()) else "transformer"
+                    if (snap / bb).is_dir():
+                        weight_bytes += sum(f.stat().st_size for pat in ("*.safetensors", "*.bin") for f in (snap / bb).rglob(pat))
                 if local_te is not None:
                     weight_bytes += local_te.stat().st_size
                 elif (snap / "text_encoder").is_dir():
@@ -170,9 +182,14 @@ def get_model_cache_info(repo_id: str) -> Dict[str, Any]:
                 return {"is_cached": True, "cached_gb": gb, "total_gb": gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
 
-    for key, (hf_repo, est_gb, local_tr_files, local_te_files) in _MODEL_HF_REPOS.items():
+    for key, (hf_repo, est_gb, local_tr_files, local_te_files, local_vae_files) in _MODEL_HF_REPOS.items():
         if key in clean_id:
-            cached_gb = _find_hf_snapshot_stats(hf_repo, local_tr_files=local_tr_files, local_te_files=local_te_files)
+            cached_gb = _find_hf_snapshot_stats(
+                hf_repo,
+                local_tr_files=local_tr_files,
+                local_te_files=local_te_files,
+                local_vae_files=local_vae_files,
+            )
             if cached_gb is not None:
                 return {"is_cached": True, "cached_gb": cached_gb, "total_gb": cached_gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
@@ -196,6 +213,32 @@ AVAILABLE_IMAGE_MODELS = [
         "default_guidance": 1.0,
         "recommended": True,
         "tags": ["FLUX.2 9B", "4-Step", "BF16", "Pronto in locale"]
+    },
+    {
+        "id": "Z-Image-Turbo",
+        "aliases": ["Tongyi-MAI/Z-Image-Turbo", "z-image-turbo", "z_image_turbo"],
+        "name": "Z-Image Turbo (Alibaba 8-Step)",
+        "badge": "Fotorealismo Veloce 1024px (8 Step)",
+        "family": "z-image",
+        "description": "Modello Alibaba Tongyi-MAI Z-Image Turbo eseguito nativamente con ZImagePipeline + Qwen3 4B in Diffusers CUDA (supporta sia i pesi locali su disco sia il download pubblico da Hugging Face).",
+        "vram_mb": 12000,
+        "default_steps": 8,
+        "default_guidance": 0.0,
+        "recommended": False,
+        "tags": ["Z-Image", "8-Step", "BF16", "Qwen3 4B"]
+    },
+    {
+        "id": "SDXL-Turbo",
+        "aliases": ["stabilityai/sdxl-turbo", "sdxl-turbo"],
+        "name": "SDXL Turbo (Ultra-Leggero 4-Step)",
+        "badge": "Universale Low-VRAM (6-8 GB)",
+        "family": "sdxl-turbo",
+        "description": "StabilityAI SDXL Turbo nativo in Hugging Face Diffusers FP16 (~6.9 GB). Ideale per qualsiasi PC con 6-8 GB di VRAM o CPU offload in 4 passi.",
+        "vram_mb": 6900,
+        "default_steps": 4,
+        "default_guidance": 0.0,
+        "recommended": False,
+        "tags": ["SDXL Turbo", "Low VRAM", "4-Step", "Universale"]
     },
     {
         "id": "Realistic-Vision-V5.1",
@@ -280,6 +323,24 @@ def log_job_event(text: str):
     if len(logs) > 60:
         current_job["logs"] = logs[-60:]
 
+_KNOWN_BUILT_IN_FILENAMES = {
+    "realistic_vision_v5.1_fp16.safetensors",
+    "realistic_vision_v5.1.safetensors",
+    "flux-2-klein-9b.safetensors",
+    "qwen_image_2.1_int8_convrot.safetensors",
+    "qwen_image_2.1_turbo_int8_convrot.safetensors",
+    "z_image_turbo_bf16.safetensors",
+}
+
+_ARCH_META = {
+    "sdxl": ("sdxl", "SDXL 1024px", 24, 6.5),
+    "sd15": ("sd15", "SD 1.5 512px", 24, 6.5),
+    "zimage": ("z-image", "Z-Image", 8, 0.0),
+    "flux2": ("flux.2-klein", "FLUX.2", 4, 1.0),
+    "qwen21_convrot": ("qwen-image-2.1", "Qwen 2.1 ConvRot", 28, 4.0),
+}
+
+
 def get_models_with_cache_status() -> List[Dict[str, Any]]:
     result = []
     for m in AVAILABLE_IMAGE_MODELS:
@@ -290,6 +351,43 @@ def get_models_with_cache_status() -> List[Dict[str, Any]]:
         m_copy["total_gb"] = c_info.get("total_gb", 0)
         m_copy["cache_pct"] = c_info.get("pct", 0)
         result.append(m_copy)
+
+    # Espone dinamicamente eventuali checkpoint .safetensors custom trovati nelle cartelle locali
+    try:
+        discovered = scan_discovered_models()
+        for d in discovered.get("diffusion_models", []):
+            fname = d.get("name", "")
+            fpath = d.get("path", "")
+            if not fpath or fname.lower() in _KNOWN_BUILT_IN_FILENAMES:
+                continue
+            p = Path(fpath)
+            if any(part in p.parts for part in ("loras", "motion_capture", "snapshots")):
+                continue
+            arch = detect_checkpoint_architecture(p)
+            if arch not in _ARCH_META:
+                continue
+            fam, label, def_steps, def_cfg = _ARCH_META[arch]
+            gb = round(d.get("size_gb", 0), 1)
+            result.append({
+                "id": fpath,
+                "aliases": [fname],
+                "name": f"{p.stem} ({label})",
+                "badge": f"Locale Auto ({label})",
+                "family": fam,
+                "description": f"Checkpoint locale rilevato automaticamente ({fname}, {gb} GB) eseguito nativamente con Diffusers.",
+                "vram_mb": 8000,
+                "default_steps": def_steps,
+                "default_guidance": def_cfg,
+                "recommended": False,
+                "tags": [label, "Locale", "Auto-rilevato"],
+                "is_cached": True,
+                "cached_gb": gb,
+                "total_gb": gb,
+                "cache_pct": 100,
+            })
+    except Exception as e:
+        logger.debug(f"Errore scansione modelli custom: {e}")
+
     return result
 
 def get_job_status() -> Dict[str, Any]:
@@ -340,8 +438,12 @@ async def start_image_generation(
             "job": current_job
         }
 
-    model_cfg = next((m for m in AVAILABLE_IMAGE_MODELS if m["id"] == model_id), AVAILABLE_IMAGE_MODELS[0])
-    if model_cfg.get("family") == "sd15":
+    all_models = get_models_with_cache_status()
+    model_cfg = next(
+        (m for m in all_models if m["id"] == model_id or model_id in m.get("aliases", [])),
+        AVAILABLE_IMAGE_MODELS[0],
+    )
+    if model_cfg.get("family") in ("sd15", "sdxl-turbo"):
         dimensions_map = {
             "1:1": (512, 512),
             "16:9": (768, 432),
