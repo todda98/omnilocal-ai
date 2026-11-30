@@ -15,6 +15,7 @@ import gc
 import time
 import json
 import math
+import struct
 import inspect
 import argparse
 import tempfile
@@ -62,6 +63,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "flux.2-klein": {
         "repo_id": "unsloth/FLUX.2-klein-9B",
         "pipeline_cls": "Flux2KleinPipeline",
+        "local_transformer_files": ["flux-2-klein-9b.safetensors"],
         "supports_edit": True,
         "uses_true_cfg": False,
     },
@@ -100,32 +102,40 @@ def _resolve_model_spec(model_name: str) -> Dict[str, Any]:
     }
 
 
-def _find_complete_hf_snapshot(repo_id: str, models_dir: Optional[str] = None) -> Optional[str]:
-    """Cerca uno snapshot Hugging Face locale completo (tutti i moduli principali con pesi)."""
+def _collect_model_search_dirs(models_dir: Optional[str] = None) -> List[Path]:
+    dirs: List[Path] = []
+    if models_dir:
+        dirs.append(Path(models_dir))
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        dirs.append(Path(hf_home) / "hub")
+    try:
+        from config import get_all_models_dirs
+        dirs.extend(get_all_models_dirs())
+    except Exception:
+        pass
+    dirs.extend([
+        Path.home() / ".cache" / "huggingface" / "hub",
+        Path(r"D:\huggingface\hub"),
+        Path(r"D:\AI_Model_GVHMR\models"),
+    ])
+    return dirs
+
+
+def _find_local_transformer_ckpt(spec: Optional[Dict[str, Any]], models_dir: Optional[str] = None) -> Optional[Path]:
+    if not spec or not spec.get("local_transformer_files"):
+        return None
+    return find_local_checkpoint(spec["local_transformer_files"], _collect_model_search_dirs(models_dir))
+
+
+def _find_complete_hf_snapshot(repo_id: str, models_dir: Optional[str] = None, spec: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """Cerca uno snapshot Hugging Face locale completo (o ibrido con transformer singolo su disco)."""
     if os.path.isdir(repo_id) and os.path.isfile(os.path.join(repo_id, "model_index.json")):
         return repo_id
 
     hub_folder = f"models--{repo_id.replace('/', '--')}"
-    candidates: List[Path] = []
-
-    if models_dir:
-        candidates.append(Path(models_dir))
-
-    hf_home = os.environ.get("HF_HOME")
-    if hf_home:
-        candidates.append(Path(hf_home) / "hub")
-
-    try:
-        from config import get_all_models_dirs
-        candidates.extend(get_all_models_dirs())
-    except Exception:
-        pass
-
-    home = Path.home()
-    candidates.extend([
-        home / ".cache" / "huggingface" / "hub",
-        Path(r"D:\huggingface\hub"),
-    ])
+    has_local_tr = _find_local_transformer_ckpt(spec, models_dir=models_dir) is not None
+    candidates = _collect_model_search_dirs(models_dir)
 
     seen = set()
     for base in candidates:
@@ -142,35 +152,32 @@ def _find_complete_hf_snapshot(repo_id: str, models_dir: Optional[str] = None) -
             continue
 
         for snap in sorted(snaps_dir.iterdir(), reverse=True):
-            if is_hf_snapshot_healthy(snap):
+            if is_hf_snapshot_healthy(snap, require_transformer=True):
+                return str(snap)
+            if has_local_tr and is_hf_snapshot_healthy(snap, require_transformer=False):
                 return str(snap)
 
     return None
 
 
-def _has_corrupt_hf_snapshot(repo_id: str, models_dir: Optional[str] = None) -> bool:
+def _has_corrupt_hf_snapshot(repo_id: str, models_dir: Optional[str] = None, require_transformer: bool = True) -> bool:
     hub_folder = f"models--{repo_id.replace('/', '--')}"
-    candidates: List[Path] = []
-    if models_dir:
-        candidates.append(Path(models_dir))
-    hf_home = os.environ.get("HF_HOME")
-    if hf_home:
-        candidates.append(Path(hf_home) / "hub")
-    candidates.extend([Path.home() / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub")])
+    candidates = _collect_model_search_dirs(models_dir)
     for base in candidates:
         snaps = (base / hub_folder / "snapshots") if (base / hub_folder).is_dir() else (base / "snapshots")
         if snaps.is_dir():
             for snap in snaps.iterdir():
-                if (snap / "model_index.json").is_file() and not is_hf_snapshot_healthy(snap):
+                if (snap / "model_index.json").is_file() and not is_hf_snapshot_healthy(snap, require_transformer=require_transformer):
                     return True
     return False
 
 
-def _ensure_local_snapshot(repo_id: str, models_dir: Optional[str] = None) -> Tuple[str, bool]:
-    snap = _find_complete_hf_snapshot(repo_id, models_dir=models_dir)
+def _ensure_local_snapshot(repo_id: str, models_dir: Optional[str] = None, spec: Optional[Dict[str, Any]] = None) -> Tuple[str, bool]:
+    snap = _find_complete_hf_snapshot(repo_id, models_dir=models_dir, spec=spec)
     if snap:
         return snap, True
-    saw_corrupt = _has_corrupt_hf_snapshot(repo_id, models_dir=models_dir)
+    has_local_tr = _find_local_transformer_ckpt(spec, models_dir=models_dir) is not None
+    saw_corrupt = _has_corrupt_hf_snapshot(repo_id, models_dir=models_dir, require_transformer=not has_local_tr)
     msg = (
         f"Cache locale corrotta o incompleta per {repo_id}: nuovo download pulito da Hugging Face Hub..."
         if saw_corrupt
@@ -238,6 +245,69 @@ def _from_pretrained_compat(pipe_cls, source_path: str, dtype: torch.dtype, **ex
     return pipe_cls.from_pretrained(source_path, **kwargs)
 
 
+_SAFETENSORS_DTYPE_MAP = {
+    "BF16": torch.bfloat16,
+    "F16": torch.float16,
+    "F32": torch.float32,
+    "F8_E4M3": getattr(torch, "float8_e4m3fn", torch.bfloat16),
+    "I64": torch.int64,
+    "I32": torch.int32,
+    "U8": torch.uint8,
+}
+
+
+def _stream_safetensors_to_cuda_dict(ckpt_path: str) -> Dict[str, torch.Tensor]:
+    """
+    Legge un file .safetensors grande ordinato per byte offset sequenziali (16 MB buffer)
+    e sposta ogni tensore direttamente su CUDA senza mmap globale su CPU/pagefile.
+    """
+    _ = torch.empty(1, device="cuda:0")
+    sd: Dict[str, torch.Tensor] = {}
+    with open(ckpt_path, "rb", buffering=16 * 1024 * 1024) as fp:
+        hlen = struct.unpack("<Q", fp.read(8))[0]
+        hdr = json.loads(fp.read(hlen).decode("utf-8"))
+        base = 8 + hlen
+        items = sorted(
+            ((m["data_offsets"][0], m["data_offsets"][1], k, m) for k, m in hdr.items() if k != "__metadata__"),
+            key=lambda x: x[0],
+        )
+        cur = base
+        fp.seek(base)
+        for s, e, k, m in items:
+            if base + s != cur:
+                fp.seek(base + s)
+                cur = base + s
+            sz = e - s
+            buf = bytearray(sz)
+            nread = fp.readinto(buf)
+            cur += nread
+            t = torch.frombuffer(buf, dtype=_SAFETENSORS_DTYPE_MAP[m["dtype"]]).reshape(m["shape"])
+            sd[k] = t.to("cuda:0")
+            del buf, t
+    return sd
+
+
+def _load_single_file_transformer_cuda(ckpt_path: Path, snapshot_dir: str, model_cls_name: str, dtype: torch.dtype):
+    comp_cls = getattr(diffusers, model_cls_name, None)
+    if comp_cls is None or not hasattr(comp_cls, "from_single_file"):
+        return None
+    sd = _stream_safetensors_to_cuda_dict(str(ckpt_path))
+    try:
+        model = comp_cls.from_single_file(
+            sd,
+            config=snapshot_dir,
+            subfolder="transformer",
+            dtype=dtype,
+            device="cuda",
+            local_files_only=True,
+        )
+    finally:
+        sd.clear()
+        del sd
+        _cleanup_torch()
+    return model
+
+
 def _load_component_direct_cuda(snapshot_dir: str, subfolder: str, model_cls_name: str, dtype: torch.dtype):
     """
     Carica i pesi safetensors di un modulo Diffusers direttamente nella VRAM CUDA
@@ -270,11 +340,13 @@ def _load_component_direct_cuda(snapshot_dir: str, subfolder: str, model_cls_nam
         model = comp_cls.from_config(cfg)
 
     for shard_path in shard_files:
-        with safe_open(str(shard_path), framework="pt", device="cuda:0") as f:
-            for k in f.keys():
-                t = f.get_tensor(k)
+        sd = _stream_safetensors_to_cuda_dict(str(shard_path))
+        try:
+            for k, t in sd.items():
                 set_module_tensor_to_device(model, k, "cuda:0", value=t, dtype=dtype)
-                del t
+        finally:
+            sd.clear()
+            del sd
 
     model.eval()
     return model
@@ -331,8 +403,8 @@ def _load_and_encode_sequential(
             neg_out = enc_pipe.encode_prompt(**neg_kw)
 
     def _to_cpu(val):
-        if isinstance(val, tuple):
-            return tuple(_to_cpu(x) for x in val)
+        if isinstance(val, (tuple, list)):
+            return type(val)(_to_cpu(x) for x in val)
         if isinstance(val, torch.Tensor):
             return val.detach().cpu()
         return val
@@ -453,12 +525,27 @@ def run_diffusion_engine(
         call_sig = inspect.signature(pipe_cls.__call__).parameters
         emit("status", phase="init", message=f"Caricamento {local_single_ckpt.name} (Diffusers CUDA)...")
         pipe = _from_single_file_compat(pipe_cls, str(local_single_ckpt), compute_dtype)
+        try:
+            pipe.scheduler = diffusers.DPMSolverMultistepScheduler.from_config(
+                pipe.scheduler.config,
+                use_karras_sigmas=True,
+                algorithm_type="dpmsolver++",
+            )
+        except Exception:
+            pass
         if has_cuda:
             pipe.to("cuda")
         elif compute_dtype == torch.float16:
             pipe.to("mps")
+        if hasattr(pipe, "vae") and pipe.vae is not None:
+            pipe.vae.to(dtype=torch.float32)
+        if not negative_prompt:
+            negative_prompt = (
+                "lowres, bad anatomy, bad hands, blurry, ugly, tiling, watermark, "
+                "signature, deformed, mutated, oversaturated, plastic skin, artifacts"
+            )
     else:
-        snapshot_dir, was_cached = _ensure_local_snapshot(repo_id, models_dir=models_dir)
+        snapshot_dir, was_cached = _ensure_local_snapshot(repo_id, models_dir=models_dir, spec=spec)
 
         if was_cached:
             emit("status", phase="init", message=f"Caricamento {repo_id} dalla cache locale (Diffusers standalone)...")
@@ -491,6 +578,11 @@ def run_diffusion_engine(
             tr_entry = model_index.get("transformer")
             if isinstance(tr_entry, list) and len(tr_entry) == 2 and tr_entry[0] == "diffusers":
                 tr_obj = _load_component_direct_cuda(snapshot_dir, "transformer", tr_entry[1], compute_dtype)
+                if tr_obj is None:
+                    local_tr = _find_local_transformer_ckpt(spec, models_dir=models_dir)
+                    if local_tr is not None:
+                        emit("status", phase="loading_model", message=f"Streaming {local_tr.name} direttamente in VRAM...")
+                        tr_obj = _load_single_file_transformer_cuda(local_tr, snapshot_dir, tr_entry[1], compute_dtype)
                 if tr_obj is not None:
                     load_kw["transformer"] = tr_obj
 
@@ -525,15 +617,32 @@ def run_diffusion_engine(
             pipe.vae.enable_slicing()
         if hasattr(pipe.vae, "enable_tiling"):
             pipe.vae.enable_tiling()
-        if has_cuda and hasattr(pipe, "transformer") and pipe.transformer is not None:
+        if has_cuda:
             orig_vae_decode = pipe.vae.decode
+            vae_param_dtype = next(pipe.vae.parameters()).dtype
 
-            def _decode_after_freeing_transformer(*d_args, **d_kwargs):
-                pipe.transformer = None
-                _cleanup_torch()
+            def _decode_safe(*d_args, **d_kwargs):
+                if getattr(pipe, "transformer", None) is not None:
+                    pipe.transformer = None
+                    _cleanup_torch()
+                if d_args and isinstance(d_args[0], torch.Tensor) and d_args[0].dtype != vae_param_dtype:
+                    d_args = (d_args[0].to(dtype=vae_param_dtype),) + d_args[1:]
+                elif "z" in d_kwargs and isinstance(d_kwargs["z"], torch.Tensor) and d_kwargs["z"].dtype != vae_param_dtype:
+                    d_kwargs = dict(d_kwargs)
+                    d_kwargs["z"] = d_kwargs["z"].to(dtype=vae_param_dtype)
                 return orig_vae_decode(*d_args, **d_kwargs)
 
-            pipe.vae.decode = _decode_after_freeing_transformer
+            pipe.vae.decode = _decode_safe
+
+            if hasattr(pipe.vae, "encode"):
+                orig_vae_encode = pipe.vae.encode
+
+                def _encode_safe(*e_args, **e_kwargs):
+                    if e_args and isinstance(e_args[0], torch.Tensor) and e_args[0].dtype != vae_param_dtype:
+                        e_args = (e_args[0].to(dtype=vae_param_dtype),) + e_args[1:]
+                    return orig_vae_encode(*e_args, **e_kwargs)
+
+                pipe.vae.encode = _encode_safe
 
     gen_device = "cuda" if has_cuda else "cpu"
     generator = torch.Generator(device=gen_device).manual_seed(int(seed))
@@ -684,7 +793,7 @@ def main():
         if args.stage_encode_out:
             spec = _resolve_model_spec(args.model)
             repo_id = spec["repo_id"]
-            snap = args.models_dir if (args.models_dir and os.path.isfile(os.path.join(args.models_dir, "model_index.json"))) else _find_complete_hf_snapshot(repo_id, models_dir=args.models_dir)
+            snap = args.models_dir if (args.models_dir and os.path.isfile(os.path.join(args.models_dir, "model_index.json"))) else _find_complete_hf_snapshot(repo_id, models_dir=args.models_dir, spec=spec)
             if not snap:
                 raise FileNotFoundError(f"Snapshot completo non trovato per {repo_id}")
             w, h, ref_pil = _prepare_dimensions(args.width, args.height, args.input_image)

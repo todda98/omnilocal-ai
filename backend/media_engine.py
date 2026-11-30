@@ -83,9 +83,9 @@ except Exception:
 DIRECT_ENGINE_SCRIPT = Path(__file__).parent / "direct_engine.py"
 
 _MODEL_HF_REPOS = {
-    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 30.9),
-    "krea": ("unsloth/Krea-2-Turbo", 20.0),
-    "flux": ("unsloth/FLUX.2-klein-9B", 15.4),
+    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 30.9, []),
+    "krea": ("unsloth/Krea-2-Turbo", 20.0, []),
+    "flux": ("unsloth/FLUX.2-klein-9B", 33.3, ["flux-2-klein-9b.safetensors"]),
 }
 
 _SINGLE_FILE_CHECKPOINTS = {
@@ -93,8 +93,8 @@ _SINGLE_FILE_CHECKPOINTS = {
 }
 
 
-def _find_hf_snapshot_stats(hf_repo: str) -> Optional[float]:
-    """Restituisce i GB occupati dallo snapshot Diffusers integro nella cache HF, oppure None."""
+def _find_hf_snapshot_stats(hf_repo: str, local_tr_files: Optional[List[str]] = None) -> Optional[float]:
+    """Restituisce i GB occupati dallo snapshot Diffusers integro (o ibrido con transformer locale), oppure None."""
     hub_folder = f"models--{hf_repo.replace('/', '--')}"
     try:
         search_dirs = list(get_all_models_dirs())
@@ -105,7 +105,9 @@ def _find_hf_snapshot_stats(hf_repo: str) -> Optional[float]:
     if hf_home:
         search_dirs.append(Path(hf_home) / "hub")
     home = Path.home()
-    search_dirs.extend([home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub")])
+    search_dirs.extend([home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\AI_Model_GVHMR\models")])
+
+    local_tr = find_local_checkpoint(local_tr_files, search_dirs) if local_tr_files else None
 
     seen = set()
     for base in search_dirs:
@@ -117,13 +119,17 @@ def _find_hf_snapshot_stats(hf_repo: str) -> Optional[float]:
         if not snaps.is_dir():
             continue
         for snap in sorted(snaps.iterdir(), reverse=True):
-            if not is_hf_snapshot_healthy(snap):
+            full_ok = is_hf_snapshot_healthy(snap, require_transformer=True)
+            hybrid_ok = (local_tr is not None) and is_hf_snapshot_healthy(snap, require_transformer=False)
+            if not (full_ok or hybrid_ok):
                 continue
             weight_bytes = sum(
                 f.stat().st_size
                 for pat in ("*.safetensors", "*.bin")
                 for f in snap.rglob(pat)
             )
+            if hybrid_ok and local_tr is not None:
+                weight_bytes += local_tr.stat().st_size
             if weight_bytes > 50 * 1024 * 1024:
                 return round(weight_bytes / (1024 ** 3), 1)
     return None
@@ -145,9 +151,9 @@ def get_model_cache_info(repo_id: str) -> Dict[str, Any]:
                 return {"is_cached": True, "cached_gb": gb, "total_gb": gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
 
-    for key, (hf_repo, est_gb) in _MODEL_HF_REPOS.items():
+    for key, (hf_repo, est_gb, local_tr_files) in _MODEL_HF_REPOS.items():
         if key in clean_id:
-            cached_gb = _find_hf_snapshot_stats(hf_repo)
+            cached_gb = _find_hf_snapshot_stats(hf_repo, local_tr_files=local_tr_files)
             if cached_gb is not None:
                 return {"is_cached": True, "cached_gb": cached_gb, "total_gb": cached_gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
@@ -160,17 +166,30 @@ def check_model_cached(repo_id: str) -> bool:
 # Catalogo modelli immagini (100% Diffusers standalone)
 AVAILABLE_IMAGE_MODELS = [
     {
+        "id": "FLUX.2-klein-9B",
+        "aliases": ["unsloth/FLUX.2-klein-9B", "flux.2-klein"],
+        "name": "FLUX.2 Klein 9B (Flagship 4-Step)",
+        "badge": "Fotorealismo 1024px (4 Step)",
+        "family": "flux.2-klein",
+        "description": "Distillazione Black Forest Labs FLUX.2 Klein 9B (BF16) eseguita nativamente con Flux2KleinPipeline + Qwen3 8B in Diffusers CUDA. Qualità da studio fotografico e editing in 4 passi.",
+        "vram_mb": 19000,
+        "default_steps": 4,
+        "default_guidance": 1.0,
+        "recommended": True,
+        "tags": ["FLUX.2 9B", "4-Step", "BF16", "Pronto in locale"]
+    },
+    {
         "id": "Realistic-Vision-V5.1",
         "aliases": ["SG161222/Realistic_Vision_V5.1_noVAE", "realistic-vision-v5.1", "sd15"],
-        "name": "Realistic Vision V5.1 (Veloce 1s)",
-        "badge": "Pronto & Ultra-Veloce (FP16)",
+        "name": "Realistic Vision V5.1 (Anteprima 2s)",
+        "badge": "Anteprima Rapida 512px (FP16)",
         "family": "sd15",
-        "description": "Checkpoint fotorealistico FP16 eseguito nativamente con Diffusers CUDA (~2.1 GB, generazione in ~1-2 secondi su GPU NVIDIA).",
+        "description": "Checkpoint leggero SD 1.5 FP16 (~2.0 GB) con DPM++ 2M Karras e VAE FP32. Utile per bozze velocissime in 2 secondi su qualsiasi GPU.",
         "vram_mb": 3500,
-        "default_steps": 20,
+        "default_steps": 24,
         "default_guidance": 6.5,
-        "recommended": True,
-        "tags": ["Fotorealismo", "Diffusers CUDA", "FP16", "1-2s/img"]
+        "recommended": False,
+        "tags": ["Anteprima 2s", "Diffusers CUDA", "FP16", "512px"]
     },
     {
         "id": "Qwen-Image-2.1",
@@ -197,19 +216,6 @@ AVAILABLE_IMAGE_MODELS = [
         "default_guidance": 1.0,
         "recommended": False,
         "tags": ["Krea 2", "Diffusers CUDA", "8-Step", "Pelle & Ritratti"]
-    },
-    {
-        "id": "FLUX.2-klein-9B",
-        "aliases": ["unsloth/FLUX.2-klein-9B", "flux.2-klein"],
-        "name": "FLUX.2 Klein 9B",
-        "badge": "Ultra Rapido (4 Step)",
-        "family": "flux.2-klein",
-        "description": "Distillazione FLUX.2 Klein 9B eseguita nativamente con Flux2KleinPipeline in Diffusers CUDA. Genera immagini nitide in soli 4 passi.",
-        "vram_mb": 14000,
-        "default_steps": 4,
-        "default_guidance": 1.0,
-        "recommended": False,
-        "tags": ["FLUX.2", "4-Step", "Diffusers CUDA", "Pronto in locale"]
     }
 ]
 

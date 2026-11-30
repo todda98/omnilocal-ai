@@ -584,7 +584,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
 class ImageGenerateRequest(BaseModel):
     prompt: str
-    model_id: Optional[str] = "Realistic-Vision-V5.1"
+    model_id: Optional[str] = "FLUX.2-klein-9B"
     aspect_ratio: Optional[str] = "1:1"
     steps: Optional[int] = None
     guidance: Optional[float] = None
@@ -650,7 +650,7 @@ async def api_generate_image(req: ImageGenerateRequest):
         raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
     res = await start_image_generation(
         prompt=req.prompt.strip(),
-        model_id=req.model_id or "Realistic-Vision-V5.1",
+        model_id=req.model_id or "FLUX.2-klein-9B",
         aspect_ratio=req.aspect_ratio or "1:1",
         steps=req.steps,
         guidance=req.guidance,

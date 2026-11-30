@@ -382,11 +382,12 @@ def is_safetensors_shard_healthy(path: Path, min_size_bytes: int = 1024 * 1024) 
         return False
 
 
-def is_hf_snapshot_healthy(snap: Path) -> bool:
+def is_hf_snapshot_healthy(snap: Path, require_transformer: bool = True) -> bool:
     """Controlla presenza dei componenti Diffusers e integrita' degli shard principali."""
     if not (snap / "model_index.json").is_file():
         return False
-    required_parts = [d for d in ("transformer", "text_encoder", "vae") if (snap / d).is_dir()]
+    parts = ("transformer", "text_encoder", "vae") if require_transformer else ("text_encoder", "vae")
+    required_parts = [d for d in parts if (snap / d).is_dir()]
     if not required_parts:
         return False
     for part in required_parts:
@@ -402,12 +403,14 @@ def is_hf_snapshot_healthy(snap: Path) -> bool:
             if sf.suffix == ".safetensors" and not is_safetensors_shard_healthy(sf):
                 logger.warning(f"[cache_health] Shard corrotto/azzerato rilevato: {sf}")
                 return False
+    if not require_transformer and not (snap / "transformer" / "config.json").is_file():
+        return False
     return True
 
 
-def find_local_checkpoint(filenames: List[str], search_dirs: List[Path]) -> Optional[Path]:
+def find_local_checkpoint(filenames: List[str], search_dirs: List[Path], min_size_mb: int = 100) -> Optional[Path]:
     """Cerca un checkpoint .safetensors singolo integro nelle directory locali configurate."""
-    subfolders = ("", "checkpoints", "diffusion_models", "models")
+    subfolders = ("", "checkpoints", "diffusion_models", "text_encoders", "vae", "models")
     seen = set()
     for base in search_dirs:
         if not base:
@@ -420,6 +423,6 @@ def find_local_checkpoint(filenames: List[str], search_dirs: List[Path]) -> Opti
             seen.add(cstr)
             for fname in filenames:
                 fp = cand_dir / fname
-                if fp.is_file() and is_safetensors_shard_healthy(fp, min_size_bytes=100 * 1024 * 1024):
+                if fp.is_file() and is_safetensors_shard_healthy(fp, min_size_bytes=min_size_mb * 1024 * 1024):
                     return fp
     return None

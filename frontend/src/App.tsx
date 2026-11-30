@@ -282,14 +282,14 @@ export default function App() {
     web_search: 'off',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
-    default_image_model: 'Realistic-Vision-V5.1',
+    default_image_model: 'FLUX.2-klein-9B',
     default_device_target: 'server'
   });
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Stati Sezione Media & Immagini (Diffusers Standalone)
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
-  const [selectedImageModel, setSelectedImageModel] = useState<string>('Realistic-Vision-V5.1');
+  const [selectedImageModel, setSelectedImageModel] = useState<string>('FLUX.2-klein-9B');
   const [imagePrompt, setImagePrompt] = useState<string>('');
   const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3' | '3:4'>('1:1');
   const [mediaSteps, setMediaSteps] = useState<number>(20);
@@ -533,7 +533,7 @@ export default function App() {
           web_search: data.web_search || 'off',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
-          default_image_model: data.default_image_model || 'Realistic-Vision-V5.1',
+          default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
           default_device_target: (data.default_device_target as any) || 'server'
         };
         setSettings(loadedSettings);
