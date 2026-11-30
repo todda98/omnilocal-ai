@@ -245,6 +245,39 @@ class LlamaServerManager:
                     logger.info(f"Modello {model_path} ancora in fase di caricamento. Riutilizzo istanza in corso senza interrompere.")
                     return True
 
+        # Riaggancia un llama-server già caldo in ascolto (es. dopo riavvio uvicorn) se serve lo stesso modello
+        if self.proc is None:
+            norm_target = os.path.normcase(os.path.abspath(model_path))
+            for probe_port in range(8080, 8090):
+                try:
+                    with httpx.Client(timeout=0.8) as client:
+                        hr = client.get(f"http://127.0.0.1:{probe_port}/health")
+                        if hr.status_code != 200 or hr.json().get("status") != "ok":
+                            continue
+                        mr = client.get(f"http://127.0.0.1:{probe_port}/v1/models")
+                        if mr.status_code != 200:
+                            continue
+                        mdata = mr.json().get("data", [])
+                        if mdata and mdata[0].get("owned_by") == "llamacpp":
+                            loaded_id = mdata[0].get("id") or ""
+                            if os.path.normcase(os.path.abspath(loaded_id)) == norm_target or Path(loaded_id).name == Path(model_path).name:
+                                self.port = probe_port
+                                self.server_url = f"http://127.0.0.1:{probe_port}"
+                                self.status = "ready"
+                                self.status_message = "Pronto su GPU (riagganciato)"
+                                self.current_model_info = {
+                                    "name": Path(model_path).stem,
+                                    "path": str(model_path),
+                                    "mmproj": str(mmproj_path) if mmproj_path else None,
+                                    "ctx_size": ctx_size,
+                                    "n_gpu_layers": n_gpu_layers,
+                                    "started_at": time.time(),
+                                }
+                                logger.info(f"Riagganciato llama-server già attivo su {self.server_url} per {Path(model_path).name}")
+                                return True
+                except Exception:
+                    continue
+
         # Stop pulito di eventuali istanze precedenti solo se cambia modello o il processo precedente è morto
         self.stop_model()
 

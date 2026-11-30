@@ -982,15 +982,19 @@ export default function App() {
             if (!jsonStr) continue;
             try {
               const data = JSON.parse(jsonStr);
-              if (data.type === 'reasoning') {
+              if (data.type === 'status') {
+                setWebSearchProgress(data.message || '');
+              } else if (data.type === 'reasoning') {
                 if (settings.reasoning_effort !== 'off') {
                   finalReasoning += data.delta;
                   setStreamingReasoning(finalReasoning);
                 }
               } else if (data.type === 'content') {
+                if (webSearchProgress) setWebSearchProgress('');
                 finalContent += data.delta;
                 setStreamingContent(finalContent);
               } else if (data.type === 'error') {
+                setWebSearchProgress('');
                 finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
                 setStreamingContent(finalContent);
               } else if (data.type === 'done') {
@@ -1046,6 +1050,19 @@ export default function App() {
             created_at: new Date().toISOString()
           };
           setMessages(prev => [...prev, localAssistantMsg]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setWebSearchProgress('');
+        } else {
+          const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
+          setMessages(prev => [...prev, {
+            id: `err-${Date.now()}`,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
+            model: selectedModel,
+            created_at: new Date().toISOString()
+          }]);
           setStreamingContent('');
           setStreamingReasoning('');
           setWebSearchProgress('');

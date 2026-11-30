@@ -713,6 +713,19 @@ async def _run_generation_task(
         current_job["result"] = saved_item
         log_job_event(f"✅ Immagine salvata in galleria: {filename}")
 
+        # Pre-carica silenziosamente llama-server in background dopo aver liberato la GPU
+        async def _prewarm_llm_later():
+            await asyncio.sleep(2.5)
+            if current_job.get("status") in ("done", "idle", "error") and _active_subprocess is None:
+                try:
+                    from llama_manager import llama_manager
+                    if not llama_manager.check_health() and llama_manager.status != "loading":
+                        await asyncio.to_thread(llama_manager.start_model)
+                except Exception:
+                    pass
+
+        asyncio.create_task(_prewarm_llm_later())
+
     except asyncio.CancelledError:
         log_job_event("⚠️ Operazione annullata.")
         current_job["status"] = "idle"

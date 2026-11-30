@@ -387,10 +387,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     if not conv:
         raise HTTPException(status_code=404, detail="Conversazione non trovata")
 
-    # GPU Arbiter: assicurati che llama-server sia attivo e che eventuali modelli diffusione siano scaricati dalla VRAM
-    llm_ready = await asyncio.to_thread(ensure_llama_server)
-
-    # Carica impostazioni globali
+    # Carica impostazioni globali e salva subito il messaggio utente nel DB
     global_settings = get_settings()
     temperature = float(global_settings.get("temperature", 0.7))
     max_tokens = int(global_settings.get("max_tokens", 4096))
@@ -398,10 +395,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     web_search_enabled = req.web_search if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
     restriction_level = global_settings.get("restriction_level", "uncensored")
 
-    # 1. Salva il messaggio dell'utente nel DB
-    user_msg = add_message(conv_id, role="user", content=req.message, model=req.model or conv["model"])
+    # 1. Salva il messaggio dell'utente nel DB prima dello stream
+    add_message(conv_id, role="user", content=req.message, model=req.model or conv["model"])
 
-    # Aggiorna il titolo della conversazione se è ancora il titolo di default
     existing_messages = get_messages(conv_id)
     if len(existing_messages) <= 2 and conv["title"] in ("Nuova Chat", "Nuova conversazione"):
         short_title = req.message.strip().split("\n")[0][:36]
@@ -409,9 +405,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             short_title += "..."
         update_conversation_title(conv_id, short_title)
 
-    # 2. Definisci il System Prompt secondo il contesto di progetto o livello di restrizione / persona
+    # 2. System prompt
     proj_id = conv.get("project_id")
-    # Se il titolo indica un progetto ma project_id non è ancora valorizzato (retrocompatibilità)
     if not proj_id and conv["title"].startswith("Progetto: "):
         candidate_name = conv["title"].replace("Progetto: ", "").strip()
         all_p = projects_manager.list_db_projects()
@@ -441,7 +436,6 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     else:
         system_text = "Sei un assistente AI utile, preciso, chiaro e cortese. Rispondi in italiano in modo strutturato."
 
-    # 3. Istruzione specifica per il livello di ragionamento (Thinking Effort)
     if reasoning_effort == "off":
         llama_reasoning_effort = "none"
         reasoning_directive = "\n[IMPORTANTE: Non effettuare alcun ragionamento preliminare né mostrare il processo di pensiero. Rispondi direttamente ed esclusivamente con la risposta finale.]"
@@ -455,52 +449,70 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         llama_reasoning_effort = "medium"
         reasoning_directive = ""
 
-    # 4. Ricerca Web Intelligente (con risoluzione del contesto conversazionale per follow-up)
     history_to_include = existing_messages[:-1][-15:] if len(existing_messages) > 1 else []
-    web_context = ""
-    if web_search_enabled and should_search_web(req.message):
-        search_query = build_contextual_search_query(req.message, history_to_include)
-        if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
-            snippets = await asyncio.to_thread(search_web, search_query, 5)
-            if snippets:
-                web_context = snippets
-
-    llm_messages = [{"role": "system", "content": system_text + reasoning_directive}]
-
-    for msg in history_to_include:
-        llm_messages.append({
-            "role": msg["role"],
-            "content": msg["content"]
-        })
-
-    # Ultimo messaggio utente con istruzioni di pertinenza rigorosa
-    if web_context:
-        enriched_user_message = (
-            f"[DATI AGGIORNATI DA INTERNET (USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
-            f"[DOMANDA DELL'UTENTE]:\n{req.message}\n\n"
-            f"[ISTRUZIONI]:\n"
-            f"Rispondi alla domanda dell'utente in italiano in modo completo e focalizzato.\n"
-            f"CRITICO: Utilizza le informazioni web sopra fornite SOLO ED ESCLUSIVAMENTE se strettamente rilevanti per rispondere alla domanda dell'utente. "
-            f"Se i risultati web contengono informazioni fuori tema, equivoci semantici o omonimie (es. acronimi confusi con altri prodotti), IGNORALE TOTALMENTE e non citarle affatto."
-        )
-    else:
-        enriched_user_message = req.message
-
-    llm_messages.append({
-        "role": "user",
-        "content": enriched_user_message
-    })
-
     model_id = req.model or conv["model"]
-
-    # Se reasoning è spento, passiamo chat_template_kwargs
-    chat_kwargs = {}
-    if reasoning_effort == "off":
-        chat_kwargs["preserve_thinking"] = False
+    chat_kwargs = {"preserve_thinking": False} if reasoning_effort == "off" else {}
 
     async def event_generator():
         collected_content = []
         collected_reasoning = []
+
+        # Avvia subito i task asincroni inviando keepalive/status SSE per evitare timeout HTTP/mobile
+        if not llama_manager.check_health():
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Ricaricamento modello LLM su Tesla V100 in corso...'})}\n\n"
+            ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+            last_msg = ""
+            while not ensure_task.done():
+                msg = llama_manager.status_message or "Caricamento modello LLM in VRAM..."
+                if msg != last_msg:
+                    yield f"data: {json.dumps({'type': 'status', 'message': msg})}\n\n"
+                    last_msg = msg
+                else:
+                    yield ": keepalive\n\n"
+                try:
+                    await asyncio.wait_for(asyncio.shield(ensure_task), timeout=2.0)
+                except asyncio.TimeoutError:
+                    pass
+            llm_ready = ensure_task.result()
+        else:
+            llm_ready = True
+
+        if not llm_ready:
+            err_msg = llama_manager.status_message or "Motore LLM non pronto su GPU."
+            yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
+            return
+
+        web_context = ""
+        if web_search_enabled and should_search_web(req.message):
+            search_query = build_contextual_search_query(req.message, history_to_include)
+            if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca web in tempo reale: {search_query}'})}\n\n"
+                snippets = await asyncio.to_thread(search_web, search_query, 5)
+                if snippets:
+                    web_context = snippets
+
+        yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+
+        llm_messages = [{"role": "system", "content": system_text + reasoning_directive}]
+        for msg in history_to_include:
+            llm_messages.append({"role": msg["role"], "content": msg["content"]})
+
+        if web_context:
+            enriched_user_message = (
+                f"[DATI AGGIORNATI DA INTERNET (USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
+                f"[DOMANDA DELL'UTENTE]:\n{req.message}\n\n"
+                f"[ISTRUZIONI]:\n"
+                f"Rispondi alla domanda dell'utente in italiano in modo completo e focalizzato.\n"
+                f"CRITICO: Utilizza le informazioni web sopra fornite SOLO ED ESCLUSIVAMENTE se strettamente rilevanti per rispondere alla domanda dell'utente. "
+                f"Se i risultati web contengono informazioni fuori tema, equivoci semantici o omonimie (es. acronimi confusi con altri prodotti), IGNORALE TOTALMENTE e non citarle affatto."
+            )
+        else:
+            enriched_user_message = req.message
+
+        llm_messages.append({"role": "user", "content": enriched_user_message})
+
         payload = {
             "model": model_id,
             "messages": llm_messages,
@@ -512,14 +524,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if chat_kwargs:
             payload["chat_template_kwargs"] = chat_kwargs
 
-        if not llm_ready:
-            err_msg = llama_manager.status_message or "Motore LLM non pronto su GPU."
-            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
-            return
-
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=180.0) as client:
                 async with client.stream(
                     "POST",
                     f"{llama_manager.server_url}/v1/chat/completions",
