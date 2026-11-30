@@ -11,10 +11,10 @@ echo =======================================================
 set "PY_EXE=python"
 if exist "..\.venv\Scripts\python.exe" set "PY_EXE=..\.venv\Scripts\python.exe"
 if exist "..\venv\Scripts\python.exe" set "PY_EXE=..\venv\Scripts\python.exe"
-if exist "%LOCALAPPDATA%\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe" (
-    set "PY_EXE=%LOCALAPPDATA%\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe"
-) else if exist "%USERPROFILE%\.unsloth\studio\unsloth_studio\Scripts\python.exe" (
-    set "PY_EXE=%USERPROFILE%\.unsloth\studio\unsloth_studio\Scripts\python.exe"
+
+if "%PY_EXE%"=="python" (
+    echo [Setup] Creazione ambiente .venv locale e installazione dipendenze...
+    python -m venv "..\.venv" && "..\.venv\Scripts\python.exe" -m pip install -r requirements.txt && set "PY_EXE=..\.venv\Scripts\python.exe"
 )
 
 "%PY_EXE%" -m uvicorn main:app --host 0.0.0.0 --port 8000

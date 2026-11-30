@@ -94,6 +94,15 @@ interface ServerStatus {
     binary_path?: string | null;
     error?: string | null;
   };
+  media_engine?: {
+    installed: boolean;
+    status: string;
+    progress_pct: number;
+    message?: string;
+    cuda_tag?: string | null;
+    python_path?: string | null;
+    error?: string | null;
+  };
 }
 
 interface ModelItem {
@@ -273,14 +282,14 @@ export default function App() {
     web_search: 'off',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
-    default_image_model: 'unsloth/Qwen-Image-2.1',
+    default_image_model: 'Realistic-Vision-V5.1',
     default_device_target: 'server'
   });
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // Stati Sezione Media & Immagini (Qwen-Image 2.1, FLUX, Krea)
+  // Stati Sezione Media & Immagini (Diffusers Standalone)
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
-  const [selectedImageModel, setSelectedImageModel] = useState<string>('unsloth/Qwen-Image-2.1');
+  const [selectedImageModel, setSelectedImageModel] = useState<string>('Realistic-Vision-V5.1');
   const [imagePrompt, setImagePrompt] = useState<string>('');
   const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3' | '3:4'>('1:1');
   const [mediaSteps, setMediaSteps] = useState<number>(20);
@@ -306,6 +315,7 @@ export default function App() {
   const [scannedModels, setScannedModels] = useState<any>(null);
   const [scanningModels, setScanningModels] = useState(false);
   const [installingLlama, setInstallingLlama] = useState(false);
+  const [installingMedia, setInstallingMedia] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const localModelFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -523,7 +533,7 @@ export default function App() {
           web_search: data.web_search || 'off',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
-          default_image_model: data.default_image_model || 'unsloth/Qwen-Image-2.1',
+          default_image_model: data.default_image_model || 'Realistic-Vision-V5.1',
           default_device_target: (data.default_device_target as any) || 'server'
         };
         setSettings(loadedSettings);
@@ -2256,7 +2266,7 @@ export default function App() {
 
                 <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800 text-xs space-y-2">
                   <div className="text-[11px] text-zinc-400">
-                    💡 <strong className="text-zinc-200">Zero-Config Open Source:</strong> Il sistema scansiona automaticamente le cartelle ComfyUI, Hugging Face Hub, e <code className="text-purple-300">./models</code>.
+                    💡 <strong className="text-zinc-200">Zero-Config Open Source:</strong> Il sistema scansiona automaticamente Hugging Face Hub, <code className="text-purple-300">MODELS_DIR</code> e <code className="text-purple-300">./models</code>.
                   </div>
 
                   {scannedModels && (
@@ -4649,7 +4659,7 @@ export default function App() {
                 </div>
 
                 <p className="text-xs text-zinc-400">
-                  Il sistema individua automaticamente i modelli presenti su ComfyUI Desktop, Hugging Face Hub e nella cartella locale <code className="text-purple-300">./models</code>.
+                  Il sistema individua automaticamente i modelli presenti su Hugging Face Hub, <code className="text-purple-300">MODELS_DIR</code> e nella cartella locale <code className="text-purple-300">./models</code>.
                 </p>
 
                 {scannedModels && (
@@ -4775,6 +4785,52 @@ export default function App() {
                   {status?.llama_engine?.status === 'downloading' && (
                     <span className="text-[11px] text-amber-300 font-mono">
                       {status.llama_engine.progress_pct}%
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
+              <div className="space-y-3 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+                  <div className="flex items-center gap-2">
+                    <ImageIcon className="h-4 w-4 text-purple-400" />
+                    <span className="text-xs font-semibold text-zinc-200">Motore Immagini Standalone (PyTorch CUDA + Diffusers)</span>
+                  </div>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                    status?.media_engine?.installed
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  }`}>
+                    {status?.media_engine?.installed ? 'Installato' : 'Da installare'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  {status?.media_engine?.message || 'Al primo avvio di Media Studio, OmniLocal AI scarica automaticamente PyTorch CUDA e Hugging Face Diffusers in ./engines/media_venv/ (zero ComfyUI).'}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={installingMedia || ['checking', 'creating_env', 'installing_torch', 'installing_diffusers', 'verifying'].includes(status?.media_engine?.status || '')}
+                    onClick={async () => {
+                      setInstallingMedia(true);
+                      try {
+                        await fetch(getApi(`/api/engines/media/install?force=${status?.media_engine?.installed ? 'true' : 'false'}`), { method: 'POST' });
+                        setTimeout(fetchStatus, 1500);
+                      } catch (e) {
+                        console.error(e);
+                      } finally {
+                        setInstallingMedia(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-200 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{status?.media_engine?.installed ? 'Reinstalla PyTorch CUDA' : 'Scarica PyTorch CUDA + Diffusers'}</span>
+                  </button>
+                  {['checking', 'creating_env', 'installing_torch', 'installing_diffusers', 'verifying'].includes(status?.media_engine?.status || '') && (
+                    <span className="text-[11px] text-purple-300 font-mono">
+                      {status?.media_engine?.progress_pct || 0}%
                     </span>
                   )}
                 </div>

@@ -18,46 +18,10 @@ BASE_DIR = Path(__file__).parent.resolve()
 PROJECT_ROOT = BASE_DIR.parent.resolve()
 CONFIG_FILE = BASE_DIR / "config.json"
 
-def _detect_comfy_yaml_models_dirs() -> List[Path]:
-    """Legge eventuali file YAML di ComfyUI Desktop / ComfyUI per trovare cartelle modelli esterne (base_path)."""
-    found: List[Path] = []
-    home = Path.home()
-    yaml_candidates: List[Path] = []
-
-    comfy_desktop_paths_dir = home / "AppData" / "Roaming" / "Comfy Desktop" / "instance-model-paths"
-    if comfy_desktop_paths_dir.is_dir():
-        yaml_candidates.extend(sorted(comfy_desktop_paths_dir.glob("*.yaml")))
-
-    for extra_yaml in [
-        home / "ComfyUI" / "extra_model_paths.yaml",
-        Path("C:/ComfyUI/extra_model_paths.yaml"),
-        Path("D:/ComfyUI/extra_model_paths.yaml"),
-    ]:
-        if extra_yaml.is_file():
-            yaml_candidates.append(extra_yaml)
-
-    for yfile in yaml_candidates:
-        try:
-            with open(yfile, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    stripped = line.strip()
-                    if stripped.startswith("#"):
-                        continue
-                    if stripped.lower().startswith("base_path:"):
-                        raw_val = stripped.split(":", 1)[1].strip().strip("'\"")
-                        if raw_val:
-                            p = Path(raw_val)
-                            if p.is_dir() and p not in found:
-                                found.append(p)
-        except Exception as e:
-            logger.debug(f"Impossibile leggere {yfile}: {e}")
-
-    return found
-
 def _detect_default_models_dirs() -> List[Path]:
     """Rileva automaticamente le cartelle dei modelli presenti su qualsiasi macchina."""
     candidates = []
-    
+
     # 1. Cartella locale ./models all'interno del progetto
     local_models = PROJECT_ROOT / "models"
     if local_models.is_dir():
@@ -68,54 +32,33 @@ def _detect_default_models_dirs() -> List[Path]:
     if env_models and Path(env_models).is_dir():
         candidates.append(Path(env_models))
 
-    # 3. Percorsi base_path configurati nei file YAML di ComfyUI Desktop / ComfyUI
-    for p in _detect_comfy_yaml_models_dirs():
-        if p not in candidates:
-            candidates.append(p)
+    # 3. HuggingFace cache (HF_HOME, ~/.cache/huggingface/hub, D:\huggingface\hub)
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        hf_hub = Path(hf_home) / "hub"
+        if hf_hub.is_dir() and hf_hub not in candidates:
+            candidates.append(hf_hub)
 
-    # 4. ComfyUI Desktop Shared models su Windows / Mac / Linux
     home = Path.home()
-    comfy_desktop = home / "AppData" / "Local" / "Comfy-Desktop" / "ComfyUI-Shared" / "models"
-    if comfy_desktop.is_dir() and comfy_desktop not in candidates:
-        candidates.append(comfy_desktop)
-
-    # 5. Installazioni standard ComfyUI standalone
-    for p in [Path("C:/ComfyUI/models"), Path("D:/ComfyUI/models"), home / "ComfyUI" / "models"]:
+    for p in [home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\Modelli")]:
         if p.is_dir() and p not in candidates:
             candidates.append(p)
-
-    # 6. HuggingFace cache
-    hf_cache = home / ".cache" / "huggingface" / "hub"
-    if hf_cache.is_dir() and hf_cache not in candidates:
-        candidates.append(hf_cache)
 
     return candidates
 
 def _detect_default_python() -> str:
-    """Trova l'interprete Python più idoneo con supporto PyTorch / GPU."""
-    # 1. Se il Python corrente ha PyTorch, usa sys.executable
-    try:
-        import torch
-        return sys.executable
-    except ImportError:
-        pass
-
-    # 2. Python di ComfyUI Desktop (ha già torch cu12x/cu13x compilato)
-    home = Path.home()
-    comfy_py = home / "AppData" / "Local" / "Comfy-Desktop" / "ComfyUI-Installs" / "ComfyUI" / "ComfyUI" / ".venv" / "Scripts" / "python.exe"
-    if comfy_py.is_file():
-        return str(comfy_py)
-
-    # 3. Virtualenv locale del progetto
-    for venv_path in [
-        PROJECT_ROOT / ".venv" / "Scripts" / "python.exe",
-        PROJECT_ROOT / "venv" / "Scripts" / "python.exe",
-        BASE_DIR / ".venv" / "Scripts" / "python.exe"
+    """Trova l'interprete Python dedicato al Media Engine (./engines/media_venv) o locale."""
+    py_sub = Path("Scripts/python.exe") if sys.platform == "win32" else Path("bin/python")
+    for venv_dir in [
+        PROJECT_ROOT / "engines" / "media_venv",
+        PROJECT_ROOT / ".venv",
+        PROJECT_ROOT / "venv",
+        BASE_DIR / ".venv",
     ]:
-        if venv_path.is_file():
-            return str(venv_path)
+        py_cand = venv_dir / py_sub
+        if py_cand.is_file():
+            return str(py_cand)
 
-    # Fallback: Python di sistema
     return sys.executable
 
 def _detect_llama_server() -> Optional[str]:
@@ -191,26 +134,17 @@ def save_config(config: Dict[str, Any]) -> bool:
         return False
 
 def get_python_executable() -> str:
-    """Restituisce l'eseguibile Python valido per PyTorch/GPU."""
+    """Restituisce l'eseguibile Python dedicato al Media Engine (preferendo ./engines/media_venv)."""
+    py_sub = Path("Scripts/python.exe") if sys.platform == "win32" else Path("bin/python")
+    media_venv_py = PROJECT_ROOT / "engines" / "media_venv" / py_sub
+    if media_venv_py.is_file():
+        return str(media_venv_py)
+
     cfg = load_config()
     py = cfg.get("python_executable")
-    if py and os.path.isfile(py):
+    if py and os.path.isfile(py) and "comfy-desktop" not in py.lower():
         return py
     return _detect_default_python()
-
-def get_comfy_dir() -> Optional[str]:
-    """Rileva la directory radice di ComfyUI se presente nel sistema."""
-    home = Path.home()
-    for cand in [
-        os.environ.get("COMFYUI_DIR"),
-        home / "AppData" / "Local" / "Comfy-Desktop" / "ComfyUI-Installs" / "ComfyUI" / "ComfyUI",
-        home / "ComfyUI",
-        Path("C:/ComfyUI"),
-        Path("D:/ComfyUI")
-    ]:
-        if cand and Path(cand).is_dir():
-            return str(cand)
-    return None
 
 def get_all_models_dirs() -> List[Path]:
     """Restituisce tutte le cartelle modelli configurate e accessibili."""
@@ -219,22 +153,25 @@ def get_all_models_dirs() -> List[Path]:
     primary = Path(cfg.get("primary_models_dir", ""))
     if primary.is_dir():
         dirs.append(primary)
-    
+
     for extra in cfg.get("extra_models_dirs", []):
         p = Path(extra)
         if p.is_dir() and p not in dirs:
             dirs.append(p)
 
-    # Includi cartelle configurate via ComfyUI YAML e cartelle standard su D:
-    for custom_candidate in [*_detect_comfy_yaml_models_dirs(), Path(r"D:\Modelli"), Path(r"D:\huggingface\hub")]:
+    hf_home = os.environ.get("HF_HOME")
+    extra_cands = [Path(r"D:\Modelli"), Path(r"D:\huggingface\hub"), Path.home() / ".cache" / "huggingface" / "hub"]
+    if hf_home:
+        extra_cands.insert(0, Path(hf_home) / "hub")
+
+    for custom_candidate in extra_cands:
         if custom_candidate.is_dir() and custom_candidate not in dirs:
             dirs.append(custom_candidate)
-            
-    # Include sempre anche ./models locale se esiste
+
     local_m = PROJECT_ROOT / "models"
     if local_m.is_dir() and local_m not in dirs:
         dirs.append(local_m)
-        
+
     return dirs
 
 def scan_discovered_models() -> Dict[str, Any]:

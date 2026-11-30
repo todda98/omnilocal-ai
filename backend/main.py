@@ -44,8 +44,10 @@ from media_engine import (
     evict_media_for_chat,
     MEDIA_DIR
 )
-from config import load_config, save_config, scan_discovered_models, get_python_executable, get_comfy_dir
+from config import load_config, save_config, scan_discovered_models, get_python_executable
 from llama_bootstrap import get_llama_engine_status, install_llama_server
+from media_bootstrap import get_media_engine_status, install_media_engine
+from prompt_enhancer import ENHANCER_SYSTEM_PROMPT, strip_reasoning
 import projects_manager
 
 app_cfg = load_config()
@@ -272,6 +274,7 @@ async def get_status():
         "lan_ip": projects_manager.detect_lan_ip(),
         "auth_required": bool(_get_configured_api_token()),
         "llama_engine": get_llama_engine_status(),
+        "media_engine": get_media_engine_status(),
     }
 
 @app.get("/api/settings")
@@ -581,7 +584,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
 class ImageGenerateRequest(BaseModel):
     prompt: str
-    model_id: Optional[str] = "unsloth/Qwen-Image-2.1"
+    model_id: Optional[str] = "Realistic-Vision-V5.1"
     aspect_ratio: Optional[str] = "1:1"
     steps: Optional[int] = None
     guidance: Optional[float] = None
@@ -603,64 +606,37 @@ class EnhancePromptRequest(BaseModel):
     prompt: str
     target_model: Optional[str] = "generic"
 
-PROMPT_ENHANCER_SCRIPT = Path(__file__).parent / "prompt_enhancer.py"
-
 @app.post("/api/media/enhance-prompt")
 async def api_enhance_prompt(req: EnhancePromptRequest):
-    """Espande e arricchisce un prompt semplice in una descrizione fotografica/artistica dettagliata usando il modello leggero Qwen3-VL 4B (ComfyUI / Pixaroma)."""
+    """Espande e arricchisce un prompt semplice usando il server LLM locale (zero dipendenze ComfyUI)."""
     if not req.prompt or not req.prompt.strip():
         raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
 
     try:
-        python_exe = get_python_executable()
-        comfy_dir = get_comfy_dir()
-
-        # Se il prompt enhancer script è disponibile, usa l'interprete Python idoneo
-        if PROMPT_ENHANCER_SCRIPT.is_file() and python_exe and os.path.isfile(python_exe):
-            clean_path = os.pathsep.join([p for p in os.environ.get("PATH", "").split(os.pathsep) if "unsloth" not in p.lower()])
-            env = dict(os.environ)
-            env["PATH"] = clean_path
-            if comfy_dir:
-                env["PYTHONPATH"] = comfy_dir
-            env["PYTHONUNBUFFERED"] = "1"
-            env["PYTHONIOENCODING"] = "utf-8"
-
-            cmd = [
-                python_exe,
-                "-u",
-                str(PROMPT_ENHANCER_SCRIPT),
-                "--idea", req.prompt.strip(),
-                "--target", req.target_model or "krea"
-            ]
-
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env
-            )
-            stdout, stderr = await proc.communicate()
-            if proc.returncode == 0:
-                out_text = stdout.decode("utf-8", errors="replace").strip()
-                # Trova l'ultimo blocco JSON nell'output
-                for line in reversed(out_text.splitlines()):
-                    line = line.strip()
-                    if line.startswith("{") and line.endswith("}"):
-                        try:
-                            parsed = json.loads(line)
-                            if parsed.get("success") and parsed.get("enhanced_prompt"):
-                                return {"success": True, "enhanced_prompt": parsed["enhanced_prompt"]}
-                        except Exception:
-                            pass
-
-        # Fallback di sicurezza: pulizia e formattazione base se lo script non è disponibile
-        return {
-            "success": True,
-            "enhanced_prompt": f"A photograph of {req.prompt.strip()}, natural lighting, 35mm lens, high detail, balanced composition"
+        llama_url = await get_active_llama_url()
+        payload = {
+            "messages": [
+                {"role": "system", "content": ENHANCER_SYSTEM_PROMPT},
+                {"role": "user", "content": f"TARGET ENGINE: {req.target_model or 'qwen-image-2.1'}\nIDEA:\n{req.prompt.strip()}"},
+            ],
+            "temperature": 0.4,
+            "max_tokens": 220,
+            "stream": False,
         }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(f"{llama_url}/v1/chat/completions", json=payload)
+            if resp.status_code == 200:
+                raw = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+                cleaned = strip_reasoning(raw)
+                if cleaned:
+                    return {"success": True, "enhanced_prompt": cleaned}
     except Exception as e:
-        logger.error(f"Errore enhance prompt: {e}")
-        raise HTTPException(status_code=500, detail=f"Errore durante l'arricchimento del prompt: {str(e)}")
+        logger.debug(f"Enhance prompt via LLM non riuscito, uso fallback: {e}")
+
+    return {
+        "success": True,
+        "enhanced_prompt": f"A photograph of {req.prompt.strip()}, natural lighting, 35mm lens, crisp focus, rich surface textures, balanced composition"
+    }
 
 @app.post("/api/media/cancel")
 def api_cancel_media():
@@ -674,7 +650,7 @@ async def api_generate_image(req: ImageGenerateRequest):
         raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
     res = await start_image_generation(
         prompt=req.prompt.strip(),
-        model_id=req.model_id or "unsloth/Qwen-Image-2.1",
+        model_id=req.model_id or "Realistic-Vision-V5.1",
         aspect_ratio=req.aspect_ratio or "1:1",
         steps=req.steps,
         guidance=req.guidance,
@@ -760,6 +736,20 @@ async def api_install_llama_engine(force: bool = False):
         return {"started": False, "status": status}
     asyncio.create_task(asyncio.to_thread(install_llama_server, force))
     return {"started": True, "status": get_llama_engine_status()}
+
+@app.get("/api/engines/media/status")
+def api_media_engine_status():
+    """Restituisce lo stato del Media Engine standalone PyTorch CUDA + Diffusers."""
+    return get_media_engine_status()
+
+@app.post("/api/engines/media/install")
+async def api_install_media_engine(force: bool = False):
+    """Installa automaticamente PyTorch CUDA + Diffusers in ./engines/media_venv."""
+    status = get_media_engine_status()
+    if status.get("status") in ("checking", "creating_env", "installing_torch", "installing_diffusers", "verifying"):
+        return {"started": False, "status": status}
+    asyncio.create_task(asyncio.to_thread(install_media_engine, force))
+    return {"started": True, "status": get_media_engine_status()}
 
 @app.get("/api/system/models-scan")
 def api_scan_system_models():

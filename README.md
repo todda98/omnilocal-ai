@@ -52,7 +52,8 @@ flowchart TD
         Arbiter["GPU VRAM Arbiter (Auto Evict / Swap)"]
         Bootstrap["llama.cpp Auto-Bootstrapper (GitHub Releases)"]
         LlamaMgr["llama-server Process Manager (GGUF + mmproj Vision)"]
-        DiffEngine["Headless Direct Diffusion Engine (DynamicVRAM / cudaMallocAsync)"]
+        DiffEngine["Standalone Pure-Diffusers Engine (PyTorch CUDA + bitsandbytes)"]
+        MediaBoot["PyTorch CUDA + Diffusers Auto-Bootstrapper"]
         Search["Contextual DuckDuckGo Search Engine"]
         Proj["Sandboxed Local Projects Explorer"]
 
@@ -62,6 +63,7 @@ flowchart TD
         Arbiter --> LlamaMgr
         Bootstrap --> LlamaMgr
         Arbiter --> DiffEngine
+        MediaBoot --> DiffEngine
     end
 
     Net -- "HTTP / SSE (LAN or Encrypted Tailscale)" --> API
@@ -73,13 +75,13 @@ flowchart TD
 
 ### 🤖 1. Zero-Install `llama.cpp` Engine & Hot Model Swapping
 - **Automatic First-Run Bootstrap:** If `llama-server` is missing, OmniLocal AI automatically fetches the matching `ggml-org/llama.cpp` CUDA or CPU release archive (including CUDA runtime libraries on Windows) into `./bin/` — no Ollama or manual builds required.
-- **Vision & Reasoning Support:** Auto-discovers `.gguf` models and `mmproj` vision projectors across Hugging Face Hub cache, local `./models/`, and ComfyUI directories.
+- **Vision & Reasoning Support:** Auto-discovers `.gguf` models and `mmproj` vision projectors across Hugging Face Hub cache, `MODELS_DIR`, and local `./models/`.
 - **Dynamic Port & GPU Telemetry:** Live VRAM usage, temperature, utilization, and active model status right in the mobile header.
 
-### 🎨 2. Headless Direct Diffusion & GPU VRAM Arbiter
-- **No Node Graphs Needed:** Generate and edit images directly from a clean mobile UI using quantized **Qwen-Image 2.1 (INT8)** and **Krea 2 Turbo (FP8)** pipelines, plus an integrated **Prompt Enhancer** powered by your local LLM.
-- **Smart Single-GPU Arbitration:** When generating an image on a single GPU, OmniLocal AI automatically unloads the active LLM from VRAM, executes the diffusion pipeline with `cudaMallocAsync` + DynamicVRAM (`comfy_aimdo`) headroom, and saves outputs to an integrated gallery.
-- **In-Context Image Editing:** Upload a reference photo from your phone to restyle or transform scenes while preserving visual context.
+### 🎨 2. 100% Standalone Diffusers Engine & GPU VRAM Arbiter
+- **Zero ComfyUI / Zero Node Graphs:** Generate and edit images via pure Hugging Face **Diffusers** (`Qwen-Image 2.1`, `Krea 2 Turbo`, `FLUX.2 Klein 9B`), with automatic PyTorch CUDA + Diffusers installation into `./engines/media_venv/` on first run.
+- **Smart Single-GPU Arbitration:** When generating an image on a single GPU, OmniLocal AI automatically unloads the active LLM from VRAM, executes the diffusion pipeline with `cudaMallocAsync` + automatic 4-bit NF4 quantization on memory-constrained systems, and saves outputs to an integrated gallery.
+- **Integrated Prompt Enhancer:** Rewrites short ideas into rich photographic prompts via your running local LLM with zero extra VRAM overhead.
 
 ### 🌐 3. Contextual Live Web Search (Zero API Keys)
 - Built-in privacy-first DuckDuckGo web search that extracts real titles, clean URLs, and snippets.
@@ -101,7 +103,7 @@ flowchart TD
 - **Python 3.10+**
 - **NVIDIA GPU with CUDA** (or CPU/Metal for LLM-only mode)
 - **Node.js 18+** *(only needed if modifying the frontend or building the Android APK)*
-- **For Image Generation (`direct_engine.py`):** A local PyTorch + ComfyUI core Python environment (`comfy.*` / `comfy_aimdo`), auto-detected from standard ComfyUI Desktop or `COMFYUI_DIR` paths. *(LLM chat, web search, and project chat work 100% standalone with no ComfyUI required.)*
+- **For Image Generation:** Completely standalone — on first use (or in Settings), OmniLocal AI creates `./engines/media_venv/` and automatically installs the matching **PyTorch CUDA + Hugging Face Diffusers + Transformers + Accelerate** stack (`cu128` / `cu126` based on your GPU architecture). Zero ComfyUI installation required.
 
 ### 1. Clone & Configure
 ```bash
@@ -114,9 +116,8 @@ Optional environment variables:
 # Protect your server when exposed on LAN/Tailscale
 export OMNILOCAL_API_TOKEN="your-secret-token"
 
-# Point to custom model folders or an existing ComfyUI installation
+# Point to custom model folders / Hugging Face cache
 export MODELS_DIR="/path/to/your/models"
-export COMFYUI_DIR="/path/to/ComfyUI"
 ```
 
 ### 2. Install Backend Dependencies & Launch
@@ -149,9 +150,10 @@ omnilocal-ai/
 │   ├── main.py              # FastAPI server, SSE chat stream, auth middleware & REST APIs
 │   ├── config.py            # Portable hardware, Python & model directory auto-discovery
 │   ├── llama_bootstrap.py   # Automatic ggml-org/llama.cpp GitHub release downloader
+│   ├── media_bootstrap.py   # Automatic PyTorch CUDA + Diffusers venv installer
 │   ├── llama_manager.py     # llama-server lifecycle, dynamic ports & GPU telemetry
 │   ├── media_engine.py      # Async job queue, gallery & LLM↔Diffusion VRAM arbiter
-│   ├── direct_engine.py     # Headless DiT runner (DynamicVRAM / cudaMallocAsync)
+│   ├── direct_engine.py     # Pure Diffusers CUDA runner (Qwen-Image 2.1, Krea 2, FLUX.2)
 │   ├── search.py            # Contextual DuckDuckGo search + follow-up query builder
 │   ├── projects_manager.py  # Sandboxed codebase browser & dynamic LAN/Tailscale detection
 │   ├── prompt_enhancer.py   # Local LLM photography prompt expander
@@ -173,11 +175,12 @@ omnilocal-ai/
 ## 🗺️ Roadmap
 
 - [x] Automatic `llama.cpp` binary & CUDA runtime bootstrapper (no Ollama required)
+- [x] Standalone PyTorch CUDA + Hugging Face Diffusers engine & bootstrapper (zero ComfyUI required)
 - [x] Contextual DuckDuckGo live web search with multi-turn follow-up resolution
 - [x] GPU VRAM Arbiter (automatic LLM eviction for Diffusion jobs)
 - [x] Dynamic LAN, Tailscale VPN, and hardware auto-detection
 - [x] Sandboxed local code workspace explorer & repo chat
-- [ ] **Pure `diffusers` / standalone diffusion backend** (zero dependency on `comfy` core packages)
+- [ ] **Optional `stable-diffusion.cpp` lightweight backend** for GGUF-only low-disk setups
 - [ ] **Docker & Docker Compose** image for 1-command headless deployment
 - [ ] **1-Click Hugging Face GGUF / Safetensors downloader** inside Settings
 - [ ] **On-device native mobile inference bridge** (`llama.cpp` ARM64 NDK for offline Android)

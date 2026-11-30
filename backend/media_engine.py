@@ -68,90 +68,135 @@ def resolve_or_save_input_image(input_img: Optional[str]) -> Optional[str]:
     return None
 
 try:
-    from config import load_config, get_all_models_dirs
+    from config import load_config, get_all_models_dirs, get_python_executable
+    from media_bootstrap import (
+        is_media_engine_installed,
+        install_media_engine,
+        get_media_venv_python,
+        is_hf_snapshot_healthy,
+        find_local_checkpoint,
+    )
     app_config = load_config()
 except Exception:
     app_config = {}
 
 DIRECT_ENGINE_SCRIPT = Path(__file__).parent / "direct_engine.py"
 
-def find_file_in_model_dirs(candidates: List[str], subdirs: List[str]) -> Optional[Path]:
+_MODEL_HF_REPOS = {
+    "qwen-image-2.1": ("unsloth/Qwen-Image-2.1", 30.9),
+    "krea": ("unsloth/Krea-2-Turbo", 20.0),
+    "flux": ("unsloth/FLUX.2-klein-9B", 15.4),
+}
+
+_SINGLE_FILE_CHECKPOINTS = {
+    "realistic": (["Realistic_Vision_V5.1_fp16.safetensors", "Realistic_Vision_V5.1.safetensors"], 2.1),
+}
+
+
+def _find_hf_snapshot_stats(hf_repo: str) -> Optional[float]:
+    """Restituisce i GB occupati dallo snapshot Diffusers integro nella cache HF, oppure None."""
+    hub_folder = f"models--{hf_repo.replace('/', '--')}"
     try:
-        search_dirs = get_all_models_dirs()
+        search_dirs = list(get_all_models_dirs())
     except Exception:
         search_dirs = []
+
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        search_dirs.append(Path(hf_home) / "hub")
     home = Path.home()
-    search_dirs.extend([
-        home / "AppData" / "Local" / "Comfy-Desktop" / "ComfyUI-Shared" / "models",
-        home / "ComfyUI" / "models",
-        home / ".cache" / "huggingface" / "hub"
-    ])
+    search_dirs.extend([home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub")])
+
+    seen = set()
     for base in search_dirs:
-        for sub in subdirs:
-            for cand in candidates:
-                p = base / sub / cand if sub else base / cand
-                if p.is_file():
-                    return p
+        bstr = str(base)
+        if bstr in seen or not base.is_dir():
+            continue
+        seen.add(bstr)
+        snaps = base / hub_folder / "snapshots"
+        if not snaps.is_dir():
+            continue
+        for snap in sorted(snaps.iterdir(), reverse=True):
+            if not is_hf_snapshot_healthy(snap):
+                continue
+            weight_bytes = sum(
+                f.stat().st_size
+                for pat in ("*.safetensors", "*.bin")
+                for f in snap.rglob(pat)
+            )
+            if weight_bytes > 50 * 1024 * 1024:
+                return round(weight_bytes / (1024 ** 3), 1)
     return None
 
+
 def get_model_cache_info(repo_id: str) -> Dict[str, Any]:
-    """Calcola con precisione se il modello è presente nelle cartelle locali."""
+    """Calcola con precisione se lo snapshot Diffusers integro o checkpoint locale e' presente."""
     clean_id = repo_id.lower().replace("unsloth/", "").replace("models--", "")
 
-    if "qwen-image" in clean_id or "qwen_image" in clean_id:
-        unet_f = find_file_in_model_dirs(["qwen_image_2.1_int8_convrot.safetensors", "qwen_image_2.1_convrot_fp8.safetensors"], ["diffusion_models", "unet", ""])
-        clip_f = find_file_in_model_dirs(["qwen3vl_8b_int8_convrot.safetensors", "qwen3vl_8b_bf16.safetensors"], ["text_encoders", "clip", ""])
-        vae_f = find_file_in_model_dirs(["qwen_image_2.1_vae_bf16.safetensors", "qwen_image_vae.safetensors"], ["vae", ""])
-        if unet_f and clip_f and vae_f:
-            tot_gb = round((unet_f.stat().st_size + clip_f.stat().st_size + vae_f.stat().st_size) / (1024**3), 1)
-            return {"is_cached": True, "cached_gb": tot_gb, "total_gb": tot_gb, "pct": 100}
+    for key, (fnames, est_gb) in _SINGLE_FILE_CHECKPOINTS.items():
+        if key in clean_id:
+            try:
+                search_dirs = list(get_all_models_dirs())
+            except Exception:
+                search_dirs = []
+            ckpt = find_local_checkpoint(fnames, search_dirs)
+            if ckpt is not None:
+                gb = round(ckpt.stat().st_size / (1024 ** 3), 1)
+                return {"is_cached": True, "cached_gb": gb, "total_gb": gb, "pct": 100}
+            return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
 
-    if "krea" in clean_id:
-        unet_f = find_file_in_model_dirs(["krea2_turbo_fp8_scaled.safetensors", "Krea2-Turbo-bf16.safetensors"], ["diffusion_models", "unet", ""])
-        clip_f = find_file_in_model_dirs(["qwen3vl_4b_fp8_scaled.safetensors", "qwen3vl_4b_bf16.safetensors"], ["text_encoders", "clip", ""])
-        vae_f = find_file_in_model_dirs(["qwen_image_vae.safetensors", "ae.safetensors"], ["vae", ""])
-        if unet_f and clip_f and vae_f:
-            tot_gb = round((unet_f.stat().st_size + clip_f.stat().st_size + vae_f.stat().st_size) / (1024**3), 1)
-            return {"is_cached": True, "cached_gb": tot_gb, "total_gb": tot_gb, "pct": 100}
+    for key, (hf_repo, est_gb) in _MODEL_HF_REPOS.items():
+        if key in clean_id:
+            cached_gb = _find_hf_snapshot_stats(hf_repo)
+            if cached_gb is not None:
+                return {"is_cached": True, "cached_gb": cached_gb, "total_gb": cached_gb, "pct": 100}
+            return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
 
-    if "flux" in clean_id:
-        flux_file = find_file_in_model_dirs(["flux-2-klein-9b.safetensors", "flux-2-klein-9b-Q4_K_M.gguf", "flux1-schnell-fp8.safetensors"], ["diffusion_models", "unet", "snapshots", ""])
-        if flux_file:
-            tot_gb = round(flux_file.stat().st_size / (1024**3), 1)
-            return {"is_cached": True, "cached_gb": tot_gb, "total_gb": tot_gb, "pct": 100}
-
-    return {"is_cached": False, "cached_gb": 0, "total_gb": 12.0, "pct": 0}
+    return {"is_cached": False, "cached_gb": 0, "total_gb": 16.0, "pct": 0}
 
 def check_model_cached(repo_id: str) -> bool:
     return get_model_cache_info(repo_id)["is_cached"]
 
-# Catalogo modelli immagini
+# Catalogo modelli immagini (100% Diffusers standalone)
 AVAILABLE_IMAGE_MODELS = [
+    {
+        "id": "Realistic-Vision-V5.1",
+        "aliases": ["SG161222/Realistic_Vision_V5.1_noVAE", "realistic-vision-v5.1", "sd15"],
+        "name": "Realistic Vision V5.1 (Veloce 1s)",
+        "badge": "Pronto & Ultra-Veloce (FP16)",
+        "family": "sd15",
+        "description": "Checkpoint fotorealistico FP16 eseguito nativamente con Diffusers CUDA (~2.1 GB, generazione in ~1-2 secondi su GPU NVIDIA).",
+        "vram_mb": 3500,
+        "default_steps": 20,
+        "default_guidance": 6.5,
+        "recommended": True,
+        "tags": ["Fotorealismo", "Diffusers CUDA", "FP16", "1-2s/img"]
+    },
     {
         "id": "Qwen-Image-2.1",
         "aliases": ["unsloth/Qwen-Image-2.1", "qwen-image-2.1"],
-        "name": "Qwen-Image 2.1 (INT8)",
-        "badge": "100% Locale & V100 Ottimizzato",
+        "name": "Qwen-Image 2.1",
+        "badge": "100% Standalone (Diffusers CUDA)",
         "family": "qwen-image-2.1",
-        "description": "Modello Alibaba Qwen 2.1 in quantizzazione INT8 Convrot. Esecuzione nativa diretta su GPU senza crash di RAM. Massima qualità fotorealistica, rendering del testo e editing multimodale.",
-        "vram_mb": 17000,
-        "default_steps": 20,
-        "default_guidance": 4.0,
-        "recommended": True,
-        "tags": ["Qwen 2.1", "INT8 Locale", "Fotorealismo", "Image Editing"]
+        "description": "Modello Alibaba Qwen 2.1 eseguito nativamente via Hugging Face Diffusers + PyTorch CUDA (richiede cache HF integra). Fotorealismo, testo e image editing multimodale.",
+        "vram_mb": 16000,
+        "default_steps": 28,
+        "default_guidance": 1.0,
+        "recommended": False,
+        "tags": ["Qwen 2.1", "Diffusers CUDA", "Fotorealismo", "Image Editing"]
     },
     {
         "id": "Krea-2-Turbo",
         "aliases": ["unsloth/Krea-2-Turbo", "krea-2-turbo", "krea-2"],
-        "name": "Krea 2 Turbo (FP8)",
-        "badge": "100% Locale & Ritratti (8 Step)",
+        "name": "Krea 2 Turbo",
+        "badge": "Ritratti Rapidi (8 Step)",
         "family": "krea-2",
-        "description": "Modello Krea 2 Turbo in quantizzazione FP8 Scaled, 100% pronto su disco. Eccezionale resa della pelle, illuminazione fotografica naturale e ritratti iperrealistici in soli 8 passi.",
+        "description": "Modello Krea 2 Turbo nativo in Hugging Face Diffusers. Eccellente resa della pelle, illuminazione fotografica naturale e ritratti in soli 8 passi.",
         "vram_mb": 14000,
         "default_steps": 8,
         "default_guidance": 1.0,
         "recommended": False,
-        "tags": ["Krea 2", "FP8 Locale", "8-Step", "Pelle & Ritratti"]
+        "tags": ["Krea 2", "Diffusers CUDA", "8-Step", "Pelle & Ritratti"]
     },
     {
         "id": "FLUX.2-klein-9B",
@@ -159,12 +204,12 @@ AVAILABLE_IMAGE_MODELS = [
         "name": "FLUX.2 Klein 9B",
         "badge": "Ultra Rapido (4 Step)",
         "family": "flux.2-klein",
-        "description": "Distillazione FLUX.2 Klein a 4 passi. Già presente al 100% in locale su disco, genera bozze in pochi secondi su GPU.",
+        "description": "Distillazione FLUX.2 Klein 9B eseguita nativamente con Flux2KleinPipeline in Diffusers CUDA. Genera immagini nitide in soli 4 passi.",
         "vram_mb": 14000,
         "default_steps": 4,
         "default_guidance": 1.0,
         "recommended": False,
-        "tags": ["FLUX.2", "4-Step", "Istantaneo", "Pronto in locale"]
+        "tags": ["FLUX.2", "4-Step", "Diffusers CUDA", "Pronto in locale"]
     }
 ]
 
@@ -225,13 +270,6 @@ def cancel_media_job() -> Dict[str, Any]:
         _active_async_task.cancel()
         _active_async_task = None
 
-    try:
-        from studio.backend.core.inference.diffusion import get_diffusion_backend
-        backend = get_diffusion_backend()
-        backend.cancel_generate()
-    except Exception:
-        pass
-
     log_job_event("Operazione annullata su richiesta utente.")
     current_job["status"] = "idle"
     current_job["progress_pct"] = 0
@@ -264,16 +302,25 @@ async def start_image_generation(
             "job": current_job
         }
 
-    dimensions_map = {
-        "1:1": (1024, 1024),
-        "16:9": (1280, 720),
-        "9:16": (720, 1280),
-        "4:3": (1152, 864),
-        "3:4": (864, 1152)
-    }
-    width, height = dimensions_map.get(aspect_ratio, (1024, 1024))
-
     model_cfg = next((m for m in AVAILABLE_IMAGE_MODELS if m["id"] == model_id), AVAILABLE_IMAGE_MODELS[0])
+    if model_cfg.get("family") == "sd15":
+        dimensions_map = {
+            "1:1": (512, 512),
+            "16:9": (768, 432),
+            "9:16": (432, 768),
+            "4:3": (640, 480),
+            "3:4": (480, 640),
+        }
+        width, height = dimensions_map.get(aspect_ratio, (512, 512))
+    else:
+        dimensions_map = {
+            "1:1": (1024, 1024),
+            "16:9": (1280, 720),
+            "9:16": (720, 1280),
+            "4:3": (1152, 864),
+            "3:4": (864, 1152),
+        }
+        width, height = dimensions_map.get(aspect_ratio, (1024, 1024))
     eff_steps = steps or model_cfg["default_steps"]
     eff_guidance = guidance if guidance is not None else model_cfg["default_guidance"]
     eff_seed = seed if seed is not None else int(time.time() * 1000) % 2147483647
@@ -284,7 +331,7 @@ async def start_image_generation(
     current_job = {
         "status": "swapping_vram",
         "progress_pct": 5,
-        "message": f"Preparazione VRAM Tesla V100 per {model_cfg['name']}...",
+        "message": f"Preparazione VRAM GPU per {model_cfg['name']}...",
         "model_id": model_id,
         "model_name": model_cfg["name"],
         "prompt": prompt,
@@ -321,36 +368,21 @@ async def start_image_generation(
         "job": current_job
     }
 
-def _free_comfyui_vram():
-    """Libera eventuale VRAM mantenuta da istanze ComfyUI Desktop attive (porte 8188/8189)."""
-    import urllib.request
-    for port in (8188, 8189):
-        try:
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/free",
-                data=json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
-                if resp.status == 200:
-                    logger.info(f"GPU Arbiter: rilasciata VRAM ComfyUI su porta {port}.")
-        except Exception:
-            pass
-
 def evict_chat_for_media():
-    """Libera la VRAM occupata da llama-server (e da eventuale ComfyUI Desktop) per la generazione immagini."""
+    """Libera la VRAM occupata da llama-server per la generazione immagini."""
     try:
         log_job_event("🔄 GPU Arbiter: Disallocazione LLM per liberare la VRAM...")
-        subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        _free_comfyui_vram()
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(["pkill", "-f", "llama-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.5)
-        log_job_event("✅ GPU Arbiter: VRAM rilasciata! Tutta la memoria GPU (32 GB) è ora riservata al modello immagini.")
+        log_job_event("✅ GPU Arbiter: VRAM rilasciata per la generazione immagini.")
     except Exception as e:
         logger.warning(f"Errore evict chat: {e}")
 
 def evict_media_for_chat():
-    """Se un processo di generazione immagini, ComfyUI Desktop o diffusers è attivo, libera la VRAM per l'LLM."""
+    """Se un processo di generazione immagini è attivo, libera la VRAM per l'LLM."""
     global _active_subprocess
     if _active_subprocess and _active_subprocess.returncode is None:
         try:
@@ -358,21 +390,6 @@ def evict_media_for_chat():
         except Exception:
             pass
         _active_subprocess = None
-
-    _free_comfyui_vram()
-
-    try:
-        from studio.backend.core.inference.diffusion import get_diffusion_backend
-        backend = get_diffusion_backend()
-        st = backend.status()
-        if st.get("loaded", False):
-            logger.info("GPU Arbiter: Disallocazione modello immagini per fare spazio all'LLM...")
-            backend.unload()
-            time.sleep(1.0)
-    except ImportError:
-        pass
-    except Exception as e:
-        logger.warning(f"Errore evict media for chat: {e}")
 
 async def _run_generation_task(
     prompt: str,
@@ -401,271 +418,140 @@ async def _run_generation_task(
         current_job["progress_pct"] = 8
         await asyncio.to_thread(evict_chat_for_media)
 
-        # SE IL MODELLO È QWEN-IMAGE 2.1 O KREA 2 -> ESECUZIONE DIRETTA REVERSE-ENGINEERED
-        if any(k in model_id.lower() for k in ("qwen", "qwen-image", "krea")):
-            image_id = str(uuid.uuid4())
-            filename = f"gen_{int(time.time())}_{image_id[:8]}.png"
-            local_file_path = MEDIA_DIR / filename
-
-            current_job["status"] = "loading_model"
-            current_job["message"] = f"Inizializzazione engine INT8 nativo per {model_cfg['name']}..."
-            current_job["progress_pct"] = 15
-
-            # Prepariamo l'ambiente Python e PYTHONPATH dinamicamente
-            home = Path.home()
-            comfy_installs = [
-                os.environ.get("COMFYUI_DIR", ""),
-                str(home / "AppData" / "Local" / "Comfy-Desktop" / "ComfyUI-Installs" / "ComfyUI" / "ComfyUI"),
-                str(home / "ComfyUI"),
-                str(Path(__file__).parent.parent / "ComfyUI")
-            ]
-            comfy_root = next((p for p in comfy_installs if p and os.path.isdir(p)), "")
-            python_bin = app_config.get("python_executable") or sys.executable
-
-            clean_path = os.pathsep.join([p for p in os.environ.get("PATH", "").split(os.pathsep) if "unsloth" not in p.lower()])
-            env = dict(os.environ)
-            env["PATH"] = clean_path
-            if comfy_root:
-                env["PYTHONPATH"] = comfy_root
-            env["PYTHONUNBUFFERED"] = "1"
-            env["PYTHONIOENCODING"] = "utf-8"
-            env["PYTORCH_CUDA_ALLOC_CONF"] = "backend:cudaMallocAsync"
-
-            cmd = [
-                str(python_bin),
-                "-u",
-                str(DIRECT_ENGINE_SCRIPT),
-                "--model", model_id,
-                "--prompt", prompt,
-                "--negative-prompt", "",
-                "--width", str(width),
-                "--height", str(height),
-                "--steps", str(steps),
-                "--cfg", str(guidance),
-                "--seed", str(seed),
-                "--output", str(local_file_path)
-            ]
-
-            if input_image_path and os.path.isfile(input_image_path):
-                cmd.extend(["--input-image", str(input_image_path), "--denoise", str(denoise)])
-
-            log_job_event("🚀 Avvio motore INT8 Convrot su Tesla V100...")
-            _active_subprocess = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                env=env
-            )
-
-            done_event = None
-            while True:
-                line_bytes = await _active_subprocess.stdout.readline()
-                if not line_bytes:
-                    break
-                line = line_bytes.decode("utf-8", errors="replace").strip()
-                if not line:
-                    continue
-
-                if line.startswith("__EVENT__"):
-                    try:
-                        evt = json.loads(line[9:])
-                        etype = evt.get("type")
-
-                        if etype == "status":
-                            msg = evt.get("message", "")
-                            phase = evt.get("phase", "")
-                            log_job_event(msg)
-                            current_job["message"] = msg
-                            if phase in ("loading_vae", "loading_encoder", "loading_model"):
-                                current_job["status"] = "loading_model"
-                                current_job["progress_pct"] = min(75, current_job["progress_pct"] + 15)
-                            elif phase == "sampling_started":
-                                current_job["status"] = "generating"
-                                current_job["progress_pct"] = 80
-
-                        elif etype == "progress":
-                            cur_step = evt.get("step", 0)
-                            tot_steps = evt.get("total_steps", steps)
-                            frac = cur_step / tot_steps if tot_steps else 0
-                            pct = 15 + int(frac * 80)
-                            current_job["status"] = "generating"
-                            current_job["progress_pct"] = max(current_job["progress_pct"], pct)
-                            eta = evt.get("eta_seconds")
-                            eta_str = f" - ETA: {eta}s" if eta is not None else ""
-                            current_job["message"] = f"Generazione su Tesla V100: Passo {cur_step}/{tot_steps} ({pct}%){eta_str}"
-                            current_job["step_info"] = {
-                                "current_step": cur_step,
-                                "total_steps": tot_steps,
-                                "eta_seconds": eta
-                            }
-                            log_job_event(f"Passo {cur_step}/{tot_steps} completato ({evt.get('step_time')}s){eta_str}")
-
-                        elif etype == "done":
-                            done_event = evt
-                            log_job_event(f"🎉 Generazione ultimata in {evt.get('total_seconds')}s!")
-
-                        elif etype == "error":
-                            raise RuntimeError(evt.get("error", "Errore engine"))
-
-                    except json.JSONDecodeError:
-                        pass
-                else:
-                    if "WARNING" not in line and "Import" not in line:
-                        logger.info(f"[direct_engine] {line}")
-
-            proc = _active_subprocess
-            ret_code = 0
-            if proc:
-                await proc.wait()
-                ret_code = proc.returncode
-            _active_subprocess = None
-
-            if ret_code != 0 and not done_event:
-                raise RuntimeError(f"L'engine di generazione si è interrotto con codice {ret_code}.")
-
-            if not local_file_path.is_file():
-                raise RuntimeError("Il file immagine generato non è stato trovato sul disco.")
-
-            image_url = f"/api/media/file/{filename}"
-            saved_item = save_media_image(
-                prompt=prompt,
-                model_id=model_id,
-                model_name=model_cfg["name"],
-                filename=filename,
-                url=image_url,
-                width=width,
-                height=height,
-                steps=steps,
-                guidance=guidance,
-                seed=seed
-            )
-
-            current_job["status"] = "done"
-            current_job["progress_pct"] = 100
-            current_job["message"] = "Generazione completata con successo!"
-            current_job["result"] = saved_item
-            log_job_event(f"✅ Immagine salvata in galleria: {filename}")
-            return
-
-        # FALLBACK PER GLI ALTRI MODELLI (DIFFUSERS)
-        from studio.backend.core.inference.diffusion import get_diffusion_backend
-        backend = get_diffusion_backend()
-        st = backend.status()
-
-        target_repo = "unsloth/FLUX.2-klein-9B-GGUF" if ("FLUX" in model_id or "flux" in model_id.lower()) else model_id
-        gguf_fn = "flux-2-klein-9b-Q4_K_M.gguf" if ("FLUX" in model_id or "flux" in model_id.lower()) else None
-
-        is_already_loaded = st.get("loaded", False)
-        loaded_repo = st.get("repo_id")
-
-        if is_already_loaded and loaded_repo != target_repo:
-            log_job_event(f"🔄 Switch modello rilevato: disallocazione {loaded_repo} -> switch a {model_cfg['name']}...")
-            current_job["status"] = "swapping_vram"
-            current_job["message"] = f"Switch modello: disallocazione {loaded_repo} e passaggio a {model_cfg['name']}..."
+        # 1. Bootstrap automatico PyTorch CUDA + Diffusers se non ancora installato
+        if not is_media_engine_installed():
+            current_job["status"] = "downloading"
+            current_job["message"] = "Primo avvio: installazione automatica PyTorch CUDA + Diffusers..."
             current_job["progress_pct"] = 10
-            await asyncio.to_thread(backend.unload)
-            is_already_loaded = False
-            log_job_event("VRAM liberata. Avvio allocazione nuovo modello.")
+            log_job_event("📦 Media Engine non ancora installato: avvio setup automatico PyTorch CUDA + Diffusers...")
 
-        if not is_already_loaded:
-            current_job["status"] = "loading_model"
-            current_job["message"] = f"Inizializzazione caricamento {model_cfg['name']}..."
-            current_job["progress_pct"] = 15
-            await asyncio.to_thread(backend.begin_load, target_repo, gguf_filename=gguf_fn)
+            def _boot_cb(msg: str, pct: int):
+                current_job["status"] = "downloading"
+                current_job["message"] = msg
+                current_job["progress_pct"] = max(10, min(75, pct))
+                log_job_event(msg)
 
-            for _ in range(900):
-                await asyncio.sleep(1.0)
-                cur_status = backend.status()
-                if cur_status.get("loaded"):
-                    log_job_event(f"✅ Modello {model_cfg['name']} caricato con successo in VRAM Tesla V100!")
-                    break
-
-                prog = backend.load_progress()
-                phase = prog.get("phase")
-                frac = prog.get("fraction") or 0.0
-                dl_bytes = prog.get("bytes_downloaded") or 0
-                tot_bytes = prog.get("bytes_total") or 0
-
-                if phase == "failed":
-                    err_msg = prog.get("error") or "Errore sconosciuto nel caricamento."
-                    log_job_event(f"❌ Errore caricamento modello: {err_msg}")
-                    raise RuntimeError(f"Caricamento modello fallito: {err_msg}")
-
-                if phase == "downloading":
-                    current_job["status"] = "downloading"
-                    dl_gb = dl_bytes / (1024**3)
-                    tot_gb = tot_bytes / (1024**3)
-                    pct = int(frac * 100) if frac > 0 else 1
-                    current_job["download_info"] = {
-                        "downloaded_gb": round(dl_gb, 2),
-                        "total_gb": round(tot_gb, 2),
-                        "pct": pct
-                    }
-                    current_job["message"] = f"Download componenti {model_cfg['name']} ({pct}%)..."
-                    current_job["progress_pct"] = max(5, min(75, pct))
-
-                elif phase in ("loading", "finalizing"):
-                    current_job["status"] = "loading_model"
-                    current_job["message"] = f"Allocazione pesi {model_cfg['name']} su GPU Tesla V100..."
-                    current_job["progress_pct"] = 80
-            else:
-                if not backend.status().get("loaded"):
-                    raise TimeoutError(f"Timeout durante il caricamento o download di {model_cfg['name']}.")
-
-        current_job["status"] = "generating"
-        current_job["progress_pct"] = 82
-        current_job["message"] = f"Generazione immagine in corso su Tesla V100 (0/{steps} passi)..."
-
-        stop_monitor = False
-        async def monitor_steps():
-            last_step = 0
-            while not stop_monitor:
-                await asyncio.sleep(0.5)
-                try:
-                    gp = backend.generate_progress()
-                    if gp.get("active"):
-                        cur_step = gp.get("step") or 0
-                        tot_steps = gp.get("total_steps") or steps
-                        frac = gp.get("fraction") or (cur_step / tot_steps if tot_steps else 0)
-                        eta = gp.get("eta_seconds")
-                        eta_str = f" - ETA: {eta:.1f}s" if eta is not None else ""
-                        current_job["progress_pct"] = 82 + int(frac * 17)
-                        current_job["message"] = f"Generazione su Tesla V100: Passo {cur_step}/{tot_steps} ({int(frac*100)}%){eta_str}"
-                        current_job["step_info"] = {
-                            "current_step": cur_step,
-                            "total_steps": tot_steps,
-                            "eta_seconds": eta
-                        }
-                        if cur_step > last_step:
-                            log_job_event(f"Passo {cur_step}/{tot_steps} completato{eta_str}")
-                            last_step = cur_step
-                except Exception:
-                    pass
-
-        monitor_task = asyncio.create_task(monitor_steps())
-        try:
-            gen_result = await asyncio.to_thread(
-                backend.generate,
-                prompt=prompt,
-                width=width,
-                height=height,
-                steps=steps,
-                guidance=guidance,
-                seed=seed
-            )
-        finally:
-            stop_monitor = True
-            await monitor_task
-
-        images = gen_result.get("images", [])
-        if not images:
-            raise RuntimeError("Nessuna immagine restituita dal motore di generazione.")
+            boot_res = await asyncio.to_thread(install_media_engine, False, _boot_cb)
+            if not boot_res.get("success"):
+                raise RuntimeError(boot_res.get("error") or "Installazione Media Engine PyTorch CUDA fallita.")
 
         image_id = str(uuid.uuid4())
         filename = f"gen_{int(time.time())}_{image_id[:8]}.png"
         local_file_path = MEDIA_DIR / filename
-        images[0].save(local_file_path)
-        log_job_event(f"🎉 Immagine completata e salvata: {filename}")
+
+        current_job["status"] = "loading_model"
+        current_job["message"] = f"Avvio engine Diffusers standalone per {model_cfg['name']}..."
+        current_job["progress_pct"] = 15
+
+        python_bin = str(get_media_venv_python()) if is_media_engine_installed() else get_python_executable()
+
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTORCH_CUDA_ALLOC_CONF"] = "backend:cudaMallocAsync"
+
+        cmd = [
+            str(python_bin),
+            "-u",
+            str(DIRECT_ENGINE_SCRIPT),
+            "--model", model_id,
+            "--prompt", prompt,
+            "--negative-prompt", "",
+            "--width", str(width),
+            "--height", str(height),
+            "--steps", str(steps),
+            "--cfg", str(guidance),
+            "--seed", str(seed),
+            "--output", str(local_file_path),
+        ]
+
+        if input_image_path and os.path.isfile(input_image_path):
+            cmd.extend(["--input-image", str(input_image_path), "--denoise", str(denoise)])
+
+        log_job_event(f"🚀 Avvio engine PyTorch CUDA + Diffusers per {model_cfg['name']}...")
+        _active_subprocess = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env=env,
+        )
+
+        done_event = None
+        last_err_lines: List[str] = []
+        while True:
+            line_bytes = await _active_subprocess.stdout.readline()
+            if not line_bytes:
+                break
+            line = line_bytes.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+
+            if line.startswith("__EVENT__"):
+                try:
+                    evt = json.loads(line[9:])
+                    etype = evt.get("type")
+
+                    if etype == "status":
+                        msg = evt.get("message", "")
+                        phase = evt.get("phase", "")
+                        log_job_event(msg)
+                        current_job["message"] = msg
+                        if phase == "downloading":
+                            current_job["status"] = "downloading"
+                            current_job["progress_pct"] = max(current_job["progress_pct"], 25)
+                        elif phase in ("loading_vae", "loading_encoder", "loading_model"):
+                            current_job["status"] = "loading_model"
+                            current_job["progress_pct"] = min(75, current_job["progress_pct"] + 15)
+                        elif phase == "sampling_started":
+                            current_job["status"] = "generating"
+                            current_job["progress_pct"] = 80
+
+                    elif etype == "progress":
+                        tot_steps = max(1, int(evt.get("total_steps", steps)))
+                        cur_step = min(tot_steps, int(evt.get("step", 0)))
+                        frac = min(1.0, cur_step / tot_steps)
+                        pct = min(98, 15 + int(frac * 80))
+                        current_job["status"] = "generating"
+                        current_job["progress_pct"] = max(current_job["progress_pct"], pct)
+                        eta = evt.get("eta_seconds")
+                        eta_str = f" - ETA: {eta}s" if eta is not None else ""
+                        current_job["message"] = f"Generazione su GPU: Passo {cur_step}/{tot_steps} ({pct}%){eta_str}"
+                        current_job["step_info"] = {
+                            "current_step": cur_step,
+                            "total_steps": tot_steps,
+                            "eta_seconds": eta,
+                        }
+                        log_job_event(f"Passo {cur_step}/{tot_steps} completato ({evt.get('step_time')}s){eta_str}")
+
+                    elif etype == "done":
+                        done_event = evt
+                        log_job_event(f"🎉 Generazione ultimata in {evt.get('total_seconds')}s!")
+
+                    elif etype == "error":
+                        raise RuntimeError(evt.get("error", "Errore engine"))
+
+                except json.JSONDecodeError:
+                    pass
+            else:
+                last_err_lines.append(line)
+                if len(last_err_lines) > 25:
+                    last_err_lines = last_err_lines[-25:]
+                if "WARNING" not in line and "Import" not in line:
+                    logger.info(f"[direct_engine] {line}")
+
+        proc = _active_subprocess
+        ret_code = 0
+        if proc:
+            await proc.wait()
+            ret_code = proc.returncode
+        _active_subprocess = None
+
+        if ret_code != 0 and not done_event:
+            tail = "\n".join(last_err_lines[-8:])
+            raise RuntimeError(f"L'engine di generazione si è interrotto con codice {ret_code}.\n{tail}".strip())
+
+        if not local_file_path.is_file():
+            raise RuntimeError("Il file immagine generato non è stato trovato sul disco.")
 
         image_url = f"/api/media/file/{filename}"
         saved_item = save_media_image(
@@ -678,13 +564,14 @@ async def _run_generation_task(
             height=height,
             steps=steps,
             guidance=guidance,
-            seed=seed
+            seed=seed,
         )
 
         current_job["status"] = "done"
         current_job["progress_pct"] = 100
         current_job["message"] = "Generazione completata con successo!"
         current_job["result"] = saved_item
+        log_job_event(f"✅ Immagine salvata in galleria: {filename}")
 
     except asyncio.CancelledError:
         log_job_event("⚠️ Operazione annullata.")

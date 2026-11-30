@@ -10,8 +10,7 @@ $errLog = Join-Path $projectRoot "server.err"
 $pythonCandidates = @(
     (Join-Path $repoRoot ".venv\Scripts\python.exe"),
     (Join-Path $repoRoot "venv\Scripts\python.exe"),
-    (Join-Path $env:LOCALAPPDATA "Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe"),
-    (Join-Path $env:USERPROFILE ".unsloth\studio\unsloth_studio\Scripts\python.exe")
+    (Join-Path $repoRoot "engines\media_venv\Scripts\python.exe")
 )
 $pythonExe = $pythonCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $pythonExe) {
@@ -61,7 +60,10 @@ function Check-OmniLocal {
     }
 }
 
-$existing = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'omnilocal_watchdog\.ps1' -and $_.ProcessId -ne $PID }
+$existing = Get-CimInstance Win32_Process | Where-Object {
+    $_.ProcessId -ne $PID -and
+    $_.CommandLine -match '-File\s+["'']?[^"'']*omnilocal_watchdog\.ps1'
+}
 if ($existing) {
     Write-Log "[watchdog] Istanza OmniLocal già attiva (PID $($existing.ProcessId)). Uscita per evitare duplicati."
     exit 0

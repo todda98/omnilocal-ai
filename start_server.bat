@@ -12,8 +12,10 @@ echo.
 set "PY_EXE=python"
 if exist "..\.venv\Scripts\python.exe" set "PY_EXE=..\.venv\Scripts\python.exe"
 if exist "..\venv\Scripts\python.exe" set "PY_EXE=..\venv\Scripts\python.exe"
-if exist "%LOCALAPPDATA%\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe" (
-    set "PY_EXE=%LOCALAPPDATA%\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI\.venv\Scripts\python.exe"
+
+if "%PY_EXE%"=="python" (
+    echo [Setup] Creazione ambiente .venv locale e installazione dipendenze server...
+    python -m venv "..\.venv" && "..\.venv\Scripts\python.exe" -m pip install -r requirements.txt && set "PY_EXE=..\.venv\Scripts\python.exe"
 )
 
 echo [1/2] Rilevamento ambiente Python... (%PY_EXE%)
