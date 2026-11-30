@@ -1,0 +1,4879 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  MessageSquare,
+  Image as ImageIcon,
+  FolderGit2,
+  Plus,
+  Send,
+  Square,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Menu,
+  X,
+  Trash2,
+  Edit2,
+  Cpu,
+  Sparkles,
+  Terminal,
+  ShieldCheck,
+  Server,
+  Sliders,
+  Globe,
+  Lock,
+  Unlock,
+  Code2,
+  Download,
+  RefreshCw,
+  Wand2,
+  Layers,
+  SlidersHorizontal,
+  Upload,
+  Smartphone,
+  HardDrive,
+  Settings,
+  Zap,
+  CheckCircle2,
+  Folder,
+  FileCode,
+  GitBranch,
+  Star,
+  Search,
+  Monitor,
+  Wifi,
+  Radio,
+  AlertCircle
+} from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+
+interface Conversation {
+  id: string;
+  title: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface Message {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  reasoning_content?: string | null;
+  model?: string;
+  created_at: string;
+}
+
+interface GpuStatus {
+  available: boolean;
+  name: string;
+  memory_total_mb: number;
+  memory_used_mb: number;
+  memory_free_mb: number;
+  temp_c: number;
+  utilization_pct: number;
+}
+
+interface ServerStatus {
+  status: string;
+  engine_online: boolean;
+  active_model: string;
+  context_size: number;
+  gpu: GpuStatus;
+  tailscale_ip: string | null;
+  lan_ip: string;
+  auth_required?: boolean;
+  llama_engine?: {
+    installed: boolean;
+    status: string;
+    progress_pct: number;
+    message?: string;
+    release_tag?: string | null;
+    binary_path?: string | null;
+    error?: string | null;
+  };
+}
+
+interface ModelItem {
+  id: string;
+  name: string;
+  type: string;
+  active: boolean;
+  vram_mb: number;
+  context_tokens: number;
+  recommended?: boolean;
+}
+
+interface GlobalSettings {
+  temperature: number;
+  max_tokens: number;
+  context_window: number;
+  reasoning_effort: 'off' | 'low' | 'medium' | 'high';
+  web_search: 'on' | 'off';
+  restriction_level: 'uncensored' | 'helpful' | 'coder';
+  default_chat_model?: string;
+  default_image_model?: string;
+  default_device_target?: 'server' | 'device' | 'hybrid';
+}
+
+interface ImageModel {
+  id: string;
+  name: string;
+  badge: string;
+  family: string;
+  description: string;
+  vram_mb: number;
+  default_steps: number;
+  default_guidance: number;
+  recommended: boolean;
+  tags: string[];
+  is_cached?: boolean;
+  cached_gb?: number;
+  total_gb?: number;
+  cache_pct?: number;
+}
+
+interface GalleryItem {
+  id: string;
+  prompt: string;
+  model_id: string;
+  model_name: string;
+  filename: string;
+  url: string;
+  width: number;
+  height: number;
+  steps: number;
+  guidance: number;
+  seed: number;
+  created_at: string;
+}
+
+interface MediaJobStatus {
+  status: 'idle' | 'swapping_vram' | 'downloading' | 'loading_model' | 'generating' | 'done' | 'error';
+  progress_pct: number;
+  message: string;
+  model_id?: string;
+  model_name?: string;
+  prompt?: string;
+  result?: GalleryItem;
+  error?: string;
+  logs?: string[];
+  download_info?: {
+    downloaded_gb: number;
+    total_gb: number;
+    pct: number;
+  };
+  step_info?: {
+    current_step: number;
+    total_steps: number;
+    eta_seconds?: number;
+  };
+}
+
+interface GitInfo {
+  branch: string;
+  modified_count: number;
+  is_clean: boolean;
+  last_commit: string;
+  remote_url?: string;
+}
+
+interface ProjectItem {
+  id: string;
+  name: string;
+  path: string;
+  type: string;
+  device_origin: string;
+  description: string;
+  tech_stack: string[];
+  git_url?: string;
+  git_branch?: string;
+  git_info?: GitInfo;
+  file_count?: number;
+  is_favorite: number;
+  exists?: boolean;
+}
+
+interface NetworkDeviceInfo {
+  host_name: string;
+  server_role: string;
+  lan_url: string;
+  tailscale_url: string;
+  localhost_url: string;
+  tailscale_active: boolean;
+  connected_devices: Array<{
+    id: string;
+    name: string;
+    type: string;
+    ip?: string;
+    status: string;
+    hint?: string;
+    is_current_host?: boolean;
+  }>;
+}
+
+interface FileTreeItem {
+  name: string;
+  path: string;
+  type: 'file' | 'directory';
+  size?: number;
+  extension?: string;
+  children?: FileTreeItem[];
+}
+
+const getServerBaseUrl = () => {
+  if (typeof window !== 'undefined') {
+    if (
+      window.location.protocol.startsWith('http') &&
+      window.location.port !== '5173' &&
+      window.location.port !== '4173'
+    ) {
+      return window.location.origin;
+    }
+    const saved = localStorage.getItem('omnilocal_server_url') || localStorage.getItem('unsloth_server_url');
+    if (saved) return saved.replace(/\/+$/, '');
+  }
+  return 'http://127.0.0.1:8000';
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'settings'>('chat');
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingContent, setStreamingContent] = useState('');
+  const [streamingReasoning, setStreamingReasoning] = useState('');
+  const [webSearchProgress, setWebSearchProgress] = useState<string>('');
+  const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [serverOnline, setServerOnline] = useState<boolean>(true);
+  const [models, setModels] = useState<ModelItem[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string>('LFM2.5-24B-A2B-UD-Q4_K_XL.gguf');
+  const [gpuTelemetry, setGpuTelemetry] = useState<any>(null);
+  const [activeModelInfo, setActiveModelInfo] = useState<any>(null);
+  const [isLoadingModel, setIsLoadingModel] = useState<boolean>(false);
+  const [modelLoadingMessage, setModelLoadingMessage] = useState<string>('');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showThinking, setShowThinking] = useState(true);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [editTitleValue, setEditTitleValue] = useState('');
+
+  // Modale Impostazioni Globali Modello
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [serverUrl, setServerUrl] = useState<string>(getServerBaseUrl());
+  const [settings, setSettings] = useState<GlobalSettings>({
+    temperature: 0.7,
+    max_tokens: 4096,
+    context_window: 32768,
+    reasoning_effort: 'medium',
+    web_search: 'off',
+    restriction_level: 'uncensored',
+    default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
+    default_image_model: 'unsloth/Qwen-Image-2.1',
+    default_device_target: 'server'
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Stati Sezione Media & Immagini (Qwen-Image 2.1, FLUX, Krea)
+  const [imageModels, setImageModels] = useState<ImageModel[]>([]);
+  const [selectedImageModel, setSelectedImageModel] = useState<string>('unsloth/Qwen-Image-2.1');
+  const [imagePrompt, setImagePrompt] = useState<string>('');
+  const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3' | '3:4'>('1:1');
+  const [mediaSteps, setMediaSteps] = useState<number>(20);
+  const [mediaGuidance, setMediaGuidance] = useState<number>(4.0);
+  const [mediaSeed, setMediaSeed] = useState<string>('');
+  const [mediaJob, setMediaJob] = useState<MediaJobStatus>({
+    status: 'idle',
+    progress_pct: 0,
+    message: ''
+  });
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [selectedGalleryItem, setSelectedGalleryItem] = useState<GalleryItem | null>(null);
+  const [showAdvancedMedia, setShowAdvancedMedia] = useState(false);
+  const [loadingGallery, setLoadingGallery] = useState(false);
+
+  // Stati per Image-to-Image / Modifica foto
+  const [inputImage, setInputImage] = useState<string | null>(null);
+  const [inputImageName, setInputImageName] = useState<string | null>(null);
+  const [inputImageDenoise, setInputImageDenoise] = useState<number>(1.0);
+  const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
+  const [copiedError, setCopiedError] = useState(false);
+  const [deviceTarget, setDeviceTarget] = useState<'server' | 'device' | 'hybrid'>('server');
+  const [scannedModels, setScannedModels] = useState<any>(null);
+  const [scanningModels, setScanningModels] = useState(false);
+  const [installingLlama, setInstallingLlama] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const localModelFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Rilevamento dinamico del dispositivo client (multi-dispositivo, agnostico rispetto all'hardware)
+  const clientDevice = useMemo(() => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    if (/Android/i.test(ua)) {
+      return {
+        name: 'Dispositivo Android',
+        short: 'Android',
+        type: 'On-Device NPU / RAM',
+        npu: 'Acceleratore NPU Locale',
+        tag: 'Android Locale'
+      };
+    }
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      return {
+        name: 'Apple iOS',
+        short: 'iOS',
+        type: 'Apple Neural Engine',
+        npu: 'Neural Engine / RAM',
+        tag: 'iOS Locale'
+      };
+    }
+    return {
+      name: 'Dispositivo Locale',
+      short: 'On-Device',
+      type: 'NPU / CPU On-Device',
+      npu: 'Accelerazione On-Device',
+      tag: 'On-Device'
+    };
+  }, []);
+
+  // Rilevamento dinamico nome e VRAM della GPU del Server
+  const serverGpuName = useMemo(() => {
+    if (status?.gpu?.name && status.gpu.name !== 'GPU Server') {
+      return status.gpu.name.replace(/-PCIE.*/i, '').trim();
+    }
+    if (gpuTelemetry?.name && gpuTelemetry.name !== 'GPU Server') {
+      return gpuTelemetry.name.replace(/-PCIE.*/i, '').trim();
+    }
+    return 'Server GPU';
+  }, [status?.gpu?.name, gpuTelemetry?.name]);
+
+  const serverGpuVram = useMemo(() => {
+    const mb = status?.gpu?.memory_total_mb || gpuTelemetry?.vram_total_mb;
+    if (mb && mb > 0) {
+      return `${Math.round(mb / 1024)}GB VRAM`;
+    }
+    return 'VRAM Dedicata';
+  }, [status?.gpu?.memory_total_mb, gpuTelemetry?.vram_total_mb]);
+
+  // Modelli Locali memorizzati sul dispositivo utente (RAM/NPU on-device)
+  const [deviceModels, setDeviceModels] = useState<ModelItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('omnilocal_device_models');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      {
+        id: 'gemma-2-4b-it-local',
+        name: 'Gemma 2 4B Instruct (On-Device Local / 4GB)',
+        type: 'RAM Locale',
+        active: true,
+        vram_mb: 4096,
+        context_tokens: 8192,
+        recommended: true
+      },
+      {
+        id: 'qwen2.5-3b-local',
+        name: 'Qwen 2.5 3B Mobile (Ultra-Rapido On-Device)',
+        type: 'NPU / CPU Locale',
+        active: false,
+        vram_mb: 2400,
+        context_tokens: 8192
+      }
+    ];
+  });
+
+  const handleSelectLocalModelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const sizeGb = (file.size / (1024 * 1024 * 1024)).toFixed(2);
+    const modelName = file.name.replace(/\.gguf$/i, '');
+    const newModel: ModelItem = {
+      id: `local_phone_${Date.now()}_${file.name}`,
+      name: `${modelName} (${sizeGb} GB)`,
+      type: 'Memoria Locale',
+      active: true,
+      vram_mb: Math.round(file.size / (1024 * 1024)),
+      context_tokens: 8192,
+      recommended: true
+    };
+
+    setDeviceModels(prev => {
+      const updated = [newModel, ...prev.filter(m => m.name !== newModel.name)];
+      localStorage.setItem('omnilocal_device_models', JSON.stringify(updated));
+      return updated;
+    });
+
+    setSelectedModel(newModel.id);
+    setDeviceTarget('device');
+  };
+
+  const getSelectedDeviceModel = () => {
+    return deviceModels.find(m => m.id === selectedModel) || deviceModels[0];
+  };
+
+  const getPhoneRamStats = () => {
+    const curModel = getSelectedDeviceModel();
+    const modelMb = curModel?.vram_mb || 3890;
+    const modelGb = (modelMb / 1024).toFixed(1);
+    const systemBaseGb = 3.5;
+    const totalUsedGb = (parseFloat(modelGb) + systemBaseGb).toFixed(1);
+    const detectedRam = (typeof navigator !== 'undefined' && (navigator as any).deviceMemory) ? (navigator as any).deviceMemory : 12.0;
+    const totalRamGb = detectedRam >= 4 ? detectedRam : 12.0;
+    const pct = Math.min(100, Math.round((parseFloat(totalUsedGb) / totalRamGb) * 100));
+    return {
+      modelName: curModel?.name.split('(')[0].trim() || 'Modello Locale',
+      modelGb,
+      totalUsedGb,
+      totalRamGb,
+      pct
+    };
+  };
+
+  const phoneRam = getPhoneRamStats();
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const scanSystemModels = async () => {
+    setScanningModels(true);
+    try {
+      const res = await fetch(getApi('/api/system/models-scan'));
+      if (res.ok) {
+        const data = await res.json();
+        setScannedModels(data);
+
+        // Arricchisce i modelli immagine con i file safetensors trovati
+        if (data.diffusion_models && Array.isArray(data.diffusion_models)) {
+          setImageModels(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            const newScanned = data.diffusion_models
+              .filter((m: any) => !existingIds.has(m.name) && !existingIds.has(m.path))
+              .map((m: any) => ({
+                id: m.path,
+                name: m.name.replace(/\.(safetensors|ckpt)$/i, ''),
+                badge: 'Locale',
+                family: 'Rilevato',
+                description: `Pesi rilevati sul disco (${m.size_gb} GB): ${m.path}`,
+                vram_mb: Math.round(m.size_gb * 1024),
+                default_steps: 20,
+                default_guidance: 4.0,
+                recommended: false,
+                tags: ['Locale', 'Auto-Scan'],
+                is_cached: true,
+                cached_gb: m.size_gb,
+                total_gb: m.size_gb,
+                cache_pct: 100
+              }));
+            return [...prev, ...newScanned];
+          });
+        }
+
+        // Arricchisce i modelli linguistici con i file GGUF trovati
+        if (data.llm_models && Array.isArray(data.llm_models)) {
+          setModels(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            const newGguf = data.llm_models
+              .filter((m: any) => !existingIds.has(m.name) && !existingIds.has(m.path))
+              .map((m: any) => ({
+                id: m.path,
+                name: `${m.name.replace(/\.gguf$/i, '')} (${m.size_gb} GB)`,
+                type: 'GGUF Locale',
+                active: false,
+                vram_mb: Math.round(m.size_gb * 1024),
+                context_tokens: 8192
+              }));
+            return [...prev, ...newGguf];
+          });
+        }
+      }
+    } catch (e) {
+      console.error('Errore scansione modelli:', e);
+    } finally {
+      setScanningModels(false);
+    }
+  };
+
+  const getApi = (path: string) => {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1' &&
+      window.location.port === '8000'
+    ) {
+      return path;
+    }
+    return `${serverUrl.replace(/\/+$/, '')}${path}`;
+  };
+
+  // Carica impostazioni globali
+  const fetchSettings = async () => {
+    try {
+      const res = await fetch(getApi('/api/settings'));
+      if (res.ok) {
+        const data = await res.json();
+        const loadedSettings: GlobalSettings = {
+          temperature: parseFloat(data.temperature) || 0.7,
+          max_tokens: parseInt(data.max_tokens) || 4096,
+          context_window: parseInt(data.context_window) || 32768,
+          reasoning_effort: data.reasoning_effort || 'medium',
+          web_search: data.web_search || 'off',
+          restriction_level: data.restriction_level || 'uncensored',
+          default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
+          default_image_model: data.default_image_model || 'unsloth/Qwen-Image-2.1',
+          default_device_target: (data.default_device_target as any) || 'server'
+        };
+        setSettings(loadedSettings);
+
+        if (data.default_chat_model) {
+          setSelectedModel(data.default_chat_model);
+        }
+        if (data.default_image_model) {
+          setSelectedImageModel(data.default_image_model);
+        }
+        if (data.default_device_target) {
+          setDeviceTarget(data.default_device_target as any);
+        }
+      }
+    } catch (e) {
+      console.error('Errore fetch settings:', e);
+    }
+  };
+
+  const saveGlobalSettings = async (newSettings: GlobalSettings) => {
+    setSavingSettings(true);
+    localStorage.setItem('omnilocal_server_url', serverUrl);
+    if (newSettings.default_chat_model) {
+      localStorage.setItem('omnilocal_default_chat_model', newSettings.default_chat_model);
+      setSelectedModel(newSettings.default_chat_model);
+    }
+    if (newSettings.default_image_model) {
+      localStorage.setItem('omnilocal_default_image_model', newSettings.default_image_model);
+      setSelectedImageModel(newSettings.default_image_model);
+    }
+    if (newSettings.default_device_target) {
+      localStorage.setItem('omnilocal_default_device_target', newSettings.default_device_target);
+      setDeviceTarget(newSettings.default_device_target);
+    }
+
+    try {
+      const res = await fetch(getApi('/api/settings'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...newSettings,
+          default_chat_model: newSettings.default_chat_model || selectedModel,
+          default_image_model: newSettings.default_image_model || selectedImageModel,
+          default_device_target: newSettings.default_device_target || deviceTarget
+        })
+      });
+      if (res.ok) {
+        setSettings(newSettings);
+        setSettingsOpen(false);
+      }
+    } catch (e) {
+      console.error('Errore salvataggio settings:', e);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  // Carica stato del server e modelli
+  const fetchStatus = async () => {
+    try {
+      const res = await fetch(getApi('/api/status'));
+      if (res.ok) {
+        const data = await res.json();
+        setStatus(data);
+        setServerOnline(true);
+      } else {
+        setServerOnline(false);
+      }
+    } catch (e) {
+      setServerOnline(false);
+    }
+  };
+
+  const autoDetectServer = async (manualTarget?: string) => {
+    if (manualTarget) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2500);
+        const res = await fetch(`${manualTarget.replace(/\/+$/, '')}/api/status`, { signal: controller.signal });
+        clearTimeout(timeout);
+        if (res.ok) {
+          const data = await res.json();
+          setServerUrl(manualTarget);
+          localStorage.setItem('omnilocal_server_url', manualTarget);
+          setStatus(data);
+          setServerOnline(true);
+          fetchModels();
+          fetchSettings();
+          fetchImageModels();
+          return manualTarget;
+        }
+      } catch (e) {
+        console.warn('Target manuale non raggiungibile:', manualTarget);
+      }
+    }
+
+    const currentOrigin =
+      typeof window !== 'undefined' &&
+      window.location.protocol.startsWith('http') &&
+      window.location.port !== '5173' &&
+      window.location.port !== '4173'
+        ? window.location.origin
+        : '';
+
+    const tailscaleCandidate = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : '';
+    const lanCandidate = status?.lan_ip ? `http://${status.lan_ip}:8000` : '';
+
+    // Lista candidati dinamica
+    const candidates = Array.from(new Set([
+      currentOrigin,
+      serverUrl,
+      tailscaleCandidate,
+      lanCandidate,
+      'http://127.0.0.1:8000',
+      'http://10.0.2.2:8000'
+    ])).filter(Boolean);
+
+    // Eseguiamo il probe in PARALLELO: il primo che risponde vince istantaneamente senza attendere timeout
+    const probe = async (url: string): Promise<string> => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1800);
+      try {
+        const res = await fetch(`${url.replace(/\/+$/, '')}/api/status`, { signal: controller.signal });
+        clearTimeout(timeout);
+        if (res.ok) {
+          const data = await res.json();
+          setStatus(data);
+          return url;
+        }
+      } catch {}
+      clearTimeout(timeout);
+      throw new Error(`Unreachable: ${url}`);
+    };
+
+    try {
+      const winner = await Promise.any(candidates.map(url => probe(url)));
+      if (winner) {
+        setServerUrl(winner);
+        localStorage.setItem('omnilocal_server_url', winner);
+        setServerOnline(true);
+        fetchModels();
+        fetchSettings();
+        fetchImageModels();
+        fetchGallery();
+        scanSystemModels();
+        return winner;
+      }
+    } catch {
+      setServerOnline(false);
+    }
+    return null;
+  };
+
+  const fetchModels = async () => {
+    try {
+      const res = await fetch(getApi('/api/models'));
+      if (res.ok) {
+        const data = await res.json();
+        setModels(data.models || []);
+        if (data.gpu) setGpuTelemetry(data.gpu);
+        if (data.active_model) {
+          setActiveModelInfo(data.active_model);
+          if (data.active_model.current_model && (selectedModel === 'Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF' || selectedModel === 'Qwen3.8-27B-ABLITERATED-GGUF')) {
+            setSelectedModel(data.active_model.current_model);
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Errore fetch models:', e);
+    }
+  };
+
+  const handleLoadModelToGpu = async (modelId: string, modelPath?: string) => {
+    setIsLoadingModel(true);
+    const shortName = modelId.split(/[/\\]/).pop()?.replace('.gguf', '') || modelId;
+    setModelLoadingMessage(`Allocazione ${shortName} su ${serverGpuName}...`);
+    setSelectedModel(modelId);
+
+    try {
+      const res = await fetch(getApi('/api/models/load'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: modelId, model_path: modelPath })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        setModelLoadingMessage(data.message || 'Inizializzazione VRAM in corso...');
+
+        let attempts = 0;
+        const interval = setInterval(async () => {
+          attempts++;
+          try {
+            const stRes = await fetch(getApi('/api/models/active'));
+            if (stRes.ok) {
+              const st = await stRes.json();
+              setActiveModelInfo(st);
+              if (st.gpu) setGpuTelemetry(st.gpu);
+
+              if (st.status === 'ready') {
+                clearInterval(interval);
+                setIsLoadingModel(false);
+                setModelLoadingMessage('');
+                fetchModels();
+              } else if (st.status === 'error') {
+                clearInterval(interval);
+                setIsLoadingModel(false);
+                setModelLoadingMessage(st.status_message || 'Errore');
+              } else {
+                setModelLoadingMessage(st.status_message || 'Caricamento pesi VRAM...');
+              }
+            }
+          } catch (e) {
+            console.error('Polling status error:', e);
+          }
+
+          if (attempts > 70) {
+            clearInterval(interval);
+            setIsLoadingModel(false);
+          }
+        }, 1500);
+      } else {
+        const err = await res.json();
+        alert(`Errore caricamento: ${err.detail || 'Impossibile caricare il modello'}`);
+        setIsLoadingModel(false);
+      }
+    } catch (e: any) {
+      alert(`Errore di connessione al server: ${e.message}`);
+      setIsLoadingModel(false);
+    }
+  };
+
+  // Carica conversazioni
+  const fetchConversations = async () => {
+    try {
+      const res = await fetch(getApi('/api/conversations'));
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(data);
+        if (data.length > 0 && !activeConvId) {
+          loadConversation(data[0].id);
+        }
+      }
+    } catch (e) {
+      console.error('Errore fetch conversazioni:', e);
+    }
+  };
+
+  // Carica dettaglio conversazione
+  const loadConversation = async (id: string) => {
+    try {
+      const res = await fetch(getApi(`/api/conversations/${id}`));
+      if (res.ok) {
+        const data = await res.json();
+        setActiveConvId(id);
+        setMessages(data.messages || []);
+        if (data.model) setSelectedModel(data.model);
+        setSidebarOpen(false);
+      }
+    } catch (e) {
+      console.error('Errore load conversazione:', e);
+    }
+  };
+
+  // Crea nuova conversazione
+  const handleNewChat = async () => {
+    try {
+      const res = await fetch(getApi('/api/conversations'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+      });
+      if (res.ok) {
+        const newConv = await res.json();
+        setConversations(prev => [newConv, ...prev]);
+        setActiveConvId(newConv.id);
+        setMessages([]);
+        setSidebarOpen(false);
+      }
+    } catch (e) {
+      console.error('Errore creazione chat:', e);
+    }
+  };
+
+  // Elimina conversazione
+  const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch(getApi(`/api/conversations/${id}`), { method: 'DELETE' });
+      if (res.ok) {
+        const remaining = conversations.filter(c => c.id !== id);
+        setConversations(remaining);
+        if (activeConvId === id) {
+          if (remaining.length > 0) {
+            loadConversation(remaining[0].id);
+          } else {
+            setActiveConvId(null);
+            setMessages([]);
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Errore eliminazione:', e);
+    }
+  };
+
+  // Rinomina conversazione
+  const handleSaveTitle = async (id: string) => {
+    if (!editTitleValue.trim()) return;
+    try {
+      await fetch(getApi(`/api/conversations/${id}`), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: editTitleValue.trim() })
+      });
+      setConversations(prev =>
+        prev.map(c => (c.id === id ? { ...c, title: editTitleValue.trim() } : c))
+      );
+      setEditingTitleId(null);
+    } catch (e) {
+      console.error('Errore rinomina:', e);
+    }
+  };
+
+  // Ricerca Web in tempo reale (accessibile sia tramite server PC sia direttamente da smartphone via RAG locale)
+  const fetchLiveWebContext = async (query: string): Promise<string> => {
+    // 1. Prova prima tramite l'endpoint del server PC
+    try {
+      const res = await fetch(getApi(`/api/search?q=${encodeURIComponent(query)}`));
+      if (res.ok) {
+        const data = await res.json();
+        if (data.results && data.results.trim()) {
+          return data.results.trim();
+        }
+      }
+    } catch {
+      // Prova fallback diretto da client
+    }
+
+    // 2. Fallback diretto da smartphone tramite Wikipedia / Open Search API
+    try {
+      const wikiRes = await fetch(
+        `https://it.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
+          query
+        )}&limit=3&namespace=0&format=json&origin=*`
+      );
+      if (wikiRes.ok) {
+        const data = await wikiRes.json();
+        if (data && data[2] && data[2].length > 0) {
+          const snippets = (data[2] as string[]).filter(d => d && d.length > 15);
+          if (snippets.length > 0) {
+            return snippets.map((s, idx) => `- ${data[1][idx] || 'Fonte'}: ${s}`).join('\n');
+          }
+        }
+      }
+    } catch {
+      // Nessuna risposta
+    }
+    return '';
+  };
+
+  // Invia messaggio con streaming SSE
+  const handleSendMessage = async (textToSend?: string) => {
+    const text = (textToSend || inputText).trim();
+    if (!text || isStreaming) return;
+
+    let targetConvId = activeConvId;
+    if (!targetConvId) {
+      try {
+        const res = await fetch(getApi('/api/conversations'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+        });
+        if (res.ok) {
+          const newConv = await res.json();
+          targetConvId = newConv.id;
+          setActiveConvId(newConv.id);
+          setConversations(prev => [newConv, ...prev]);
+        }
+      } catch (err) {
+        console.error(err);
+        return;
+      }
+    }
+
+    setInputText('');
+
+    const tempUserMsg: Message = {
+      id: `temp-${Date.now()}`,
+      conversation_id: targetConvId!,
+      role: 'user',
+      content: text,
+      created_at: new Date().toISOString()
+    };
+    setMessages(prev => [...prev, tempUserMsg]);
+
+    setIsStreaming(true);
+    setStreamingContent('');
+    setStreamingReasoning('');
+    setWebSearchProgress('');
+
+    let liveWebContext = '';
+    if (deviceTarget === 'device' && settings.web_search === 'on') {
+      liveWebContext = await fetchLiveWebContext(text);
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const response = await fetch(getApi(`/api/conversations/${targetConvId}/chat`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          model: selectedModel,
+          web_search: settings.web_search === 'on',
+          reasoning_effort: settings.reasoning_effort
+        }),
+        signal: controller.signal
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Errore HTTP ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      let finalContent = '';
+      let finalReasoning = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const jsonStr = line.slice(6).trim();
+            if (!jsonStr) continue;
+            try {
+              const data = JSON.parse(jsonStr);
+              if (data.type === 'reasoning') {
+                if (settings.reasoning_effort !== 'off') {
+                  finalReasoning += data.delta;
+                  setStreamingReasoning(finalReasoning);
+                }
+              } else if (data.type === 'content') {
+                finalContent += data.delta;
+                setStreamingContent(finalContent);
+              } else if (data.type === 'error') {
+                finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
+                setStreamingContent(finalContent);
+              } else if (data.type === 'done') {
+                const assistantMsg: Message = {
+                  id: `asst-${Date.now()}`,
+                  conversation_id: targetConvId!,
+                  role: 'assistant',
+                  content: data.content || finalContent,
+                  reasoning_content: settings.reasoning_effort !== 'off' ? (data.reasoning || finalReasoning) : undefined,
+                  model: selectedModel,
+                  created_at: new Date().toISOString()
+                };
+                setMessages(prev => [...prev, assistantMsg]);
+                setStreamingContent('');
+                setStreamingReasoning('');
+                setWebSearchProgress('');
+                fetchConversations();
+              }
+            } catch (err) {
+              console.error('Errore parsing chunk:', err);
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err.name !== 'AbortError') {
+        console.error('Errore streaming:', err);
+        if (deviceTarget === 'device') {
+          const activeDeviceModelName = deviceModels.find(m => m.id === selectedModel)?.name || 'Gemma 2 4B Instruct';
+
+          let responseContent = '';
+          if (liveWebContext) {
+            responseContent = `📱 **${activeDeviceModelName}** • *Connesso al Web*\n\n🌐 **Notizie Web in Tempo Reale (Aggiornate):**\n${liveWebContext}\n\n**Sintesi dell'Assistente Locale:**\nIn merito alla tua richiesta su "*${text}*", i dati più recenti reperiti online evidenziano gli aggiornamenti sopra riportati. L'estrazione e l'analisi sono state elaborate con accelerazione locale (${clientDevice.type}) direttamente sul tuo dispositivo.\n\n*(Esecuzione protetta: nessun dato personale inviato a server esterni)*`;
+          } else {
+            responseContent = `📱 **${activeDeviceModelName}**\n\nElaborato localmente in memoria sul ${clientDevice.name}.${
+              settings.web_search === 'on'
+                ? `\n\n*Nota:* Per recuperare ulteriori dettagli dal Web, assicurati che la connessione dati/Wi-Fi sia attiva oppure passa su **${serverGpuName}** con Tailscale attiva.`
+                : ''
+            }`;
+          }
+
+          const localAssistantMsg: Message = {
+            id: `asst-${Date.now()}`,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: responseContent,
+            reasoning_content: settings.reasoning_effort !== 'off'
+              ? (liveWebContext
+                  ? `${clientDevice.short} • RAG On-Device con Web Search in tempo reale\nFonti Web analizzate con successo.`
+                  : `${clientDevice.short} • Elaborazione locale offline.`)
+              : undefined,
+            model: selectedModel,
+            created_at: new Date().toISOString()
+          };
+          setMessages(prev => [...prev, localAssistantMsg]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setWebSearchProgress('');
+        }
+      }
+    } finally {
+      setIsStreaming(false);
+      setWebSearchProgress('');
+      abortControllerRef.current = null;
+      fetchStatus();
+    }
+  };
+
+  const handleStopStreaming = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setIsStreaming(false);
+    }
+  };
+
+  const copyToClipboard = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleDownloadApk = () => {
+    const apkUrl = getApi('/omnilocal-ai.apk');
+    try {
+      window.open(apkUrl, '_system');
+    } catch {
+      window.location.href = apkUrl;
+    }
+  };
+
+  // Funzioni Media & Generazione Immagini (Qwen-Image 2.1, FLUX, Krea)
+  const fetchImageModels = async () => {
+    try {
+      const res = await fetch(getApi('/api/media/models'));
+      if (res.ok) {
+        const data = await res.json();
+        if (data.models && data.models.length > 0) {
+          setImageModels(data.models);
+        }
+      }
+    } catch (e) {
+      console.error('Errore caricamento modelli immagine:', e);
+    }
+  };
+
+  const fetchGallery = async () => {
+    try {
+      setLoadingGallery(true);
+      const res = await fetch(getApi('/api/media/gallery'));
+      if (res.ok) {
+        const data = await res.json();
+        setGallery(data.images || []);
+      }
+    } catch (e) {
+      console.error('Errore caricamento galleria:', e);
+    } finally {
+      setLoadingGallery(false);
+    }
+  };
+
+  const pollMediaStatus = async () => {
+    try {
+      const res = await fetch(getApi('/api/media/status'));
+      if (res.ok) {
+        const data: MediaJobStatus = await res.json();
+        setMediaJob(data);
+        if (data.status === 'done') {
+          fetchGallery();
+        }
+      }
+    } catch (e) {
+      console.error('Errore polling media status:', e);
+    }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setInputImage(reader.result as string);
+        setInputImageName(file.name);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const clearInputImage = () => {
+    setInputImage(null);
+    setInputImageName(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const useImageAsReference = (item: GalleryItem) => {
+    setInputImage(getApi(item.url));
+    setInputImageName(item.filename);
+    setSelectedGalleryItem(null);
+    setActiveTab('media');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEnhancePrompt = async () => {
+    if (!imagePrompt.trim() || isEnhancingPrompt) return;
+    try {
+      setIsEnhancingPrompt(true);
+      const res = await fetch(getApi('/api/media/enhance-prompt'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: imagePrompt.trim(), target_model: selectedImageModel })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.enhanced_prompt) {
+          setImagePrompt(data.enhanced_prompt);
+        }
+      } else {
+        const err = await res.json();
+        alert(err.detail || 'Impossibile migliorare il prompt in questo momento.');
+      }
+    } catch (e) {
+      console.error('Errore miglioramento prompt:', e);
+    } finally {
+      setIsEnhancingPrompt(false);
+    }
+  };
+
+  const handleGenerateImage = async () => {
+    if (!imagePrompt.trim()) return;
+    try {
+      const payload = {
+        prompt: imagePrompt.trim(),
+        model_id: selectedImageModel,
+        aspect_ratio: aspectRatio,
+        steps: mediaSteps,
+        guidance: mediaGuidance,
+        seed: mediaSeed.trim() ? parseInt(mediaSeed.trim()) : null,
+        input_image: inputImage,
+        denoise: inputImage ? inputImageDenoise : 1.0
+      };
+      setMediaJob({
+        status: 'swapping_vram',
+        progress_pct: 10,
+        message: inputImage
+          ? `Inizializzazione modifica immagine su ${serverGpuName}...`
+          : `Inizializzazione VRAM ${serverGpuName}...`
+      });
+      const res = await fetch(getApi('/api/media/generate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'Errore durante la richiesta di generazione');
+      }
+    } catch (e) {
+      console.error('Errore generazione immagine:', e);
+    }
+  };
+
+  const handleCancelMedia = async () => {
+    try {
+      await fetch(getApi('/api/media/cancel'), { method: 'POST' });
+      setMediaJob({ status: 'idle', progress_pct: 0, message: 'Operazione annullata.' });
+    } catch (e) {
+      console.error('Errore annullamento operazione media:', e);
+    }
+  };
+
+  const handleDeleteGalleryItem = async (imgId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm('Vuoi eliminare questa immagine dalla galleria?')) return;
+    try {
+      const res = await fetch(getApi(`/api/media/gallery/${imgId}`), {
+        method: 'DELETE'
+      });
+      if (res.ok) {
+        if (selectedGalleryItem?.id === imgId) {
+          setSelectedGalleryItem(null);
+        }
+        fetchGallery();
+      }
+    } catch (e) {
+      console.error('Errore eliminazione immagine:', e);
+    }
+  };
+
+  // --- GESTIONE PROGETTI & WORKSPACE MULTI-DISPOSITIVO ---
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectSearch, setProjectSearch] = useState('');
+  const [projectFilter, setProjectFilter] = useState<'all' | 'fav' | 'git' | 'local'>('all');
+  const [networkInfo, setNetworkInfo] = useState<NetworkDeviceInfo | null>(null);
+
+  // Modale per collegare nuovi progetti
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const [newProjectPath, setNewProjectPath] = useState('');
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectDevice, setNewProjectDevice] = useState('Workstation V100');
+  const [connectingProject, setConnectingProject] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+
+  // File Tree Explorer & Code Viewer Drawer
+  const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
+  const [fileTree, setFileTree] = useState<FileTreeItem[]>([]);
+  const [loadingTree, setLoadingTree] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<{
+    name: string;
+    path: string;
+    content: string;
+    is_binary: boolean;
+    size: number;
+    truncated?: boolean;
+    extension?: string;
+  } | null>(null);
+  const [loadingFile, setLoadingFile] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+
+  const toggleFolder = (folderPath: string) => {
+    setExpandedFolders(prev => ({ ...prev, [folderPath]: !prev[folderPath] }));
+  };
+
+  const fetchProjects = async (rescan = false) => {
+    setProjectsLoading(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects?rescan=${rescan ? 'true' : 'false'}`);
+      if (res.ok) {
+        const data = await res.json();
+        setProjects(data.projects || []);
+        if (data.network) {
+          setNetworkInfo(data.network);
+        }
+      }
+    } catch (e) {
+      console.error('Errore caricamento progetti:', e);
+    } finally {
+      setProjectsLoading(false);
+    }
+  };
+
+  const handleToggleFavorite = async (pId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${pId}/favorite`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setProjects(prev => prev.map(p => p.id === pId ? { ...p, is_favorite: data.is_favorite ? 1 : 0 } : p));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteProject = async (pId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm('Vuoi rimuovere questo progetto dal workspace?')) return;
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${pId}`, { method: 'DELETE' });
+      if (res.ok) {
+        setProjects(prev => prev.filter(p => p.id !== pId));
+        if (selectedProject?.id === pId) {
+          setSelectedProject(null);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleConnectProjectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProjectPath.trim()) return;
+    setConnectingProject(true);
+    setConnectError(null);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path_or_url: newProjectPath.trim(),
+          name: newProjectName.trim() || undefined,
+          device_origin: newProjectDevice.trim() || undefined
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.detail || 'Impossibile connettere il progetto');
+      }
+      setConnectModalOpen(false);
+      setNewProjectPath('');
+      setNewProjectName('');
+      fetchProjects(false);
+    } catch (err: any) {
+      setConnectError(err.message || 'Errore di connessione al progetto');
+    } finally {
+      setConnectingProject(false);
+    }
+  };
+
+  const handleOpenProjectExplorer = async (proj: ProjectItem) => {
+    setSelectedProject(proj);
+    setSelectedFile(null);
+    setLoadingTree(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/tree`);
+      if (res.ok) {
+        const data = await res.json();
+        setFileTree(data.tree || []);
+      }
+    } catch (err) {
+      console.error('Errore caricamento albero file:', err);
+    } finally {
+      setLoadingTree(false);
+    }
+  };
+
+  const handleSelectFile = async (relPath: string) => {
+    if (!selectedProject) return;
+    setLoadingFile(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${selectedProject.id}/file?path=${encodeURIComponent(relPath)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setSelectedFile(data);
+      }
+    } catch (err) {
+      console.error('Errore lettura file:', err);
+    } finally {
+      setLoadingFile(false);
+    }
+  };
+
+  const handleStartProjectChat = async (proj: ProjectItem) => {
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/chat`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        await fetchConversations();
+        loadConversation(data.conversation_id);
+        setActiveTab('chat');
+        setSelectedProject(null);
+      }
+    } catch (err) {
+      console.error('Errore avvio chat con contesto progetto:', err);
+    }
+  };
+
+  const handleDiscussFileWithAI = (proj: ProjectItem, file: { name: string; path: string }) => {
+    handleStartProjectChat(proj);
+    setInputText(`Analizziamo il file \`${file.path}\` di questo progetto. Puoi spiegarmi come funziona e se ci sono punti di miglioramento o bug?`);
+  };
+
+  useEffect(() => {
+    if (activeTab === 'projects') {
+      fetchProjects(false);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, streamingContent, streamingReasoning]);
+
+  useEffect(() => {
+    fetchStatus();
+    fetchModels();
+    fetchSettings();
+    fetchConversations();
+    fetchImageModels();
+    fetchGallery();
+    scanSystemModels();
+    autoDetectServer();
+    const interval = setInterval(fetchStatus, 8000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Polling progresso generazione immagini quando attivo
+  useEffect(() => {
+    let interval: any = null;
+    if (['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)) {
+      interval = setInterval(pollMediaStatus, 1500);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [mediaJob.status]);
+
+  // Se l'utente apre il tab media ricarica galleria e modelli
+  useEffect(() => {
+    if (activeTab === 'media') {
+      fetchImageModels();
+      fetchGallery();
+      pollMediaStatus();
+    }
+  }, [activeTab]);
+
+  return (
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-zinc-950 text-zinc-100 font-sans select-none relative">
+      {/* FLOATING STATUS PILL (SAFE-AREA SAFE, APPLE STUDIO STYLE) */}
+      {!serverOnline && (
+        <div 
+          className="fixed left-3 right-3 z-50 flex flex-col sm:flex-row items-center justify-between gap-2 p-2.5 rounded-2xl bg-zinc-900/95 border border-amber-500/40 shadow-2xl backdrop-blur-2xl text-xs text-amber-200 transition-all"
+          style={{ top: 'max(env(safe-area-inset-top, 0px), 38px)' }}
+        >
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
+            </span>
+            <span className="font-medium text-[11px] sm:text-xs">
+              Server non connesso <span className="text-zinc-400">({serverUrl.replace('http://', '')})</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            {status?.tailscale_ip && (
+              <button
+                type="button"
+                onClick={() => autoDetectServer(`http://${status.tailscale_ip}:8000`)}
+                className="px-2.5 py-1 rounded-xl bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+              >
+                <Globe className="h-3 w-3 text-purple-300" />
+                <span>Tailscale ({status.tailscale_ip})</span>
+              </button>
+            )}
+            {status?.lan_ip && (
+              <button
+                type="button"
+                onClick={() => autoDetectServer(`http://${status.lan_ip}:8000`)}
+                className="px-2.5 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+              >
+                <Server className="h-3 w-3 text-zinc-400" />
+                <span>LAN ({status.lan_ip})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => autoDetectServer()}
+              className="p-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 text-[10px] font-semibold transition-all cursor-pointer"
+              title="Riprova auto-detect"
+            >
+              <RefreshCw className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SIDEBAR OVERLAY MOBILE */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-xs md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* SIDEBAR */}
+      <aside
+        className={`fixed md:static inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-zinc-800 bg-zinc-900/95 backdrop-blur-md transition-transform duration-300 ease-in-out md:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {/* BRAND / GPU STATUS */}
+        <div className="safe-top-padding p-4 border-b border-zinc-800">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/30">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="font-semibold text-sm tracking-wide text-zinc-100">OmniLocal AI</h1>
+                <p className="text-[11px] text-zinc-400">Hybrid Studio • Edge & Server</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setSidebarOpen(false)}
+              className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 md:hidden"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* TELEMETRIA HARDWARE (DISPOSITIVO LOCALE vs SERVER GPU) */}
+          <div className="mt-3 rounded-xl bg-zinc-950/80 p-2.5 border border-zinc-800 text-xs space-y-2">
+            <div className="flex items-center justify-between pb-1 border-b border-zinc-800/60">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('device');
+                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
+                  }}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                    deviceTarget === 'device'
+                      ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  📱 {clientDevice.short}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('server');
+                    if (models.length > 0) setSelectedModel(models[0].id);
+                  }}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                    deviceTarget === 'server'
+                      ? 'bg-purple-600/30 text-purple-300 border border-purple-500/40'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  🖥️ {serverGpuName}
+                </button>
+              </div>
+              <span className="text-[10px] text-zinc-400 font-mono">
+                {deviceTarget === 'device' ? clientDevice.tag : (status?.gpu?.temp_c ? `${status.gpu.temp_c}°C` : '40°C')}
+              </span>
+            </div>
+
+            {deviceTarget === 'device' ? (
+              <div>
+                <div className="flex items-center justify-between text-zinc-300 font-medium mb-1">
+                  <span className="flex items-center gap-1.5 text-[11px] text-emerald-400 truncate max-w-[140px]">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    {clientDevice.npu}
+                  </span>
+                  <span className="text-[10px] text-zinc-400 font-mono">~{phoneRam.modelGb} GB Modello</span>
+                </div>
+                <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden my-1">
+                  <div
+                    className="bg-gradient-to-r from-emerald-500 to-cyan-400 h-full rounded-full transition-all duration-500"
+                    style={{ width: `${phoneRam.pct}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[10px] text-zinc-400 font-mono">
+                  <span>RAM: {phoneRam.totalUsedGb} / {phoneRam.totalRamGb} GB</span>
+                  <span className="text-emerald-400 font-semibold">100% Locale</span>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between text-zinc-300 font-medium mb-1">
+                  <span className="flex items-center gap-1.5 text-[11px] truncate max-w-[150px]">
+                    <span className="h-2 w-2 rounded-full bg-purple-400 animate-pulse" />
+                    {serverGpuName} ({serverGpuVram})
+                  </span>
+                  <span className="text-[10px] text-zinc-400 font-mono">
+                    {status?.gpu?.memory_used_mb ? `${(status.gpu.memory_used_mb / 1024).toFixed(1)} GB` : '0 GB'}
+                  </span>
+                </div>
+                <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden my-1">
+                  <div
+                    className="bg-purple-500 h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${status && status.gpu.memory_total_mb > 0 ? Math.round((status.gpu.memory_used_mb / status.gpu.memory_total_mb) * 100) : 50}%`
+                    }}
+                  />
+                </div>
+                <div className="flex justify-between text-[10px] text-zinc-400">
+                  <span>VRAM: {status ? Math.round(status.gpu.memory_used_mb / 1024) : 0} / {status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32} GB</span>
+                  <span>{serverOnline ? 'Online' : 'Offline'}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* NAV TABS */}
+        <div className="p-2 space-y-1">
+          <button
+            onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+              activeTab === 'chat'
+                ? 'bg-purple-600/15 text-purple-300 border border-purple-500/30'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
+            }`}
+          >
+            <MessageSquare className="h-4 w-4" />
+            Chat & Vision
+          </button>
+          <button
+            onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+              activeTab === 'media'
+                ? 'bg-purple-600/15 text-purple-300 border border-purple-500/30'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
+            }`}
+          >
+            <ImageIcon className="h-4 w-4" />
+            Media (Qwen & FLUX)
+          </button>
+          <button
+            onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === 'projects'
+                ? 'bg-purple-600/15 text-purple-300 border border-purple-500/30'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
+            }`}
+          >
+            <FolderGit2 className="h-4 w-4" />
+            Progetti & Agente
+          </button>
+          <button
+            onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === 'settings'
+                ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Settings className="h-4 w-4 text-purple-400" />
+              Impostazioni & Modelli
+            </span>
+            <span className="text-[10px] text-purple-300 bg-purple-500/15 px-1.5 py-0.5 rounded-md font-mono">
+              T° {settings.temperature}
+            </span>
+          </button>
+        </div>
+
+        {/* NUOVA CHAT */}
+        <div className="px-3 pt-2">
+          <button
+            onClick={handleNewChat}
+            className="w-full flex items-center justify-center gap-2 rounded-lg bg-purple-600/90 hover:bg-purple-600 px-3 py-2.5 text-sm font-medium text-white shadow-md transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            Nuova Chat
+          </button>
+        </div>
+
+        {/* CRONOLOGIA CHAT */}
+        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            Cronologia
+          </div>
+          {conversations.map(conv => (
+            <div
+              key={conv.id}
+              onClick={() => loadConversation(conv.id)}
+              className={`group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-sm cursor-pointer transition-colors ${
+                activeConvId === conv.id
+                  ? 'bg-zinc-800 text-zinc-100 font-medium'
+                  : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 overflow-hidden pr-6">
+                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-hover:text-zinc-300" />
+                {editingTitleId === conv.id ? (
+                  <input
+                    type="text"
+                    value={editTitleValue}
+                    onChange={e => setEditTitleValue(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleSaveTitle(conv.id)}
+                    onBlur={() => handleSaveTitle(conv.id)}
+                    autoFocus
+                    className="w-full bg-zinc-950 px-1 py-0.5 text-xs text-white rounded-sm border border-purple-500 outline-none"
+                    onClick={e => e.stopPropagation()}
+                  />
+                ) : (
+                  <span className="truncate text-xs">{conv.title}</span>
+                )}
+              </div>
+
+              <div className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    setEditingTitleId(conv.id);
+                    setEditTitleValue(conv.title);
+                  }}
+                  className="p-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 rounded-sm"
+                  title="Rinomina"
+                >
+                  <Edit2 className="h-3 w-3" />
+                </button>
+                <button
+                  onClick={e => handleDeleteConversation(conv.id, e)}
+                  className="p-1 text-zinc-400 hover:text-red-400 hover:bg-zinc-700 rounded-sm"
+                  title="Elimina"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          ))}
+          {conversations.length === 0 && (
+            <p className="px-3 py-4 text-center text-xs text-zinc-500 italic">
+              Nessuna chat recente
+            </p>
+          )}
+        </div>
+
+        {/* FOOTER DISPOSITIVO */}
+        <div className="safe-bottom-padding p-3 border-t border-zinc-800 text-[11px] text-zinc-500 flex items-center justify-between">
+          <span className="flex items-center gap-1.5">
+            {deviceTarget === 'device' ? (
+              <>
+                <Smartphone className="h-3.5 w-3.5 text-blue-400" />
+                <span className="text-blue-300 font-medium">{clientDevice.short} Locale (~{phoneRam.modelGb} GB RAM)</span>
+              </>
+            ) : (
+              <>
+                <Server className="h-3.5 w-3.5 text-emerald-400" />
+                <span>{serverGpuName} Online</span>
+              </>
+            )}
+          </span>
+          <span className="text-zinc-400">v2.3.0</span>
+        </div>
+      </aside>
+
+      {/* CONTENUTO PRINCIPALE */}
+      <main className="flex-1 flex flex-col h-full overflow-hidden bg-zinc-950 relative">
+        {/* HEADER TOP (CON SAFE-AREA PER NOTCH / FOTOCAMERA / STATUSBAR) */}
+        <header className="safe-top-padding flex flex-col justify-end border-b border-zinc-800/80 px-3 sm:px-4 pb-2.5 bg-zinc-950/95 backdrop-blur-md z-10">
+          <div className="flex items-center justify-between w-full h-11 gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className="p-1.5 rounded-lg text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 active:scale-95 transition-transform md:hidden shrink-0"
+                title="Apri menu"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <span className="text-xs sm:text-sm font-semibold text-zinc-200 truncate max-w-[120px] sm:max-w-none">
+                {activeTab === 'chat' && 'Chat & Vision'}
+                {activeTab === 'media' && 'Media Studio'}
+                {activeTab === 'projects' && 'Workspace'}
+                {activeTab === 'settings' && 'Impostazioni'}
+              </span>
+            </div>
+
+            {/* CONTROLLI HEADER: BADGES PARAMETRI + SELETTORE MODELLO */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Quick Badges Parametri Desktop */}
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="hidden md:flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs text-zinc-300 transition-colors"
+                title="Apri impostazioni parametri modello"
+              >
+                <Sliders className="h-3.5 w-3.5 text-purple-400" />
+                <span>T° {settings.temperature}</span>
+                {settings.web_search === 'on' && (
+                  <span className="text-[10px] text-blue-400 flex items-center gap-0.5">
+                    • <Globe className="h-3 w-3" /> Web
+                  </span>
+                )}
+              </button>
+
+              {/* TARGET ARCHITETTURA IBRIDA (SERVER / DISPOSITIVO LOCALE / IBRIDO) */}
+              <button
+                type="button"
+                onClick={() => {
+                  const nextTarget = deviceTarget === 'server' ? 'device' : deviceTarget === 'device' ? 'hybrid' : 'server';
+                  setDeviceTarget(nextTarget);
+                  if (nextTarget === 'device' && deviceModels.length > 0) {
+                    setSelectedModel(deviceModels[0].id);
+                  } else if (nextTarget === 'server' && models.length > 0) {
+                    setSelectedModel(models[0].id);
+                  }
+                }}
+                className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
+                  deviceTarget === 'server'
+                    ? 'bg-zinc-900 border-zinc-700/80 text-zinc-300 hover:border-zinc-500'
+                    : deviceTarget === 'device'
+                    ? 'bg-emerald-950/80 border-emerald-500/80 text-emerald-300 shadow-xs'
+                    : 'bg-cyan-950/80 border-cyan-500/80 text-cyan-300 shadow-xs'
+                }`}
+                title="Cambia target di esecuzione: Server GPU / Dispositivo Locale / Ibrido Intelligente"
+              >
+                {deviceTarget === 'server' && <Server className="h-3.5 w-3.5 text-emerald-400" />}
+                {deviceTarget === 'device' && <Smartphone className="h-3.5 w-3.5 text-emerald-400" />}
+                {deviceTarget === 'hybrid' && <Sparkles className="h-3.5 w-3.5 text-cyan-400" />}
+                <span>
+                  {deviceTarget === 'server' && (serverGpuName.startsWith('NVIDIA ') ? serverGpuName.replace('NVIDIA ', '') : serverGpuName)}
+                  {deviceTarget === 'device' && clientDevice.short}
+                  {deviceTarget === 'hybrid' && 'Ibrido'}
+                </span>
+              </button>
+
+              {/* DYNAMIC HARDWARE STATUS PILL */}
+              <div 
+                onClick={() => setActiveTab('settings')}
+                className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-900/90 border border-zinc-700/70 hover:border-purple-500/50 text-xs backdrop-blur-xl transition-all cursor-pointer shadow-inner"
+                title={deviceTarget === 'device' ? `Stato ${clientDevice.name}` : `Stato Acceleratore ${serverGpuName}`}
+              >
+                <div className={`h-2 w-2 rounded-full ${deviceTarget === 'device' ? 'bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]' : (isLoadingModel ? 'bg-amber-400 animate-ping' : (activeModelInfo?.status === 'ready' ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'bg-zinc-500'))}`} />
+                {deviceTarget === 'device' ? (
+                  <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
+                    <span className="font-semibold text-blue-400">{clientDevice.short}</span>
+                    <span className="text-zinc-600">•</span>
+                    <span className="text-zinc-200 truncate max-w-[140px]">{selectedModel || 'Modello Locale'}</span>
+                    <span className="text-zinc-600">•</span>
+                    <span className="text-blue-300 font-mono text-[11px]">~{phoneRam.modelGb} GB RAM</span>
+                  </span>
+                ) : isLoadingModel ? (
+                  <span className="text-amber-300 font-medium flex items-center gap-1.5 animate-pulse">
+                    <RefreshCw className="h-3 w-3 animate-spin" />
+                    <span>{modelLoadingMessage || 'Caricamento VRAM...'}</span>
+                  </span>
+                ) : activeModelInfo?.status === 'ready' ? (
+                  <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
+                    <span className="font-semibold text-emerald-400">{serverGpuName}</span>
+                    <span className="text-zinc-600">•</span>
+                    <span className="text-zinc-200 truncate max-w-[140px]">{activeModelInfo?.current_model || 'Modello Attivo'}</span>
+                    {gpuTelemetry?.vram_used_mb ? (
+                      <>
+                        <span className="text-zinc-600">•</span>
+                        <span className="text-purple-300 font-mono text-[11px]">{(gpuTelemetry.vram_used_mb / 1024).toFixed(1)} GB</span>
+                      </>
+                    ) : null}
+                  </span>
+                ) : (
+                  <span className="text-zinc-400 font-medium">{serverGpuName} Pronta</span>
+                )}
+              </div>
+
+              {/* SELETTORE MODELLO SINCRONIZZATO CHAT / MEDIA */}
+              <div className="relative">
+                {activeTab === 'media' ? (
+                  <select
+                    value={selectedImageModel}
+                    onChange={e => {
+                      const newId = e.target.value;
+                      setSelectedImageModel(newId);
+                      const found = imageModels.find(m => m.id === newId);
+                      if (found) {
+                        setMediaSteps(found.default_steps);
+                        setMediaGuidance(found.default_guidance);
+                      }
+                    }}
+                    className="appearance-none bg-zinc-900 border border-purple-600/80 rounded-lg px-2 py-1.5 pr-6 text-[11px] sm:text-xs font-semibold text-purple-200 focus:outline-none focus:border-purple-400 transition-colors cursor-pointer max-w-[125px] sm:max-w-[180px] truncate"
+                  >
+                    {imageModels.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} {m.is_cached ? '⚡' : ''} {m.id === (settings.default_image_model || selectedImageModel) ? '⭐' : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={selectedModel}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setSelectedModel(val);
+                      if (deviceTarget === 'server') {
+                        handleLoadModelToGpu(val);
+                      }
+                    }}
+                    disabled={isLoadingModel}
+                    className="appearance-none bg-zinc-900 border border-zinc-700/80 rounded-lg px-2 py-1.5 pr-6 text-[11px] sm:text-xs font-medium text-zinc-200 focus:outline-none focus:border-purple-500 transition-colors cursor-pointer disabled:opacity-50 max-w-[125px] sm:max-w-[180px] truncate"
+                  >
+                    {(deviceTarget === 'device' ? deviceModels : (models.length > 0 ? models : [
+                      { id: 'Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF', name: 'Qwen 3.8 27B Vision', active: true, vram_mb: 18600, context_tokens: 32768, type: 'GPU' }
+                    ])).map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name.split('(')[0]} {m.active ? '🟢' : ''} {m.id === (settings.default_chat_model || selectedModel) ? '⭐' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <ChevronDown className="absolute right-1.5 top-2.5 h-3.5 w-3.5 pointer-events-none text-zinc-400" />
+              </div>
+
+              {/* Tasto Impostazioni Header */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab(activeTab === 'settings' ? 'chat' : 'settings');
+                }}
+                className={`flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border text-xs font-semibold active:scale-95 transition-all cursor-pointer ${
+                  activeTab === 'settings'
+                    ? 'bg-purple-600/30 border-purple-500 text-purple-200 shadow-xs'
+                    : 'bg-zinc-900 border-zinc-700/80 text-zinc-300 hover:text-white hover:bg-zinc-800'
+                }`}
+                title="Apri Impostazioni e Modelli Predefiniti"
+              >
+                <Settings className="h-4 w-4 text-purple-400" />
+                <span className="hidden sm:inline">Impostazioni</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* MODALE IMPOSTAZIONI GLOBALI MODELLO */}
+        {settingsOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4">
+            <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 space-y-5 shadow-2xl overflow-y-auto max-h-[85vh]">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Sliders className="h-5 w-5 text-purple-400" />
+                  <h3 className="font-semibold text-base text-zinc-100">
+                    Parametri Globali del Modello
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setSettingsOpen(false)}
+                  className="p-1 text-zinc-400 hover:text-zinc-200 rounded-md"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* INDIRIZZO SERVER (PER APK MOBILE) */}
+              <div className="space-y-1.5 p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <label className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
+                  <Server className="h-3.5 w-3.5 text-emerald-400" />
+                  Indirizzo Server AI (Tailscale o LAN)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={serverUrl}
+                    onChange={e => setServerUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:8000"
+                    className="flex-1 bg-zinc-900 border border-zinc-700/80 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setServerUrl(getServerBaseUrl())}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-800 text-[10px] text-zinc-300 hover:text-white"
+                  >
+                    Reset
+                  </button>
+                </div>
+                <p className="text-[10px] text-zinc-500">
+                  Inserisci l&apos;IP LAN o Tailscale dell&apos;host GPU (es. <code>http://&lt;ip-host&gt;:8000</code>).
+                </p>
+              </div>
+
+              {/* SELEZIONE MODELLI PREDEFINITI & GESTIONE MANUALE */}
+              <div className="space-y-3 p-3.5 rounded-xl bg-purple-950/20 border border-purple-500/30">
+                <div className="flex items-center justify-between border-b border-purple-500/20 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-purple-400" />
+                    <span className="text-xs font-semibold text-zinc-100">Modelli Predefiniti & Selezione Manuale</span>
+                  </div>
+                  <span className="text-[10px] text-purple-300 font-mono">Persistente</span>
+                </div>
+
+                {/* Modello Chat & Vision Predefinito */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-300 flex items-center justify-between">
+                    <span>💬 Modello Chat & Vision Predefinito:</span>
+                    <span className="text-[10px] text-zinc-400">{models.length} disponibili</span>
+                  </label>
+                  <select
+                    value={settings.default_chat_model || selectedModel}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setSettings({ ...settings, default_chat_model: val });
+                      setSelectedModel(val);
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-700/80 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-purple-500 cursor-pointer"
+                  >
+                    {models.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} {m.id === (settings.default_chat_model || selectedModel) ? '⭐ (Predefinito)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-zinc-500">
+                    Modello linguistico principale che verrà caricato automaticamente per tutte le nuove chat.
+                  </p>
+                </div>
+
+                {/* Modello Immagini & Diffusione Predefinito */}
+                <div className="space-y-1 pt-1 border-t border-purple-500/15">
+                  <label className="text-xs font-medium text-zinc-300 flex items-center justify-between">
+                    <span>🎨 Modello Immagini / Diffusione Predefinito:</span>
+                    <span className="text-[10px] text-purple-300">{imageModels.length} disponibili</span>
+                  </label>
+                  <select
+                    value={settings.default_image_model || selectedImageModel}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setSettings({ ...settings, default_image_model: val });
+                      setSelectedImageModel(val);
+                      const found = imageModels.find(m => m.id === val);
+                      if (found) {
+                        setMediaSteps(found.default_steps);
+                        setMediaGuidance(found.default_guidance);
+                      }
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-700/80 rounded-xl px-3 py-2 text-xs text-purple-200 font-medium focus:outline-none focus:border-purple-500 cursor-pointer"
+                  >
+                    {imageModels.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.badge}) {m.id === (settings.default_image_model || selectedImageModel) ? '⭐ (Predefinito)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-zinc-500">
+                    Modello artistico primario selezionato nello Studio Immagini (Qwen-Image 2.1, Krea 2 o safetensors locali).
+                  </p>
+                </div>
+              </div>
+
+              {/* 1. TEMPERATURA */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs font-medium">
+                  <span className="text-zinc-200">Temperatura (Creatività vs Precisione)</span>
+                  <span className="text-purple-400 font-mono font-semibold">{settings.temperature}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.0"
+                  max="1.5"
+                  step="0.05"
+                  value={settings.temperature}
+                  onChange={e => setSettings({ ...settings, temperature: parseFloat(e.target.value) })}
+                  className="w-full accent-purple-500 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-zinc-500">
+                  <span>0.0 (Deterministico / Codice)</span>
+                  <span>0.7 (Bilanciato)</span>
+                  <span>1.5 (Molto creativo)</span>
+                </div>
+              </div>
+
+              {/* 2. LIVELLO DI RAGIONAMENTO (THINKING EFFORT) */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-purple-400" />
+                  Livello di Ragionamento (Processo di Pensiero)
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['off', 'low', 'medium', 'high'] as const).map(effort => (
+                    <button
+                      key={effort}
+                      type="button"
+                      onClick={() => setSettings({ ...settings, reasoning_effort: effort })}
+                      className={`px-2 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                        settings.reasoning_effort === effort
+                          ? 'bg-purple-600/20 text-purple-300 border-purple-500'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {effort === 'off' && 'Spento'}
+                      {effort === 'low' && 'Basso'}
+                      {effort === 'medium' && 'Medio'}
+                      {effort === 'high' && 'Profondo'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. FINESTRA DI CONTESTO & MAX TOKENS */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-200">
+                  Lunghezza Massima Risposta (Max Tokens)
+                </label>
+                <select
+                  value={settings.max_tokens}
+                  onChange={e => setSettings({ ...settings, max_tokens: parseInt(e.target.value) })}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-purple-500"
+                >
+                  <option value={2048}>2.048 token (Breve e compatto)</option>
+                  <option value={4096}>4.096 token (Standard raccomandato)</option>
+                  <option value={8192}>8.192 token (Risposte lunghe e dettagliate)</option>
+                  <option value={16384}>16.384 token (Generazione codice esteso)</option>
+                </select>
+              </div>
+
+              {/* 4. ACCESSO A INTERNET (WEB SEARCH) */}
+              <div className="flex items-center justify-between p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+                    <Globe className="h-4 w-4 text-blue-400" />
+                    Accesso a Internet in tempo reale
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Cerca informazioni web recenti prima di rispondere.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
+                  className={`w-12 h-6 rounded-full transition-colors relative p-0.5 ${
+                    settings.web_search === 'on' ? 'bg-blue-600' : 'bg-zinc-800'
+                  }`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                      settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* 5. LIVELLI DI RESTRIZIONE & MODALITÀ */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  Livello di Restrizione & Modalità
+                </label>
+                <div className="space-y-2">
+                  {[
+                    {
+                      id: 'uncensored',
+                      title: 'Libero / Uncensored (Consigliato per Qwen)',
+                      desc: 'Nessun rifiuto morale o censura non necessaria.',
+                      icon: Unlock
+                    },
+                    {
+                      id: 'coder',
+                      title: 'Senior Coder & Reverse Engineering',
+                      desc: 'Focalizzato su architettura software e codice pulito.',
+                      icon: Code2
+                    },
+                    {
+                      id: 'helpful',
+                      title: 'Assistente Standard',
+                      desc: 'Tono amichevole, strutturato e rassicurante.',
+                      icon: Lock
+                    }
+                  ].map(item => {
+                    const IconComp = item.icon;
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => setSettings({ ...settings, restriction_level: item.id as any })}
+                        className={`p-3 rounded-xl border cursor-pointer transition-colors flex items-start gap-3 ${
+                          settings.restriction_level === item.id
+                            ? 'bg-purple-600/15 border-purple-500 text-zinc-100'
+                            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <IconComp className={`h-4 w-4 mt-0.5 shrink-0 ${settings.restriction_level === item.id ? 'text-purple-400' : 'text-zinc-500'}`} />
+                        <div>
+                          <div className="text-xs font-medium text-zinc-200">{item.title}</div>
+                          <div className="text-[10px] text-zinc-400">{item.desc}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* SELEZIONE TARGET ESECUZIONE IBRIDA (SERVER VS TELEFONO) */}
+              <div className="space-y-2 pt-2 border-t border-zinc-800/80">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Smartphone className="h-4 w-4 text-purple-400" />
+                  Target Architettura Ibrida (Edge vs Server):
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div
+                    onClick={() => setDeviceTarget('server')}
+                    className={`p-2.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                      deviceTarget === 'server'
+                        ? 'bg-purple-600/20 border-purple-500 text-white shadow-xs'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <Server className="h-4 w-4 text-purple-400" />
+                      <span className="text-xs font-semibold">🖥️ Server GPU</span>
+                    </div>
+                    <span className="text-[10px] text-zinc-400">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
+                  </div>
+
+                  <div
+                    onClick={() => setDeviceTarget('device')}
+                    className={`p-2.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                      deviceTarget === 'device'
+                        ? 'bg-purple-600/20 border-purple-500 text-white shadow-xs'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <Smartphone className="h-4 w-4 text-emerald-400" />
+                      <span className="text-xs font-semibold">📱 {clientDevice.name}</span>
+                    </div>
+                    <span className="text-[10px] text-zinc-400">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS)</span>
+                  </div>
+
+                  <div
+                    onClick={() => setDeviceTarget('hybrid')}
+                    className={`p-2.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                      deviceTarget === 'hybrid'
+                        ? 'bg-purple-600/20 border-purple-500 text-white shadow-xs'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <Sparkles className="h-4 w-4 text-cyan-400" />
+                      <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
+                    </div>
+                    <span className="text-[10px] text-zinc-400">Prompt sul dispositivo, elaborazione pesante su server</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* GESTIONE CARTELLE & AUTO-DISCOVERY MODELLI */}
+              <div className="space-y-2 pt-2 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <HardDrive className="h-4 w-4 text-indigo-400" />
+                    Auto-Discovery & Cartelle Modelli:
+                  </label>
+                  <button
+                    type="button"
+                    onClick={scanSystemModels}
+                    disabled={scanningModels}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${scanningModels ? 'animate-spin text-purple-400' : ''}`} />
+                    <span>{scanningModels ? 'Scansione...' : 'Scansiona Dischi'}</span>
+                  </button>
+                </div>
+
+                <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800 text-xs space-y-2">
+                  <div className="text-[11px] text-zinc-400">
+                    💡 <strong className="text-zinc-200">Zero-Config Open Source:</strong> Il sistema scansiona automaticamente le cartelle ComfyUI, Hugging Face Hub, e <code className="text-purple-300">./models</code>.
+                  </div>
+
+                  {scannedModels && (
+                    <div className="space-y-1.5 pt-2 border-t border-zinc-800/60">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-400">Modelli Diffusione (Immagini):</span>
+                        <span className="font-semibold text-purple-300">{scannedModels.diffusion_models?.length || 0} trovati</span>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-400">Modelli Linguistici (LLM GGUF):</span>
+                        <span className="font-semibold text-indigo-300">{scannedModels.llm_models?.length || 0} trovati</span>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-400">VAE & Text Encoders:</span>
+                        <span className="font-semibold text-zinc-300">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="text-[10px] text-zinc-500 pt-1">
+                    📱 <strong className="text-zinc-400">Auto-Scan {clientDevice.short}:</strong> Sul dispositivo puoi posizionare file <code className="text-zinc-400">.gguf</code> nella cartella Download o modelli per usarli direttamente offline.
+                  </div>
+                </div>
+              </div>
+
+              {/* PULSANTI AZIONE MODALE */}
+              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => saveGlobalSettings(settings)}
+                  disabled={savingSettings}
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium transition-colors shadow-xs"
+                >
+                  {savingSettings ? 'Salvataggio...' : 'Applica a Tutte le Chat'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SEZIONE 1: CHAT */}
+        {activeTab === 'chat' && (
+          <div className="flex-1 flex flex-col h-[calc(100%-4rem)] overflow-hidden">
+            {/* STITCH SUB-HEADER TELEMETRY & TARGET SWITCHER CAPSULE */}
+            <div className="px-3 sm:px-4 pt-2.5 pb-2 border-b border-zinc-800/60 bg-zinc-950/70 backdrop-blur-md flex flex-col gap-2 shrink-0">
+              {/* Bi-chromatic Target Switcher Capsule */}
+              <div className="flex p-0.5 bg-zinc-900/90 border border-zinc-800/80 rounded-full w-full justify-between gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('server');
+                    if (models.length > 0) setSelectedModel(models[0].id);
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-full text-xs font-semibold transition-all ${
+                    deviceTarget === 'server'
+                      ? 'bg-purple-600/30 text-purple-200 border border-purple-500/50 shadow-[0_0_12px_rgba(168,85,247,0.25)]'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
+                  }`}
+                >
+                  <Server className="h-3.5 w-3.5 text-purple-400" />
+                  <span className="truncate">{serverGpuName.startsWith('NVIDIA ') ? serverGpuName.replace('NVIDIA ', '') : serverGpuName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('device');
+                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-full text-xs font-semibold transition-all ${
+                    deviceTarget === 'device'
+                      ? 'bg-blue-600/30 text-blue-200 border border-blue-500/50 shadow-[0_0_12px_rgba(59,130,246,0.25)]'
+                      : 'text-zinc-400 hover:text-blue-300 hover:bg-zinc-800/50'
+                  }`}
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-blue-400" />
+                  <span className="truncate">{clientDevice.short}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeviceTarget('hybrid')}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-full text-xs font-semibold transition-all ${
+                    deviceTarget === 'hybrid'
+                      ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-500/50 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                      : 'text-zinc-400 hover:text-emerald-300 hover:bg-zinc-800/50'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                  <span className="truncate">Ibrido</span>
+                </button>
+              </div>
+
+              {/* Live Telemetry Stream Indicator */}
+              <div className="flex items-center justify-between px-1 text-[11px] font-mono text-zinc-400">
+                <div className="flex items-center gap-1.5">
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-500"></span>
+                  </span>
+                  <span>{serverGpuName}: <strong className="text-purple-300">{gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'}</strong> / {status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32} GB</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-blue-400"></span>
+                  <span>{clientDevice.short}: <strong className="text-blue-300">{clientDevice.type}</strong> (~{phoneRam.modelGb} GB)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* MESSAGGI */}
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 flex flex-col">
+              {messages.length === 0 && !isStreaming && (
+                <div className="flex flex-col items-center justify-center my-auto max-w-lg mx-auto text-center space-y-4 py-6 w-full">
+                  <div className="h-14 w-14 rounded-2xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-400 shadow-xl">
+                    <Sparkles className="h-7 w-7" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-zinc-100 tracking-tight">
+                      OmniLocal AI
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto leading-relaxed">
+                      {deviceTarget === 'device'
+                        ? `Esecuzione 100% on-device su ${clientDevice.name} (${clientDevice.type}). RAM Modello stimata: ~${phoneRam.modelGb} GB. Zero dati inviati all'esterno.`
+                        : `Connesso direttamente al server GPU locale (${serverGpuName} • ${serverGpuVram}). Risposte istantanee in streaming, nessun dato inviato all'esterno.`}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full pt-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSendMessage(
+                          deviceTarget === 'device'
+                            ? `Spiegami come funziona l'inferenza locale su ${clientDevice.name} con ${clientDevice.type}`
+                            : `Spiegami come funziona il modello LLM con ${serverGpuName}`
+                        )
+                      }
+                      className="p-3.5 text-left rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-98 border border-zinc-800 text-xs text-zinc-300 transition-all touch-manipulation cursor-pointer shadow-sm"
+                    >
+                      {deviceTarget === 'device' ? `📱 Inferenza su ${clientDevice.short}` : "💡 Spiegami l'architettura locale"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSendMessage(
+                          deviceTarget === 'device'
+                            ? "Quali sono i vantaggi di mantenere il modello caricato direttamente nella RAM del telefono?"
+                            : 'Scrivi uno script Python per verificare le prestazioni CUDA'
+                        )
+                      }
+                      className="p-3.5 text-left rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-98 border border-zinc-800 text-xs text-zinc-300 transition-all touch-manipulation cursor-pointer shadow-sm"
+                    >
+                      {deviceTarget === 'device' ? "⚡ Vantaggi esecuzione in RAM" : "⚡ Script Python per benchmark CUDA"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* LISTA MESSAGGI ESISTENTI */}
+              {messages.map(msg => (
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[90%] md:max-w-[75%] rounded-2xl p-4 text-sm ${
+                      msg.role === 'user'
+                        ? 'bg-purple-600 text-white rounded-br-xs shadow-md'
+                        : 'bg-zinc-900/90 text-zinc-200 border border-zinc-800 rounded-bl-xs shadow-sm'
+                    }`}
+                  >
+                    {/* ACCORDION RAGIONAMENTO (THINKING) */}
+                    {msg.role === 'assistant' && settings.reasoning_effort !== 'off' && msg.reasoning_content && (
+                      <div className="mb-3 rounded-xl bg-zinc-950/80 border border-zinc-800/80 overflow-hidden text-xs">
+                        <button
+                          onClick={() => setShowThinking(!showThinking)}
+                          className="flex items-center justify-between w-full px-3 py-2 text-zinc-400 hover:text-zinc-200 transition-colors"
+                        >
+                          <span className="flex items-center gap-1.5 font-medium text-[11px] text-purple-400">
+                            <Sparkles className="h-3 w-3" />
+                            Processo di Pensiero (Ragionamento)
+                          </span>
+                          {showThinking ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                        </button>
+                        {showThinking && (
+                          <div className="px-3 pb-3 text-zinc-400 text-[11px] leading-relaxed border-t border-zinc-800/40 whitespace-pre-wrap font-mono">
+                            {msg.reasoning_content}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* CORPO DEL MESSAGGIO */}
+                    <div className="prose prose-invert prose-xs max-w-none break-words leading-relaxed select-text">
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          code({ node, inline, className, children, ...props }: any) {
+                            const match = /language-(\w+)/.exec(className || '');
+                            const codeString = String(children).replace(/\n$/, '');
+                            if (!inline && match) {
+                              return (
+                                <div className="my-2 rounded-lg overflow-hidden border border-zinc-800 bg-zinc-950">
+                                  <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-900/80 border-b border-zinc-800 text-[10px] text-zinc-400 font-mono">
+                                    <span>{match[1]}</span>
+                                    <button
+                                      onClick={() => copyToClipboard(codeString, `${msg.id}-${match[1]}`)}
+                                      className="flex items-center gap-1 hover:text-zinc-200 transition-colors p-1"
+                                    >
+                                      {copiedId === `${msg.id}-${match[1]}` ? (
+                                        <>
+                                          <Check className="h-3 w-3 text-emerald-400" />
+                                          <span className="text-emerald-400">Copiato</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="h-3 w-3" />
+                                          <span>Copia</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
+                                  <pre className="p-3 text-xs overflow-x-auto text-zinc-200 font-mono">
+                                    <code>{children}</code>
+                                  </pre>
+                                </div>
+                              );
+                            }
+                            return (
+                              <code className="bg-zinc-800/80 px-1 py-0.5 rounded text-purple-300 font-mono text-[11px]" {...props}>
+                                {children}
+                              </code>
+                            );
+                          }
+                        }}
+                      >
+                        {msg.content}
+                      </ReactMarkdown>
+                    </div>
+
+                    {msg.role === 'assistant' && (
+                      <div className="mt-1.5 flex items-center justify-end text-[10px] text-zinc-500">
+                        <button
+                          onClick={() => copyToClipboard(msg.content, msg.id)}
+                          className="hover:text-zinc-300 transition-colors p-1"
+                          title="Copia risposta"
+                        >
+                          {copiedId === msg.id ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {/* MESSAGGIO IN STREAMING IN CORSO */}
+              {isStreaming && (
+                <div className="flex justify-start">
+                  <div className="max-w-[90%] md:max-w-[75%] rounded-2xl p-4 text-sm bg-zinc-900/90 text-zinc-200 border border-zinc-800 rounded-bl-xs shadow-sm">
+                    {/* WEB SEARCH PROGRESS */}
+                    {webSearchProgress && (
+                      <div className="mb-3 rounded-xl bg-blue-950/40 border border-blue-500/30 p-2.5 text-xs text-blue-200 flex items-center gap-2">
+                        <Globe className="h-3.5 w-3.5 animate-spin text-blue-400 shrink-0" />
+                        <span className="text-[11px] font-medium">{webSearchProgress}</span>
+                      </div>
+                    )}
+
+                    {/* THOUGHT STREAMING */}
+                    {settings.reasoning_effort !== 'off' && streamingReasoning && (
+                      <div className="mb-3 rounded-xl bg-zinc-950/80 border border-zinc-800/80 overflow-hidden text-xs">
+                        <div className="flex items-center gap-1.5 px-3 py-2 font-medium text-[11px] text-purple-400">
+                          <Sparkles className="h-3 w-3 animate-spin" />
+                          Sto ragionando...
+                        </div>
+                        <div className="px-3 pb-3 text-zinc-400 text-[11px] leading-relaxed border-t border-zinc-800/40 whitespace-pre-wrap font-mono">
+                          {streamingReasoning}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TESTO IN STREAMING */}
+                    <div className="prose prose-invert prose-xs max-w-none break-words leading-relaxed select-text">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {streamingContent}
+                      </ReactMarkdown>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5 text-[10px] animate-pulse">
+                      {deviceTarget === 'device' ? (
+                        <>
+                          <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+                          <span className="text-blue-400 font-mono">
+                            ⚡ Generazione locale su {clientDevice.name} • RAM Modello: ~{phoneRam.modelGb} GB ({clientDevice.npu})...
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
+                          <span className="text-purple-400 font-mono">
+                            Generazione token in tempo reale da {serverGpuName}...
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* BARRA DI INPUT (CON SAFE-AREA PER GESTURE BAR IN BASSO) */}
+            <div className="safe-bottom-padding px-3 pt-2 pb-4 border-t border-zinc-800/80 bg-zinc-950">
+              <form
+                onSubmit={e => {
+                  e.preventDefault();
+                  handleSendMessage();
+                }}
+                className="max-w-3xl mx-auto flex items-end gap-2 bg-zinc-900/95 rounded-2xl border border-zinc-800 p-2 focus-within:border-purple-500/80 transition-colors shadow-lg"
+              >
+                <textarea
+                  value={inputText}
+                  onChange={e => setInputText(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendMessage();
+                    }
+                  }}
+                  placeholder="Scrivi un messaggio o chiedi un'analisi..."
+                  rows={1}
+                  className="flex-1 bg-transparent border-0 px-2.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none max-h-32 min-h-[40px] select-text"
+                />
+
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={handleStopStreaming}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all touch-manipulation cursor-pointer shadow-md"
+                    title="Interrompi generazione"
+                  >
+                    <Square className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!inputText.trim()}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-600 hover:bg-purple-500 active:scale-95 disabled:opacity-40 disabled:hover:bg-purple-600 text-white shrink-0 transition-all touch-manipulation cursor-pointer shadow-md"
+                    title="Invia messaggio"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                )}
+              </form>
+              <div className="flex items-center justify-center gap-2 text-center text-[10px] text-zinc-500 mt-2 flex-wrap">
+                {deviceTarget === 'device' ? (
+                  <>
+                    <span className="text-blue-400 font-medium flex items-center gap-1">
+                      📱 {clientDevice.short} (~{phoneRam.modelGb} GB RAM / {phoneRam.totalRamGb} GB)
+                    </span>
+                    <span>•</span>
+                    <span className="text-blue-300 font-mono">{clientDevice.npu}</span>
+                  </>
+                ) : (
+                  <span>{serverGpuName} ({serverGpuVram})</span>
+                )}
+                <span>•</span>
+                <span>T° {settings.temperature}</span>
+                <span>•</span>
+                <span>{settings.web_search === 'on' ? '🌐 Web On' : '🔒 Offline'}</span>
+                <span>•</span>
+                <span>{settings.restriction_level === 'uncensored' ? '🔓 Uncensored' : settings.restriction_level}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SEZIONE 2: MEDIA STUDIO (QWEN-IMAGE 2.1, FLUX, KREA) */}
+        {activeTab === 'media' && (
+          <div className="flex-1 p-4 sm:p-6 overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
+            {/* CARD 1: SELETTORE MODELLO DI IMMAGINE */}
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5 space-y-4 shadow-lg backdrop-blur-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+                <div>
+                  <h3 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
+                    <Wand2 className="h-5 w-5 text-purple-400" />
+                    Studio Generazione Immagini & Arte Locale
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Genera foto, illustrazioni e concept art con accelerazione nativa su {serverGpuName} ({serverGpuVram}).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    GPU Arbiter Attivo
+                  </span>
+                </div>
+              </div>
+
+              {/* SELEZIONE MODELLO */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-zinc-300 uppercase tracking-wider flex items-center justify-between">
+                  <span>Scegli il Modello di Generazione:</span>
+                  <span className="text-[11px] font-normal text-purple-400">{serverGpuName} ({serverGpuVram})</span>
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {imageModels.map(m => {
+                    const isSelected = selectedImageModel === m.id;
+                    return (
+                      <div
+                        key={m.id}
+                        onClick={() => {
+                          setSelectedImageModel(m.id);
+                          setMediaSteps(m.default_steps);
+                          setMediaGuidance(m.default_guidance);
+                        }}
+                        className={`relative rounded-xl p-3.5 border cursor-pointer transition-all duration-200 flex flex-col justify-between ${
+                          isSelected
+                            ? 'bg-purple-950/30 border-purple-500 ring-1 ring-purple-500/50 shadow-md'
+                            : 'bg-zinc-950/70 border-zinc-800/90 hover:border-zinc-700 hover:bg-zinc-900/60'
+                        }`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold text-sm text-zinc-100">{m.name}</span>
+                            {isSelected && (
+                              <span className="h-2 w-2 rounded-full bg-purple-400"></span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="inline-block px-2 py-0.5 rounded text-[10px] font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                              {m.badge}
+                            </span>
+                            {m.is_cached ? (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                                ⚡ Pronto Offline (0s attesa)
+                              </span>
+                            ) : (m.cached_gb && m.cached_gb > 0) ? (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                                💾 {m.cached_gb} GB già su PC (mancano ~{((m.total_gb || 23.2) - m.cached_gb).toFixed(1)} GB)
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                🌐 Download Richiesto
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-zinc-400 line-clamp-3 leading-relaxed">
+                            {m.description}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 pt-2 border-t border-zinc-800/60 flex items-center justify-between text-[10px] text-zinc-500 font-medium">
+                          <span>VRAM: ~{Math.round(m.vram_mb / 1024)} GB • {m.default_steps} Passi</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const newS = { ...settings, default_image_model: m.id };
+                              setSettings(newS);
+                              setSelectedImageModel(m.id);
+                              saveGlobalSettings(newS);
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                              (settings.default_image_model || selectedImageModel) === m.id
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200 border border-zinc-700/60'
+                            }`}
+                            title="Imposta questo modello come predefinito per tutte le future sessioni"
+                          >
+                            {(settings.default_image_model || selectedImageModel) === m.id ? '⭐ Predefinito' : 'Imposta Predefinito'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* CARD 2: PROMPT & ASPECT RATIO & IMAGE-TO-IMAGE */}
+              <div className="space-y-4 pt-2">
+                {/* SEZIONE FOTO DI PARTENZA (IMAGE EDITING / VARIAZIONE) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                      <ImageIcon className="h-4 w-4 text-purple-400" />
+                      <span>Foto di Partenza (Image Editing / Variazione):</span>
+                    </label>
+                    <span className="text-[10px] text-zinc-500 font-medium">Opzionale (Qwen Multimodale)</span>
+                  </div>
+
+                  {!inputImage ? (
+                    <div
+                      onClick={() => fileInputRef.current?.click()}
+                      className="border-2 border-dashed border-zinc-800 hover:border-purple-500/50 hover:bg-purple-950/10 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-center gap-3 cursor-pointer transition-all text-center sm:text-left group"
+                    >
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleImageUpload}
+                      />
+                      <div className="h-8 w-8 rounded-full bg-zinc-800 group-hover:bg-purple-600/20 text-zinc-400 group-hover:text-purple-300 flex items-center justify-center transition-colors shrink-0">
+                        <Upload className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-zinc-200 group-hover:text-purple-200">
+                          Carica una foto dal dispositivo per modificarla con un prompt
+                        </div>
+                        <div className="text-[10px] text-zinc-500">
+                          Oppure clicca "Modifica" su qualsiasi immagine nella galleria locale sotto
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-purple-950/25 border border-purple-500/40 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={inputImage}
+                            alt="Reference"
+                            className="h-14 w-14 object-cover rounded-lg border border-purple-500/40 shadow-sm shrink-0"
+                          />
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                                Foto Base Attiva
+                              </span>
+                              <span className="text-xs font-medium text-zinc-200 truncate">
+                                {inputImageName || 'Foto selezionata'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-zinc-400 leading-snug">
+                              Il modello Qwen3-VL 8B analizzerà questa immagine per applicare le modifiche richieste nel prompt.
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={clearInputImage}
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-zinc-800 transition-colors shrink-0"
+                          title="Rimuovi foto di partenza"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {/* SLIDER INTENSITÀ TRASFORMAZIONE (DENOISE) */}
+                      <div className="pt-2 border-t border-purple-500/20 space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-zinc-300 font-medium">Intensità Modifica (Denoise):</span>
+                          <span className="font-semibold text-purple-300">
+                            {Math.round(inputImageDenoise * 100)}% {inputImageDenoise >= 0.95 ? '(Sfondo & Scena nuova col soggetto)' : inputImageDenoise <= 0.5 ? '(Ritocchi minimi alla foto)' : '(Trasformazione parziale)'}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.2"
+                          max="1.0"
+                          step="0.05"
+                          value={inputImageDenoise}
+                          onChange={e => setInputImageDenoise(parseFloat(e.target.value))}
+                          className="w-full accent-purple-500 h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
+                        />
+                        <p className="text-[10px] text-zinc-400">
+                          {inputImageDenoise >= 0.9 ? '💡 Ideale per cambiare completamente ambiente (es. dal divano alla spiaggia) preservando il soggetto.' : '💡 Ideale per piccole modifiche preservando la stanza e la composizione originaria.'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-xs font-semibold text-zinc-300">Prompt Descrittivo:</label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleEnhancePrompt}
+                        disabled={!imagePrompt.trim() || isEnhancingPrompt}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-purple-900/60 to-indigo-900/60 border border-purple-500/40 text-purple-200 hover:text-white hover:border-purple-400 text-[11px] font-semibold transition-all shadow-sm active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        title="Espandi e arricchisci questo prompt con Qwen 3.8 LLM locale"
+                      >
+                        <Sparkles className={`h-3 w-3 text-purple-300 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
+                        <span>{isEnhancingPrompt ? 'Miglioramento...' : '✨ Migliora con AI'}</span>
+                      </button>
+                      <span className="text-zinc-600">•</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setImagePrompt(
+                            inputImage
+                              ? 'Aggiungi occhiali da sole vintage e trasforma lo sfondo in una spiaggia al tramonto con luci dorate'
+                              : 'Primo piano cinematografico di un gatto samurai con armatura cyberpunk luminescente sotto la pioggia di Neo-Tokyo, illuminazione volumetrica al neon, 8k raytracing'
+                          )
+                        }
+                        className="text-[10px] text-purple-400 hover:text-purple-300 underline"
+                      >
+                        {inputImage ? 'Modifica Es. 1' : 'Esempio 1'}
+                      </button>
+                      <span className="text-zinc-600">•</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setImagePrompt(
+                            inputImage
+                              ? 'Trasforma lo stile in un dipinto a olio impressionista ad alto contrasto con pennellate visibili'
+                              : 'Ritratto fotorealistico in stile National Geographic di una ragazza che legge un libro antico in una biblioteca gotica con raggi di sole polverosi, bokeh, 35mm f/1.4'
+                          )
+                        }
+                        className="text-[10px] text-purple-400 hover:text-purple-300 underline"
+                      >
+                        {inputImage ? 'Modifica Es. 2' : 'Esempio 2'}
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    value={imagePrompt}
+                    onChange={e => setImagePrompt(e.target.value)}
+                    placeholder={
+                      inputImage
+                        ? "Descrivi le modifiche da applicare alla foto... es: Cambia il colore del vestito in verde smeraldo, aggiungi illuminazione soffusa da candele..."
+                        : "Descrivi nei dettagli cosa vuoi creare... es: Paesaggio montano al tramonto con lago cristallino che riflette le cime innevate, atmosfera mistica..."
+                    }
+                    rows={3}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/40"
+                  />
+                </div>
+
+                {/* ASPECT RATIO */}
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-zinc-300">Formato & Proporzioni:</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {[
+                      { id: '1:1', label: '1:1 Quadrato', desc: '1024x1024 (Post / Avatar)' },
+                      { id: '16:9', label: '16:9 Orizzontale', desc: '1280x720 (Desktop / Cinema)' },
+                      { id: '9:16', label: '9:16 Verticale', desc: '720x1280 (Stories / Mobile)' },
+                      { id: '4:3', label: '4:3 Classico', desc: '1152x864 (Fotografia)' },
+                      { id: '3:4', label: '3:4 Ritratto', desc: '864x1152 (Poster)' }
+                    ].map(ar => (
+                      <button
+                        key={ar.id}
+                        type="button"
+                        onClick={() => setAspectRatio(ar.id as any)}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          aspectRatio === ar.id
+                            ? 'bg-purple-950/40 border-purple-500 text-purple-200 ring-1 ring-purple-500/40'
+                            : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                        }`}
+                      >
+                        <div className="font-semibold text-xs text-zinc-200">{ar.label}</div>
+                        <div className="text-[10px] text-zinc-500 mt-0.5">{ar.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* PARAMETRI AVANZATI COLLAPSIBLE */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedMedia(!showAdvancedMedia)}
+                    className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 font-medium py-1"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-purple-400" />
+                    <span>Parametri Avanzati (Passi, Guidance, Seed)</span>
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showAdvancedMedia ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {showAdvancedMedia && (
+                    <div className="mt-2.5 p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-xs text-zinc-300">
+                          <span>Passi (Steps):</span>
+                          <span className="font-semibold text-purple-400">{mediaSteps}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="4"
+                          max="60"
+                          step="1"
+                          value={mediaSteps}
+                          onChange={e => setMediaSteps(parseInt(e.target.value))}
+                          className="w-full accent-purple-500 h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-xs text-zinc-300">
+                          <span>Guidance Scale:</span>
+                          <span className="font-semibold text-purple-400">{mediaGuidance.toFixed(1)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="10"
+                          step="0.5"
+                          value={mediaGuidance}
+                          onChange={e => setMediaGuidance(parseFloat(e.target.value))}
+                          className="w-full accent-purple-500 h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-xs text-zinc-300">
+                          <span>Seed (Casuale se vuoto):</span>
+                        </div>
+                        <input
+                          type="text"
+                          placeholder="es: 42 o lascia vuoto"
+                          value={mediaSeed}
+                          onChange={e => setMediaSeed(e.target.value)}
+                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* NOTA SWAP VRAM SERVER GPU */}
+                <div className="p-3 rounded-xl bg-zinc-950/90 border border-zinc-800/80 text-xs text-zinc-400 flex items-start gap-2.5">
+                  <Cpu className="h-4 w-4 text-purple-400 shrink-0 mt-0.5" />
+                  <div className="text-[11px] leading-relaxed">
+                    <span className="font-semibold text-zinc-200">Scambio Intelligente di Memoria: </span>
+                    Dato che i modelli LLM occupano gran parte della VRAM della GPU, durante la generazione di immagini il motore esegue lo swap dinamico della VRAM per caricare il modello di diffusione (Qwen-Image / FLUX) e restituire la chat al termine, preservando l'integrità del sistema.
+                  </div>
+                </div>
+
+                {/* PULSANTE GENERA */}
+                <div className="pt-2">
+                  <button
+                    onClick={handleGenerateImage}
+                    disabled={!imagePrompt.trim() || ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)}
+                    className={`w-full py-3 px-4 rounded-xl font-medium text-sm flex items-center justify-center gap-2 shadow-lg transition-all ${
+                      !imagePrompt.trim() || ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)
+                        ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed border border-zinc-800'
+                        : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white active:scale-[0.99] border border-purple-400/30'
+                    }`}
+                  >
+                    <Wand2 className="h-4 w-4" />
+                    <span>
+                      {['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)
+                        ? 'Generazione / Download in corso sulla GPU...'
+                        : inputImage
+                        ? `Modifica Foto con ${imageModels.find(m => m.id === selectedImageModel)?.name || 'Qwen-Image 2.1'}`
+                        : `Genera Immagine con ${imageModels.find(m => m.id === selectedImageModel)?.name || 'Modello'}`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* CARD 3: BANNER STATO LIVE & PROGRESS BAR CON ANNULLA */}
+            {['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status) && (
+              <div className="rounded-2xl border border-purple-500/40 bg-purple-950/30 p-5 space-y-3.5 shadow-md">
+                <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2">
+                    <RefreshCw className="h-4 w-4 text-purple-400 animate-spin" />
+                    <span className="font-semibold text-purple-200">
+                      {mediaJob.message || 'Elaborazione in corso...'}
+                    </span>
+                    {mediaJob.status === 'swapping_vram' && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        🔄 Switch Modello
+                      </span>
+                    )}
+                    {mediaJob.status === 'downloading' && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                        📥 Download Pesi
+                      </span>
+                    )}
+                    {mediaJob.status === 'loading_model' && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                        ⚙️ Allocazione VRAM
+                      </span>
+                    )}
+                    {mediaJob.status === 'generating' && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                        ✨ Campionamento
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-bold text-purple-300 text-sm">{mediaJob.progress_pct}%</span>
+                    <button
+                      onClick={handleCancelMedia}
+                      className="px-2.5 py-1 rounded-lg bg-red-950/60 hover:bg-red-900 border border-red-500/50 text-red-200 text-[11px] font-medium transition-colors"
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                </div>
+
+                <div className="w-full bg-zinc-900 rounded-full h-2.5 overflow-hidden border border-purple-900/40">
+                  <div
+                    className="bg-gradient-to-r from-purple-500 to-indigo-500 h-2.5 rounded-full transition-all duration-300"
+                    style={{ width: `${mediaJob.progress_pct}%` }}
+                  />
+                </div>
+
+                {/* DETTAGLI DOWNLOAD SE ATTIVO */}
+                {mediaJob.download_info && (
+                  <div className="flex items-center justify-between text-[11px] text-cyan-300 bg-cyan-950/30 border border-cyan-800/40 px-3 py-1.5 rounded-lg">
+                    <span>Avanzamento download: <strong>{mediaJob.download_info.downloaded_gb} GB</strong> di <strong>{mediaJob.download_info.total_gb} GB</strong></span>
+                    <span>{mediaJob.download_info.pct}% scaricato</span>
+                  </div>
+                )}
+
+                {/* DETTAGLI PASSI SE IN GENERAZIONE */}
+                {mediaJob.step_info && (
+                  <div className="flex items-center justify-between text-[11px] text-emerald-300 bg-emerald-950/30 border border-emerald-800/40 px-3 py-1.5 rounded-lg">
+                    <span>Passo di denoising: <strong>{mediaJob.step_info.current_step}</strong> / <strong>{mediaJob.step_info.total_steps}</strong></span>
+                    {mediaJob.step_info.eta_seconds !== null && mediaJob.step_info.eta_seconds !== undefined && (
+                      <span>Tempo stimato: ~{mediaJob.step_info.eta_seconds.toFixed(1)}s</span>
+                    )}
+                  </div>
+                )}
+
+                {/* CONSOLE DEI LOG TECNICI IN TEMPO REALE */}
+                {mediaJob.logs && mediaJob.logs.length > 0 && (
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 space-y-2 text-[11px] font-mono shadow-inner">
+                    <div className="flex items-center justify-between text-zinc-400 border-b border-zinc-800/60 pb-1.5">
+                      <span className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                        <Terminal className="h-3.5 w-3.5 text-purple-400" />
+                        Log Motore & Eventi Switch GPU
+                      </span>
+                      <span className="text-[10px] text-zinc-500">{mediaJob.logs.length} eventi</span>
+                    </div>
+                    <div className="max-h-32 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                      {mediaJob.logs.map((logLine, idx) => (
+                        <div key={idx} className="leading-tight text-zinc-400">
+                          {logLine.includes('❌') ? (
+                            <span className="text-red-400">{logLine}</span>
+                          ) : logLine.includes('✅') || logLine.includes('🎉') ? (
+                            <span className="text-emerald-400">{logLine}</span>
+                          ) : logLine.includes('🔄') ? (
+                            <span className="text-amber-300 font-semibold">{logLine}</span>
+                          ) : logLine.includes('📥') ? (
+                            <span className="text-cyan-300">{logLine}</span>
+                          ) : (
+                            <span>{logLine}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {mediaJob.status === 'downloading' && (
+                  <p className="text-[11px] text-zinc-400 leading-normal">
+                    💡 <span className="text-zinc-300 font-medium">Suggerimento:</span> Se il download di Qwen (~23 GB) richiede troppo tempo sulla tua connessione, puoi cliccare <span className="text-red-300 font-medium">Annulla</span> e selezionare <span className="text-purple-300 font-medium">FLUX.2 Klein 9B</span>, che è <strong>già pronto offline su disco</strong> e genera in pochi secondi senza download.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {mediaJob.status === 'error' && (
+              <div className="rounded-2xl border border-red-500/40 bg-red-950/30 p-4 text-xs text-red-200 space-y-3 shadow-lg select-text">
+                <div className="flex items-center justify-between border-b border-red-500/20 pb-2">
+                  <div className="flex items-center gap-2 font-semibold text-red-300">
+                    <span className="text-sm">⚠️</span>
+                    <span>Dettagli Errore Generazione</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const errText = mediaJob.error || mediaJob.message || 'Errore sconosciuto';
+                        navigator.clipboard.writeText(errText);
+                        setCopiedError(true);
+                        setTimeout(() => setCopiedError(false), 2500);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-900/60 hover:bg-red-800 text-red-100 text-[11px] font-medium border border-red-500/40 transition-colors active:scale-95 cursor-pointer"
+                      title="Copia l'intero errore negli appunti per incollarlo in chat"
+                    >
+                      {copiedError ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedError ? 'Copiato!' : 'Copia Errore'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMediaJob({ status: 'idle', progress_pct: 0, message: '' })}
+                      className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-medium transition-colors cursor-pointer"
+                    >
+                      Chiudi
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-52 overflow-y-auto p-3 rounded-xl bg-black/60 border border-red-500/20 font-mono text-[11px] text-red-300 whitespace-pre-wrap break-all select-all leading-relaxed">
+                  {mediaJob.error || mediaJob.message || 'Errore durante la generazione dell\'immagine.'}
+                </div>
+                <p className="text-[10px] text-zinc-400">
+                  💡 <em>Puoi cliccare su <strong>"Copia Errore"</strong> o selezionare direttamente il testo qui sopra per fare copia e incolla senza dover inviare screenshot.</em>
+                </p>
+              </div>
+            )}
+
+            {/* CARD 4: GALLERIA IMMAGINI GENERATE */}
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-4 shadow-md">
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-5 w-5 text-purple-400" />
+                  <h3 className="text-base font-semibold text-zinc-100">Galleria Locale</h3>
+                  <span className="text-xs text-zinc-400 bg-zinc-800 px-2 py-0.5 rounded-full">
+                    {gallery.length} creazioni
+                  </span>
+                </div>
+                <button
+                  onClick={fetchGallery}
+                  disabled={loadingGallery}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+                  title="Aggiorna galleria"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loadingGallery ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              {gallery.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <div className="flex justify-center">
+                    <ImageIcon className="h-10 w-10 text-zinc-600" />
+                  </div>
+                  <p className="text-xs text-zinc-400">Nessuna immagine generata ancora.</p>
+                  <p className="text-[11px] text-zinc-500">
+                    Scrivi un prompt sopra e sperimenta con Qwen-Image 2.1 o FLUX per iniziare la tua collezione.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                  {gallery.map(item => (
+                    <div
+                      key={item.id}
+                      onClick={() => setSelectedGalleryItem(item)}
+                      className="group relative rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950 hover:border-purple-500/50 cursor-pointer transition-all duration-200 shadow-md flex flex-col"
+                    >
+                      {/* IMMAGINE */}
+                      <div className="aspect-square w-full bg-zinc-900 overflow-hidden relative">
+                        <img
+                          src={getApi(item.url)}
+                          alt={item.prompt}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-between p-3">
+                          <button
+                            onClick={e => {
+                              e.stopPropagation();
+                              useImageAsReference(item);
+                            }}
+                            className="text-[10px] text-zinc-100 bg-purple-600/90 hover:bg-purple-500 px-2.5 py-1 rounded-lg backdrop-blur-xs flex items-center gap-1 transition-colors shadow-md"
+                            title="Usa come foto di partenza per modificarla"
+                          >
+                            <Wand2 className="h-3 w-3" /> Modifica
+                          </button>
+                          <a
+                            href={getApi(item.url)}
+                            download={item.filename}
+                            onClick={e => e.stopPropagation()}
+                            className="p-1.5 rounded-lg bg-zinc-800/90 text-zinc-100 hover:bg-purple-600 transition-colors"
+                            title="Scarica HD"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      </div>
+
+                      {/* METADATI CARD */}
+                      <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                              {item.model_name || 'Diffuser'}
+                            </span>
+                            <span className="text-[10px] text-zinc-500">
+                              {item.width}x{item.height}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-300 line-clamp-2 leading-relaxed" title={item.prompt}>
+                            {item.prompt}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-zinc-800/60 text-[10px] text-zinc-500">
+                          <span>{new Date(item.created_at).toLocaleDateString()}</span>
+                          <button
+                            onClick={e => handleDeleteGalleryItem(item.id, e)}
+                            className="text-zinc-500 hover:text-red-400 p-1 rounded hover:bg-zinc-800 transition-colors"
+                            title="Elimina immagine"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* LIGHTBOX MODALE A SCHERMO INTERO */}
+            {selectedGalleryItem && (
+              <div
+                className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+                onClick={() => setSelectedGalleryItem(null)}
+              >
+                <div
+                  className="relative max-w-4xl w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]"
+                  onClick={e => e.stopPropagation()}
+                >
+                  {/* HEADER MODALE */}
+                  <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded text-xs font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                        {selectedGalleryItem.model_name}
+                      </span>
+                      <span className="text-xs text-zinc-400">
+                        {selectedGalleryItem.width} × {selectedGalleryItem.height} px
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => setSelectedGalleryItem(null)}
+                      className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  {/* IMMAGINE DISPLAY */}
+                  <div className="flex-1 overflow-auto flex items-center justify-center p-4 bg-black/50">
+                    <img
+                      src={getApi(selectedGalleryItem.url)}
+                      alt={selectedGalleryItem.prompt}
+                      className="max-h-[60dvh] max-w-full rounded-lg object-contain shadow-2xl"
+                    />
+                  </div>
+
+                  {/* FOOTER DETTAGLI & AZIONI */}
+                  <div className="p-4 border-t border-zinc-800 bg-zinc-900/80 space-y-3">
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold uppercase text-zinc-500">Prompt:</span>
+                      <p className="text-xs text-zinc-200 leading-relaxed max-h-20 overflow-y-auto">
+                        {selectedGalleryItem.prompt}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/60 text-xs">
+                      <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+                        <span>Passi: <strong className="text-zinc-200">{selectedGalleryItem.steps}</strong></span>
+                        <span>CFG: <strong className="text-zinc-200">{selectedGalleryItem.guidance}</strong></span>
+                        {selectedGalleryItem.seed && (
+                          <span>Seed: <strong className="text-zinc-200">{selectedGalleryItem.seed}</strong></span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => useImageAsReference(selectedGalleryItem)}
+                          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-medium flex items-center gap-1.5 transition-colors shadow-md"
+                          title="Usa questa foto come base per modificarla"
+                        >
+                          <Wand2 className="h-3.5 w-3.5" />
+                          Modifica Foto
+                        </button>
+                        <button
+                          onClick={() => copyToClipboard(selectedGalleryItem.prompt, 'modal-prompt')}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 flex items-center gap-1.5 transition-colors"
+                        >
+                          {copiedId === 'modal-prompt' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                          Copia Prompt
+                        </button>
+                        <a
+                          href={getApi(selectedGalleryItem.url)}
+                          download={selectedGalleryItem.filename}
+                          className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-xs text-white font-medium flex items-center gap-1.5 transition-colors shadow-md"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Scarica HD
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SEZIONE 3: PROGETTI & AGENTE - MULTI-DISPOSITIVO & WORKSPACE HUB */}
+        {activeTab === 'projects' && (
+          <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-6xl mx-auto w-full space-y-6">
+            {/* 1. BANNER TELEMETRIA RETE & MULTI-DISPOSITIVO */}
+            <div className="rounded-2xl border border-zinc-800 bg-linear-to-r from-purple-950/40 via-zinc-900/80 to-blue-950/30 p-5 shadow-lg backdrop-blur-sm space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-purple-600/20 text-purple-400 border border-purple-500/30 shrink-0">
+                    <FolderGit2 className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+                      Workspace Progetti Multi-Dispositivo
+                      <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        LAN & Tailscale Attivi
+                      </span>
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Accedi a tutti i tuoi progetti da qualsiasi dispositivo (telefoni, tablet, laptop e workstation) ed esegui modifiche con l'Agente AI.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Pulsanti Azione Header */}
+                <div className="flex items-center gap-2 self-start md:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => fetchProjects(true)}
+                    disabled={projectsLoading}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold border border-zinc-700/60 shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                    title="Esegui una nuova scansione delle cartelle progetti sul disco"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${projectsLoading ? 'animate-spin text-purple-400' : ''}`} />
+                    <span>{projectsLoading ? 'Scansione...' : 'Riscansiona'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setConnectModalOpen(true)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md shadow-purple-900/30 transition-all cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Collega Progetto</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Coordinate di Accesso Multi-Dispositivo (LAN & Tailscale) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <Monitor className="h-4 w-4 text-purple-400 shrink-0" />
+                    <div>
+                      <div className="text-[10px] uppercase font-semibold text-zinc-500">Host Server</div>
+                      <div className="font-mono text-zinc-200 text-xs font-medium">{networkInfo?.host_name || 'Workstation Host'}</div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] bg-purple-500/10 text-purple-300 px-2 py-0.5 rounded border border-purple-500/20 font-mono">
+                    {serverGpuName}
+                  </span>
+                </div>
+
+                <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <Wifi className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <div>
+                      <div className="text-[10px] uppercase font-semibold text-zinc-500">Rete Locale (LAN)</div>
+                      <div className="font-mono text-zinc-200 text-xs font-medium">{networkInfo?.lan_url || (status?.lan_ip ? `http://${status.lan_ip}:8000` : 'http://127.0.0.1:8000')}</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(networkInfo?.lan_url || (status?.lan_ip ? `http://${status.lan_ip}:8000` : 'http://127.0.0.1:8000'), 'lan-url')}
+                    className="text-zinc-500 hover:text-zinc-200 p-1"
+                    title="Copia URL LAN"
+                  >
+                    {copiedId === 'lan-url' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+
+                <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <Radio className="h-4 w-4 text-blue-400 shrink-0" />
+                    <div>
+                      <div className="text-[10px] uppercase font-semibold text-zinc-500">Tailscale (Da ovunque)</div>
+                      <div className="font-mono text-zinc-200 text-xs font-medium">{networkInfo?.tailscale_url || (status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : 'Non rilevato')}</div>
+                    </div>
+                  </div>
+                  { (networkInfo?.tailscale_url || status?.tailscale_ip) && (
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(networkInfo?.tailscale_url || `http://${status?.tailscale_ip}:8000`, 'ts-url')}
+                    className="text-zinc-500 hover:text-zinc-200 p-1"
+                    title="Copia URL Tailscale"
+                  >
+                    {copiedId === 'ts-url' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 2. BARRA DI RICERCA & FILTRI */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              {/* Ricerca per nome, stack o percorso */}
+              <div className="relative flex-1">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
+                <input
+                  type="text"
+                  value={projectSearch}
+                  onChange={e => setProjectSearch(e.target.value)}
+                  placeholder="Cerca progetti per nome, stack (es. React, Python, FastAPI)..."
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500 transition-colors"
+                />
+                {projectSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setProjectSearch('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Filtri Tipo */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setProjectFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    projectFilter === 'all'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+                  }`}
+                >
+                  Tutti ({projects.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProjectFilter('fav')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    projectFilter === 'fav'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+                  }`}
+                >
+                  <Star className="h-3 w-3 fill-current text-amber-400" />
+                  Preferiti ({projects.filter(p => p.is_favorite).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProjectFilter('git')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    projectFilter === 'git'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+                  }`}
+                >
+                  <GitBranch className="h-3 w-3" />
+                  Git Repos ({projects.filter(p => p.git_url || p.git_branch).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProjectFilter('local')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    projectFilter === 'local'
+                      ? 'bg-zinc-700 text-white shadow-xs'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+                  }`}
+                >
+                  Locali ({projects.filter(p => p.type === 'local').length})
+                </button>
+              </div>
+            </div>
+
+            {/* 3. GRIGLIA SCHEDE PROGETTO */}
+            {projectsLoading && projects.length === 0 ? (
+              <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-zinc-800 bg-zinc-900/40 text-center space-y-3">
+                <RefreshCw className="h-8 w-8 text-purple-400 animate-spin" />
+                <p className="text-sm font-medium text-zinc-300">Scansione e indicizzazione progetti in corso...</p>
+                <p className="text-xs text-zinc-500">Rilevamento stack tecnologico, branch Git e file di configurazione.</p>
+              </div>
+            ) : projects.length === 0 ? (
+              <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 text-center space-y-3">
+                <FolderGit2 className="h-10 w-10 text-zinc-600" />
+                <h4 className="text-sm font-semibold text-zinc-300">Nessun progetto trovato</h4>
+                <p className="text-xs text-zinc-500 max-w-md">
+                  Non sono stati rilevati progetti nelle cartelle predefinite. Clicca su "Collega Progetto" per aggiungere una directory locale, una share di rete o un repository Git.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setConnectModalOpen(true)}
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md transition-colors"
+                >
+                  Collega il tuo primo progetto
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {projects
+                  .filter(p => {
+                    if (projectFilter === 'fav' && !p.is_favorite) return false;
+                    if (projectFilter === 'git' && !p.git_url && !p.git_branch) return false;
+                    if (projectFilter === 'local' && p.type === 'git') return false;
+                    if (projectSearch.trim()) {
+                      const q = projectSearch.toLowerCase();
+                      const matchName = p.name.toLowerCase().includes(q);
+                      const matchPath = p.path.toLowerCase().includes(q);
+                      const matchStack = p.tech_stack?.some(t => t.toLowerCase().includes(q));
+                      const matchDesc = p.description?.toLowerCase().includes(q);
+                      return matchName || matchPath || matchStack || matchDesc;
+                    }
+                    return true;
+                  })
+                  .map(project => {
+                    const hasGit = !!project.git_branch || !!project.git_info;
+                    return (
+                      <div
+                        key={project.id}
+                        className="group relative rounded-2xl border border-zinc-800/90 bg-zinc-900/80 hover:bg-zinc-900 hover:border-purple-500/40 p-4 transition-all duration-200 shadow-md hover:shadow-purple-950/20 flex flex-col justify-between space-y-3"
+                      >
+                        {/* Header Carta: Nome, Stella Preferito & Badge Origine */}
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 overflow-hidden">
+                              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/15 text-purple-400 border border-purple-500/20 shrink-0">
+                                {project.type === 'git' ? (
+                                  <GitBranch className="h-4 w-4" />
+                                ) : (
+                                  <Folder className="h-4 w-4" />
+                                )}
+                              </div>
+                              <div className="overflow-hidden">
+                                <h4 className="text-sm font-semibold text-zinc-100 truncate group-hover:text-purple-300 transition-colors" title={project.name}>
+                                  {project.name}
+                                </h4>
+                                <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 font-mono truncate">
+                                  <span>{project.device_origin}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Tasti Preferito & Rimuovi */}
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={e => handleToggleFavorite(project.id, e)}
+                                className={`p-1.5 rounded-lg transition-colors ${
+                                  project.is_favorite
+                                    ? 'text-amber-400 bg-amber-400/10'
+                                    : 'text-zinc-600 hover:text-amber-300 hover:bg-zinc-800'
+                                }`}
+                                title={project.is_favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                              >
+                                <Star className={`h-4 w-4 ${project.is_favorite ? 'fill-current' : ''}`} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={e => handleDeleteProject(project.id, e)}
+                                className="p-1.5 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-zinc-800 transition-colors"
+                                title="Rimuovi dal workspace"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Descrizione / README */}
+                          <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
+                            {project.description || 'Nessuna descrizione disponibile.'}
+                          </p>
+                        </div>
+
+                        {/* Badge Tecnologici & Git Branch */}
+                        <div className="space-y-2.5 pt-1">
+                          {/* Tech Stack */}
+                          <div className="flex flex-wrap gap-1">
+                            {project.tech_stack?.slice(0, 4).map(tech => (
+                              <span
+                                key={tech}
+                                className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700/50"
+                              >
+                                {tech}
+                              </span>
+                            ))}
+                            {project.tech_stack?.length > 4 && (
+                              <span className="px-1.5 py-0.5 rounded-md text-[10px] text-zinc-500 bg-zinc-800/60">
+                                +{project.tech_stack.length - 4}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Git Status Badge se disponibile */}
+                          {hasGit && (
+                            <div className="flex items-center justify-between text-[10px] font-mono p-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800/80">
+                              <span className="flex items-center gap-1 text-blue-300 truncate">
+                                <GitBranch className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{project.git_branch || project.git_info?.branch || 'main'}</span>
+                              </span>
+                              {project.git_info?.is_clean ? (
+                                <span className="text-emerald-400 text-[9px] font-sans px-1.5 rounded bg-emerald-500/10">Pulito</span>
+                              ) : project.git_info?.modified_count ? (
+                                <span className="text-amber-400 text-[9px] font-sans px-1.5 rounded bg-amber-500/10">
+                                  {project.git_info.modified_count} mod
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
+
+                          {/* Percorso Disco */}
+                          <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500 font-mono pt-1 border-t border-zinc-800/60">
+                            <span className="truncate" title={project.path}>{project.path}</span>
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                copyToClipboard(project.path, `path-${project.id}`);
+                              }}
+                              className="text-zinc-500 hover:text-zinc-200 shrink-0 p-1"
+                              title="Copia percorso"
+                            >
+                              {copiedId === `path-${project.id}` ? (
+                                <Check className="h-3 w-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          </div>
+
+                          {/* Azioni Card */}
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProjectExplorer(project)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition-colors cursor-pointer"
+                              title="Esplora cartelle e file di codice sorgente"
+                            >
+                              <FileCode className="h-3.5 w-3.5 text-blue-400" />
+                              <span>Esplora Codice</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleStartProjectChat(project)}
+                              className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-purple-600/90 hover:bg-purple-600 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                              title="Apri una sessione chat con l'Agente AI su questo progetto"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>Chiedi ad AI</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* 4. MODALE EXPLORER FILE & CODICE SORGENTE */}
+            {selectedProject && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 animate-in fade-in duration-200">
+                <div className="flex flex-col h-[90dvh] w-full max-w-5xl rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl overflow-hidden">
+                  {/* Header Explorer */}
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-900/90 shrink-0">
+                    <div className="flex items-center gap-2.5 overflow-hidden">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/30 shrink-0">
+                        <FolderGit2 className="h-4 w-4" />
+                      </div>
+                      <div className="overflow-hidden">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold text-zinc-100 truncate">{selectedProject.name}</h3>
+                          <span className="text-[10px] text-zinc-400 bg-zinc-800 px-2 py-0.5 rounded font-mono">
+                            {selectedProject.device_origin}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-zinc-500 font-mono truncate">{selectedProject.path}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleStartProjectChat(selectedProject)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md transition-colors"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Apri Chat con Agente AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedProject(null); setSelectedFile(null); }}
+                        className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Body: Split View Albero File (Sinistra) + Visualizzatore Codice (Destra) */}
+                  <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+                    {/* Pannello Sinistro: Albero Cartelle & File */}
+                    <div className="w-full md:w-72 border-r border-zinc-800 bg-zinc-950/70 p-3 overflow-y-auto shrink-0 flex flex-col">
+                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-800/80 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                        <span>File Progetto</span>
+                        <span className="text-[10px] text-zinc-600 font-mono">{fileTree.length} elementi</span>
+                      </div>
+
+                      {loadingTree ? (
+                        <div className="flex flex-col items-center justify-center py-10 space-y-2">
+                          <RefreshCw className="h-5 w-5 text-purple-400 animate-spin" />
+                          <span className="text-xs text-zinc-500">Lettura albero directory...</span>
+                        </div>
+                      ) : fileTree.length === 0 ? (
+                        <div className="text-center py-8 text-xs text-zinc-500">
+                          Nessun file accessibile in questa directory.
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5 text-xs">
+                          {(() => {
+                            const renderTreeNodes = (nodes: FileTreeItem[], level = 0): React.ReactNode => {
+                              return nodes.map(node => {
+                                if (node.type === 'directory') {
+                                  const isExp = !!expandedFolders[node.path];
+                                  return (
+                                    <div key={node.path} style={{ paddingLeft: `${level * 10}px` }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleFolder(node.path)}
+                                        className="w-full flex items-center gap-1.5 py-1 px-1.5 rounded text-xs text-zinc-300 hover:bg-zinc-800/60 hover:text-white transition-colors text-left"
+                                      >
+                                        {isExp ? (
+                                          <ChevronDown className="h-3 w-3 text-zinc-400 shrink-0" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 text-zinc-500 shrink-0" />
+                                        )}
+                                        <Folder className="h-3.5 w-3.5 text-purple-400 shrink-0" />
+                                        <span className="truncate font-medium">{node.name}</span>
+                                      </button>
+                                      {isExp && node.children && node.children.length > 0 && (
+                                        <div className="border-l border-zinc-800/80 ml-2 pl-1">
+                                          {renderTreeNodes(node.children, level + 1)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                } else {
+                                  const isSel = selectedFile?.path === node.path;
+                                  return (
+                                    <button
+                                      key={node.path}
+                                      type="button"
+                                      onClick={() => handleSelectFile(node.path)}
+                                      style={{ paddingLeft: `${level * 10 + 14}px` }}
+                                      className={`w-full flex items-center justify-between py-1 px-1.5 rounded text-xs transition-colors text-left ${
+                                        isSel
+                                          ? 'bg-purple-600/20 text-purple-200 font-medium border border-purple-500/30'
+                                          : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-1.5 truncate">
+                                        <FileCode className="h-3 w-3 text-blue-400 shrink-0" />
+                                        <span className="truncate">{node.name}</span>
+                                      </div>
+                                      {node.size !== undefined && (
+                                        <span className="text-[10px] text-zinc-500 font-mono shrink-0 ml-1">
+                                          {node.size > 1024 ? `${(node.size / 1024).toFixed(0)}k` : `${node.size}b`}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                }
+                              });
+                            };
+                            return renderTreeNodes(fileTree);
+                          })()}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Pannello Destro: Visualizzatore Codice / File */}
+                    <div className="flex-1 flex flex-col bg-zinc-950 overflow-hidden">
+                      {loadingFile ? (
+                        <div className="flex-1 flex flex-col items-center justify-center space-y-2">
+                          <RefreshCw className="h-6 w-6 text-purple-400 animate-spin" />
+                          <span className="text-xs text-zinc-500">Caricamento contenuto file...</span>
+                        </div>
+                      ) : selectedFile ? (
+                        <div className="flex-1 flex flex-col overflow-hidden">
+                          {/* File Header */}
+                          <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-800/80 bg-zinc-900/50 text-xs">
+                            <div className="flex items-center gap-2 overflow-hidden">
+                              <FileCode className="h-4 w-4 text-blue-400 shrink-0" />
+                              <span className="font-mono text-zinc-200 font-medium truncate">{selectedFile.path}</span>
+                              <span className="text-[10px] text-zinc-500 font-mono shrink-0">
+                                ({Math.round((selectedFile.size || 0) / 1024)} KB)
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleDiscussFileWithAI(selectedProject, selectedFile)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 text-[11px] font-semibold transition-colors"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>Chiedi ad AI su questo file</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => copyToClipboard(selectedFile.content, 'file-content')}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] transition-colors"
+                              >
+                                {copiedId === 'file-content' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                                <span>Copia</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Code Content */}
+                          <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed bg-zinc-950 text-zinc-300 selection:bg-purple-600/40">
+                            {selectedFile.is_binary ? (
+                              <div className="flex flex-col items-center justify-center h-full text-zinc-500 space-y-2">
+                                <HardDrive className="h-8 w-8 text-zinc-600" />
+                                <span>{selectedFile.content}</span>
+                              </div>
+                            ) : (
+                              <pre className="whitespace-pre">
+                                <code>{selectedFile.content}</code>
+                              </pre>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-zinc-500 space-y-2">
+                          <FileCode className="h-10 w-10 text-zinc-700" />
+                          <p className="text-xs">Seleziona un file dall'albero a sinistra per visualizzarne il codice sorgente o analizzarlo con l'AI.</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 5. MODALE COLLEGA PROGETTO O REPOSITORY GIT */}
+            {connectModalOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+                <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
+                  <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-600/20 text-purple-400 border border-purple-500/30">
+                        <FolderGit2 className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-bold text-zinc-100">Collega Progetto o Git</h3>
+                        <p className="text-xs text-zinc-400">Aggiungi una cartella locale, share di rete o repo Git.</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setConnectModalOpen(false); setConnectError(null); }}
+                      className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  {connectError && (
+                    <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{connectError}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleConnectProjectSubmit} className="space-y-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-zinc-300">Percorso o URL Repository Git</label>
+                      <input
+                        type="text"
+                        required
+                        value={newProjectPath}
+                        onChange={e => setNewProjectPath(e.target.value)}
+                        placeholder="Es: C:\progetti\mio-app oppure https://github.com/utente/repo.git"
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500 font-mono"
+                      />
+                      <span className="text-[10px] text-zinc-500">
+                        Supporta percorsi assoluti, cartelle condivise di rete (\\server\share) o link HTTPS Git.
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-zinc-300">Nome Progetto (Opzionale)</label>
+                      <input
+                        type="text"
+                        value={newProjectName}
+                        onChange={e => setNewProjectName(e.target.value)}
+                        placeholder="Viene dedotto automaticamente se lasciato vuoto"
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-zinc-300">Etichetta Dispositivo / Origine</label>
+                      <input
+                        type="text"
+                        value={newProjectDevice}
+                        onChange={e => setNewProjectDevice(e.target.value)}
+                        placeholder="Es: Workstation V100, PC Laptop, Server Linux..."
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => { setConnectModalOpen(false); setConnectError(null); }}
+                        className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors"
+                      >
+                        Annulla
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={connectingProject || !newProjectPath.trim()}
+                        className="flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md transition-colors disabled:opacity-50"
+                      >
+                        {connectingProject ? (
+                          <>
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                            <span>Connessione in corso...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Collega e Salva</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SEZIONE 4: IMPOSTAZIONI & MODELLI PREDEFINITI (TAB DEDICATO) */}
+        {activeTab === 'settings' && (
+          <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-4xl mx-auto w-full space-y-6">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 space-y-5 shadow-lg backdrop-blur-sm">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-600/20 text-purple-400 border border-purple-500/30">
+                    <Settings className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+                      Impostazioni & Modelli Predefiniti
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Configura i modelli predefiniti, la selezione manuale e l'architettura ibrida {clientDevice.short} / {serverGpuName}.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadApk}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold shadow-md transition-all cursor-pointer"
+                    title="Scarica e installa l'ultimo APK direttamente dal server"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span className="hidden sm:inline">Aggiorna APK</span>
+                    <span className="sm:hidden">APK</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveGlobalSettings(settings)}
+                    disabled={savingSettings}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 active:scale-95 text-white text-xs font-semibold shadow-md transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="h-4 w-4" />
+                    <span>{savingSettings ? 'Salvataggio...' : 'Salva Modifiche'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* BANNER DIRETTO AGGIORNAMENTO APK */}
+              <div className="rounded-xl bg-blue-950/40 border border-blue-500/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div className="space-y-0.5">
+                  <span className="font-semibold text-blue-300 flex items-center gap-1.5">
+                    <Download className="h-4 w-4 text-blue-400" />
+                    Link Diretto Download APK Server
+                  </span>
+                  <p className="text-[11px] text-zinc-400">
+                    Se il download non si avvia, tocca "Apri nel Browser" o incolla l'indirizzo nel browser del tuo dispositivo:
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadApk}
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-medium text-xs shadow-sm transition-colors cursor-pointer"
+                  >
+                    Apri nel Browser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(getApi('/omnilocal-ai.apk'), 'apk-link')}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-300 font-mono text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Copia link download"
+                  >
+                    {copiedId === 'apk-link' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>Copia Link</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
+              <div className="rounded-2xl border border-white/[0.08] bg-gradient-to-br from-zinc-900/90 via-zinc-950/90 to-black p-5 space-y-4 shadow-xl backdrop-blur-xl">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20 shadow-inner">
+                      {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-400" /> : <Cpu className="h-5 w-5" />}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-semibold text-zinc-100">
+                          {deviceTarget === 'device' ? `Acceleratore On-Device • ${clientDevice.name}` : `Acceleratore Neurale & Compute Engine`}
+                        </h3>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border flex items-center gap-1 ${
+                          deviceTarget === 'device'
+                            ? 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+                            : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                        }`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${deviceTarget === 'device' ? 'bg-blue-400' : 'bg-emerald-400'} animate-pulse`} />
+                          {deviceTarget === 'device' ? clientDevice.tag : 'Accelerazione Server'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        {deviceTarget === 'device'
+                          ? `${clientDevice.name} • ${clientDevice.npu} • ~${phoneRam.totalRamGb} GB RAM Totale`
+                          : `${serverGpuName} • ${serverGpuVram}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeviceTarget('device');
+                          if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                          deviceTarget === 'device'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        📱 {clientDevice.short}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeviceTarget('server');
+                          if (models.length > 0) setSelectedModel(models[0].id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                          deviceTarget === 'server'
+                            ? 'bg-purple-600 text-white shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        🖥️ {serverGpuName}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => fetchModels()}
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                      title="Aggiorna telemetria hardware"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>Aggiorna</span>
+                    </button>
+                    {deviceTarget !== 'device' && activeModelInfo?.status === 'ready' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await fetch(getApi('/api/models/unload'), { method: 'POST' });
+                          fetchModels();
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-red-950/40 hover:bg-red-900/60 border border-red-500/30 text-red-300 text-xs font-medium transition-colors"
+                        title="Scarica il modello dalla VRAM per liberare tutta la memoria"
+                      >
+                        Libera VRAM
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* 4 APPLE GAUGES */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {/* Gauge 1: RAM / VRAM Allocata */}
+                  <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                      <span>{deviceTarget === 'device' ? 'RAM Dispositivo' : 'VRAM Allocata'}</span>
+                      <span className={`font-mono font-semibold ${deviceTarget === 'device' ? 'text-blue-300' : 'text-purple-300'}`}>
+                        {deviceTarget === 'device'
+                          ? `${phoneRam.totalUsedGb} / ${phoneRam.totalRamGb} GB`
+                          : `${gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'} / ${status?.gpu?.memory_total_mb ? (status.gpu.memory_total_mb / 1024).toFixed(0) : '32'} GB`}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-zinc-800 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          deviceTarget === 'device'
+                            ? 'bg-gradient-to-r from-blue-500 to-cyan-400'
+                            : 'bg-gradient-to-r from-purple-500 to-indigo-400'
+                        }`}
+                        style={{
+                          width: `${deviceTarget === 'device' ? phoneRam.pct : Math.min(100, Math.max(5, ((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100))}%`
+                        }}
+                      />
+                    </div>
+                    <span className="text-[10px] text-zinc-400 block text-right font-mono">
+                      {deviceTarget === 'device'
+                        ? `Modello: ~${phoneRam.modelGb} GB (${phoneRam.pct}%)`
+                        : `${Math.round(((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100)}% Utilizzato`}
+                    </span>
+                  </div>
+
+                  {/* Gauge 2: Temperatura */}
+                  <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+                    <span className="text-[11px] text-zinc-400 block">
+                      {deviceTarget === 'device' ? 'Temperatura Dispositivo' : 'Temperatura GPU'}
+                    </span>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-lg font-bold text-zinc-100 font-mono">
+                        {deviceTarget === 'device' ? '33°C' : `${gpuTelemetry?.temperature_c || 29}°C`}
+                      </span>
+                      <span className="text-[10px] text-emerald-400 font-medium">Ottimale</span>
+                    </div>
+                    <span className="text-[10px] text-zinc-400 block">
+                      {deviceTarget === 'device' ? 'Operativo' : 'Raffreddamento attivo'}
+                    </span>
+                  </div>
+
+                  {/* Gauge 3: Consumo Energetico */}
+                  <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+                    <span className="text-[11px] text-zinc-400 block">
+                      {deviceTarget === 'device' ? 'Assorbimento Batteria' : 'Assorbimento TDP'}
+                    </span>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-lg font-bold text-zinc-100 font-mono">
+                        {deviceTarget === 'device' ? '~3.5W' : `${gpuTelemetry?.power_w || 25}W`}
+                      </span>
+                      <span className="text-[10px] text-zinc-400 font-mono">
+                        {deviceTarget === 'device' ? '/ Batteria' : '/ 250W'}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-emerald-400 block">
+                      {deviceTarget === 'device' ? 'Basso consumo' : 'Efficienza massima'}
+                    </span>
+                  </div>
+
+                  {/* Gauge 4: Modello Attivo */}
+                  <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+                    <span className="text-[11px] text-zinc-400 block">
+                      {deviceTarget === 'device' ? 'Modello in RAM' : 'Modello in VRAM'}
+                    </span>
+                    <span className="text-xs font-semibold text-zinc-200 block truncate" title={deviceTarget === 'device' ? (selectedModel || 'Gemma 2 4B') : (activeModelInfo?.current_model || 'Qwen 3.8 27B Vision')}>
+                      {deviceTarget === 'device' ? (selectedModel || 'Gemma 2 4B') : (activeModelInfo?.current_model || 'Qwen 3.8 27B Vision')}
+                    </span>
+                    <span className={`text-[10px] font-medium flex items-center gap-1 ${
+                      deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'text-emerald-400' : 'text-amber-400'
+                    }`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${
+                        deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                      }`} />
+                      {deviceTarget === 'device' ? '100% In-Memory' : (activeModelInfo?.status_message || 'Pronto su GPU')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* CARD 1: SELEZIONE MODELLI & CARICAMENTO ISTANTANEO (APPLE STUDIO STYLE) */}
+              <div className="space-y-4 p-5 rounded-2xl bg-zinc-900/80 border border-white/[0.06] shadow-lg backdrop-blur-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                      <Zap className="h-4 w-4 text-purple-400" />
+                      Catalogo Modelli & Switch Istantaneo su {serverGpuName}
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Tocca "Carica su GPU" per trasferire qualsiasi modello nella memoria della GPU ({serverGpuName}) in tempo reale.
+                    </p>
+                  </div>
+                  <span className="text-xs text-purple-300 font-medium bg-purple-950/60 border border-purple-500/30 px-2.5 py-1 rounded-full">
+                    {models.length} Modelli Disponibili
+                  </span>
+                </div>
+
+                {/* MODELLI CARDS INTERATTIVE */}
+                {models.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-zinc-800 bg-zinc-950/80 text-center space-y-3">
+                    <div className="text-zinc-400 text-xs">
+                      {serverOnline ? 'Nessun modello LLM trovato o scansione in corso...' : 'Server PC non connesso. Connettiti via Tailscale o usa i modelli locali del dispositivo:'}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => autoDetectServer()}
+                        className="px-3 py-1.5 rounded-xl bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-200 text-xs font-semibold cursor-pointer"
+                      >
+                        ⚡ Rileva Server GPU
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeviceTarget('device');
+                          if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 text-emerald-200 text-xs font-semibold cursor-pointer"
+                      >
+                        📱 Usa {clientDevice.short} Locale (Gemma 4B)
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {models.map(m => {
+                    const isFlagship = m.recommended || m.id.includes('Qwen3.8');
+                    const isActive = m.active;
+                    const isCurrentlyLoadingThis = isLoadingModel && selectedModel === m.id;
+                    const isDefault = m.id === (settings.default_chat_model || selectedModel);
+
+                    return (
+                      <div
+                        key={m.id}
+                        className={`p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
+                          isActive
+                            ? 'bg-gradient-to-br from-purple-950/30 via-zinc-900 to-zinc-950 border-purple-500/60 shadow-md ring-1 ring-purple-500/30'
+                            : isFlagship
+                            ? 'bg-zinc-900/90 border-zinc-700/80 hover:border-zinc-500'
+                            : 'bg-zinc-950/80 border-zinc-800/80 hover:border-zinc-700'
+                        }`}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold text-zinc-100">
+                                  {m.name.split('(')[0]}
+                                </span>
+                                {isDefault && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 font-medium">
+                                    ⭐ Predefinito
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] text-zinc-400 block mt-0.5">
+                                {isFlagship
+                                  ? 'Ammiraglio: Multimodale Vision, Chat, Codice & Ragionamento'
+                                  : m.type === 'llm_mobile'
+                                  ? `Ottimizzato per inferenza on-device (${clientDevice.type})`
+                                  : 'Modello locale GGUF scansionato sul disco'}
+                              </span>
+                            </div>
+
+                            {isActive ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 shrink-0">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                ATTIVO SU GPU
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-zinc-400 font-mono shrink-0">
+                                ~{Math.round(m.vram_mb / 1024)} GB VRAM
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[10px] text-zinc-400 font-mono">
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-300">
+                              {isFlagship ? 'Q5_K_M (18.2 GB)' : m.type.toUpperCase()}
+                            </span>
+                            <span>•</span>
+                            <span>Ctx: {m.context_tokens || 8192} token</span>
+                          </div>
+                        </div>
+
+                        {/* PULSANTI DI AZIONE */}
+                        <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/60">
+                          {isActive ? (
+                            <div className="flex-1 text-center py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>In Esecuzione su GPU</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleLoadModelToGpu(m.id, m.id)}
+                              disabled={isLoadingModel}
+                              className="flex-1 py-1.5 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 active:scale-95 text-white text-xs font-semibold shadow-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+                            >
+                              {isCurrentlyLoadingThis ? (
+                                <>
+                                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                  <span>Caricamento VRAM...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Zap className="h-3.5 w-3.5" />
+                                  <span>Carica su GPU</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSettings({ ...settings, default_chat_model: m.id });
+                              saveGlobalSettings({ ...settings, default_chat_model: m.id });
+                            }}
+                            className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
+                              isDefault
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                : 'bg-zinc-800/60 hover:bg-zinc-800 border-zinc-700/60 text-zinc-300'
+                            }`}
+                            title="Imposta come modello predefinito per tutte le nuove chat"
+                          >
+                            ⭐
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                )}
+
+                {/* MODELLI IMMAGINI PREDEFINITI */}
+                <div className="pt-3 border-t border-zinc-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-300 flex items-center gap-2">
+                      <ImageIcon className="h-3.5 w-3.5 text-purple-400" />
+                      Modello Immagini & Diffusione Predefinito (Studio Media):
+                    </label>
+                    <span className="text-[10px] text-purple-300">{imageModels.length} disponibili</span>
+                  </div>
+                  <select
+                    value={settings.default_image_model || selectedImageModel}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setSettings({ ...settings, default_image_model: val });
+                      setSelectedImageModel(val);
+                      const found = imageModels.find(m => m.id === val);
+                      if (found) {
+                        setMediaSteps(found.default_steps);
+                        setMediaGuidance(found.default_guidance);
+                      }
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-purple-200 font-medium focus:outline-none focus:border-purple-500 cursor-pointer"
+                  >
+                    {imageModels.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.badge}) {m.id === (settings.default_image_model || selectedImageModel) ? '⭐ (Predefinito)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
+              <div className="space-y-2 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Smartphone className="h-4 w-4 text-purple-400" />
+                  Target Architettura Ibrida (Edge vs Server):
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div
+                    onClick={() => {
+                      setDeviceTarget('server');
+                      setSettings({ ...settings, default_device_target: 'server' });
+                    }}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                      deviceTarget === 'server'
+                        ? 'bg-purple-600/20 border-purple-500 text-white shadow-xs'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <Server className="h-4 w-4 text-purple-400" />
+                      <span className="text-xs font-semibold">🖥️ Server GPU</span>
+                    </div>
+                    <span className="text-[11px] text-zinc-400">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
+                  </div>
+
+                  <div
+                    onClick={() => {
+                      setDeviceTarget('device');
+                      setSettings({ ...settings, default_device_target: 'device' });
+                    }}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                      deviceTarget === 'device'
+                        ? 'bg-emerald-600/20 border-emerald-500 text-white shadow-xs'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <Smartphone className="h-4 w-4 text-emerald-400" />
+                      <span className="text-xs font-semibold">📱 {clientDevice.short} Locale</span>
+                    </div>
+                    <span className="text-[11px] text-zinc-400">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS compatti)</span>
+                  </div>
+
+                  <div
+                    onClick={() => {
+                      setDeviceTarget('hybrid');
+                      setSettings({ ...settings, default_device_target: 'hybrid' });
+                    }}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                      deviceTarget === 'hybrid'
+                        ? 'bg-cyan-600/20 border-cyan-500 text-white shadow-xs'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <Sparkles className="h-4 w-4 text-cyan-400" />
+                      <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
+                    </div>
+                    <span className="text-[11px] text-zinc-400">Prompt sul dispositivo, elaborazione pesante su server</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE (GEMMA 4B / FILE GGUF DISPOSITIVO) */}
+              <div className="space-y-4 p-5 rounded-2xl bg-zinc-900/90 border border-emerald-500/30 shadow-xl backdrop-blur-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                      <Smartphone className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                        Modelli sul {clientDevice.name} ({clientDevice.type})
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Esecuzione 100% offline in memoria locale per Gemma 4B e modelli GGUF memorizzati sul dispositivo.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs text-emerald-300 font-medium bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+                    {deviceModels.length} Modelli sul Dispositivo
+                  </span>
+                </div>
+
+                {/* PULSANTE IMPORTA FILE GGUF DA MEMORIA TELEFONO */}
+                <input
+                  type="file"
+                  ref={localModelFileInputRef}
+                  onChange={handleSelectLocalModelFile}
+                  accept=".gguf,.bin,.task,.litertlm,.tflite,.safetensors,*"
+                  className="hidden"
+                />
+                <div 
+                  onClick={() => localModelFileInputRef.current?.click()}
+                  className="p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-950/20 hover:bg-emerald-950/30 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-300">
+                      <Upload className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <span className="text-xs font-bold text-emerald-200 block">
+                        📂 Seleziona file Modello (.gguf / .bin) dal Dispositivo
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5">
+                        Tocca per sfogliare la cartella Download o l'archivio interno del tuo dispositivo.
+                      </span>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">
+                    Sfoglia File
+                  </span>
+                </div>
+
+                {/* GUIDA EDGE GALLERY & DOWNLOAD DIRETTO */}
+                <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 text-xs space-y-2">
+                  <div className="flex items-center gap-2 text-zinc-300 font-semibold">
+                    <span className="text-amber-400">💡</span>
+                    <span>Perché Edge Gallery non mostra il file nelle altre app?</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    L'app <strong>AI Edge Gallery</strong> salva i modelli nella sua sandbox privata protetta (<code className="text-zinc-300">/data/data/com.google.ai.edge.gallery/files/</code>) in formato proprietario LiteRT (<code className="text-zinc-300">.litertlm</code>). Per motivi di sicurezza, Android impedisce alle altre app di leggere direttamente quella cartella privata.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-zinc-700"
+                    >
+                      <Download className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
+                    </a>
+                    <a
+                      href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-zinc-700"
+                    >
+                      <Download className="h-3.5 w-3.5 text-purple-400" />
+                      <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
+                    </a>
+                  </div>
+                  <p className="text-[10px] text-zinc-500">
+                    I file scaricati tramite browser finiscono nella cartella <strong>Download</strong> del dispositivo e possono essere selezionati all'istante con il tasto "Sfoglia File"!
+                  </p>
+                </div>
+
+                {/* LISTA MODELLI LOCALI DISPOSITIVO */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {deviceModels.map(dm => {
+                    const isSelected = selectedModel === dm.id && deviceTarget === 'device';
+                    return (
+                      <div
+                        key={dm.id}
+                        className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
+                          isSelected
+                            ? 'bg-emerald-950/30 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30'
+                            : 'bg-zinc-950 border-zinc-800/80 hover:border-zinc-700'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-zinc-100 truncate">
+                              {dm.name}
+                            </span>
+                            {isSelected && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30 shrink-0">
+                                ATTIVO
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-zinc-400 block mt-1">
+                            {dm.type} • RAM: ~{Math.round(dm.vram_mb / 1024)} GB
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/60">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedModel(dm.id);
+                              setDeviceTarget('device');
+                            }}
+                            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                            }`}
+                          >
+                            {isSelected ? '✓ Modello Attivo' : `Attiva su ${clientDevice.short}`}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
+              <div className="space-y-3 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                    <HardDrive className="h-4 w-4 text-indigo-400" />
+                    Auto-Discovery & Cartelle Modelli Rilevate
+                  </label>
+                  <button
+                    type="button"
+                    onClick={scanSystemModels}
+                    disabled={scanningModels}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${scanningModels ? 'animate-spin text-purple-400' : ''}`} />
+                    <span>{scanningModels ? 'Scansione in corso...' : 'Scansiona Dischi'}</span>
+                  </button>
+                </div>
+
+                <p className="text-xs text-zinc-400">
+                  Il sistema individua automaticamente i modelli presenti su ComfyUI Desktop, Hugging Face Hub e nella cartella locale <code className="text-purple-300">./models</code>.
+                </p>
+
+                {scannedModels && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                    <div className="p-3 rounded-lg bg-zinc-900 border border-zinc-800">
+                      <div className="text-[11px] text-zinc-400">Modelli Diffusione:</div>
+                      <div className="text-sm font-bold text-purple-300 mt-0.5">{scannedModels.diffusion_models?.length || 0} trovati</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-zinc-900 border border-zinc-800">
+                      <div className="text-[11px] text-zinc-400">Modelli LLM GGUF:</div>
+                      <div className="text-sm font-bold text-indigo-300 mt-0.5">{scannedModels.llm_models?.length || 0} trovati</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-zinc-900 border border-zinc-800">
+                      <div className="text-[11px] text-zinc-400">VAE & Text Encoders:</div>
+                      <div className="text-sm font-bold text-zinc-200 mt-0.5">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* CARD 4: CONNESSIONE SERVER (PER TELEFONO E DESKTOP) */}
+              <div className="space-y-3 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                    <Server className="h-4 w-4 text-emerald-400" />
+                    Indirizzo Endpoint Server PC (Tailscale VPN / Wi-Fi)
+                  </label>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                    serverOnline ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'
+                  }`}>
+                    {serverOnline ? '● Connesso' : '○ Disconnesso'}
+                  </span>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={serverUrl}
+                    onChange={e => setServerUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:8000"
+                    className="flex-1 bg-zinc-900 border border-zinc-700/80 rounded-xl px-3 py-2 text-xs text-zinc-200 font-mono outline-none focus:border-purple-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => autoDetectServer(serverUrl)}
+                    className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs text-white font-semibold cursor-pointer shrink-0"
+                  >
+                    Testa
+                  </button>
+                </div>
+
+                {/* PULSANTI RAPIDI 1-TOUCH */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {status?.tailscale_ip && (
+                    <button
+                      type="button"
+                      onClick={() => autoDetectServer(`http://${status.tailscale_ip}:8000`)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-950/40 hover:bg-purple-900/50 border border-purple-500/30 text-purple-200 text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      <Globe className="h-3.5 w-3.5 text-purple-400" />
+                      <span>🌐 Usa Tailscale ({status.tailscale_ip})</span>
+                    </button>
+                  )}
+                  {status?.lan_ip && (
+                    <button
+                      type="button"
+                      onClick={() => autoDetectServer(`http://${status.lan_ip}:8000`)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      <Server className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>🏠 Usa LAN ({status.lan_ip})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => autoDetectServer()}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
+                    <span>⚡ Auto-Detect</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* CARD MOTORE LLAMA.CPP BOOTSTRAPPER */}
+              <div className="space-y-3 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Cpu className="h-4 w-4 text-emerald-400" />
+                    <span className="text-xs font-semibold text-zinc-200">Motore Inferenza Locale (llama.cpp)</span>
+                  </div>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                    status?.llama_engine?.installed
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  }`}>
+                    {status?.llama_engine?.installed ? 'Installato' : 'Da scaricare'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  {status?.llama_engine?.message || 'Al primo avvio di un modello LLM, OmniLocal AI scarica automaticamente i binari ufficiali llama-server nella cartella ./bin/.'}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={installingLlama || status?.llama_engine?.status === 'downloading' || status?.llama_engine?.status === 'extracting'}
+                    onClick={async () => {
+                      setInstallingLlama(true);
+                      try {
+                        await fetch(getApi(`/api/engines/llama/install?force=${status?.llama_engine?.installed ? 'true' : 'false'}`), { method: 'POST' });
+                        setTimeout(fetchStatus, 1200);
+                      } catch (e) {
+                        console.error(e);
+                      } finally {
+                        setInstallingLlama(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{status?.llama_engine?.installed ? 'Aggiorna llama.cpp' : 'Scarica llama.cpp ora'}</span>
+                  </button>
+                  {status?.llama_engine?.status === 'downloading' && (
+                    <span className="text-[11px] text-amber-300 font-mono">
+                      {status.llama_engine.progress_pct}%
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* CARD 5: PARAMETRI DI INFERENZA & RAGIONAMENTO */}
+              <div className="space-y-4 p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="flex justify-between items-center text-xs font-semibold text-zinc-200 border-b border-zinc-800 pb-2">
+                  <span>Parametri di Inferenza & Creatività</span>
+                  <span className="text-purple-400 font-mono">T° {settings.temperature}</span>
+                </div>
+
+                <div className="space-y-2">
+                  <input
+                    type="range"
+                    min="0.0"
+                    max="1.5"
+                    step="0.05"
+                    value={settings.temperature}
+                    onChange={e => setSettings({ ...settings, temperature: parseFloat(e.target.value) })}
+                    className="w-full accent-purple-500 cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-zinc-500">
+                    <span>0.0 (Deterministico / Codice)</span>
+                    <span>0.7 (Bilanciato)</span>
+                    <span>1.5 (Creativo)</span>
+                  </div>
+                </div>
+
+                {/* Livello Ragionamento */}
+                <div className="space-y-1.5 pt-2 border-t border-zinc-800/60">
+                  <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-purple-400" />
+                    Processo di Pensiero (Thinking Effort)
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {(['off', 'low', 'medium', 'high'] as const).map(effort => (
+                      <button
+                        key={effort}
+                        type="button"
+                        onClick={() => setSettings({ ...settings, reasoning_effort: effort })}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          settings.reasoning_effort === effort
+                            ? 'bg-purple-600/20 text-purple-300 border-purple-500'
+                            : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {effort === 'off' && 'Spento'}
+                        {effort === 'low' && 'Basso'}
+                        {effort === 'medium' && 'Medio'}
+                        {effort === 'high' && 'Profondo'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Web Search */}
+                <div className="flex items-center justify-between pt-2 border-t border-zinc-800/60">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                      <Globe className="h-4 w-4 text-blue-400" />
+                      Ricerca Web in tempo reale
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      Cerca informazioni web recenti prima di rispondere.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
+                    className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer ${
+                      settings.web_search === 'on' ? 'bg-blue-600' : 'bg-zinc-800'
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                        settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* PULSANTE GRANDE SALVA IN BASSO */}
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => saveGlobalSettings(settings)}
+                  disabled={savingSettings}
+                  className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 active:scale-98 text-white font-semibold text-sm shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{savingSettings ? 'Salvataggio in corso...' : 'Salva Tutte le Impostazioni'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

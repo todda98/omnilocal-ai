@@ -1,0 +1,322 @@
+"""
+OmniLocal AI - Automatic llama.cpp (llama-server) Bootstrapper
+Scarica ed estrae automaticamente i binari ufficiali di llama.cpp da GitHub Releases
+nella cartella locale ./bin/ al primo avvio, eliminando la necessità di installazioni manuali.
+"""
+
+import os
+import sys
+import stat
+import time
+import shutil
+import zipfile
+import tarfile
+import platform
+import tempfile
+import logging
+import threading
+import subprocess
+from pathlib import Path
+from typing import Dict, Any, List, Optional, Tuple
+import httpx
+
+from config import PROJECT_ROOT, load_config, save_config, _detect_llama_server
+
+logger = logging.getLogger("omnilocal.llama_bootstrap")
+
+GITHUB_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
+BIN_DIR = PROJECT_ROOT / "bin"
+
+_install_lock = threading.Lock()
+_install_state: Dict[str, Any] = {
+    "status": "idle",  # idle, checking, downloading, extracting, installed, error
+    "progress_pct": 0,
+    "downloaded_mb": 0.0,
+    "total_mb": 0.0,
+    "message": "",
+    "release_tag": None,
+    "binary_path": None,
+    "error": None,
+}
+
+
+def get_binary_name() -> str:
+    return "llama-server.exe" if sys.platform == "win32" else "llama-server"
+
+
+def get_llama_engine_status() -> Dict[str, Any]:
+    """Restituisce lo stato attuale dell'eseguibile llama-server e dell'eventuale download."""
+    detected = _detect_llama_server()
+    state = dict(_install_state)
+    state["installed"] = bool(detected and os.path.isfile(detected))
+    state["binary_path"] = detected
+    state["bin_dir"] = str(BIN_DIR)
+    if state["installed"] and state["status"] == "idle":
+        state["status"] = "installed"
+        state["progress_pct"] = 100
+        state["message"] = f"Pronto ({Path(detected).name})"
+    return state
+
+
+def _detect_nvidia_cuda() -> Tuple[bool, Optional[Tuple[int, int]]]:
+    """Verifica la presenza di GPU NVIDIA e la versione CUDA supportata dal driver."""
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi"], encoding="utf-8", errors="ignore", timeout=3
+        )
+        import re
+        m = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", out)
+        if m:
+            return True, (int(m.group(1)), int(m.group(2)))
+        return True, None
+    except Exception:
+        return False, None
+
+
+def _select_release_assets(assets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sceglie gli asset ufficiali più adatti per OS, architettura e GPU."""
+    arch = platform.machine().lower()
+    is_arm64 = arch in ("arm64", "aarch64")
+    arch_tag = "arm64" if is_arm64 else "x64"
+    has_nvidia, cuda_ver = _detect_nvidia_cuda()
+
+    def find_asset(prefix: str, required_substrings: List[str]) -> Optional[Dict[str, Any]]:
+        for a in assets:
+            name = (a.get("name") or "").lower()
+            if not a.get("browser_download_url"):
+                continue
+            if not name.startswith(prefix):
+                continue
+            if all(sub in name for sub in required_substrings):
+                return a
+        return None
+
+    selected: List[Dict[str, Any]] = []
+
+    if sys.platform == "win32":
+        if has_nvidia and not is_arm64:
+            prefer_cu13 = cuda_ver is not None and cuda_ver[0] >= 13
+            cuda_main = None
+            cuda_rt = None
+            cuda_candidates = ["cuda-13", "cuda-12.4", "cuda-12"] if prefer_cu13 else ["cuda-12.4", "cuda-12", "cuda-13"]
+            for cu_tag in cuda_candidates:
+                cuda_main = find_asset("llama-", [f"bin-win-{cu_tag}", f"-{arch_tag}.zip"])
+                if cuda_main:
+                    cuda_rt = find_asset("cudart-", [f"bin-win-{cu_tag}", f"-{arch_tag}.zip"])
+                    break
+
+            if cuda_main:
+                selected.append(cuda_main)
+                if cuda_rt:
+                    selected.append(cuda_rt)
+                return selected
+
+        for fb_pat in [f"bin-win-vulkan-{arch_tag}.zip", f"bin-win-cpu-{arch_tag}.zip"]:
+            fb = find_asset("llama-", [fb_pat])
+            if fb:
+                selected.append(fb)
+                return selected
+        return selected
+
+    if sys.platform == "darwin":
+        for mac_pat in [f"bin-macos-{arch_tag}.tar.gz", "bin-macos-arm64.tar.gz", "bin-macos-x64.tar.gz"]:
+            mac = find_asset("llama-", [mac_pat])
+            if mac:
+                selected.append(mac)
+                return selected
+        return selected
+
+    # Linux
+    if has_nvidia and not is_arm64:
+        for cu_tag in ["cuda-12", "cuda-13"]:
+            lin_cuda = find_asset("llama-", [f"bin-ubuntu-{cu_tag}", f"-{arch_tag}.tar.gz"])
+            if lin_cuda:
+                selected.append(lin_cuda)
+                rt = find_asset("cudart-", [f"bin-ubuntu-{cu_tag}", f"-{arch_tag}.tar.gz"])
+                if rt:
+                    selected.append(rt)
+                return selected
+
+    for lin_pat in [f"bin-ubuntu-vulkan-{arch_tag}.tar.gz", f"bin-ubuntu-{arch_tag}.tar.gz"]:
+        lin_fb = find_asset("llama-", [lin_pat])
+        if lin_fb:
+            selected.append(lin_fb)
+            return selected
+    return selected
+
+
+def _safe_extract_binary_files(archive_path: Path, dest_dir: Path) -> None:
+    """Estrae eseguibili e librerie in dest_dir prevenendo ZipSlip / TarSlip (path traversal)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest_dir.resolve()
+    keep_exts = {".exe", ".dll", ".so", ".dylib"}
+    binary_name = get_binary_name()
+
+    def is_wanted_file(filename: str) -> bool:
+        base = os.path.basename(filename)
+        if not base:
+            return False
+        ext = os.path.splitext(base)[1].lower()
+        return base == binary_name or ext in keep_exts or ".so." in base
+
+    if archive_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                base = os.path.basename(member.filename)
+                if not is_wanted_file(base):
+                    continue
+                target = (dest_dir / base).resolve()
+                target.relative_to(dest_resolved)  # Solleva ValueError se tenta traversal
+                with zf.open(member, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    else:
+        with tarfile.open(archive_path, "r:*") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                base = os.path.basename(member.name)
+                if not is_wanted_file(base):
+                    continue
+                target = (dest_dir / base).resolve()
+                target.relative_to(dest_resolved)
+                src = tf.extractfile(member)
+                if src is not None:
+                    with src, open(target, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    if sys.platform != "win32" and (base == binary_name or ".so" in base or base.endswith(".dylib")):
+                        os.chmod(target, os.stat(target).st_mode | stat.S_IXUSR | stat.S_IXGRP)
+
+
+def install_llama_server(force: bool = False, progress_cb=None) -> Dict[str, Any]:
+    """
+    Scarica ed estrae llama-server + runtime CUDA/ggml ufficiali dentro ./bin/.
+    Ritorna lo stato finale con `binary_path`.
+    """
+    global _install_state
+
+    with _install_lock:
+        existing = _detect_llama_server()
+        if not force and existing and os.path.isfile(existing):
+            _install_state.update({
+                "status": "installed",
+                "progress_pct": 100,
+                "message": f"llama-server già disponibile: {existing}",
+                "binary_path": existing,
+                "error": None,
+            })
+            return dict(_install_state)
+
+        try:
+            _install_state.update({
+                "status": "checking",
+                "progress_pct": 2,
+                "downloaded_mb": 0.0,
+                "total_mb": 0.0,
+                "message": "Ricerca ultima release ufficiale di llama.cpp su GitHub...",
+                "error": None,
+            })
+            if progress_cb:
+                progress_cb(_install_state["message"])
+
+            headers = {"User-Agent": "OmniLocal-AI/2.0", "Accept": "application/vnd.github+json"}
+            with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+                resp = client.get(GITHUB_RELEASES_API, headers=headers)
+                resp.raise_for_status()
+                releases = resp.json()
+
+            target_release = None
+            selected_assets: List[Dict[str, Any]] = []
+            for rel in releases:
+                assets = rel.get("assets") or []
+                if len(assets) < 3:
+                    continue
+                cand = _select_release_assets(assets)
+                if cand:
+                    target_release = rel
+                    selected_assets = cand
+                    break
+
+            if not target_release or not selected_assets:
+                raise RuntimeError("Nessun binario compatibile trovato nelle release ufficiali di llama.cpp.")
+
+            tag = target_release.get("tag_name", "latest")
+            total_bytes = sum(int(a.get("size") or 0) for a in selected_assets)
+            total_mb = round(total_bytes / (1024 * 1024), 1)
+            _install_state.update({
+                "status": "downloading",
+                "release_tag": tag,
+                "total_mb": total_mb,
+                "progress_pct": 5,
+                "message": f"Download llama.cpp ({tag}, {total_mb} MB)...",
+            })
+            if progress_cb:
+                progress_cb(_install_state["message"])
+
+            downloaded_total = 0
+            with tempfile.TemporaryDirectory(prefix="omnilocal_llama_") as tmpdir:
+                tmp_path = Path(tmpdir)
+                archive_paths: List[Path] = []
+
+                with httpx.Client(timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True) as dl_client:
+                    for asset in selected_assets:
+                        aname = asset["name"]
+                        url = asset["browser_download_url"]
+                        dest_archive = tmp_path / aname
+                        logger.info(f"Download asset llama.cpp: {aname} da {url}")
+
+                        with dl_client.stream("GET", url, headers={"User-Agent": "OmniLocal-AI/2.0"}) as stream:
+                            stream.raise_for_status()
+                            with open(dest_archive, "wb") as f:
+                                for chunk in stream.iter_bytes(chunk_size=1024 * 512):
+                                    if not chunk:
+                                        continue
+                                    f.write(chunk)
+                                    downloaded_total += len(chunk)
+                                    pct = 5 + int((downloaded_total / max(total_bytes, 1)) * 80)
+                                    _install_state.update({
+                                        "downloaded_mb": round(downloaded_total / (1024 * 1024), 1),
+                                        "progress_pct": min(85, pct),
+                                        "message": f"Download {aname} ({_install_state['downloaded_mb']}/{total_mb} MB)...",
+                                    })
+                        archive_paths.append(dest_archive)
+
+                _install_state.update({
+                    "status": "extracting",
+                    "progress_pct": 90,
+                    "message": f"Estrazione binari llama-server in {BIN_DIR}...",
+                })
+                if progress_cb:
+                    progress_cb(_install_state["message"])
+
+                for arch_file in archive_paths:
+                    _safe_extract_binary_files(arch_file, BIN_DIR)
+
+            final_bin = BIN_DIR / get_binary_name()
+            if not final_bin.is_file():
+                raise FileNotFoundError(f"Estrazione completata ma '{get_binary_name()}' non trovato in {BIN_DIR}.")
+
+            cfg = load_config()
+            cfg["llama_server_bin"] = str(final_bin)
+            save_config(cfg)
+
+            _install_state.update({
+                "status": "installed",
+                "progress_pct": 100,
+                "message": f"llama.cpp {tag} installato con successo in ./bin/",
+                "binary_path": str(final_bin),
+                "error": None,
+            })
+            if progress_cb:
+                progress_cb(_install_state["message"])
+            return dict(_install_state)
+
+        except Exception as e:
+            logger.error(f"Errore bootstrap llama.cpp: {e}")
+            _install_state.update({
+                "status": "error",
+                "error": str(e),
+                "message": f"Errore installazione automatica llama.cpp: {e}",
+            })
+            return dict(_install_state)

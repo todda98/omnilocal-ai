@@ -1,0 +1,17 @@
+{
+  "short_name": "OmniLocal AI",
+  "name": "OmniLocal AI Studio",
+  "description": "Client web & mobile per inferenza AI locale su GPU",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "display": "standalone",
+  "orientation": "portrait"
+}

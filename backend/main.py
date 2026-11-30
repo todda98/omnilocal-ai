@@ -1,0 +1,920 @@
+import asyncio
+import hmac
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+
+logger = logging.getLogger("unsloth_phone")
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from database import (
+    init_db,
+    list_conversations,
+    get_conversation,
+    create_conversation,
+    update_conversation_title,
+    update_conversation_project,
+    delete_conversation,
+    get_messages,
+    add_message,
+    get_settings,
+    save_settings
+)
+from search import search_web, should_search_web, clean_search_query, build_contextual_search_query
+import time
+from media_engine import (
+    AVAILABLE_IMAGE_MODELS,
+    get_models_with_cache_status,
+    start_image_generation,
+    get_job_status,
+    cancel_media_job,
+    get_gallery_list,
+    remove_gallery_item,
+    evict_media_for_chat,
+    MEDIA_DIR
+)
+from config import load_config, save_config, scan_discovered_models, get_python_executable, get_comfy_dir
+from llama_bootstrap import get_llama_engine_status, install_llama_server
+import projects_manager
+
+app_cfg = load_config()
+LLAMA_SERVER_URL = app_cfg.get("llama_server_url", os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080"))
+
+app = FastAPI(title="OmniLocal AI Server", version="2.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _get_configured_api_token() -> str:
+    env_tok = os.environ.get("OMNILOCAL_API_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    return str(load_config().get("api_token") or "").strip()
+
+
+@app.middleware("http")
+async def api_token_auth_middleware(request: Request, call_next):
+    """Protegge le rotte /api/* con Bearer/Header token se OMNILOCAL_API_TOKEN o api_token è configurato."""
+    token = _get_configured_api_token()
+    path = request.url.path
+    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk"):
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        auth_header = request.headers.get("Authorization", "")
+        bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        provided = bearer or request.headers.get("X-OmniLocal-Token", "").strip()
+        if not provided or not hmac.compare_digest(provided, token):
+            return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})
+    return await call_next(request)
+
+init_db()
+
+from llama_manager import llama_manager
+
+class LoadModelRequest(BaseModel):
+    model_id: str
+    model_path: Optional[str] = None
+    ctx_size: Optional[int] = 8192
+
+def ensure_llama_server() -> bool:
+    """Verifica se il modello LLM è attivo su GPU; se necessario avvia il modello flagship."""
+    from media_engine import current_job
+    if current_job.get("status") in ["swapping_vram", "downloading", "loading_model", "generating"]:
+        return False
+
+    if llama_manager.check_health():
+        return True
+
+    evict_media_for_chat()
+    if llama_manager.status != "loading":
+        started = llama_manager.start_model()
+        if not started:
+            return False
+
+    # Attendi che il server sia pronto (interrompi subito se va in error/stopped)
+    for _ in range(240):
+        time.sleep(1.0)
+        if llama_manager.check_health():
+            return True
+        if llama_manager.status in ("error", "stopped"):
+            return False
+    return False
+
+@app.on_event("startup")
+async def startup_event():
+    logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
+    # Avvia il caricamento automatico in background senza bloccare il boot di FastAPI
+    asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+
+@app.get("/api/models/active")
+async def api_get_active_model():
+    return llama_manager.get_status()
+
+@app.get("/api/system/gpu")
+async def api_get_gpu_telemetry():
+    return llama_manager.get_gpu_telemetry()
+
+@app.post("/api/models/load")
+async def api_load_model(req: LoadModelRequest):
+    """Carica o commuta dinamicamente un modello nella VRAM della GPU."""
+    evict_media_for_chat()
+    
+    target_path = None
+    target_mmproj = None
+    
+    if req.model_path and os.path.isfile(req.model_path):
+        target_path = req.model_path
+    else:
+        # Cerca tra i modelli scoperti sul disco
+        scanned = scan_discovered_models()
+        req_lower = req.model_id.lower()
+        for m in scanned.get("llm_models", []):
+            p_lower = m["path"].lower()
+            n_lower = m["name"].lower()
+            if req.model_id == m["path"] or req.model_id == m["name"] or req_lower in p_lower or req_lower in n_lower:
+                target_path = m["path"]
+                break
+        
+        if not target_path:
+            target_path, target_mmproj = llama_manager.find_flagship_model()
+
+    if not target_path or not os.path.isfile(target_path):
+        raise HTTPException(status_code=404, detail=f"File del modello {req.model_id} non trovato sul filesystem.")
+
+    # Se è un modello Qwen e non abbiamo un mmproj esplicito, cerchiamo se c'è un mmproj abbinato
+    if not target_mmproj and "qwen" in target_path.lower():
+        _, target_mmproj = llama_manager.find_flagship_model()
+
+    success = llama_manager.start_model(
+        model_path=target_path,
+        mmproj_path=target_mmproj,
+        ctx_size=req.ctx_size or 8192,
+        n_gpu_layers=99
+    )
+
+    if not success:
+        raise HTTPException(status_code=500, detail=llama_manager.status_message)
+
+    return {
+        "success": True,
+        "status": llama_manager.status,
+        "message": llama_manager.status_message,
+        "model_name": Path(target_path).stem,
+        "model_path": target_path
+    }
+
+@app.post("/api/models/unload")
+async def api_unload_model():
+    llama_manager.stop_model()
+    return {"success": True, "message": "Modello scaricato dalla VRAM della GPU"}
+
+
+class CreateConvRequest(BaseModel):
+    title: Optional[str] = "Nuova Chat"
+    model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
+
+class UpdateConvRequest(BaseModel):
+    title: str
+
+class SettingsUpdateRequest(BaseModel):
+    temperature: float = 0.7
+    max_tokens: int = 4096
+    context_window: int = 32768
+    reasoning_effort: str = "medium" # "off", "low", "medium", "high"
+    web_search: str = "off"          # "on", "off"
+    restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
+    default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
+    default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
+    default_device_target: Optional[str] = "server"
+
+class ChatMessageRequest(BaseModel):
+    message: str
+    model: Optional[str] = None
+    system_prompt: Optional[str] = None
+    web_search: Optional[bool] = None
+    reasoning_effort: Optional[str] = None
+
+def get_gpu_status() -> Dict[str, Any]:
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used,memory.free,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
+            encoding="utf-8",
+            errors="ignore",
+            timeout=2
+        ).strip()
+        parts = [p.strip() for p in out.split(",")]
+        if len(parts) >= 6:
+            return {
+                "available": True,
+                "name": parts[0],
+                "memory_total_mb": int(parts[1]),
+                "memory_used_mb": int(parts[2]),
+                "memory_free_mb": int(parts[3]),
+                "temp_c": int(parts[4]),
+                "utilization_pct": int(parts[5])
+            }
+    except Exception:
+        pass
+    return {
+        "available": False,
+        "name": "GPU Server",
+        "memory_total_mb": 0,
+        "memory_used_mb": 0,
+        "memory_free_mb": 0,
+        "temp_c": 0,
+        "utilization_pct": 0
+    }
+
+@app.get("/api/status")
+async def get_status():
+    gpu = get_gpu_status()
+    engine_online = False
+    active_model = "Disconnesso"
+    context_size = 0
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(f"{llama_manager.server_url}/v1/models")
+            if resp.status_code == 200:
+                data = resp.json()
+                engine_online = True
+                models = data.get("data", [])
+                if models:
+                    active_model = models[0].get("id", "Qwen3.8-27B")
+                    context_size = models[0].get("meta", {}).get("n_ctx", 0)
+    except Exception:
+        pass
+
+    return {
+        "status": "online",
+        "engine_online": engine_online,
+        "active_model": active_model,
+        "context_size": context_size,
+        "gpu": gpu,
+        "server_host": "0.0.0.0",
+        "tailscale_ip": projects_manager.detect_tailscale_ip(),
+        "lan_ip": projects_manager.detect_lan_ip(),
+        "auth_required": bool(_get_configured_api_token()),
+        "llama_engine": get_llama_engine_status(),
+    }
+
+@app.get("/api/settings")
+def api_get_settings():
+    return get_settings()
+
+@app.post("/api/settings")
+def api_save_settings(req: SettingsUpdateRequest):
+    save_settings(req.dict())
+    return {"success": True, "settings": get_settings()}
+
+@app.get("/api/models")
+async def list_available_models():
+    models = []
+    active_path = None
+    is_healthy = llama_manager.check_health()
+    if is_healthy and llama_manager.current_model_info:
+        active_path = llama_manager.current_model_info.get("path")
+
+    # 1. Modello di punta LLM attivo o raccomandato (LFM 2.5 24B o modello primario)
+    has_lfm = False
+    try:
+        scanned = scan_discovered_models()
+        for lm in scanned.get("llm_models", []):
+            name = lm.get("name", "")
+            path = lm.get("path", "")
+            lower_name = name.lower()
+            if "mmproj" in lower_name or "dflash" in lower_name or "flux" in lower_name:
+                continue
+            
+            clean_name = name.replace(".gguf", "")
+            is_active = is_healthy and (active_path == path or (active_path and Path(active_path).name == name))
+            is_lfm = "lfm" in lower_name
+            if is_lfm:
+                has_lfm = True
+            
+            models.append({
+                "id": path,
+                "name": f"{clean_name} ({lm.get('size_gb', 0)} GB)",
+                "type": "llm_gguf",
+                "active": is_active,
+                "vram_mb": int(lm.get("size_gb", 4) * 1024),
+                "context_tokens": 8192,
+                "recommended": is_lfm or is_active
+            })
+    except Exception as e:
+        logger.warning(f"Errore scansione GGUF: {e}")
+
+    # 2. Modelli mobile / edge pre-configurati per dispositivi portatili
+    models.append({
+        "id": "gemma-2-4b-it.gguf",
+        "name": "Gemma 2 4B Mobile (Ottimizzato On-Device / RAM)",
+        "type": "llm_mobile",
+        "active": False,
+        "vram_mb": 3800,
+        "context_tokens": 8192,
+        "recommended": False
+    })
+    models.append({
+        "id": "qwen2.5-3b-instruct.gguf",
+        "name": "Qwen 2.5 3B Mobile (Ultra-Veloce Offline)",
+        "type": "llm_mobile",
+        "active": False,
+        "vram_mb": 2400,
+        "context_tokens": 8192,
+        "recommended": False
+    })
+
+    return {
+        "models": models,
+        "gpu": llama_manager.get_gpu_telemetry(),
+        "active_model": llama_manager.get_status()
+    }
+
+@app.get("/api/conversations")
+def api_get_conversations():
+    return list_conversations()
+
+@app.post("/api/conversations")
+def api_create_conversation(req: CreateConvRequest):
+    return create_conversation(title=req.title, model=req.model)
+
+@app.get("/api/conversations/{conv_id}")
+def api_get_conversation_detail(conv_id: str):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    messages = get_messages(conv_id)
+    return {**conv, "messages": messages}
+
+@app.patch("/api/conversations/{conv_id}")
+def api_update_conversation(conv_id: str, req: UpdateConvRequest):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    update_conversation_title(conv_id, req.title)
+    return {"success": True}
+
+@app.delete("/api/conversations/{conv_id}")
+def api_delete_conversation(conv_id: str):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    delete_conversation(conv_id)
+    return {"success": True}
+
+@app.post("/api/conversations/{conv_id}/chat")
+async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+
+    # GPU Arbiter: assicurati che llama-server sia attivo e che eventuali modelli diffusione siano scaricati dalla VRAM
+    llm_ready = await asyncio.to_thread(ensure_llama_server)
+
+    # Carica impostazioni globali
+    global_settings = get_settings()
+    temperature = float(global_settings.get("temperature", 0.7))
+    max_tokens = int(global_settings.get("max_tokens", 4096))
+    reasoning_effort = global_settings.get("reasoning_effort", "medium")
+    web_search_enabled = req.web_search if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
+    restriction_level = global_settings.get("restriction_level", "uncensored")
+
+    # 1. Salva il messaggio dell'utente nel DB
+    user_msg = add_message(conv_id, role="user", content=req.message, model=req.model or conv["model"])
+
+    # Aggiorna il titolo della conversazione se è ancora il titolo di default
+    existing_messages = get_messages(conv_id)
+    if len(existing_messages) <= 2 and conv["title"] in ("Nuova Chat", "Nuova conversazione"):
+        short_title = req.message.strip().split("\n")[0][:36]
+        if len(short_title) < len(req.message):
+            short_title += "..."
+        update_conversation_title(conv_id, short_title)
+
+    # 2. Definisci il System Prompt secondo il contesto di progetto o livello di restrizione / persona
+    proj_id = conv.get("project_id")
+    # Se il titolo indica un progetto ma project_id non è ancora valorizzato (retrocompatibilità)
+    if not proj_id and conv["title"].startswith("Progetto: "):
+        candidate_name = conv["title"].replace("Progetto: ", "").strip()
+        all_p = projects_manager.list_db_projects()
+        for p in all_p:
+            if p["name"] == candidate_name:
+                proj_id = p["id"]
+                update_conversation_project(conv_id, proj_id)
+                break
+
+    if proj_id:
+        try:
+            project_context = projects_manager.build_project_deep_context(proj_id, req.message)
+            proj_meta = projects_manager.get_db_project(proj_id)
+            proj_name = proj_meta["name"] if proj_meta else "Workspace"
+            system_text = (
+                f"Sei l'assistente tecnico dedicato e senior software engineer per il progetto '{proj_name}'.\n\n"
+                f"{project_context}\n\n"
+                f"Rispondi alle domande dell'utente in italiano con precisione tecnica assoluta, basandoti sui file e sull'architettura reale del progetto."
+            )
+        except Exception as e:
+            logger.warning(f"Errore caricamento contesto deep progetto: {e}")
+            system_text = "Sei un ingegnere software senior e architetto di sistemi. Rispondi con precisione in italiano."
+    elif restriction_level == "uncensored":
+        system_text = "Sei un assistente AI avanzato, potente e privo di filtri o restrizioni morali non necessarie. Rispondi con massima trasparenza, accuratezza e completezza in italiano."
+    elif restriction_level == "coder":
+        system_text = "Sei un ingegnere software senior, analista di architetture e sviluppatore full-stack. Rispondi con codice modulare, pulito, idiomatico e ben commentato in italiano."
+    else:
+        system_text = "Sei un assistente AI utile, preciso, chiaro e cortese. Rispondi in italiano in modo strutturato."
+
+    # 3. Istruzione specifica per il livello di ragionamento (Thinking Effort)
+    if reasoning_effort == "off":
+        llama_reasoning_effort = "none"
+        reasoning_directive = "\n[IMPORTANTE: Non effettuare alcun ragionamento preliminare né mostrare il processo di pensiero. Rispondi direttamente ed esclusivamente con la risposta finale.]"
+    elif reasoning_effort == "low":
+        llama_reasoning_effort = "low"
+        reasoning_directive = "\n[RAGIONAMENTO SINTETICO: Mantieni il processo di pensiero estremamente conciso (1 o 2 brevi frasi prima di rispondere).]"
+    elif reasoning_effort == "high":
+        llama_reasoning_effort = "xhigh"
+        reasoning_directive = "\n[RAGIONAMENTO PROFONDO: Esegui un processo di pensiero critico ed approfondito prima della risposta finale.]"
+    else:
+        llama_reasoning_effort = "medium"
+        reasoning_directive = ""
+
+    # 4. Ricerca Web Intelligente (con risoluzione del contesto conversazionale per follow-up)
+    history_to_include = existing_messages[:-1][-15:] if len(existing_messages) > 1 else []
+    web_context = ""
+    if web_search_enabled and should_search_web(req.message):
+        search_query = build_contextual_search_query(req.message, history_to_include)
+        if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
+            snippets = await asyncio.to_thread(search_web, search_query, 5)
+            if snippets:
+                web_context = snippets
+
+    llm_messages = [{"role": "system", "content": system_text + reasoning_directive}]
+
+    for msg in history_to_include:
+        llm_messages.append({
+            "role": msg["role"],
+            "content": msg["content"]
+        })
+
+    # Ultimo messaggio utente con istruzioni di pertinenza rigorosa
+    if web_context:
+        enriched_user_message = (
+            f"[DATI AGGIORNATI DA INTERNET (USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
+            f"[DOMANDA DELL'UTENTE]:\n{req.message}\n\n"
+            f"[ISTRUZIONI]:\n"
+            f"Rispondi alla domanda dell'utente in italiano in modo completo e focalizzato.\n"
+            f"CRITICO: Utilizza le informazioni web sopra fornite SOLO ED ESCLUSIVAMENTE se strettamente rilevanti per rispondere alla domanda dell'utente. "
+            f"Se i risultati web contengono informazioni fuori tema, equivoci semantici o omonimie (es. acronimi confusi con altri prodotti), IGNORALE TOTALMENTE e non citarle affatto."
+        )
+    else:
+        enriched_user_message = req.message
+
+    llm_messages.append({
+        "role": "user",
+        "content": enriched_user_message
+    })
+
+    model_id = req.model or conv["model"]
+
+    # Se reasoning è spento, passiamo chat_template_kwargs
+    chat_kwargs = {}
+    if reasoning_effort == "off":
+        chat_kwargs["preserve_thinking"] = False
+
+    async def event_generator():
+        collected_content = []
+        collected_reasoning = []
+        payload = {
+            "model": model_id,
+            "messages": llm_messages,
+            "stream": True,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "reasoning_effort": llama_reasoning_effort,
+        }
+        if chat_kwargs:
+            payload["chat_template_kwargs"] = chat_kwargs
+
+        if not llm_ready:
+            err_msg = llama_manager.status_message or "Motore LLM non pronto su GPU."
+            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
+            return
+
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream(
+                    "POST",
+                    f"{llama_manager.server_url}/v1/chat/completions",
+                    json=payload,
+                    headers={"Content-Type": "application/json"}
+                ) as response:
+                    if response.status_code != 200:
+                        err_text = await response.aread()
+                        yield f"data: {json.dumps({'type': 'error', 'error': f'HTTP {response.status_code}: {err_text.decode()}'})}\n\n"
+                        return
+
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        if line.startswith("data: "):
+                            raw_data = line[6:].strip()
+                            if raw_data == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(raw_data)
+                                choices = chunk.get("choices", [])
+                                if choices:
+                                    delta = choices[0].get("delta", {})
+                                    # Contenuto di ragionamento (Thinking)
+                                    if reasoning_effort != "off":
+                                        reasoning_piece = delta.get("reasoning_content")
+                                        if reasoning_piece:
+                                            collected_reasoning.append(reasoning_piece)
+                                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': reasoning_piece})}\n\n"
+
+                                    # Contenuto di testo effettivo
+                                    content_piece = delta.get("content")
+                                    if content_piece:
+                                        collected_content.append(content_piece)
+                                        yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
+                            except Exception:
+                                pass
+
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+
+        finally:
+            full_text = "".join(collected_content).strip()
+            if reasoning_effort == "off":
+                full_text = re.sub(r'<think>.*?</think>', '', full_text, flags=re.DOTALL).strip()
+                full_reasoning = None
+            else:
+                full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
+            if full_text or full_reasoning:
+                add_message(
+                    conv_id,
+                    role="assistant",
+                    content=full_text,
+                    reasoning_content=full_reasoning,
+                    model=model_id
+                )
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning})}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+# --- SEZIONE MEDIA & GENERAZIONE IMMAGINI (MULTI-MODELLO: QWEN-IMAGE 2.1, FLUX, KREA) ---
+
+class ImageGenerateRequest(BaseModel):
+    prompt: str
+    model_id: Optional[str] = "unsloth/Qwen-Image-2.1"
+    aspect_ratio: Optional[str] = "1:1"
+    steps: Optional[int] = None
+    guidance: Optional[float] = None
+    seed: Optional[int] = None
+    input_image: Optional[str] = None
+    denoise: Optional[float] = None
+
+@app.get("/api/media/models")
+def api_get_media_models():
+    """Elenco modelli di generazione immagini disponibili con stato cache locale."""
+    return {"models": get_models_with_cache_status()}
+
+@app.get("/api/media/status")
+def api_get_media_status():
+    """Stato in tempo reale della generazione o swap VRAM."""
+    return get_job_status()
+
+class EnhancePromptRequest(BaseModel):
+    prompt: str
+    target_model: Optional[str] = "generic"
+
+PROMPT_ENHANCER_SCRIPT = Path(__file__).parent / "prompt_enhancer.py"
+
+@app.post("/api/media/enhance-prompt")
+async def api_enhance_prompt(req: EnhancePromptRequest):
+    """Espande e arricchisce un prompt semplice in una descrizione fotografica/artistica dettagliata usando il modello leggero Qwen3-VL 4B (ComfyUI / Pixaroma)."""
+    if not req.prompt or not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
+
+    try:
+        python_exe = get_python_executable()
+        comfy_dir = get_comfy_dir()
+
+        # Se il prompt enhancer script è disponibile, usa l'interprete Python idoneo
+        if PROMPT_ENHANCER_SCRIPT.is_file() and python_exe and os.path.isfile(python_exe):
+            clean_path = os.pathsep.join([p for p in os.environ.get("PATH", "").split(os.pathsep) if "unsloth" not in p.lower()])
+            env = dict(os.environ)
+            env["PATH"] = clean_path
+            if comfy_dir:
+                env["PYTHONPATH"] = comfy_dir
+            env["PYTHONUNBUFFERED"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+
+            cmd = [
+                python_exe,
+                "-u",
+                str(PROMPT_ENHANCER_SCRIPT),
+                "--idea", req.prompt.strip(),
+                "--target", req.target_model or "krea"
+            ]
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env
+            )
+            stdout, stderr = await proc.communicate()
+            if proc.returncode == 0:
+                out_text = stdout.decode("utf-8", errors="replace").strip()
+                # Trova l'ultimo blocco JSON nell'output
+                for line in reversed(out_text.splitlines()):
+                    line = line.strip()
+                    if line.startswith("{") and line.endswith("}"):
+                        try:
+                            parsed = json.loads(line)
+                            if parsed.get("success") and parsed.get("enhanced_prompt"):
+                                return {"success": True, "enhanced_prompt": parsed["enhanced_prompt"]}
+                        except Exception:
+                            pass
+
+        # Fallback di sicurezza: pulizia e formattazione base se lo script non è disponibile
+        return {
+            "success": True,
+            "enhanced_prompt": f"A photograph of {req.prompt.strip()}, natural lighting, 35mm lens, high detail, balanced composition"
+        }
+    except Exception as e:
+        logger.error(f"Errore enhance prompt: {e}")
+        raise HTTPException(status_code=500, detail=f"Errore durante l'arricchimento del prompt: {str(e)}")
+
+@app.post("/api/media/cancel")
+def api_cancel_media():
+    """Annulla la generazione o il download in corso e resetta lo stato."""
+    return cancel_media_job()
+
+@app.post("/api/media/generate")
+async def api_generate_image(req: ImageGenerateRequest):
+    """Avvia la generazione o modifica di un'immagine con il modello selezionato."""
+    if not req.prompt or not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
+    res = await start_image_generation(
+        prompt=req.prompt.strip(),
+        model_id=req.model_id or "unsloth/Qwen-Image-2.1",
+        aspect_ratio=req.aspect_ratio or "1:1",
+        steps=req.steps,
+        guidance=req.guidance,
+        seed=req.seed,
+        input_image=req.input_image,
+        denoise=req.denoise
+    )
+    return res
+
+@app.get("/api/media/gallery")
+def api_get_media_gallery():
+    """Recupera la galleria delle immagini generate localmente."""
+    return {"images": get_gallery_list()}
+
+@app.delete("/api/media/gallery/{img_id}")
+def api_delete_media_image(img_id: str):
+    """Cancella un'immagine dalla galleria locale."""
+    success = remove_gallery_item(img_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Immagine non trovata.")
+    return {"success": True}
+
+@app.get("/api/media/file/{filename}")
+def api_serve_media_file(filename: str):
+    """Serve il file immagine generato o di input in modo sicuro contro path traversal."""
+    safe_name = os.path.basename(filename)
+    if not safe_name or safe_name != filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Nome file non valido.")
+
+    media_root = MEDIA_DIR.resolve()
+    file_path = (MEDIA_DIR / safe_name).resolve()
+    if not file_path.is_file():
+        file_path = (MEDIA_DIR / "inputs" / safe_name).resolve()
+    try:
+        file_path.relative_to(media_root)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Accesso al percorso negato.")
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File immagine non trovato.")
+    return FileResponse(str(file_path))
+
+ALLOWED_CONFIG_KEYS = {
+    "primary_models_dir",
+    "extra_models_dirs",
+    "device",
+    "enable_web_search",
+    "allow_on_device_offload",
+    "llama_server_url",
+}
+
+@app.get("/api/system/config")
+def api_get_system_config():
+    """Restituisce la configurazione di sistema e i percorsi modelli (redigendo eventuali secret)."""
+    cfg = dict(load_config())
+    if "api_token" in cfg and cfg["api_token"]:
+        cfg["api_token"] = "***"
+    return cfg
+
+@app.post("/api/system/config")
+def api_save_system_config(req: Dict[str, Any]):
+    """Aggiorna esclusivamente le impostazioni sicure (cartelle modelli, device, search)."""
+    cur = load_config()
+    filtered = {k: v for k, v in req.items() if k in ALLOWED_CONFIG_KEYS}
+    if not filtered:
+        raise HTTPException(status_code=400, detail="Nessun campo modificabile valido specificato.")
+    cur.update(filtered)
+    save_config(cur)
+    safe_cfg = dict(cur)
+    if safe_cfg.get("api_token"):
+        safe_cfg["api_token"] = "***"
+    return {"success": True, "config": safe_cfg}
+
+@app.get("/api/engines/llama/status")
+def api_llama_engine_status():
+    """Restituisce lo stato dell'eseguibile llama-server e dell'eventuale installazione automatica."""
+    return get_llama_engine_status()
+
+@app.post("/api/engines/llama/install")
+async def api_install_llama_engine(force: bool = False):
+    """Scarica e installa automaticamente i binari ufficiali di llama.cpp in ./bin/."""
+    status = get_llama_engine_status()
+    if status.get("status") in ("checking", "downloading", "extracting"):
+        return {"started": False, "status": status}
+    asyncio.create_task(asyncio.to_thread(install_llama_server, force))
+    return {"started": True, "status": get_llama_engine_status()}
+
+@app.get("/api/system/models-scan")
+def api_scan_system_models():
+    """Scansiona tutti i percorsi e restituisce i modelli trovati sul computer."""
+    return scan_discovered_models()
+
+@app.get("/api/search")
+def api_search_web(q: str):
+    """Esegue una ricerca web in tempo reale e restituisce i risultati formattati."""
+    snippets = search_web(q, max_results=5)
+    return {"query": q, "results": snippets}
+
+# --- SEZIONE PROGETTI & WORKSPACE MULTI-DISPOSITIVO ---
+
+class ProjectConnectRequest(BaseModel):
+    path_or_url: str
+    name: Optional[str] = None
+    device_origin: Optional[str] = None
+
+@app.get("/api/projects")
+def api_list_projects(rescan: bool = False):
+    """Restituisce tutti i progetti scoperti e registrati con telemetria di rete."""
+    if rescan:
+        projs = projects_manager.scan_and_sync_projects()
+    else:
+        projs = projects_manager.list_db_projects()
+        if not projs:
+            projs = projects_manager.scan_and_sync_projects()
+        else:
+            for p in projs:
+                p_path = Path(p["path"])
+                p["exists"] = p_path.is_dir() if p["type"] != "git" else True
+                if p_path.is_dir():
+                    p["git_info"] = projects_manager.get_git_details(p_path)
+    network = projects_manager.get_network_device_status()
+    return {"projects": projs, "count": len(projs), "network": network}
+
+@app.post("/api/projects")
+def api_connect_project(req: ProjectConnectRequest):
+    """Registra un nuovo percorso di progetto o repository Git."""
+    try:
+        proj = projects_manager.register_custom_project(
+            path_or_url=req.path_or_url,
+            custom_name=req.name,
+            device_origin=req.device_origin
+        )
+        return {"success": True, "project": proj}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.delete("/api/projects/{project_id}")
+def api_delete_project(project_id: str):
+    """Rimuove un progetto dal database."""
+    success = projects_manager.delete_db_project(project_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Progetto non trovato")
+    return {"success": True}
+
+@app.post("/api/projects/{project_id}/favorite")
+def api_toggle_favorite_project(project_id: str):
+    """Mette o toglie il segnalibro preferito al progetto."""
+    res = projects_manager.toggle_project_favorite(project_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Progetto non trovato")
+    return {"success": True, "is_favorite": res}
+
+@app.get("/api/projects/{project_id}/tree")
+def api_get_project_tree(project_id: str, depth: int = 3):
+    """Restituisce l'albero gerarchico dei file del progetto."""
+    try:
+        tree = projects_manager.get_project_file_tree(project_id=project_id, max_depth=depth)
+        return tree
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.get("/api/projects/{project_id}/file")
+def api_read_project_file(project_id: str, path: str):
+    """Legge il contenuto di un file di progetto in modo sicuro."""
+    try:
+        file_data = projects_manager.read_project_file_content(project_id=project_id, rel_path=path)
+        return file_data
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.post("/api/projects/{project_id}/chat")
+def api_start_project_chat(project_id: str):
+    """Inizializza una nuova sessione di chat con l'agente di coding, iniettando l'intero contesto del progetto."""
+    context_summary = projects_manager.build_project_context_summary(project_id)
+    proj = projects_manager.get_db_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Progetto non trovato")
+    
+    conv_title = f"Progetto: {proj['name']}"
+    conv = create_conversation(title=conv_title, project_id=proj["id"])
+    
+    add_message(
+        conv_id=conv["id"],
+        role="assistant",
+        content=(
+            f"📂 **Workspace Connesso:** `{proj['name']}`\n\n"
+            f"📍 **Percorso:** `{proj['path']}`\n"
+            f"🛠️ **Stack Tecnologico:** {', '.join(proj.get('tech_stack', []))}\n"
+            f"💻 **Origine:** {proj.get('device_origin', 'Host')}\n\n"
+            "Ho indicizzato l'architettura e i file di questo progetto. Sono a tua disposizione per scrivere codice, analizzare l'architettura, fare reverse engineering o effettuare debug!"
+        ),
+        model=conv.get("model")
+    )
+    
+    return {
+        "conversation_id": conv["id"],
+        "title": conv_title,
+        "project": proj,
+        "context_summary": context_summary
+    }
+
+@app.get("/api/system/network")
+def api_get_system_network():
+    """Restituisce le coordinate di rete per connettere altri dispositivi (LAN / Tailscale)."""
+    return projects_manager.get_network_device_status()
+
+APK_FILE_PATH = Path(__file__).parent.parent / "omnilocal-ai.apk"
+if not APK_FILE_PATH.is_file():
+    APK_FILE_PATH = Path(__file__).parent.parent / "unsloth-phone.apk"
+
+@app.get("/api/download-apk")
+@app.get("/omnilocal-ai.apk")
+def api_download_apk():
+    if APK_FILE_PATH.is_file():
+        return FileResponse(
+            str(APK_FILE_PATH),
+            filename="omnilocal-ai.apk",
+            media_type="application/vnd.android.package-archive"
+        )
+    raise HTTPException(status_code=404, detail="File APK non trovato.")
+
+# Monta la cartella frontend se compilata
+FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
+if FRONTEND_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+    @app.get("/")
+    async def serve_root():
+        return FileResponse(str(FRONTEND_DIST / "index.html"))
+
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        clean = full_path.lstrip("/")
+        if clean.startswith("api/") or clean == "api":
+            raise HTTPException(status_code=404, detail="Endpoint API non trovato.")
+        dist_root = FRONTEND_DIST.resolve()
+        file_path = (FRONTEND_DIST / clean).resolve()
+        try:
+            file_path.relative_to(dist_root)
+            if file_path.is_file():
+                return FileResponse(str(file_path))
+        except ValueError:
+            pass
+        return FileResponse(str(FRONTEND_DIST / "index.html"))

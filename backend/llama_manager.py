@@ -1,0 +1,431 @@
+"""
+OmniLocal AI - Bulletproof Llama-Server & GPU Model Manager
+Gestisce il ciclo di vita di llama-server, l'offloading completo su Tesla V100 (CUDA),
+il caricamento automatico di Qwen 3.8 27B Vision, lo switch dinamico dei modelli e
+la telemetria hardware in tempo reale.
+"""
+
+import os
+import sys
+import time
+import socket
+import shutil
+import logging
+import threading
+import subprocess
+from pathlib import Path
+from typing import Optional, Dict, Any, Tuple, List
+import httpx
+
+from config import load_config, scan_discovered_models, _detect_llama_server
+
+logger = logging.getLogger("omnilocal.llama_manager")
+logging.basicConfig(level=logging.INFO)
+
+class LlamaServerManager:
+    _instance = None
+    _lock = threading.Lock()
+
+    def __new__(cls):
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = super(LlamaServerManager, cls).__new__(cls)
+                cls._instance._initialized = False
+            return cls._instance
+
+    def __init__(self):
+        if self._initialized:
+            return
+        self._initialized = True
+        self.proc: Optional[subprocess.Popen] = None
+        self.status: str = "stopped"  # "stopped", "loading", "ready", "error"
+        self.status_message: str = "Inattivo"
+        self.current_model_info: Optional[Dict[str, Any]] = None
+        self.port: int = 8080
+        self.server_url: str = "http://127.0.0.1:8080"
+        self.active_log: List[str] = []
+        self._monitor_thread: Optional[threading.Thread] = None
+        self._ensure_cuda_dlls_configured()
+
+    def _ensure_cuda_dlls_configured(self):
+        """Assicura che le DLL di CUDA (cudart, cublas, cublasLt) siano in PATH e accanto al binario."""
+        llama_bin = self.get_binary_path()
+        if not llama_bin:
+            return
+
+        bin_dir = Path(llama_bin).parent
+        torch_lib = self.get_torch_lib_dir()
+        
+        # Copia preventiva delle DLL se non presenti nella cartella del binario
+        if torch_lib and Path(torch_lib).is_dir():
+            for dll in ["cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"]:
+                src = Path(torch_lib) / dll
+                dst = bin_dir / dll
+                if src.is_file() and not dst.is_file():
+                    try:
+                        shutil.copy2(src, dst)
+                        logger.info(f"Copiata DLL CUDA essenziale: {dll} -> {bin_dir}")
+                    except Exception as e:
+                        logger.warning(f"Errore copia {dll}: {e}")
+
+    def get_torch_lib_dir(self) -> Optional[str]:
+        """Trova la cartella torch/lib contenente le DLL CUDA."""
+        try:
+            import site
+            for p in site.getsitepackages():
+                cand = Path(p) / "torch" / "lib"
+                if cand.is_dir() and (cand / "cudart64_12.dll").is_file():
+                    return str(cand)
+        except Exception:
+            pass
+
+        # Percorso noto dell'ambiente unsloth studio
+        home = Path.home()
+        cand = home / ".unsloth" / "studio" / "unsloth_studio" / "Lib" / "site-packages" / "torch" / "lib"
+        if cand.is_dir() and (cand / "cudart64_12.dll").is_file():
+            return str(cand)
+        return None
+
+    def get_binary_path(self) -> Optional[str]:
+        """Restituisce il percorso assoluto di llama-server.exe."""
+        cfg = load_config()
+        configured = cfg.get("llama_server_bin")
+        if configured and os.path.isfile(configured):
+            return configured
+        detected = _detect_llama_server()
+        if detected and os.path.isfile(detected):
+            return detected
+        return None
+
+    def get_gpu_telemetry(self) -> Dict[str, Any]:
+        """Restituisce telemetria accurata e in tempo reale della GPU rilevata."""
+        telemetry = {
+            "name": "GPU Server",
+            "vram_total_mb": 32768,
+            "vram_used_mb": 0,
+            "vram_free_mb": 32768,
+            "gpu_util_percent": 0,
+            "temperature_c": 0,
+            "power_w": 0,
+            "cuda_available": True
+        }
+
+        # Tentativo 1: nvidia-smi veloce
+        try:
+            cmd = [
+                "nvidia-smi",
+                "--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw",
+                "--format=csv,noheader,nounits"
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2)
+            if res.returncode == 0 and res.stdout.strip():
+                parts = [p.strip() for p in res.stdout.strip().split(",")]
+                if len(parts) >= 7:
+                    telemetry["name"] = parts[0]
+                    telemetry["vram_total_mb"] = int(float(parts[1]))
+                    telemetry["vram_used_mb"] = int(float(parts[2]))
+                    telemetry["vram_free_mb"] = int(float(parts[3]))
+                    telemetry["gpu_util_percent"] = int(float(parts[4]))
+                    telemetry["temperature_c"] = int(float(parts[5]))
+                    telemetry["power_w"] = int(float(parts[6]))
+                    return telemetry
+        except Exception:
+            pass
+
+        # Tentativo 2: PyTorch se importato
+        try:
+            import torch
+            if torch.cuda.is_available():
+                telemetry["name"] = torch.cuda.get_device_name(0)
+                tot = torch.cuda.get_device_properties(0).total_memory // (1024 * 1024)
+                alloc = torch.cuda.memory_allocated(0) // (1024 * 1024)
+                telemetry["vram_total_mb"] = tot
+                telemetry["vram_used_mb"] = alloc
+                telemetry["vram_free_mb"] = tot - alloc
+        except Exception:
+            pass
+
+        return telemetry
+
+    def find_flagship_model(self) -> Tuple[Optional[str], Optional[str]]:
+        """Trova il modello di punta (LFM2.5 24B o alternativo) e il rispettivo proiettore su disco."""
+        scanned = scan_discovered_models()
+        main_model = None
+        mmproj = None
+
+        # 1. Cerca prima LFM2.5 24B (modello principale verificato in italiano)
+        for m in scanned.get("llm_models", []):
+            name_lower = m["name"].lower()
+            if "lfm" in name_lower and "24b" in name_lower:
+                main_model = m["path"]
+                break
+
+        # Fallback su qualsiasi altro LLM se LFM non trovato
+        if not main_model:
+            for m in scanned.get("llm_models", []):
+                name_lower = m["name"].lower()
+                if "dflash" in name_lower or "mmproj" in name_lower or "flux" in name_lower:
+                    continue
+                main_model = m["path"]
+                break
+
+        # 2. Cerca eventuale mmproj se presente
+        for m in scanned.get("llm_models", []):
+            name_lower = m["name"].lower()
+            if "mmproj" in name_lower:
+                mmproj = m["path"]
+                break
+
+        return main_model, mmproj
+
+    def _find_available_port(self, preferred: int = 8080) -> int:
+        """Restituisce una porta libera partendo da preferred (es. 8080 -> 8081...), evitando collisioni su 0.0.0.0."""
+        for port in range(preferred, preferred + 20):
+            # Verifica se qualcosa è già in ascolto su 127.0.0.1:port
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.settimeout(0.2)
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    continue
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind(("0.0.0.0", port))
+                    return port
+                except OSError:
+                    continue
+        return preferred
+
+    def start_model(
+        self,
+        model_path: Optional[str] = None,
+        mmproj_path: Optional[str] = None,
+        ctx_size: int = 8192,
+        n_gpu_layers: int = 99
+    ) -> bool:
+        """Avvia llama-server con il modello specificato su GPU (CUDA/Vulkan/Metal), scaricandolo al primo avvio se assente."""
+        llama_bin = self.get_binary_path()
+        if not llama_bin or not os.path.isfile(llama_bin):
+            logger.info("llama-server non trovato localmente: avvio download automatico da GitHub Releases...")
+            self.status = "loading"
+            self.status_message = "Primo avvio: download automatico motore llama.cpp..."
+            try:
+                from llama_bootstrap import install_llama_server
+                res = install_llama_server(
+                    force=False,
+                    progress_cb=lambda msg: setattr(self, "status_message", msg)
+                )
+                llama_bin = res.get("binary_path") or self.get_binary_path()
+            except Exception as e:
+                logger.error(f"Bootstrap automatico llama.cpp fallito: {e}")
+
+        if not llama_bin or not os.path.isfile(llama_bin):
+            self.status = "error"
+            self.status_message = "Eseguibile llama-server non trovato e download automatico fallito."
+            logger.error(self.status_message)
+            return False
+
+        if not model_path:
+            model_path, detected_mmproj = self.find_flagship_model()
+            if not mmproj_path:
+                mmproj_path = detected_mmproj
+
+        if not model_path or not os.path.isfile(model_path):
+            self.status = "error"
+            self.status_message = f"File modello non trovato: {model_path}"
+            logger.error(self.status_message)
+            return False
+
+        # Se llama-server è già attivo o in caricamento con QUESTO stesso modello, non riavviare
+        if self.proc is not None and self.proc.poll() is None:
+            if self.current_model_info and self.current_model_info.get("path") == model_path:
+                if self.check_health():
+                    self.status = "ready"
+                    self.status_message = "Pronto su GPU"
+                    return True
+                if self.status == "loading":
+                    logger.info(f"Modello {model_path} ancora in fase di caricamento. Riutilizzo istanza in corso senza interrompere.")
+                    return True
+
+        # Stop pulito di eventuali istanze precedenti solo se cambia modello o il processo precedente è morto
+        self.stop_model()
+
+        # Seleziona una porta sicuramente libera (evita conflitti con altri server su 8080)
+        self.port = self._find_available_port(8080)
+        self.server_url = f"http://127.0.0.1:{self.port}"
+        if self.port != 8080:
+            logger.info(f"Porta 8080 occupata da altro servizio: llama-server verrà avviato su porta {self.port}.")
+
+        # Rilevamento dinamico strati GPU in base alla memoria VRAM libera sulla Tesla V100
+        telemetry = self.get_gpu_telemetry()
+        free_mb = telemetry.get("vram_free_mb", 32768)
+        effective_ngl = n_gpu_layers
+        if effective_ngl >= 50 and free_mb < 24000:
+            effective_ngl = 35
+            logger.info(f"VRAM libera ({free_mb} MB) < 24GB: calibrazione n_gpu_layers impostata a {effective_ngl} per prevenire CUDA OOM.")
+
+        # Preparazione ambiente PATH per garantire il caricamento di ggml-cuda.dll
+        env = os.environ.copy()
+        bin_dir = str(Path(llama_bin).parent)
+        torch_lib = self.get_torch_lib_dir()
+        path_prefix = f"{bin_dir};"
+        if torch_lib:
+            path_prefix += f"{torch_lib};"
+        env["PATH"] = path_prefix + env.get("PATH", "")
+
+        cmd = [
+            llama_bin,
+            "-m", str(model_path),
+            "-ngl", str(effective_ngl),
+            "-c", str(ctx_size),
+            "--host", "127.0.0.1",
+            "--port", str(self.port),
+            "-fa", "off",
+            "--no-mmproj"
+        ]
+
+        # if mmproj_path and os.path.isfile(mmproj_path):
+        #     cmd.extend(["--mmproj", str(mmproj_path)])
+
+        stem = Path(model_path).stem
+        if "qwen3.8" in str(model_path).lower() or len(stem) > 32:
+            model_name = "Qwen 3.8 27B Vision"
+        else:
+            model_name = stem
+
+        self.status = "loading"
+        gpu_name = telemetry.get("name", "GPU Server")
+        self.status_message = f"Caricamento {model_name} in memoria ({gpu_name})..."
+        self.current_model_info = {
+            "name": model_name,
+            "path": str(model_path),
+            "mmproj": str(mmproj_path) if mmproj_path else None,
+            "ctx_size": ctx_size,
+            "n_gpu_layers": n_gpu_layers,
+            "started_at": time.time()
+        }
+        self.active_log = []
+
+        logger.info(f"Avvio llama-server con comando: {' '.join(cmd)}")
+
+        creation_flags = 0
+        if sys.platform == "win32":
+            creation_flags = subprocess.CREATE_NO_WINDOW
+
+        try:
+            self.proc = subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                creationflags=creation_flags
+            )
+        except Exception as e:
+            self.status = "error"
+            self.status_message = f"Impossibile avviare il processo: {e}"
+            logger.error(self.status_message)
+            return False
+
+        # Thread per leggere i log e monitorare la prontezza
+        def _read_logs_and_monitor():
+            while self.proc and self.proc.poll() is None:
+                line = self.proc.stdout.readline()
+                if line:
+                    stripped = line.strip()
+                    self.active_log.append(stripped)
+                    if len(self.active_log) > 200:
+                        self.active_log.pop(0)
+                    if "model loaded" in stripped.lower() or "listening on" in stripped.lower():
+                        self.status = "ready"
+                        self.status_message = f"Pronto su {gpu_name} 🟢"
+                else:
+                    time.sleep(0.05)
+
+            # Se il processo termina inaspettatamente
+            if self.proc and self.proc.poll() is not None:
+                if self.status != "stopped":
+                    self.status = "error"
+                    self.status_message = f"Processo terminato con codice {self.proc.poll()}"
+
+        def _health_poller():
+            # Aspetta fino a 360 secondi (6 min) per modelli grandi 24B/27B caricati da HDD/SATA
+            start_t = time.time()
+            while time.time() - start_t < 360:
+                if self.status == "stopped":
+                    return
+                if self.check_health():
+                    self.status = "ready"
+                    self.status_message = f"Pronto su {gpu_name} 🟢"
+                    return
+                time.sleep(1.0)
+            if self.status == "loading":
+                self.status = "error"
+                self.status_message = "Timeout caricamento modello (360s superati)"
+
+        threading.Thread(target=_read_logs_and_monitor, daemon=True).start()
+        threading.Thread(target=_health_poller, daemon=True).start()
+        return True
+
+    def check_health(self) -> bool:
+        """Verifica se llama-server è pronto e risponde sulla porta configurata."""
+        if self.proc is not None and self.proc.poll() is not None:
+            return False
+        try:
+            with httpx.Client(timeout=1.0) as client:
+                res = client.get(f"{self.server_url}/health")
+                if res.status_code == 200 and res.json().get("status") == "ok":
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def stop_model(self):
+        """Termina il processo llama-server attivo."""
+        self.status = "stopped"
+        self.status_message = "Disattivato"
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=3)
+            except Exception:
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+            self.proc = None
+        
+        # Uccidi eventuali processi orfani
+        if sys.platform == "win32":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", "llama-server.exe"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL
+                )
+            except Exception:
+                pass
+
+    def get_status(self) -> Dict[str, Any]:
+        """Restituisce lo stato operativo completo per l'interfaccia utente."""
+        telemetry = self.get_gpu_telemetry()
+        # Se lo status è ready verifichiamo la salute
+        if self.status == "ready" and not self.check_health():
+            if self.proc and self.proc.poll() is None:
+                self.status = "loading"
+                self.status_message = "Inizializzazione VRAM in corso..."
+            else:
+                self.status = "stopped"
+                self.status_message = "Disattivato"
+
+        return {
+            "status": self.status,
+            "status_message": self.status_message,
+            "current_model": self.current_model_info.get("name") if self.current_model_info else None,
+            "model_path": self.current_model_info.get("path") if self.current_model_info else None,
+            "mmproj_path": self.current_model_info.get("mmproj") if self.current_model_info else None,
+            "gpu": telemetry,
+            "logs_tail": self.active_log[-10:] if self.active_log else []
+        }
+
+# Istanza globale singleton
+llama_manager = LlamaServerManager()

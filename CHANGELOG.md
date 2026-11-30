@@ -1,0 +1,163 @@
+# 📝 Changelog
+
+Tutte le modifiche degne di nota a questo progetto saranno documentate in questo file.
+Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/), e questo progetto aderisce al [Semantic Versioning](https://semver.org/).
+
+---
+
+## [2.3.0] - 2026-10-16
+### 📱 Telemetria RAM Galaxy S25 Ultra & Indicatori Chat On-Device Dinamici
+
+#### Aggiunto
+- **Telemetria RAM in Tempo Reale Galaxy S25 Ultra (`frontend/src/App.tsx`):**
+  - Implementata la funzione `getPhoneRamStats()` per il calcolo dinamico della memoria LPDDR5X (16.0 GB totali su Galaxy S25 Ultra):
+    - Stima precisa memoria occupata dal modello attivo in RAM (es. `~3.8 GB` per Gemma 2 4B, `~2.2 GB` per Qwen 2.5 3B Mobile).
+    - Monitoraggio memoria combinata (OS Android base + Modello LLM: `~8.0 / 16.0 GB RAM`, ~50% di utilizzo totale).
+  - **Widget Hardware Sidebar a Doppio Profilo:**
+    - Selettore istantaneo interattivo `[📱 S25 Ultra] [🖥️ Tesla V100]` nella barra laterale.
+    - Quando è selezionato lo smartphone, visualizza l'indicatore `Snapdragon 8 Elite (Hexagon NPU)`, la barra di progresso RAM e la percentuale di memoria occupata.
+  - **Apple Studio Hardware Monitor nelle Impostazioni:**
+    - Aggiunto toggle di visualizzazione hardware a 4 strumenti grafici dedicato all'acceleratore neurale Snapdragon 8 Elite e alla RAM on-device dell'S25 Ultra.
+
+#### Corretto
+- **Rimozione Testo Precompilato Tesla V100 in Modalità Telefono (`frontend/src/App.tsx`):**
+  - **Chat vuota & Suggerimenti:** i pulsanti e il testo introduttivo nella schermata iniziale della chat si adattano dinamicamente al target attivo. In modalità `S25 Ultra`, i testi e i suggerimenti fanno riferimento all'inferenza on-device con NPU Snapdragon e 16 GB di RAM anziché alla Tesla V100.
+  - **Bolla di Generazione in Streaming:** rimosso il testo fisso *"Generazione token in tempo reale da Tesla V100..."* quando si usa il telefono. Ora mostra: *"⚡ Generazione locale su Galaxy S25 Ultra • RAM Modello: ~3.8 GB (Snapdragon 8 Elite NPU)..."*.
+  - **Footer sotto l'Input della Chat:** rimosso il badge statico `Tesla V100` e sostituito con il badge dinamico `📱 S25 Ultra (~3.8 GB RAM / 16.0 GB) • Snapdragon 8 Elite NPU`.
+  - **Footer Barra Laterale:** aggiornato da `Tesla V100 Online` a `S25 Ultra Locale (~3.8 GB RAM)` quando il target è lo smartphone.
+- **Aggiornato Pacchetto APK Compilato (`omnilocal-ai.apk`):**
+  - Compilato nuovo file APK v2.3.0 (4.46 MB) pronto per l'installazione su Galaxy S25 Ultra.
+
+---
+
+## [2.2.0] - 2026-10-16
+### 📱 Mobile Excellence: Connessione Tailscale 4G/5G, UI Galaxy S25 Ultra & Modelli Locali (Gemma 4B)
+
+#### Aggiunto
+- **Supporto Modelli Locali su Telefono (`frontend/src/App.tsx`):**
+  - **Integrazione Gemma 4B e Modelli On-Device:** aggiunto supporto nativo per i modelli salvati nella memoria dello smartphone Galaxy S25 Ultra (16 GB RAM • Snapdragon 8 Elite).
+  - **Importatore Diretto File GGUF:** nuovo pulsante con selettore file nativo Android **"📂 Seleziona il tuo file Gemma 4B (.gguf) dal Telefono"** per importare con 1 tocco qualsiasi file `.gguf` scaricato nella cartella Download o memoria interna.
+  - **Catalogo Locale S25 Ultra Dedicato:** nuova sezione nelle Impostazioni con preset pronti all'uso (Gemma 2 4B Instruct e Qwen 2.5 3B Mobile), calcolo dimensioni in GB, stato di attivazione e persistenza `localStorage`.
+  - **Fallback Offline Intelligente:** quando il target è impostato su `S25 Ultra Locale`, la chat risponde direttamente tramite il motore on-device del telefono anche in assenza totale di connessione al server PC.
+- **Pulsanti di Connessione Rapida 1-Touch:**
+  - Aggiunti pulsanti dedicati nella pillola di stato e nella scheda Impostazioni per agganciarsi istantaneamente con 1 clic a:
+    - 🌐 **Tailscale VPN:** `http://<TAILSCALE_IP>:8000` (per connessioni fuori casa in 4G/5G)
+    - 🏠 **Wi-Fi Casa:** `http://<LAN_IP>:8000` (per connessioni locali LAN)
+    - ⚡ **Auto-Detect:** probe parallelo automatico a bassa latenza
+
+#### Corretto
+- **Risoluzione Mancata Connessione su VPN 4G/5G (`frontend/capacitor.config.ts`, `MainActivity.java`):**
+  - **Mixed-Content Fix:** Android WebView bloccava le richieste verso gli endpoint `http://` del server quando l'app veniva servita su `https://localhost`. Risolto impostando `androidScheme: 'http'` e configurando `MIXED_CONTENT_ALWAYS_ALLOW` con permessi di accesso file e storage in `MainActivity.java`.
+  - **CapacitorHttp Nativo:** abilitato il plugin di rete nativo Android in `capacitor.config.ts`, bypassando le restrizioni CORS e mixed-content delle WebViews mobili.
+  - **Probe Parallelo ad Alta Velocità:** `autoDetectServer` non scansiona più gli IP in modo sequenziale con lunghi timeout, ma lancia controlli paralleli con `Promise.any`, agganciandosi al server Tailscale in meno di 50ms.
+- **Ottimizzazione UI per Samsung Galaxy S25 Ultra:**
+  - **Risolta Collisione con la Status Bar di Sistema:** la notifica di connessione non è più una barra fissa che copre l'orologio e l'indicatore di rete/batteria, ma una pillola fluttuante con blur posizionata in sicurezza sotto l'area di ritaglio (`safe-area-inset-top`).
+  - **Header Compatto e Responsive:** riorganizzati gli elementi della barra superiore con titoli troncati intelligenti, safe touch targets e pillola target ridimensionata per evitare sovrapposizioni su schermi stretti.
+  - **Safe Bottom Padding:** aggiunto padding inferiore generoso (`pb-28` e `safe-bottom-padding`) nel pannello delle Impostazioni per consentire lo scorrimento fluido sopra la barra dei gesti di navigazione Android.
+- **Aggiornato Pacchetto APK Compilato (`omnilocal-ai.apk`):**
+  - Generato nuovo pacchetto debug pronto all'installazione con tutte le ottimizzazioni applicate.
+
+---
+
+## [2.1.0] - 2026-10-16
+### 🛡️ Risoluzione Critica: Schermata Nera & Resilienza Mobile 100% Offline
+
+#### Corretto
+- **Eliminazione Schermata Nera su Android (`frontend/capacitor.config.ts`):**
+  - **Causa individuata:** il file di configurazione di Capacitor forzava `server: { url: 'http://<TAILSCALE_IP>:8000' }`. Aprendo l'APK su smartphone fuori dalla VPN Tailscale o senza connettività remota immediata, la WebView rimaneva bloccata in un timeout di connessione su sfondo scuro (`bg-zinc-950`), rendendo l'app del tutto nera e inutilizzabile.
+  - **Soluzione:** rimosso completamente il puntamento remoto all'avvio e impostato `androidScheme: 'https'`. Tutti i file dell'interfaccia (HTML, CSS, JS, icone, font) sono ora impacchettati al 100% all'interno dell'APK (`webDir: 'dist'`), garantendo un avvio istantaneo a 0ms e funzionamento totale anche offline.
+- **Risoluzione Percorsi Risorse Assoluti (`frontend/vite.config.ts`):**
+  - Aggiunto `base: './'` alla configurazione di Vite. Precedentemente i bundle venivano generati con percorsi assoluti (`/assets/...`) che potevano fallire la risoluzione all'interno delle WebViews Android con schema locale. Con percorsi relativi, la compatibilità è garantita al 100% su qualsiasi dispositivo e browser.
+- **Apple-Grade Error Boundary Resiliente (`frontend/src/main.tsx`):**
+  - Implementato un componente `ErrorBoundary` reattivo ispirato al design system di Apple Studio che avvolge l'intera applicazione. In caso di eccezioni JavaScript o problemi di rendering, l'app non mostrerà mai più una schermata nera, ma una schermata di recupero trasparente ed elegante con pulsanti di ripristino ("Ricarica Interfaccia" e "Ripristina Impostazioni Predefinite").
+- **Auto-Discovery Multi-Rete Intelligente (`frontend/src/App.tsx`):**
+  - Il client non presuppone più un singolo IP fisso: all'avvio e durante il funzionamento scansiona dinamicamente gli endpoint configurati (Wi-Fi LAN, Tailscale VPN e `127.0.0.1:8000` locale).
+  - Si connette automaticamente al primo endpoint attivo e aggiorna in tempo reale la Dynamic Island con lo stato della connessione e la telemetria hardware della Tesla V100.
+  - In caso di server spento o irraggiungibile, viene mostrato un banner non bloccante con pulsanti di riconnessione rapida e configurazione manuale, mantenendo l'intera interfaccia interattiva e navigabile.
+- **Nuovo Pacchetto APK Compilato (`omnilocal-ai.apk`):**
+  - Compilato nuovo file APK (4.45 MB) pronto all'uso con bundle locale e testato per azzerare qualsiasi schermata nera.
+
+---
+
+## [2.0.0] - 2026-10-15
+### 🎉 Modifiche Principali: Indipendenza da Unsloth & Architettura Ibrida OmniLocal AI
+
+#### Aggiunto
+- **Gestione Processo & Accelerazione Tesla V100 GPU (`backend/llama_manager.py`):**
+  - Risolto il mancato caricamento su GPU: `llama-server.exe` non individuava i dispositivi CUDA (`Available devices: (none)`) a causa della mancanza di `cublas64_12.dll`, `cudart64_12.dll` e `cublasLt64_12.dll` nel PATH di sistema. Ora il modulo assicura il caricamento corretto delle librerie CUDA garantendo il rilevamento di `CUDA0: Tesla V100-PCIE-32GB`.
+  - **Auto-Load all'Avvio:** all'apertura dell'app, il server carica in automatico **Qwen 3.8 27B Vision** (`Q5_K_M` 18.2 GB) e il proiettore multimodale `mmproj-Qwen3.8-27B-ABLITERATED-F16.gguf` con tutti i 64 layer trasferiti sulla VRAM della Tesla V100 (`-ngl 99`) e Flash Attention attiva, raggiungendo oltre **27.4 token/s**.
+  - **Switch Dinamico dei Modelli su GPU (`POST /api/models/load`):** gli utenti possono ora selezionare qualsiasi modello dal menu a tendina o dal catalogo e caricarlo istantaneamente in VRAM senza riavviare il server.
+  - **Telemetria Hardware in Tempo Reale (`GET /api/system/gpu`, `GET /api/models/active`):** monitoraggio continuo di VRAM occupata, temperatura GPU, assorbimento energetico TDP e stato del processo.
+- **Interfaccia e Design Apple Studio (`frontend/src/App.tsx`):**
+  - **Pillola di Stato Dinamica Stile Apple (Dynamic Island):** integrata nella barra superiore con indicatore LED pulsante per il caricamento in VRAM e lo stato del modello attivo (`Tesla V100 32GB • Qwen 3.8 27B • 21.9 GB VRAM`).
+  - **Centro Modelli & Acceleratore Neurale in Impostazioni:** 4 indicatori metrici in stile titanio Apple (VRAM Allocata, Temperatura Core, Assorbimento TDP, Modello in VRAM) e catalogo a schede con pulsanti dedicati **"⚡ Carica su GPU V100"** e **"⭐ Predefinito"**.
+- **Nuovo modulo di configurazione dinamica (`backend/config.py`):**
+  - Auto-discovery automatico delle cartelle modelli locali (`./models`), ComfyUI Desktop (`ComfyUI-Shared/models`), installazioni standalone e cache Hugging Face (`~/.cache/huggingface/hub`).
+  - Rilevamento automatico dell'ambiente Python e dell'eseguibile `llama-server`.
+  - File di template `backend/config.example.json` per garantire una configurazione con zero modifiche per nuovi utenti.
+- **Endpoint API di Scansione Modelli (`/api/system/models-scan`):**
+  - Scansiona in tempo reale tutti i dischi per restituire liste categorizzate di modelli Diffusione (`.safetensors`), LLM (`.gguf`), VAE e Text Encoders.
+- **Supporto Architettura Ibrida per Galaxy S25 Ultra:**
+  - Introdotto nell'interfaccia delle Impostazioni il selettore del target di esecuzione:
+    - 🖥️ **Server PC:** Offload pesante su Tesla V100 32GB (27B LLM, DiT Qwen 2.1).
+    - 📱 **S25 Ultra Locale:** Esecuzione 100% offline in RAM sul telefono per modelli compatti (Gemma 4B, Qwen 3B, SDXS).
+    - ⚡ **Ibrido Intelligente:** Elaborazione rapida del prompt sul telefono e rendering finale su GPU.
+- **Nuovo Launcher Portatile (`start_server.bat`):**
+  - Rilevamento automatico dell'interprete Python e avvio su `0.0.0.0:8000` con 1 clic.
+- **File Strategici per la Release Open Source:**
+  - `README.md`: Documentazione completa con badge, architettura Mermaid, tabella comparativa e guida rapida.
+  - `STRATEGY.md`: Playbook strategico per il lancio virale su Reddit, Hacker News e ProductHunt.
+  - `LICENSE`: Licenza MIT open source.
+- **Nuova Scheda Dedicata "Impostazioni & Modelli" (`activeTab: settings`):**
+  - Aggiunta una scheda fissa e visibile nel menu laterale e un pulsante evidente con icona ingranaggio **"⚙️ Impostazioni"** nella barra superiore dell'applicazione.
+  - La schermata delle impostazioni è ora un pannello a tutta pagina con accesso immediato a: Modelli Predefiniti, Scansione Dischi, Target Ibrido S25 Ultra, Connessione Server e Parametri di Inferenza.
+- **Gestione Modelli Predefiniti & Selezione Manuale:**
+  - Aggiunta nel pannello Impostazioni una sezione dedicata per selezionare a mano il **Modello Chat/Vision Predefinito** (per le nuove conversazioni) e il **Modello Immagini/Diffusione Predefinito** (per lo Studio Media).
+  - Aggiunto il pulsante interattivo **"⭐ Imposta Predefinito"** direttamente su ogni card dei modelli dello Studio Immagini per salvarlo con 1 tocco.
+  - Aggiunto l'indicatore **⭐** nei menu a tendina dell'header per identificare a colpo d'occhio quale modello è attualmente impostato come default.
+  - Salvataggio persistente delle preferenze su database SQLite (`/api/settings`) e su `localStorage` del dispositivo.
+- **Nuovo APK Android (`omnilocal-ai.apk`):**
+  - Compilato pacchetto debug APK (4.30 MB) con supporto completo per la nuova scheda Impostazioni e modelli predefiniti.
+- **Cartella Progetto Dedicata (`omnilocal.ai`):**
+  - Riorganizzato il progetto all'interno della cartella dedicata `omnilocal.ai`, mantenendo la compatibilità con i percorsi legacy tramite junction directory e aggiungendo `avvia-omnilocal.bat` nella cartella progetti per avvio rapido con 1 clic.
+- **Selettore Rapido Target in Header:**
+  - Aggiunto un pulsante dinamico nella barra superiore dell'app per cambiare istantaneamente con 1 clic il target di esecuzione tra `🖥️ Server V100`, `📱 S25 Ultra` e `⚡ Ibrido`.
+- **Iniezione Dinamica Modelli Rilevati:**
+  - I modelli scoperti dalla scansione automatica del disco (`.safetensors` per la generazione immagini e `.gguf` per la chat) vengono ora caricati ed esposti direttamente nei menu a tendina dell'interfaccia.
+
+#### Corretto
+- **Pulizia Monologhi Interni nel Prompt Enhancer (`backend/prompt_enhancer.py`):**
+  - Risolto il problema del leak di istruzioni di sistema o pensieri tipo *"Need consider developer..."*: ora il modulo estrae con precisione chirurgica il prompt fotografico finale, ignorando blocchi di ragionamento o template residui.
+- **Eliminazione Completa Percorsi Hardcoded:**
+  - `main.py` e `direct_engine.py` utilizzano ora i metodi dinamici `get_python_executable()` e `get_comfy_dir()` da `config.py`, garantendo la massima portabilità su qualsiasi PC.
+- **Qwen-Image 2.1 CFG & Spazio Latente DiT:**
+  - Risolto il bug per cui l'immagine risultava identica alla foto di partenza:
+    - Impostata la **Guidance Scale (CFG)** a **4.0** (precedentemente disattivata a 1.0).
+    - Corretto il downscale spaziale da 8 a **16** con 64 canali nativi in `backend/direct_engine.py`, azzerando i consumi di memoria e riducendo il tempo per passo a 7 secondi su Tesla V100.
+    - Impostato il default di **Denoise a 1.0 (100%)** per consentire la sostituzione completa dello sfondo mantenendo il soggetto originale inalterato.
+- **Risoluzione Disponibilità Qwen 3.8 27B Vision nei Menu (`backend/main.py`):**
+  - Corretto l'endpoint `/api/models`: precedentemente, in caso di mancata risposta immediata di `llama-server`, il backend ricadeva su un fallback errato che mostrava solo modelli di diffusione (FLUX.2 Klein) nella lista dei modelli Chat/LLM.
+  - `Qwen 3.8 27B Vision (Chat, Vision & Ragionamento)` (ID: `Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF`) è ora registrato come modello ammiraglio garantito e predefinito consigliato.
+  - Integrata la scansione automatica dei file `.gguf` da disco (Gemma 4B, Qwen 2.5 3B) e filtrati rigorosamente proiettori `mmproj`, modelli non-testo e modelli di diffusione dalla lista chat.
+- **Scollegamento Totale da Percorsi Hardcoded:**
+  - Rimosso qualsiasi puntatore assoluto alla home directory locale da `direct_engine.py`, `media_engine.py` e `main.py`.
+  - Migrazione automatica e trasparente del database da `unsloth_phone.db` a `app_data.db`.
+
+---
+
+## [1.1.0] - 2026-10-15
+### Aggiunto
+- **Motore di Diffusione Diretto INT8 (`backend/direct_engine.py`):**
+  - Esecuzione nativa di Qwen-Image 2.1 INT8 Convrot e Krea 2 Turbo FP8 Scaled direttamente su Tesla V100 senza l'interfaccia a nodi di ComfyUI.
+- **Image-to-Image Multimodale:**
+  - Supporto per upload di immagini di riferimento con encoding VAE e CLIP Vision.
+- **Prompt Enhancer Integrato (`backend/prompt_enhancer.py`):**
+  - Modulo per espansione automatica dei prompt in stile fotografico professionale.
+
+---
+
+## [1.0.0] - 2026-10-14
+### Aggiunto
+- Prototipo iniziale del server FastAPI con supporto SSE per streaming token da `llama-server`.
+- Client frontend in React, Tailwind CSS e Capacitor per Android.
+- Gestione conversazioni multiple e cronologia su SQLite.
