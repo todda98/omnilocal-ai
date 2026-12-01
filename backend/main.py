@@ -36,6 +36,7 @@ import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
     get_models_with_cache_status,
+    list_available_loras,
     start_image_generation,
     get_job_status,
     cancel_media_job,
@@ -45,7 +46,13 @@ from media_engine import (
     MEDIA_DIR
 )
 from config import load_config, save_config, scan_discovered_models, get_python_executable
-from llama_bootstrap import get_llama_engine_status, install_llama_server
+from llama_bootstrap import (
+    get_llama_engine_status,
+    install_llama_server,
+    get_gguf_catalog_with_status,
+    get_gguf_download_status,
+    download_gguf_model,
+)
 from media_bootstrap import get_media_engine_status, install_media_engine
 from prompt_enhancer import ENHANCER_SYSTEM_PROMPT, strip_reasoning
 import projects_manager
@@ -214,34 +221,19 @@ class ChatMessageRequest(BaseModel):
     reasoning_effort: Optional[str] = None
 
 def get_gpu_status() -> Dict[str, Any]:
-    try:
-        out = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used,memory.free,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
-            encoding="utf-8",
-            errors="ignore",
-            timeout=2
-        ).strip()
-        parts = [p.strip() for p in out.split(",")]
-        if len(parts) >= 6:
-            return {
-                "available": True,
-                "name": parts[0],
-                "memory_total_mb": int(parts[1]),
-                "memory_used_mb": int(parts[2]),
-                "memory_free_mb": int(parts[3]),
-                "temp_c": int(parts[4]),
-                "utilization_pct": int(parts[5])
-            }
-    except Exception:
-        pass
+    tel = llama_manager.get_gpu_telemetry()
+    tot = int(tel.get("vram_total_mb") or 0)
+    used = int(tel.get("vram_used_mb") or 0)
+    free = int(tel.get("vram_free_mb") or max(0, tot - used))
     return {
-        "available": False,
-        "name": "GPU Server",
-        "memory_total_mb": 0,
-        "memory_used_mb": 0,
-        "memory_free_mb": 0,
-        "temp_c": 0,
-        "utilization_pct": 0
+        "available": bool(tel.get("cuda_available") or tel.get("backend") in ("rocm", "mps")),
+        "name": tel.get("name", "Host System"),
+        "memory_total_mb": tot,
+        "memory_used_mb": used,
+        "memory_free_mb": free,
+        "temp_c": int(tel.get("temperature_c") or 0),
+        "utilization_pct": int(tel.get("gpu_util_percent") or 0),
+        "backend": tel.get("backend", "cpu"),
     }
 
 @app.get("/api/status")
@@ -258,7 +250,7 @@ async def get_status():
                 engine_online = True
                 models = data.get("data", [])
                 if models:
-                    active_model = models[0].get("id", "Qwen3.8-27B")
+                    active_model = models[0].get("id", "LLM")
                     context_size = models[0].get("meta", {}).get("n_ctx", 0)
     except Exception:
         pass
@@ -271,6 +263,8 @@ async def get_status():
         "gpu": gpu,
         "server_host": "0.0.0.0",
         "tailscale_ip": projects_manager.detect_tailscale_ip(),
+        "tailscale_dns": projects_manager.detect_tailscale_dns(),
+        "https_configured": bool(projects_manager.get_https_cert_paths()),
         "lan_ip": projects_manager.detect_lan_ip(),
         "auth_required": bool(_get_configured_api_token()),
         "llama_engine": get_llama_engine_status(),
@@ -597,11 +591,18 @@ class ImageGenerateRequest(BaseModel):
     seed: Optional[int] = None
     input_image: Optional[str] = None
     denoise: Optional[float] = None
+    lora: Optional[str] = None
+    lora_scale: Optional[float] = None
 
 @app.get("/api/media/models")
 def api_get_media_models():
     """Elenco modelli di generazione immagini disponibili con stato cache locale."""
     return {"models": get_models_with_cache_status()}
+
+@app.get("/api/media/loras")
+def api_get_media_loras():
+    """Elenco file LoRA (.safetensors) scoperti localmente."""
+    return {"loras": list_available_loras()}
 
 @app.get("/api/media/status")
 def api_get_media_status():
@@ -662,7 +663,9 @@ async def api_generate_image(req: ImageGenerateRequest):
         guidance=req.guidance,
         seed=req.seed,
         input_image=req.input_image,
-        denoise=req.denoise
+        denoise=req.denoise,
+        lora=req.lora,
+        lora_scale=req.lora_scale,
     )
     return res
 
@@ -728,6 +731,26 @@ def api_save_system_config(req: Dict[str, Any]):
     if safe_cfg.get("api_token"):
         safe_cfg["api_token"] = "***"
     return {"success": True, "config": safe_cfg}
+
+class DownloadGgufRequest(BaseModel):
+    model_id: str
+
+@app.get("/api/models/catalog")
+def api_gguf_catalog():
+    """Catalogo LLM GGUF starter scaricabili con stato locale."""
+    return {"catalog": get_gguf_catalog_with_status(), "download": get_gguf_download_status()}
+
+@app.get("/api/models/download/status")
+def api_gguf_download_status():
+    return get_gguf_download_status()
+
+@app.post("/api/models/download")
+async def api_download_gguf(req: DownloadGgufRequest):
+    cur = get_gguf_download_status()
+    if cur.get("status") == "downloading":
+        return {"started": False, "status": cur}
+    asyncio.create_task(asyncio.to_thread(download_gguf_model, req.model_id))
+    return {"started": True, "status": get_gguf_download_status()}
 
 @app.get("/api/engines/llama/status")
 def api_llama_engine_status():

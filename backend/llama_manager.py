@@ -98,19 +98,20 @@ class LlamaServerManager:
         return None
 
     def get_gpu_telemetry(self) -> Dict[str, Any]:
-        """Restituisce telemetria accurata e in tempo reale della GPU rilevata."""
+        """Restituisce telemetria accurata e in tempo reale della GPU/RAM su NVIDIA, Apple Silicon, AMD o CPU."""
         telemetry = {
-            "name": "GPU Server",
-            "vram_total_mb": 32768,
+            "name": "Host System",
+            "vram_total_mb": 0,
             "vram_used_mb": 0,
-            "vram_free_mb": 32768,
+            "vram_free_mb": 0,
             "gpu_util_percent": 0,
             "temperature_c": 0,
             "power_w": 0,
-            "cuda_available": True
+            "cuda_available": False,
+            "backend": "cpu",
         }
 
-        # Tentativo 1: nvidia-smi veloce
+        # Tentativo 1: nvidia-smi veloce (NVIDIA CUDA)
         try:
             cmd = [
                 "nvidia-smi",
@@ -119,20 +120,48 @@ class LlamaServerManager:
             ]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2)
             if res.returncode == 0 and res.stdout.strip():
-                parts = [p.strip() for p in res.stdout.strip().split(",")]
+                parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
                 if len(parts) >= 7:
+                    def _safe_int(val: str) -> int:
+                        try:
+                            return int(float(val))
+                        except Exception:
+                            return 0
                     telemetry["name"] = parts[0]
-                    telemetry["vram_total_mb"] = int(float(parts[1]))
-                    telemetry["vram_used_mb"] = int(float(parts[2]))
-                    telemetry["vram_free_mb"] = int(float(parts[3]))
-                    telemetry["gpu_util_percent"] = int(float(parts[4]))
-                    telemetry["temperature_c"] = int(float(parts[5]))
-                    telemetry["power_w"] = int(float(parts[6]))
+                    telemetry["vram_total_mb"] = _safe_int(parts[1])
+                    telemetry["vram_used_mb"] = _safe_int(parts[2])
+                    telemetry["vram_free_mb"] = _safe_int(parts[3])
+                    telemetry["gpu_util_percent"] = _safe_int(parts[4])
+                    telemetry["temperature_c"] = _safe_int(parts[5])
+                    telemetry["power_w"] = _safe_int(parts[6])
+                    telemetry["cuda_available"] = True
+                    telemetry["backend"] = "cuda"
                     return telemetry
         except Exception:
             pass
 
-        # Tentativo 2: PyTorch se importato
+        # Tentativo 2: rocm-smi su GPU AMD Linux
+        try:
+            res = subprocess.run(
+                ["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2
+            )
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                data = json.loads(res.stdout)
+                first_card = next(iter(data.values()), {})
+                tot_b = int(first_card.get("VRAM Total Memory (B)", 0) or 0)
+                used_b = int(first_card.get("VRAM Total Used Memory (B)", 0) or 0)
+                if tot_b > 0:
+                    telemetry["name"] = first_card.get("Card Series") or "AMD Radeon GPU"
+                    telemetry["vram_total_mb"] = tot_b // (1024 * 1024)
+                    telemetry["vram_used_mb"] = used_b // (1024 * 1024)
+                    telemetry["vram_free_mb"] = max(0, (tot_b - used_b) // (1024 * 1024))
+                    telemetry["backend"] = "rocm"
+                    return telemetry
+        except Exception:
+            pass
+
+        # Tentativo 3: PyTorch CUDA / Apple MPS se disponibile nell'ambiente
         try:
             import torch
             if torch.cuda.is_available():
@@ -141,7 +170,36 @@ class LlamaServerManager:
                 alloc = torch.cuda.memory_allocated(0) // (1024 * 1024)
                 telemetry["vram_total_mb"] = tot
                 telemetry["vram_used_mb"] = alloc
-                telemetry["vram_free_mb"] = tot - alloc
+                telemetry["vram_free_mb"] = max(0, tot - alloc)
+                telemetry["cuda_available"] = True
+                telemetry["backend"] = "cuda"
+                return telemetry
+            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                import psutil
+                vm = psutil.virtual_memory()
+                telemetry["name"] = "Apple Silicon (Metal Unified)"
+                telemetry["vram_total_mb"] = int(vm.total // (1024 * 1024))
+                telemetry["vram_used_mb"] = int(vm.used // (1024 * 1024))
+                telemetry["vram_free_mb"] = int(vm.available // (1024 * 1024))
+                telemetry["backend"] = "mps"
+                return telemetry
+        except Exception:
+            pass
+
+        # Tentativo 4: Fallback onesto RAM di sistema + nome CPU/GPU OS via psutil
+        try:
+            import platform
+            import psutil
+            vm = psutil.virtual_memory()
+            tot_mb = int(vm.total // (1024 * 1024))
+            avail_mb = int(vm.available // (1024 * 1024))
+            used_mb = max(0, tot_mb - avail_mb)
+            arch_label = "Apple Silicon" if (sys.platform == "darwin" and platform.machine() == "arm64") else (platform.processor() or platform.machine() or "CPU Host")
+            telemetry["name"] = f"{arch_label} ({round(tot_mb / 1024)}GB RAM)"
+            telemetry["vram_total_mb"] = tot_mb
+            telemetry["vram_used_mb"] = used_mb
+            telemetry["vram_free_mb"] = avail_mb
+            telemetry["backend"] = "mps" if sys.platform == "darwin" else "cpu"
         except Exception:
             pass
 
@@ -229,8 +287,22 @@ class LlamaServerManager:
                 mmproj_path = detected_mmproj
 
         if not model_path or not os.path.isfile(model_path):
+            if os.environ.get("OMNILOCAL_AUTO_DOWNLOAD_GGUF", "1") != "0":
+                logger.info("Nessun modello GGUF locale rilevato: avvio download automatico starter Qwen 2.5 3B GGUF...")
+                self.status = "loading"
+                self.status_message = "Primo avvio: download modello chat starter Qwen 2.5 3B (2.1 GB)..."
+                try:
+                    from llama_bootstrap import download_gguf_model
+                    dl_res = download_gguf_model("qwen2.5-3b-instruct")
+                    dl_path = (dl_res.get("state") or {}).get("dest_path")
+                    if dl_path and os.path.isfile(dl_path):
+                        model_path = dl_path
+                except Exception as e:
+                    logger.error(f"Auto-download GGUF starter fallito: {e}")
+
+        if not model_path or not os.path.isfile(model_path):
             self.status = "error"
-            self.status_message = f"File modello non trovato: {model_path}"
+            self.status_message = f"Nessun modello GGUF trovato sul disco ({model_path})."
             logger.error(self.status_message)
             return False
 

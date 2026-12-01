@@ -16,6 +16,6 @@ if "%PY_EXE%"=="python" (
 )
 
 cd /d "%~dp0backend"
-echo Avvio FastAPI Backend su http://0.0.0.0:8000 ...
-"%PY_EXE%" -m uvicorn main:app --host 0.0.0.0 --port 8000
+echo Avvio FastAPI Backend (passa --https per certificati Tailscale + WebGPU mobile)...
+"%PY_EXE%" run_server.py --host 0.0.0.0 --port 8000 %*
 pause

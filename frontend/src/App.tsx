@@ -47,6 +47,12 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import {
+  detectClientHardware,
+  runWebLlmStream,
+  WEBLLM_DEVICE_MODELS,
+  type ClientHardwareInfo,
+} from './webllm';
 
 interface Conversation {
   id: string;
@@ -83,6 +89,8 @@ interface ServerStatus {
   context_size: number;
   gpu: GpuStatus;
   tailscale_ip: string | null;
+  tailscale_dns?: string | null;
+  https_configured?: boolean;
   lan_ip: string;
   auth_required?: boolean;
   llama_engine?: {
@@ -316,38 +324,28 @@ export default function App() {
   const [scanningModels, setScanningModels] = useState(false);
   const [installingLlama, setInstallingLlama] = useState(false);
   const [installingMedia, setInstallingMedia] = useState(false);
+  const [loras, setLoras] = useState<Array<{ id: string; name: string; filename: string; size_mb: number }>>([]);
+  const [selectedLora, setSelectedLora] = useState<string>('');
+  const [loraScale, setLoraScale] = useState<number>(0.8);
+  const [ggufCatalog, setGgufCatalog] = useState<any[]>([]);
+  const [ggufDownload, setGgufDownload] = useState<any>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const localModelFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Rilevamento dinamico del dispositivo client (multi-dispositivo, agnostico rispetto all'hardware)
-  const clientDevice = useMemo(() => {
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-    if (/Android/i.test(ua)) {
-      return {
-        name: 'Dispositivo Android',
-        short: 'Android',
-        type: 'On-Device NPU / RAM',
-        npu: 'Acceleratore NPU Locale',
-        tag: 'Android Locale'
-      };
-    }
-    if (/iPhone|iPad|iPod/i.test(ua)) {
-      return {
-        name: 'Apple iOS',
-        short: 'iOS',
-        type: 'Apple Neural Engine',
-        npu: 'Neural Engine / RAM',
-        tag: 'iOS Locale'
-      };
-    }
-    return {
-      name: 'Dispositivo Locale',
-      short: 'On-Device',
-      type: 'NPU / CPU On-Device',
-      npu: 'Accelerazione On-Device',
-      tag: 'On-Device'
-    };
-  }, []);
+  // Rilevamento reale asincrono del dispositivo client (Android native / Client Hints / WebGPU / WebGL)
+  const [clientDevice, setClientDevice] = useState<ClientHardwareInfo>(() => ({
+    name: typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) ? 'Dispositivo Android' : 'Dispositivo Locale',
+    short: typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) ? 'Android' : 'On-Device',
+    type: 'WebGPU / NPU On-Device',
+    npu: 'Rilevamento GPU/NPU...',
+    tag: 'On-Device',
+    gpuRenderer: null,
+    ramGb: 12,
+    webgpuSupported: false,
+    hasFp16: false,
+    secureContext: typeof window !== 'undefined' ? Boolean(window.isSecureContext) : false,
+    detectionSource: 'user-agent',
+  }));
 
   // Rilevamento dinamico nome e VRAM della GPU del Server
   const serverGpuName = useMemo(() => {
@@ -368,31 +366,21 @@ export default function App() {
     return 'VRAM Dedicata';
   }, [status?.gpu?.memory_total_mb, gpuTelemetry?.vram_total_mb]);
 
-  // Modelli Locali memorizzati sul dispositivo utente (RAM/NPU on-device)
+  // Modelli Locali WebGPU eseguiti direttamente sul dispositivo utente
   const [deviceModels, setDeviceModels] = useState<ModelItem[]>(() => {
     try {
       const saved = localStorage.getItem('omnilocal_device_models');
       if (saved) return JSON.parse(saved);
     } catch {}
-    return [
-      {
-        id: 'gemma-2-4b-it-local',
-        name: 'Gemma 2 4B Instruct (On-Device Local / 4GB)',
-        type: 'RAM Locale',
-        active: true,
-        vram_mb: 4096,
-        context_tokens: 8192,
-        recommended: true
-      },
-      {
-        id: 'qwen2.5-3b-local',
-        name: 'Qwen 2.5 3B Mobile (Ultra-Rapido On-Device)',
-        type: 'NPU / CPU Locale',
-        active: false,
-        vram_mb: 2400,
-        context_tokens: 8192
-      }
-    ];
+    return WEBLLM_DEVICE_MODELS.map((m, idx) => ({
+      id: m.id,
+      name: `${m.name} (${m.sizeGb} GB)`,
+      type: 'WebGPU On-Device',
+      active: idx === 0,
+      vram_mb: m.vramMb,
+      context_tokens: 8192,
+      recommended: idx === 0,
+    }));
   });
 
   const handleSelectLocalModelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -427,12 +415,11 @@ export default function App() {
 
   const getPhoneRamStats = () => {
     const curModel = getSelectedDeviceModel();
-    const modelMb = curModel?.vram_mb || 3890;
+    const modelMb = curModel?.vram_mb || 2400;
     const modelGb = (modelMb / 1024).toFixed(1);
     const systemBaseGb = 3.5;
     const totalUsedGb = (parseFloat(modelGb) + systemBaseGb).toFixed(1);
-    const detectedRam = (typeof navigator !== 'undefined' && (navigator as any).deviceMemory) ? (navigator as any).deviceMemory : 12.0;
-    const totalRamGb = detectedRam >= 4 ? detectedRam : 12.0;
+    const totalRamGb = clientDevice.ramGb >= 4 ? clientDevice.ramGb : 12.0;
     const pct = Math.min(100, Math.round((parseFloat(totalUsedGb) / totalRamGb) * 100));
     return {
       modelName: curModel?.name.split('(')[0].trim() || 'Modello Locale',
@@ -512,7 +499,7 @@ export default function App() {
       typeof window !== 'undefined' &&
       window.location.hostname !== 'localhost' &&
       window.location.hostname !== '127.0.0.1' &&
-      window.location.port === '8000'
+      (window.location.port === '8000' || window.location.port === '')
     ) {
       return path;
     }
@@ -944,6 +931,82 @@ export default function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    // Esecuzione reale on-device via WebGPU (WebLLM) in modalita Android/Device o Ibrido offline/leggero
+    const shouldTryLocalWebGpu =
+      deviceTarget === 'device' ||
+      (deviceTarget === 'hybrid' &&
+        (!status?.engine_online || (clientDevice.webgpuSupported && settings.web_search !== 'on' && text.length < 180)));
+
+    if (shouldTryLocalWebGpu) {
+      try {
+        const localHistory = messages.slice(-8).map(m => ({
+          role: m.role,
+          content: m.content,
+        }));
+        const sysPrompt = liveWebContext
+          ? `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Usa questi dati web solo se pertinenti:\n${liveWebContext}`
+          : `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Rispondi in italiano con chiarezza.`;
+        let streamedLocal = '';
+        const finalLocal = await runWebLlmStream({
+          selectedModelId: selectedModel,
+          messages: [
+            { role: 'system', content: sysPrompt },
+            ...localHistory,
+            { role: 'user', content: text },
+          ],
+          temperature: settings.temperature,
+          maxTokens: Math.min(2048, settings.max_tokens || 1024),
+          signal: controller.signal,
+          onProgress: msg => setWebSearchProgress(msg),
+          onDelta: delta => {
+            streamedLocal += delta;
+            setStreamingContent(streamedLocal);
+          },
+        });
+        const localAssistantMsg: Message = {
+          id: `asst-local-${Date.now()}`,
+          conversation_id: targetConvId!,
+          role: 'assistant',
+          content: finalLocal || streamedLocal || '⚠️ Nessun token generato on-device.',
+          reasoning_content: settings.reasoning_effort !== 'off'
+            ? `${clientDevice.name} • WebGPU Reale (${clientDevice.gpuRenderer || clientDevice.type})`
+            : undefined,
+          model: selectedModel,
+          created_at: new Date().toISOString(),
+        };
+        setMessages(prev => [...prev, localAssistantMsg]);
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setWebSearchProgress('');
+        setIsStreaming(false);
+        abortControllerRef.current = null;
+        return;
+      } catch (localErr: any) {
+        if (deviceTarget === 'device') {
+          const msg = localErr?.message || 'Errore esecuzione WebGPU locale.';
+          const httpsHint = !window.isSecureContext && status?.tailscale_dns
+            ? `\n\n💡 Apri \`https://${status.tailscale_dns}\` (con certificato Tailscale) per abilitare WebGPU e il riconoscimento modello hardware sul telefono.`
+            : '';
+          setMessages(prev => [...prev, {
+            id: `err-local-${Date.now()}`,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: `⚠️ **Impossibile eseguire il modello su ${clientDevice.name}:** ${msg}${httpsHint}`,
+            model: selectedModel,
+            created_at: new Date().toISOString(),
+          }]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setWebSearchProgress('');
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          return;
+        }
+        // In modalita Ibrida fa fallback trasparente al server GPU
+        setWebSearchProgress(`Fallback automatico su ${serverGpuName}...`);
+      }
+    }
+
     try {
       const response = await fetch(getApi(`/api/conversations/${targetConvId}/chat`), {
         method: 'POST',
@@ -1022,51 +1085,18 @@ export default function App() {
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         console.error('Errore streaming:', err);
-        if (deviceTarget === 'device') {
-          const activeDeviceModelName = deviceModels.find(m => m.id === selectedModel)?.name || 'Gemma 2 4B Instruct';
-
-          let responseContent = '';
-          if (liveWebContext) {
-            responseContent = `📱 **${activeDeviceModelName}** • *Connesso al Web*\n\n🌐 **Notizie Web in Tempo Reale (Aggiornate):**\n${liveWebContext}\n\n**Sintesi dell'Assistente Locale:**\nIn merito alla tua richiesta su "*${text}*", i dati più recenti reperiti online evidenziano gli aggiornamenti sopra riportati. L'estrazione e l'analisi sono state elaborate con accelerazione locale (${clientDevice.type}) direttamente sul tuo dispositivo.\n\n*(Esecuzione protetta: nessun dato personale inviato a server esterni)*`;
-          } else {
-            responseContent = `📱 **${activeDeviceModelName}**\n\nElaborato localmente in memoria sul ${clientDevice.name}.${
-              settings.web_search === 'on'
-                ? `\n\n*Nota:* Per recuperare ulteriori dettagli dal Web, assicurati che la connessione dati/Wi-Fi sia attiva oppure passa su **${serverGpuName}** con Tailscale attiva.`
-                : ''
-            }`;
-          }
-
-          const localAssistantMsg: Message = {
-            id: `asst-${Date.now()}`,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content: responseContent,
-            reasoning_content: settings.reasoning_effort !== 'off'
-              ? (liveWebContext
-                  ? `${clientDevice.short} • RAG On-Device con Web Search in tempo reale\nFonti Web analizzate con successo.`
-                  : `${clientDevice.short} • Elaborazione locale offline.`)
-              : undefined,
-            model: selectedModel,
-            created_at: new Date().toISOString()
-          };
-          setMessages(prev => [...prev, localAssistantMsg]);
-          setStreamingContent('');
-          setStreamingReasoning('');
-          setWebSearchProgress('');
-        } else {
-          const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
-          setMessages(prev => [...prev, {
-            id: `err-${Date.now()}`,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
-            model: selectedModel,
-            created_at: new Date().toISOString()
-          }]);
-          setStreamingContent('');
-          setStreamingReasoning('');
-          setWebSearchProgress('');
-        }
+        const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
+        setMessages(prev => [...prev, {
+          id: `err-${Date.now()}`,
+          conversation_id: targetConvId!,
+          role: 'assistant',
+          content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
+          model: selectedModel,
+          created_at: new Date().toISOString()
+        }]);
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setWebSearchProgress('');
       }
     } finally {
       setIsStreaming(false);
@@ -1098,18 +1128,38 @@ export default function App() {
     }
   };
 
-  // Funzioni Media & Generazione Immagini (Qwen-Image 2.1, FLUX, Krea)
+  // Funzioni Media & Generazione Immagini (Qwen-Image 2.1, FLUX, Z-Image, SDXL)
   const fetchImageModels = async () => {
     try {
-      const res = await fetch(getApi('/api/media/models'));
-      if (res.ok) {
-        const data = await res.json();
+      const [mRes, lRes] = await Promise.all([
+        fetch(getApi('/api/media/models')),
+        fetch(getApi('/api/media/loras')).catch(() => null),
+      ]);
+      if (mRes.ok) {
+        const data = await mRes.json();
         if (data.models && data.models.length > 0) {
           setImageModels(data.models);
         }
       }
+      if (lRes && lRes.ok) {
+        const lData = await lRes.json();
+        setLoras(lData.loras || []);
+      }
     } catch (e) {
       console.error('Errore caricamento modelli immagine:', e);
+    }
+  };
+
+  const fetchGgufCatalog = async () => {
+    try {
+      const res = await fetch(getApi('/api/models/catalog'));
+      if (res.ok) {
+        const data = await res.json();
+        setGgufCatalog(data.catalog || []);
+        setGgufDownload(data.download || null);
+      }
+    } catch (e) {
+      console.error('Errore caricamento catalogo GGUF:', e);
     }
   };
 
@@ -1207,7 +1257,9 @@ export default function App() {
         guidance: mediaGuidance,
         seed: mediaSeed.trim() ? parseInt(mediaSeed.trim()) : null,
         input_image: inputImage,
-        denoise: inputImage ? inputImageDenoise : 1.0
+        denoise: inputImage ? inputImageDenoise : 1.0,
+        lora: selectedLora || null,
+        lora_scale: selectedLora ? loraScale : null,
       };
       setMediaJob({
         status: 'swapping_vram',
@@ -1433,11 +1485,13 @@ export default function App() {
   }, [messages, streamingContent, streamingReasoning]);
 
   useEffect(() => {
+    detectClientHardware().then(setClientDevice).catch(() => {});
     fetchStatus();
     fetchModels();
     fetchSettings();
     fetchConversations();
     fetchImageModels();
+    fetchGgufCatalog();
     fetchGallery();
     scanSystemModels();
     autoDetectServer();
@@ -3010,6 +3064,40 @@ export default function App() {
                           className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-purple-500"
                         />
                       </div>
+
+                      <div className="sm:col-span-3 pt-2 border-t border-zinc-800/70 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                        <div className="sm:col-span-2 space-y-1">
+                          <label className="text-xs text-zinc-300 block">LoRA Opzionale ({loras.length} trovate in loras/):</label>
+                          <select
+                            value={selectedLora}
+                            onChange={e => setSelectedLora(e.target.value)}
+                            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-purple-500"
+                          >
+                            <option value="">Nessuna LoRA</option>
+                            {loras.map(l => (
+                              <option key={l.id} value={l.id}>
+                                {l.name} ({l.size_mb} MB)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-xs text-zinc-300">
+                            <span>Peso LoRA:</span>
+                            <span className="font-semibold text-purple-400">{loraScale.toFixed(2)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0.1"
+                            max="1.5"
+                            step="0.05"
+                            disabled={!selectedLora}
+                            value={loraScale}
+                            onChange={e => setLoraScale(parseFloat(e.target.value))}
+                            className="w-full accent-purple-500 h-1.5 bg-zinc-800 rounded-lg cursor-pointer disabled:opacity-40"
+                          />
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3145,7 +3233,7 @@ export default function App() {
 
                 {mediaJob.status === 'downloading' && (
                   <p className="text-[11px] text-zinc-400 leading-normal">
-                    💡 <span className="text-zinc-300 font-medium">Suggerimento:</span> Se il download di Qwen (~23 GB) richiede troppo tempo sulla tua connessione, puoi cliccare <span className="text-red-300 font-medium">Annulla</span> e selezionare <span className="text-purple-300 font-medium">FLUX.2 Klein 9B</span>, che è <strong>già pronto offline su disco</strong> e genera in pochi secondi senza download.
+                    💡 <span className="text-zinc-300 font-medium">Suggerimento:</span> Se il download dei pesi richiede troppo tempo sulla tua connessione, puoi cliccare <span className="text-red-300 font-medium">Annulla</span> e scegliere un modello già segnato con <span className="text-emerald-300 font-medium">⚡ Pronto in locale</span> oppure un modello leggero come <span className="text-purple-300 font-medium">SDXL Turbo / Realistic Vision</span>.
                   </p>
                 )}
               </div>
@@ -4803,6 +4891,85 @@ export default function App() {
                     <span className="text-[11px] text-amber-300 font-mono">
                       {status.llama_engine.progress_pct}%
                     </span>
+                  )}
+                </div>
+
+                {/* CATALOGO MODELLI GGUF STARTER */}
+                {ggufCatalog.length > 0 && (
+                  <div className="pt-2 border-t border-zinc-800/70 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-zinc-300 font-medium">
+                      <span>Modelli Chat GGUF (Download automatico):</span>
+                      <button
+                        type="button"
+                        onClick={fetchGgufCatalog}
+                        className="text-[10px] text-emerald-400 hover:underline"
+                      >
+                        Aggiorna
+                      </button>
+                    </div>
+                    {ggufDownload?.status === 'downloading' && (
+                      <div className="p-2 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-[11px] text-emerald-200 font-mono">
+                        {ggufDownload.message || `Download in corso: ${ggufDownload.progress_pct}%`}
+                      </div>
+                    )}
+                    <div className="space-y-1.5">
+                      {ggufCatalog.map(item => (
+                        <div key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-900/70 border border-zinc-800 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="font-medium text-zinc-200 truncate">{item.name}</div>
+                            <div className="text-[10px] text-zinc-500">{item.badge} • {item.size_gb} GB</div>
+                          </div>
+                          {item.is_downloaded ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] shrink-0">
+                              ✓ Pronto
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={ggufDownload?.status === 'downloading'}
+                              onClick={async () => {
+                                try {
+                                  await fetch(getApi('/api/models/download'), {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ model_id: item.id }),
+                                  });
+                                  const poll = setInterval(async () => {
+                                    const r = await fetch(getApi('/api/models/download/status'));
+                                    if (r.ok) {
+                                      const st = await r.json();
+                                      setGgufDownload(st);
+                                      if (st.status !== 'downloading') {
+                                        clearInterval(poll);
+                                        fetchGgufCatalog();
+                                        fetchModels();
+                                      }
+                                    }
+                                  }, 1500);
+                                } catch (e) {
+                                  console.error(e);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-[10px] shrink-0 disabled:opacity-40"
+                            >
+                              Scarica
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* INFO DISPOSITIVO CLIENT & HTTPS WEBGPU */}
+                <div className="pt-2 border-t border-zinc-800/70 space-y-1 text-[11px] text-zinc-400">
+                  <div>
+                    📱 Dispositivo rilevato: <strong className="text-zinc-200">{clientDevice.name}</strong> ({clientDevice.ramGb} GB RAM • {clientDevice.webgpuSupported ? 'WebGPU attivo' : 'WebGPU richiede HTTPS'})
+                  </div>
+                  {status?.tailscale_dns && !status?.https_configured && (
+                    <div className="text-[10px] text-amber-300/90">
+                      🔒 Per sbloccare WebGPU + modello esatto su smartphone via Tailscale: avvia con HTTPS (`python backend/run_server.py --https`).
+                    </div>
                   )}
                 </div>
               </div>

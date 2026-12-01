@@ -79,8 +79,11 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "uses_true_cfg": False,
     },
     "krea-2-turbo": {
-        "repo_id": "unsloth/Krea-2-Turbo",
-        "pipeline_cls": "Krea2Pipeline",
+        "repo_id": "Tongyi-MAI/Z-Image-Turbo",
+        "pipeline_cls": "ZImagePipeline",
+        "local_transformer_files": ["Krea2-Turbo-bf16.safetensors", "z_image_turbo_bf16.safetensors"],
+        "local_text_encoder_files": ["qwen_3_4b.safetensors"],
+        "local_vae_files": ["ae.safetensors"],
         "supports_edit": False,
         "uses_true_cfg": False,
     },
@@ -676,6 +679,21 @@ def _apply_sd_quality_defaults(pipe, compute_dtype: torch.dtype, has_cuda: bool,
             pass
     if has_cuda and hasattr(pipe, "vae") and pipe.vae is not None and compute_dtype == torch.float16:
         pipe.vae.to(dtype=torch.float32)
+        orig_encode = pipe.vae.encode
+        orig_decode = pipe.vae.decode
+
+        def _safe_fp32_encode(x, *args, **kwargs):
+            out = orig_encode(x.to(dtype=torch.float32), *args, **kwargs)
+            if hasattr(out, "latent_dist") and hasattr(out.latent_dist, "parameters"):
+                d_cls = type(out.latent_dist)
+                out.latent_dist = d_cls(out.latent_dist.parameters.to(dtype=compute_dtype))
+            return out
+
+        def _safe_fp32_decode(z, *args, **kwargs):
+            return orig_decode(z.to(dtype=torch.float32), *args, **kwargs)
+
+        pipe.vae.encode = _safe_fp32_encode
+        pipe.vae.decode = _safe_fp32_decode
 
 
 def _get_bnb_4bit_config(compute_dtype: torch.dtype):

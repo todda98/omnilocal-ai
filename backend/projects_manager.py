@@ -678,10 +678,22 @@ def detect_lan_ip() -> str:
     return lan_ip
 
 
+def _find_tailscale_exe() -> str:
+    for cand in [
+        "tailscale",
+        r"C:\Program Files\Tailscale\tailscale.exe",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    ]:
+        if cand == "tailscale" or os.path.isfile(cand):
+            return cand
+    return "tailscale"
+
+
 def detect_tailscale_ip() -> Optional[str]:
     """Rileva dinamicamente l'eventuale IP Tailscale (range CGNAT 100.64.0.0/10) su questo host."""
+    ts_bin = _find_tailscale_exe()
     try:
-        out = subprocess.check_output(["tailscale", "ip", "-4"], text=True, stderr=subprocess.DEVNULL, timeout=1.5).strip()
+        out = subprocess.check_output([ts_bin, "ip", "-4"], text=True, stderr=subprocess.DEVNULL, timeout=1.5).strip()
         if out:
             first = out.splitlines()[0].strip()
             if first:
@@ -704,12 +716,53 @@ def detect_tailscale_ip() -> Optional[str]:
     return None
 
 
+def detect_tailscale_dns() -> Optional[str]:
+    """Rileva il dominio MagicDNS Tailscale (necessario per certificati HTTPS e WebGPU mobile)."""
+    ts_bin = _find_tailscale_exe()
+    try:
+        raw = subprocess.check_output([ts_bin, "status", "--json"], text=True, stderr=subprocess.DEVNULL, timeout=2.0)
+        data = json.loads(raw)
+        cert_domains = data.get("CertDomains") or []
+        if cert_domains:
+            return str(cert_domains[0]).rstrip(".")
+        dns_name = (data.get("Self") or {}).get("DNSName") or ""
+        if dns_name:
+            return str(dns_name).rstrip(".")
+    except Exception:
+        pass
+    return None
+
+
+def get_https_cert_paths() -> Optional[Dict[str, str]]:
+    """Verifica se esistono certificati TLS in ./certs/ per servire WebGPU/Client-Hints via HTTPS."""
+    certs_dir = Path(__file__).resolve().parent.parent / "certs"
+    if not certs_dir.is_dir():
+        return None
+    crts = sorted(list(certs_dir.glob("*.crt")) + list(certs_dir.glob("*.pem")))
+    keys = sorted(certs_dir.glob("*.key"))
+    for crt in crts:
+        if crt.name.endswith("-key.pem"):
+            continue
+        stem = crt.stem
+        matching_key = certs_dir / f"{stem}.key"
+        if matching_key.is_file():
+            return {"certfile": str(crt), "keyfile": str(matching_key)}
+    if crts and keys:
+        return {"certfile": str(crts[0]), "keyfile": str(keys[0])}
+    return None
+
+
 def get_network_device_status() -> Dict[str, Any]:
     """Fornisce le coordinate di rete per connettere N dispositivi (telefoni, tablet, laptop, PC remoti)."""
     hostname = socket.gethostname()
     lan_ip = detect_lan_ip()
     tailscale_ip = detect_tailscale_ip()
+    tailscale_dns = detect_tailscale_dns()
+    tls_certs = get_https_cert_paths()
     gpu_label = _detect_gpu_label()
+
+    https_host = tailscale_dns or tailscale_ip or lan_ip
+    https_url = f"https://{https_host}:8000" if tls_certs else (f"https://{tailscale_dns}" if tailscale_dns else None)
 
     devices = [
         {
@@ -727,6 +780,7 @@ def get_network_device_status() -> Dict[str, Any]:
             "name": "Rete Protetta Tailscale (Accesso Globale)",
             "type": "vpn_node",
             "ip": tailscale_ip,
+            "dns_name": tailscale_dns,
             "status": "online",
             "is_current_host": False
         })
@@ -736,7 +790,7 @@ def get_network_device_status() -> Dict[str, Any]:
         "type": "mobile_client",
         "status": "ready",
         "hint": (
-            f"Apri {tailscale_ip}:8000 o {lan_ip}:8000" if tailscale_ip else f"Apri http://{lan_ip}:8000"
+            f"Apri {https_url or (tailscale_ip + ':8000') if tailscale_ip else ('http://' + lan_ip + ':8000')}"
         ) + " da qualunque telefono o laptop per accedere ai progetti.",
         "is_current_host": False
     })
@@ -746,6 +800,9 @@ def get_network_device_status() -> Dict[str, Any]:
         "server_role": f"OmniLocal Host Node ({gpu_label})",
         "lan_ip": lan_ip,
         "tailscale_ip": tailscale_ip,
+        "tailscale_dns": tailscale_dns,
+        "https_configured": bool(tls_certs),
+        "https_url": https_url,
         "lan_url": f"http://{lan_ip}:8000",
         "tailscale_url": f"http://{tailscale_ip}:8000" if tailscale_ip else None,
         "localhost_url": "http://127.0.0.1:8000",

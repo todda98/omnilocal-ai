@@ -89,7 +89,6 @@ _MODEL_HF_REPOS = {
     "z-image": ("Tongyi-MAI/Z-Image-Turbo", 19.2, ["z_image_turbo_bf16.safetensors"], ["qwen_3_4b.safetensors"], ["ae.safetensors"]),
     "sdxl-turbo": ("stabilityai/sdxl-turbo", 6.9, [], [], []),
     "sdxl": ("stabilityai/stable-diffusion-xl-base-1.0", 6.9, [], [], []),
-    "krea": ("unsloth/Krea-2-Turbo", 20.0, [], [], []),
     "flux": ("unsloth/FLUX.2-klein-9B", 32.3, ["flux-2-klein-9b.safetensors"], [], []),
 }
 
@@ -278,19 +277,6 @@ AVAILABLE_IMAGE_MODELS = [
         "default_guidance": 4.0,
         "recommended": False,
         "tags": ["Qwen 2.1", "INT8 ConvRot", "Fotorealismo", "Pronto in locale"]
-    },
-    {
-        "id": "Krea-2-Turbo",
-        "aliases": ["unsloth/Krea-2-Turbo", "krea-2-turbo", "krea-2"],
-        "name": "Krea 2 Turbo",
-        "badge": "Ritratti Rapidi (8 Step)",
-        "family": "krea-2",
-        "description": "Modello Krea 2 Turbo nativo in Hugging Face Diffusers. Eccellente resa della pelle, illuminazione fotografica naturale e ritratti in soli 8 passi.",
-        "vram_mb": 14000,
-        "default_steps": 8,
-        "default_guidance": 1.0,
-        "recommended": False,
-        "tags": ["Krea 2", "Diffusers CUDA", "8-Step", "Pelle & Ritratti"]
     }
 ]
 
@@ -390,6 +376,44 @@ def get_models_with_cache_status() -> List[Dict[str, Any]]:
 
     return result
 
+
+def list_available_loras() -> List[Dict[str, Any]]:
+    """Scansiona le cartelle loras/ nei percorsi modelli configurati."""
+    loras: List[Dict[str, Any]] = []
+    seen = set()
+    try:
+        roots = list(get_all_models_dirs())
+    except Exception:
+        roots = []
+    roots.append(Path(__file__).resolve().parent.parent / "models")
+
+    cand_dirs: List[Path] = []
+    for r in roots:
+        if r.is_dir():
+            if r.name.lower() == "loras":
+                cand_dirs.append(r)
+            for sub in (r / "loras", r / "models" / "loras"):
+                if sub.is_dir():
+                    cand_dirs.append(sub)
+
+    for ldir in cand_dirs:
+        try:
+            for f in sorted(ldir.rglob("*.safetensors")):
+                resolved = str(f.resolve())
+                if resolved in seen or not f.is_file():
+                    continue
+                seen.add(resolved)
+                loras.append({
+                    "id": resolved,
+                    "name": f.stem,
+                    "filename": f.name,
+                    "size_mb": round(f.stat().st_size / (1024 * 1024), 1),
+                })
+        except Exception:
+            continue
+    return loras
+
+
 def get_job_status() -> Dict[str, Any]:
     return current_job
 
@@ -427,7 +451,9 @@ async def start_image_generation(
     guidance: Optional[float] = None,
     seed: Optional[int] = None,
     input_image: Optional[str] = None,
-    denoise: Optional[float] = None
+    denoise: Optional[float] = None,
+    lora: Optional[str] = None,
+    lora_scale: Optional[float] = None,
 ) -> Dict[str, Any]:
     global current_job, _active_async_task
 
@@ -467,6 +493,8 @@ async def start_image_generation(
 
     resolved_input_image = resolve_or_save_input_image(input_image)
     eff_denoise = denoise if denoise is not None else 1.0
+    eff_lora = lora.strip() if (lora and os.path.isfile(lora.strip())) else None
+    eff_lora_scale = float(lora_scale) if lora_scale is not None else 0.8
 
     current_job = {
         "status": "swapping_vram",
@@ -482,6 +510,8 @@ async def start_image_generation(
         "seed": eff_seed,
         "input_image": resolved_input_image,
         "denoise": eff_denoise,
+        "lora": eff_lora,
+        "lora_scale": eff_lora_scale if eff_lora else None,
         "result": None,
         "error": None,
         "started_at": time.time(),
@@ -499,7 +529,9 @@ async def start_image_generation(
         guidance=eff_guidance,
         seed=eff_seed,
         input_image_path=resolved_input_image,
-        denoise=eff_denoise
+        denoise=eff_denoise,
+        lora_path=eff_lora,
+        lora_scale=eff_lora_scale,
     ))
 
     return {
@@ -540,7 +572,9 @@ async def _run_generation_task(
     guidance: float,
     seed: int,
     input_image_path: Optional[str] = None,
-    denoise: float = 1.0
+    denoise: float = 1.0,
+    lora_path: Optional[str] = None,
+    lora_scale: float = 0.8,
 ):
     global current_job, _active_subprocess
     model_id = model_cfg["id"]
@@ -607,6 +641,8 @@ async def _run_generation_task(
 
         if input_image_path and os.path.isfile(input_image_path):
             cmd.extend(["--input-image", str(input_image_path), "--denoise", str(denoise)])
+        if lora_path and os.path.isfile(lora_path):
+            cmd.extend(["--lora", str(lora_path), "--lora-scale", str(lora_scale)])
 
         log_job_event(f"🚀 Avvio engine PyTorch CUDA + Diffusers per {model_cfg['name']}...")
         _active_subprocess = await asyncio.create_subprocess_exec(

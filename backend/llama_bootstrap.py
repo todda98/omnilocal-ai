@@ -320,3 +320,155 @@ def install_llama_server(force: bool = False, progress_cb=None) -> Dict[str, Any
                 "message": f"Errore installazione automatica llama.cpp: {e}",
             })
             return dict(_install_state)
+
+
+# Catalogo GGUF consigliati per PC appena clonati senza modelli locali
+LLM_GGUF_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "qwen2.5-3b-instruct",
+        "name": "Qwen 2.5 3B Instruct (Starter)",
+        "repo_id": "Qwen/Qwen2.5-3B-Instruct-GGUF",
+        "filename": "qwen2.5-3b-instruct-q4_k_m.gguf",
+        "size_gb": 2.1,
+        "min_vram_gb": 4,
+        "badge": "Starter Rapido (CPU / 4 GB VRAM)",
+        "recommended": True,
+    },
+    {
+        "id": "qwen2.5-7b-instruct",
+        "name": "Qwen 2.5 7B Instruct",
+        "repo_id": "bartowski/Qwen2.5-7B-Instruct-GGUF",
+        "filename": "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+        "size_gb": 4.7,
+        "min_vram_gb": 6,
+        "badge": "Bilanciato (6-8 GB VRAM)",
+        "recommended": False,
+    },
+    {
+        "id": "lfm2.5-24b-a2b",
+        "name": "LFM 2.5 24B A2B (Flagship)",
+        "repo_id": "unsloth/LFM2.5-24B-A2B-GGUF",
+        "filename": "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+        "size_gb": 14.9,
+        "min_vram_gb": 16,
+        "badge": "Flagship Alta Qualità (16+ GB VRAM)",
+        "recommended": False,
+    },
+]
+
+_gguf_dl_lock = threading.Lock()
+_gguf_dl_state: Dict[str, Any] = {
+    "status": "idle",  # idle, downloading, done, error
+    "model_id": None,
+    "filename": None,
+    "progress_pct": 0,
+    "downloaded_mb": 0.0,
+    "total_mb": 0.0,
+    "message": "",
+    "error": None,
+    "dest_path": None,
+}
+
+
+def get_gguf_download_status() -> Dict[str, Any]:
+    return dict(_gguf_dl_state)
+
+
+def get_gguf_catalog_with_status() -> List[Dict[str, Any]]:
+    from config import scan_discovered_models
+    found_names = {m.get("name", "").lower(): m.get("path") for m in scan_discovered_models().get("llm_models", [])}
+    out = []
+    for item in LLM_GGUF_CATALOG:
+        entry = dict(item)
+        fname_l = item["filename"].lower()
+        local_path = found_names.get(fname_l)
+        entry["is_downloaded"] = bool(local_path and os.path.isfile(local_path))
+        entry["local_path"] = local_path
+        out.append(entry)
+    return out
+
+
+def download_gguf_model(model_id: str) -> Dict[str, Any]:
+    """Scarica uno dei modelli GGUF starter da Hugging Face in ./models/llm/."""
+    global _gguf_dl_state
+    target = next((m for m in LLM_GGUF_CATALOG if m["id"] == model_id), None)
+    if not target:
+        return {"success": False, "error": f"Modello GGUF '{model_id}' non presente nel catalogo."}
+
+    with _gguf_dl_lock:
+        if _gguf_dl_state.get("status") == "downloading":
+            return {"success": False, "error": "Un altro download GGUF è già in corso.", "state": dict(_gguf_dl_state)}
+
+        dest_dir = PROJECT_ROOT / "models" / "llm"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_file = dest_dir / target["filename"]
+        part_file = dest_dir / f"{target['filename']}.part"
+
+        if dest_file.is_file() and dest_file.stat().st_size > 10 * 1024 * 1024:
+            _gguf_dl_state.update({
+                "status": "done",
+                "model_id": model_id,
+                "filename": target["filename"],
+                "progress_pct": 100,
+                "message": f"{target['name']} già presente su disco.",
+                "error": None,
+                "dest_path": str(dest_file),
+            })
+            return {"success": True, "state": dict(_gguf_dl_state)}
+
+        url = f"https://huggingface.co/{target['repo_id']}/resolve/main/{target['filename']}"
+        _gguf_dl_state.update({
+            "status": "downloading",
+            "model_id": model_id,
+            "filename": target["filename"],
+            "progress_pct": 1,
+            "downloaded_mb": 0.0,
+            "total_mb": round(target["size_gb"] * 1024, 1),
+            "message": f"Avvio download {target['name']}...",
+            "error": None,
+            "dest_path": None,
+        })
+
+        try:
+            headers = {"User-Agent": "OmniLocal-AI/2.0"}
+            with httpx.Client(timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True) as client:
+                with client.stream("GET", url, headers=headers) as stream:
+                    stream.raise_for_status()
+                    total_bytes = int(stream.headers.get("content-length") or int(target["size_gb"] * (1024 ** 3)))
+                    total_mb = round(total_bytes / (1024 * 1024), 1)
+                    dl_bytes = 0
+                    with open(part_file, "wb") as f:
+                        for chunk in stream.iter_bytes(chunk_size=1024 * 1024):
+                            if not chunk:
+                                continue
+                            f.write(chunk)
+                            dl_bytes += len(chunk)
+                            pct = min(99, max(1, int((dl_bytes / max(total_bytes, 1)) * 100)))
+                            dl_mb = round(dl_bytes / (1024 * 1024), 1)
+                            _gguf_dl_state.update({
+                                "downloaded_mb": dl_mb,
+                                "total_mb": total_mb,
+                                "progress_pct": pct,
+                                "message": f"Download {target['name']}: {dl_mb}/{total_mb} MB ({pct}%)",
+                            })
+            part_file.replace(dest_file)
+            _gguf_dl_state.update({
+                "status": "done",
+                "progress_pct": 100,
+                "message": f"{target['name']} scaricato e pronto per la chat!",
+                "error": None,
+                "dest_path": str(dest_file),
+            })
+            return {"success": True, "state": dict(_gguf_dl_state)}
+        except Exception as e:
+            if part_file.is_file():
+                try:
+                    part_file.unlink()
+                except Exception:
+                    pass
+            _gguf_dl_state.update({
+                "status": "error",
+                "error": str(e),
+                "message": f"Errore download {target['name']}: {e}",
+            })
+            return {"success": False, "error": str(e), "state": dict(_gguf_dl_state)}

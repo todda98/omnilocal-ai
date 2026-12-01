@@ -40,6 +40,8 @@ backend/media/*.webp
 # Config & secrets with personal local paths
 backend/config.json
 mcp_config.json
+certs/
+models/
 *.env
 .env.local
 
