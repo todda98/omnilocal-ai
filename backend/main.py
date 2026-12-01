@@ -312,7 +312,7 @@ async def list_available_models():
             name = lm.get("name", "")
             path = lm.get("path", "")
             lower_name = name.lower()
-            if "mmproj" in lower_name or "dflash" in lower_name or "flux" in lower_name:
+            if any(k in lower_name for k in ("mmproj", "dflash", "dspark", "flux", "wan2.", "wan2_", "umt5", "t5xxl")):
                 continue
             
             clean_name = name.replace(".gguf", "")
@@ -330,6 +330,7 @@ async def list_available_models():
                 "context_tokens": 8192,
                 "recommended": is_lfm or is_active
             })
+        models.sort(key=lambda m: (bool(m.get("active")), bool(m.get("recommended")), "lfm" in m["name"].lower()), reverse=True)
     except Exception as e:
         logger.warning(f"Errore scansione GGUF: {e}")
 

@@ -211,17 +211,41 @@ def scan_discovered_models() -> Dict[str, Any]:
                             "is_flux": "flux" in f.name.lower()
                         })
 
-            # 2. Cerca GGUF per LLM
+            # 2. Cerca GGUF per LLM (escludendo modelli diffusione video/immagini, text encoder e draft GGUF)
             for f in base.glob("**/*.gguf"):
                 if f.name in seen_files:
                     continue
                 seen_files.add(f.name)
                 size_gb = round(f.stat().st_size / (1024**3), 2)
+                path_str = str(f.resolve())
+                fn_l = f.name.lower()
+                parent_l = f.parent.name.lower()
+                parts_l = {p.lower() for p in f.parts}
+
+                if "vae" in parent_l or "vae" in fn_l:
+                    vae_models.append({"name": f.name, "path": path_str, "size_gb": size_gb})
+                    continue
+                if parent_l in ("text_encoders", "clip") or any(k in fn_l for k in ("umt5", "t5xxl", "t5-v1", "clip_l", "clip_g")):
+                    text_encoders.append({"name": f.name, "path": path_str, "size_gb": size_gb})
+                    continue
+                if "diffusion_models" in parts_l or "unet" in parts_l or any(k in fn_l for k in ("wan2.", "wan2_", "flux", "hunyuan", "ltx", "cogvideo", "z_image", "z-image")):
+                    diffusion_models.append({
+                        "name": f.name,
+                        "path": path_str,
+                        "size_gb": size_gb,
+                        "is_qwen": "qwen" in fn_l,
+                        "is_krea": "krea" in fn_l,
+                        "is_flux": "flux" in fn_l,
+                    })
+                    continue
+                if any(k in fn_l for k in ("dflash", "dspark")):
+                    continue
+
                 llm_models.append({
                     "name": f.name,
-                    "path": str(f.resolve()),
+                    "path": path_str,
                     "size_gb": size_gb,
-                    "is_vision": "mmproj" in f.name.lower()
+                    "is_vision": "mmproj" in fn_l
                 })
         except Exception as e:
             logger.debug(f"Errore scansione {base}: {e}")

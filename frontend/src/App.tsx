@@ -676,17 +676,38 @@ export default function App() {
     return null;
   };
 
+  const pickBestServerModelId = (list: ModelItem[]) => {
+    const serverOnly = list.filter(m => m.type !== 'llm_mobile');
+    const pool = serverOnly.length > 0 ? serverOnly : list;
+    return (
+      pool.find(m => m.active)?.id ||
+      pool.find(m => m.id === settings.default_chat_model || m.id.endsWith(`/${settings.default_chat_model}`) || m.id.endsWith(`\\${settings.default_chat_model}`))?.id ||
+      pool.find(m => m.recommended)?.id ||
+      pool[0]?.id ||
+      ''
+    );
+  };
+
   const fetchModels = async () => {
     try {
       const res = await fetch(getApi('/api/models'));
       if (res.ok) {
         const data = await res.json();
-        setModels(data.models || []);
+        const list: ModelItem[] = data.models || [];
+        setModels(list);
         if (data.gpu) setGpuTelemetry(data.gpu);
         if (data.active_model) {
           setActiveModelInfo(data.active_model);
-          if (data.active_model.current_model && (selectedModel === 'Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF' || selectedModel === 'Qwen3.8-27B-ABLITERATED-GGUF')) {
-            setSelectedModel(data.active_model.current_model);
+        }
+        if (deviceTarget !== 'device' && list.length > 0) {
+          const curMatch = list.find(
+            m => m.id === selectedModel || m.id.endsWith(`/${selectedModel}`) || m.id.endsWith(`\\${selectedModel}`)
+          );
+          if (curMatch && curMatch.id !== selectedModel) {
+            setSelectedModel(curMatch.id);
+          } else if (!curMatch) {
+            const bestId = pickBestServerModelId(list);
+            if (bestId) setSelectedModel(bestId);
           }
         }
       }
@@ -1628,7 +1649,8 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setDeviceTarget('server');
-                    if (models.length > 0) setSelectedModel(models[0].id);
+                    const best = pickBestServerModelId(models);
+                    if (best) setSelectedModel(best);
                   }}
                   className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
                     deviceTarget === 'server'
@@ -1884,7 +1906,8 @@ export default function App() {
                   if (nextTarget === 'device' && deviceModels.length > 0) {
                     setSelectedModel(deviceModels[0].id);
                   } else if (nextTarget === 'server' && models.length > 0) {
-                    setSelectedModel(models[0].id);
+                    const best = pickBestServerModelId(models);
+                    if (best) setSelectedModel(best);
                   }
                 }}
                 className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
@@ -2398,7 +2421,8 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setDeviceTarget('server');
-                    if (models.length > 0) setSelectedModel(models[0].id);
+                    const best = pickBestServerModelId(models);
+                    if (best) setSelectedModel(best);
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-full text-xs font-semibold transition-all ${
                     deviceTarget === 'server'
@@ -4253,7 +4277,8 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           setDeviceTarget('server');
-                          if (models.length > 0) setSelectedModel(models[0].id);
+                          const best = pickBestServerModelId(models);
+                          if (best) setSelectedModel(best);
                         }}
                         className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                           deviceTarget === 'server'
