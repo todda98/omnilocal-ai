@@ -53,6 +53,7 @@ import {
   WEBLLM_DEVICE_MODELS,
   type ClientHardwareInfo,
 } from './webllm';
+import { ModelDiscoverBar } from './ModelDiscoverBar';
 
 interface Conversation {
   id: string;
@@ -2824,6 +2825,20 @@ export default function App() {
                     );
                   })}
                 </div>
+
+                <div className="pt-2">
+                  <ModelDiscoverBar
+                    kind="image"
+                    getApi={getApi}
+                    hwLabel={serverGpuName}
+                    onImageModelSelected={(repoId, isTurbo) => {
+                      fetchImageModels();
+                      setSelectedImageModel(repoId);
+                      setMediaSteps(isTurbo ? 4 : 24);
+                      setMediaGuidance(isTurbo ? 0.0 : 5.5);
+                    }}
+                  />
+                </div>
               </div>
 
               {/* CARD 2: PROMPT & ASPECT RATIO & IMAGE-TO-IMAGE */}
@@ -4960,6 +4975,20 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                {/* BARRA DI RICERCA LIVE HUGGING FACE HUB + FIT HARDWARE */}
+                <div className="pt-2 border-t border-zinc-800/70">
+                  <ModelDiscoverBar
+                    kind="llm"
+                    getApi={getApi}
+                    hwLabel={serverGpuName}
+                    onLlmDownloaded={() => {
+                      fetchGgufCatalog();
+                      fetchModels();
+                      scanSystemModels();
+                    }}
+                  />
+                </div>
 
                 {/* INFO DISPOSITIVO CLIENT & HTTPS WEBGPU */}
                 <div className="pt-2 border-t border-zinc-800/70 space-y-1 text-[11px] text-zinc-400">

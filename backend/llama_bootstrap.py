@@ -388,12 +388,28 @@ def get_gguf_catalog_with_status() -> List[Dict[str, Any]]:
     return out
 
 
-def download_gguf_model(model_id: str) -> Dict[str, Any]:
-    """Scarica uno dei modelli GGUF starter da Hugging Face in ./models/llm/."""
+def download_gguf_model(
+    model_id: str,
+    repo_id: Optional[str] = None,
+    filename: Optional[str] = None,
+    size_gb: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Scarica un modello GGUF da catalogo starter o da qualsiasi repo Hugging Face in ./models/llm/."""
     global _gguf_dl_state
     target = next((m for m in LLM_GGUF_CATALOG if m["id"] == model_id), None)
     if not target:
-        return {"success": False, "error": f"Modello GGUF '{model_id}' non presente nel catalogo."}
+        if not (repo_id and filename and "/" in repo_id and filename.lower().endswith(".gguf")):
+            return {"success": False, "error": f"Modello GGUF '{model_id}' non presente nel catalogo."}
+        safe_fname = os.path.basename(filename.strip())
+        if not safe_fname or ".." in safe_fname:
+            return {"success": False, "error": "Nome file GGUF non valido."}
+        target = {
+            "id": model_id or repo_id,
+            "name": repo_id.split("/")[-1],
+            "repo_id": repo_id.strip(),
+            "filename": safe_fname,
+            "size_gb": float(size_gb or 4.5),
+        }
 
     with _gguf_dl_lock:
         if _gguf_dl_state.get("status") == "downloading":

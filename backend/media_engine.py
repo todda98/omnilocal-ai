@@ -193,6 +193,11 @@ def get_model_cache_info(repo_id: str) -> Dict[str, Any]:
                 return {"is_cached": True, "cached_gb": cached_gb, "total_gb": cached_gb, "pct": 100}
             return {"is_cached": False, "cached_gb": 0, "total_gb": est_gb, "pct": 0}
 
+    if "/" in repo_id:
+        cached_gb = _find_hf_snapshot_stats(repo_id)
+        if cached_gb is not None:
+            return {"is_cached": True, "cached_gb": cached_gb, "total_gb": cached_gb, "pct": 100}
+
     return {"is_cached": False, "cached_gb": 0, "total_gb": 16.0, "pct": 0}
 
 def check_model_cached(repo_id: str) -> bool:
@@ -374,7 +379,62 @@ def get_models_with_cache_status() -> List[Dict[str, Any]]:
     except Exception as e:
         logger.debug(f"Errore scansione modelli custom: {e}")
 
+    # Espone eventuali repo HF custom aggiunti dalla barra di ricerca
+    try:
+        known_ids = {m["id"].lower() for m in result}
+        for cm in load_config().get("custom_image_models", []) or []:
+            cid = str(cm.get("id") or "").strip()
+            if not cid or cid.lower() in known_ids:
+                continue
+            known_ids.add(cid.lower())
+            c_info = get_model_cache_info(cid)
+            est_gb = float(cm.get("est_gb") or 7.0)
+            is_turbo = bool(cm.get("is_turbo"))
+            result.append({
+                "id": cid,
+                "aliases": [cid.lower()],
+                "name": cm.get("name") or cid.split("/")[-1],
+                "badge": cm.get("badge") or f"HF Hub ({cm.get('arch') or 'Diffusers'})",
+                "family": "sdxl-turbo" if (is_turbo and "xl" in cid.lower()) else "hf-custom",
+                "description": f"Modello Diffusers da Hugging Face Hub ({cid}). Scaricato on-demand al primo avvio.",
+                "vram_mb": int(est_gb * 1024),
+                "default_steps": 4 if is_turbo else 24,
+                "default_guidance": 0.0 if is_turbo else 5.5,
+                "recommended": False,
+                "tags": ["HF Hub", cm.get("arch") or "Diffusers"],
+                "is_cached": c_info["is_cached"],
+                "cached_gb": c_info.get("cached_gb", 0),
+                "total_gb": c_info.get("total_gb") or est_gb,
+                "cache_pct": c_info.get("pct", 0),
+            })
+    except Exception as e:
+        logger.debug(f"Errore caricamento modelli HF custom: {e}")
+
     return result
+
+
+def register_custom_image_model(
+    repo_id: str,
+    est_gb: float = 7.0,
+    arch: str = "Diffusers",
+    is_turbo: bool = False,
+) -> Dict[str, Any]:
+    """Salva un repository HF Hub nei modelli immagine disponibili."""
+    from config import save_config
+    rid = repo_id.strip()
+    cfg = load_config()
+    customs = list(cfg.get("custom_image_models", []) or [])
+    if not any(str(c.get("id", "")).lower() == rid.lower() for c in customs):
+        customs.append({
+            "id": rid,
+            "name": rid.split("/")[-1],
+            "arch": arch,
+            "est_gb": round(float(est_gb or 7.0), 1),
+            "is_turbo": bool(is_turbo),
+        })
+        cfg["custom_image_models"] = customs
+        save_config(cfg)
+    return {"success": True, "id": rid}
 
 
 def list_available_loras() -> List[Dict[str, Any]]:
@@ -467,8 +527,20 @@ async def start_image_generation(
     all_models = get_models_with_cache_status()
     model_cfg = next(
         (m for m in all_models if m["id"] == model_id or model_id in m.get("aliases", [])),
-        AVAILABLE_IMAGE_MODELS[0],
+        None,
     )
+    if model_cfg is None:
+        if "/" in model_id:
+            is_t = any(k in model_id.lower() for k in ("turbo", "schnell", "lightning", "lcm"))
+            model_cfg = {
+                "id": model_id,
+                "name": model_id.split("/")[-1],
+                "family": "sdxl-turbo" if (is_t and "xl" in model_id.lower()) else "hf-custom",
+                "default_steps": 4 if is_t else 24,
+                "default_guidance": 0.0 if is_t else 5.5,
+            }
+        else:
+            model_cfg = AVAILABLE_IMAGE_MODELS[0]
     if model_cfg.get("family") in ("sd15", "sdxl-turbo"):
         dimensions_map = {
             "1:1": (512, 512),

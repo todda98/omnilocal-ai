@@ -37,6 +37,7 @@ from media_engine import (
     AVAILABLE_IMAGE_MODELS,
     get_models_with_cache_status,
     list_available_loras,
+    register_custom_image_model,
     start_image_generation,
     get_job_status,
     cancel_media_job,
@@ -45,6 +46,7 @@ from media_engine import (
     evict_media_for_chat,
     MEDIA_DIR
 )
+from model_hub import search_hf_models
 from config import load_config, save_config, scan_discovered_models, get_python_executable
 from llama_bootstrap import (
     get_llama_engine_status,
@@ -599,6 +601,23 @@ def api_get_media_models():
     """Elenco modelli di generazione immagini disponibili con stato cache locale."""
     return {"models": get_models_with_cache_status()}
 
+class CustomImageModelRequest(BaseModel):
+    repo_id: str
+    est_gb: Optional[float] = 7.0
+    arch: Optional[str] = "Diffusers"
+    is_turbo: Optional[bool] = False
+
+@app.post("/api/media/custom-models")
+def api_register_custom_image_model(req: CustomImageModelRequest):
+    if not req.repo_id or "/" not in req.repo_id:
+        raise HTTPException(status_code=400, detail="Specifica un repository HF valido (es. org/modello).")
+    return register_custom_image_model(
+        repo_id=req.repo_id,
+        est_gb=req.est_gb or 7.0,
+        arch=req.arch or "Diffusers",
+        is_turbo=bool(req.is_turbo),
+    )
+
 @app.get("/api/media/loras")
 def api_get_media_loras():
     """Elenco file LoRA (.safetensors) scoperti localmente."""
@@ -734,6 +753,29 @@ def api_save_system_config(req: Dict[str, Any]):
 
 class DownloadGgufRequest(BaseModel):
     model_id: str
+    repo_id: Optional[str] = None
+    filename: Optional[str] = None
+    size_gb: Optional[float] = None
+
+@app.get("/api/models/discover")
+async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recommended"):
+    """Cerca i modelli piu scaricati su Hugging Face Hub e valuta il fit sul tuo hardware."""
+    if kind not in ("llm", "image"):
+        raise HTTPException(status_code=400, detail="Parametro kind deve essere 'llm' o 'image'.")
+    gpu = get_gpu_status()
+    cap_gb = max(4.0, (gpu.get("memory_total_mb") or 8192) / 1024.0)
+    hw_name = gpu.get("name") or "Host System"
+    try:
+        return await asyncio.to_thread(
+            search_hf_models,
+            kind=kind,
+            query=q,
+            sort=sort,
+            hw_capacity_gb=cap_gb,
+            hw_name=hw_name,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Errore ricerca Hugging Face Hub: {e}")
 
 @app.get("/api/models/catalog")
 def api_gguf_catalog():
@@ -749,7 +791,9 @@ async def api_download_gguf(req: DownloadGgufRequest):
     cur = get_gguf_download_status()
     if cur.get("status") == "downloading":
         return {"started": False, "status": cur}
-    asyncio.create_task(asyncio.to_thread(download_gguf_model, req.model_id))
+    asyncio.create_task(
+        asyncio.to_thread(download_gguf_model, req.model_id, req.repo_id, req.filename, req.size_gb)
+    )
     return {"started": True, "status": get_gguf_download_status()}
 
 @app.get("/api/engines/llama/status")
