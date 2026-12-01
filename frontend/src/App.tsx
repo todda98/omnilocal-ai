@@ -54,6 +54,7 @@ import {
   type ClientHardwareInfo,
 } from './webllm';
 import { ModelDiscoverBar } from './ModelDiscoverBar';
+import { MeshPanel } from './MeshPanel';
 
 interface Conversation {
   id: string;
@@ -5048,6 +5049,9 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {/* CARD COMMUNITY GPU MESH & COMPUTE POINTS (E2EE) */}
+              <MeshPanel getApi={getApi} />
 
               {/* CARD 5: PARAMETRI DI INFERENZA & RAGIONAMENTO */}
               <div className="space-y-4 p-4 rounded-xl bg-zinc-950 border border-zinc-800">

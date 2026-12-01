@@ -12,7 +12,7 @@ from typing import Optional, List, Dict, Any
 logger = logging.getLogger("unsloth_phone")
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -58,6 +58,8 @@ from llama_bootstrap import (
 from media_bootstrap import get_media_engine_status, install_media_engine
 from prompt_enhancer import ENHANCER_SYSTEM_PROMPT, strip_reasoning
 import projects_manager
+from worker_security import get_node_role, is_route_allowed_in_worker_mode, is_worker_role
+from mesh_relay import dispatch_mesh_job_e2ee, mesh_hub, mesh_worker
 
 app_cfg = load_config()
 LLAMA_SERVER_URL = app_cfg.get("llama_server_url", os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080"))
@@ -82,10 +84,12 @@ def _get_configured_api_token() -> str:
 
 @app.middleware("http")
 async def api_token_auth_middleware(request: Request, call_next):
-    """Protegge le rotte /api/* con Bearer/Header token se OMNILOCAL_API_TOKEN o api_token è configurato."""
-    token = _get_configured_api_token()
+    """Protegge le rotte /api/* (token auth + blocco privacy in modalita OMNILOCAL_ROLE=worker)."""
     path = request.url.path
-    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk"):
+    if not is_route_allowed_in_worker_mode(path):
+        return JSONResponse(status_code=403, content={"detail": "Endpoint disabilitato in modalita worker isolata (OMNILOCAL_ROLE=worker)."})
+    token = _get_configured_api_token()
+    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk", "/api/mesh/status"):
         if request.method == "OPTIONS":
             return await call_next(request)
         auth_header = request.headers.get("Authorization", "")
@@ -95,7 +99,8 @@ async def api_token_auth_middleware(request: Request, call_next):
             return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})
     return await call_next(request)
 
-init_db()
+if not is_worker_role():
+    init_db()
 
 from llama_manager import llama_manager
 
@@ -130,6 +135,15 @@ def ensure_llama_server() -> bool:
 
 @app.on_event("startup")
 async def startup_event():
+    relay_env = os.environ.get("OMNILOCAL_RELAY_URL", "").strip()
+    if relay_env:
+        logger.info(f"Connessione automatica Mesh Worker al Relay {relay_env}...")
+        mesh_worker.start(relay_env)
+    if is_worker_role():
+        logger.info(f"OmniLocal avviato in modalita WORKER isolata (mode={mesh_worker.worker_mode}).")
+        if mesh_worker.worker_mode != "media":
+            asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+        return
     logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
     # Avvia il caricamento automatico in background senza bloccare il boot di FastAPI
     asyncio.create_task(asyncio.to_thread(ensure_llama_server))
@@ -942,6 +956,77 @@ def api_start_project_chat(project_id: str):
 def api_get_system_network():
     """Restituisce le coordinate di rete per connettere altri dispositivi (LAN / Tailscale)."""
     return projects_manager.get_network_device_status()
+
+# --- SEZIONE COMMUNITY MESH RELAY, WORKER ISOLATO & COMPUTE POINTS (PHASE 6 STEP 1) ---
+
+class MeshWorkerStartRequest(BaseModel):
+    relay_url: str = "ws://127.0.0.1:8000/ws/mesh/worker"
+    worker_mode: Optional[str] = "auto"
+
+class MeshRelayForwardRequest(BaseModel):
+    requester_id: str
+    requester_pub_b64: str
+    kind: str
+    target_peer_id: Optional[str] = None
+    envelope: Dict[str, str]
+
+class MeshDispatchRequest(BaseModel):
+    kind: str = "llm_chat"
+    payload: Dict[str, Any]
+    target_peer_id: Optional[str] = None
+    relay_http_url: Optional[str] = None
+
+@app.websocket("/ws/mesh/worker")
+async def ws_mesh_worker(websocket: WebSocket):
+    """Tunnel inverso WebSocket per registrare nodi Worker dietro NAT domestico."""
+    await mesh_hub.handle_worker_websocket(websocket)
+
+@app.get("/api/mesh/status")
+def api_mesh_status():
+    ws_stat = mesh_worker.status()
+    ledger = mesh_hub.ledger.get_node_stats(mesh_worker.node_id) if not is_worker_role() else None
+    return {
+        "worker": ws_stat,
+        "ledger": ledger,
+        "peers_online": len(mesh_hub.peers),
+    }
+
+@app.get("/api/mesh/peers")
+def api_mesh_peers():
+    return {"peers": mesh_hub.list_peers()}
+
+@app.post("/api/mesh/worker/start")
+async def api_mesh_worker_start(req: MeshWorkerStartRequest):
+    return {"success": True, "worker": mesh_worker.start(req.relay_url, req.worker_mode)}
+
+@app.post("/api/mesh/worker/stop")
+def api_mesh_worker_stop():
+    return {"success": True, "worker": mesh_worker.stop()}
+
+@app.post("/api/mesh/relay/forward")
+async def api_mesh_relay_forward(req: MeshRelayForwardRequest):
+    try:
+        return await mesh_hub.forward_encrypted_job(
+            requester_id=req.requester_id,
+            requester_pub_b64=req.requester_pub_b64,
+            kind=req.kind,
+            envelope=req.envelope,
+            target_peer_id=req.target_peer_id,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/mesh/dispatch")
+async def api_mesh_dispatch(req: MeshDispatchRequest):
+    try:
+        return await dispatch_mesh_job_e2ee(
+            kind=req.kind,
+            payload=req.payload,
+            target_peer_id=req.target_peer_id,
+            relay_http_url=req.relay_http_url,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 APK_FILE_PATH = Path(__file__).parent.parent / "omnilocal-ai.apk"
 if not APK_FILE_PATH.is_file():

@@ -42,13 +42,14 @@
 
 To achieve breakout popularity on GitHub, Reddit, and Hacker News, OmniLocal AI will follow a **5-Phase Launch Playbook**:
 
-### Phase 1: Private Hardening & Asset Preparation (Current)
+### Phase 1: Private Hardening & Asset Preparation (Completed)
 - [x] Complete modularization from Unsloth Studio into standalone `config.py`.
 - [x] Integrate dynamic `/api/system/models-scan` endpoint.
-- [x] Compile production-ready Android APK with Capacitor.
+- [x] Compile production-ready Android APK with Capacitor & native `OmniLocalDevice` bridge.
+- [x] Align `README.md`, `CHANGELOG.md`, and `config.example.json` with pure Diffusers + WebGPU + HF Search architecture.
 - [ ] Record a 45-second high-tempo demo video showing:
   - Phone generating a prompt offline in airplane mode on S25 Ultra.
-  - Toggling WiFi, sending prompt to Tesla V100, and receiving high-res Qwen 2.1 image in real time.
+  - Toggling WiFi, sending prompt to Tesla V100, and receiving high-res Z-Image / Qwen 2.1 image in real time.
 - [ ] Prepare hero GIF and side-by-side benchmark graphics for `README.md`.
 
 ### Phase 2: Targeted Community Launch (Reddit)
@@ -72,6 +73,21 @@ To achieve breakout popularity on GitHub, Reddit, and Hacker News, OmniLocal AI 
 - Launch Discord community for custom LoRA creators and model fine-tuners.
 - Introduce a 1-click model registry where community members can share presets.
 
+### Phase 6: Decentralized P2P GPU Network, API Gateway & `$OMNI` Token Rewards
+Execute in strict sequence to prevent cold-start, gas-fee overhead, and EU MiCA/VAT exposure:
+
+- **Step 0 — Single-Node Portability & Live HF Hub Discovery (Current Baseline):**
+  - Universal pure-Diffusers media engine (`FLUX.2`, `Z-Image-Turbo`, `Qwen-Image 2.1`, `SDXL`, custom `.safetensors` + LoRA UI), real multi-platform HW telemetry, WebGPU on-device runtime (`@mlc-ai/web-llm`) + Capacitor Android `OmniLocalDevice` bridge, and live Hugging Face Hub search + hardware-fit recommender (`/api/models/discover`).
+- **Step 1 — Closed Community GPU Mesh & Compute Points (Weeks 1–2):**
+  - Add `OMNILOCAL_ROLE=worker` isolated mode (disables `projects_manager`, local SQLite `database.py`, and `MEDIA_DIR` disk writes; enforces verified `.safetensors`/`.gguf` allowlists, zero-disk-retention RAM/tmpfs execution, and pinned single-role warm models `llm|media`).
+  - Deploy stateless **Edge Relay & Matchmaker** (`FastAPI + WebSocket` outbound reverse tunnel from contributor PCs — zero home router port-forwarding required) with blind X25519 E2EE transport and a **Compute Points** ledger so members share idle GPUs reciprocally.
+- **Step 2 — OpenAI-Compatible API Gateway, Burst Fallback & Pro SaaS (Weeks 3–6):**
+  - Expose drop-in `/v1/chat/completions` & `/v1/images/generations` endpoints (standard API keys + HTTP `x402` USDC) backed by the P2P GPU pool, with automatic **API Burst Fallback** to wholesale cloud providers when community nodes are busy/offline (99.9% SLA).
+  - Launch **OmniLocal Pro (`€9/mo`)** (managed CGNAT encrypted relay + cross-device sync + mobile burst credits) and **B2B Private Office Swarm (`€199–€499/mo`)** to build recurring net cashflow before token launch.
+- **Step 3 — Crypto Settlement (`USDC` on Base) & Dedicated `$OMNI` Token (Months 2–3+):**
+  - Deploy non-custodial `OmniEscrow` on **Base L2** using off-chain `EIP-712` micro-vouchers + OpenZeppelin `SignatureChecker` (`EIP-1271` / `ERC-6492` smart wallet compatibility) and zero-upfront-stake onboarding (`$1–$2` rolling buffer).
+  - Convert historical Step 1–2 **Compute Points** into **`$OMNI` token** claims funded/backed by Pro & API gateway revenues (with legal/MiCA & EU Art. 9a VAT sign-off completed before turning on public protocol fees or token distribution).
+
 ---
 
 ## 4. Technical Roadmap & Milestone Matrix
@@ -83,14 +99,14 @@ gantt
     section Core Backend
     Modular Config & Discovery       :done,    m1, 2026-10-15, 2026-10-16
     Dynamic Model Registry           :done,    m2, 2026-10-15, 2026-10-16
-    1-Click HF Downloader in UI      :active,  m3, 2026-10-17, 2026-10-25
+    Standalone Diffusers + HF Search :done,    m3, 2026-11-28, 2026-12-01
     section Mobile (S25 Ultra)
     Capacitor APK Compilation        :done,    m4, 2026-10-15, 2026-10-16
-    Native ARM64 llama.cpp NDK       :active,  m5, 2026-10-20, 2026-11-05
-    Android /Download Auto-Scan      :         m6, 2026-11-06, 2026-11-15
-    section Viral Launch
-    Demo Video & Assets              :         m7, 2026-11-16, 2026-11-20
-    Reddit & Show HN Launch          :         m8, 2026-11-21, 2026-11-25
+    WebGPU WebLLM + Native HW Bridge :done,    m5, 2026-12-01, 2026-12-01
+    section Decentralized GPU & Crypto
+    Step 1 Worker Role + Relay Points:done,    m6, 2026-12-01, 2026-12-01
+    Step 2 OpenAI/x402 API + Pro SaaS:active,  m7, 2026-12-02, 2027-01-15
+    Step 3 Base Escrow + $OMNI Token :         m8, 2027-01-16, 2027-02-28
 ```
 
 ---

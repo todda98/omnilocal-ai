@@ -1,6 +1,6 @@
 {
   "app_name": "OmniLocal AI",
-  "version": "2.0.0",
+  "version": "2.5.0",
   "server_host": "0.0.0.0",
   "server_port": 8000,
   "llama_server_url": "http://127.0.0.1:8080",
@@ -12,5 +12,6 @@
   "database_path": "./app_data.db",
   "device": "cuda",
   "enable_web_search": true,
-  "allow_on_device_offload": true
+  "allow_on_device_offload": true,
+  "custom_image_models": []
 }

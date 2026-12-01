@@ -31,9 +31,10 @@ Most self-hosted AI tools force you to juggle separate apps and terminal command
 | **100% Private & Self-Hosted** | ❌ | ✅ | ✅ **No cloud telemetry** |
 | **Zero-Setup LLM Runtime** | N/A | Manual Ollama / build | ✅ **Auto-downloads `llama.cpp` CUDA/CPU binaries** |
 | **Mobile-First UI & Android APK** | ✅ | Rarely | ✅ **PWA + Capacitor Android + LAN/Tailscale discovery** |
-| **Single-GPU VRAM Arbiter** | N/A | Manual OOM juggling | ✅ **Auto-evicts LLM for Diffusion & frees VRAM** |
-| **Headless Image Generation** | ✅ | Complex Node Graphs | ✅ **Clean prompt UI (Qwen-Image 2.1 INT8 / Krea 2)** |
-| **Local Codebase Chat on Phone** | ❌ | Desktop IDE only | ✅ **Safe workspace explorer + repo context** |
+| **Single-GPU VRAM Arbiter** | N/A | Manual OOM juggling | ✅ **Auto-evicts LLM for Diffusion & pre-warms chat** |
+| **Headless Image Generation** | ✅ | Complex Node Graphs | ✅ **Pure Diffusers (`FLUX.2`, `Z-Image`, `Qwen 2.1 INT8`, `SDXL`, LoRA)** |
+| **HF Hub Live Discovery** | ❌ | Manual downloads | ✅ **Trending search + real HW fit recommender** |
+| **On-Device WebGPU + Local Code Chat** | ❌ | Desktop IDEs only | ✅ **`@mlc-ai/web-llm` on mobile + sandboxed explorer** |
 
 ---
 
@@ -79,9 +80,13 @@ flowchart TD
 - **Dynamic Port & GPU Telemetry:** Live VRAM usage, temperature, utilization, and active model status right in the mobile header.
 
 ### 🎨 2. 100% Standalone Diffusers Engine & GPU VRAM Arbiter
-- **Zero ComfyUI / Zero Node Graphs:** Generate and edit images via pure Hugging Face **Diffusers** (`Qwen-Image 2.1`, `Krea 2 Turbo`, `FLUX.2 Klein 9B`), with automatic PyTorch CUDA + Diffusers installation into `./engines/media_venv/` on first run.
-- **Smart Single-GPU Arbitration:** When generating an image on a single GPU, OmniLocal AI automatically unloads the active LLM from VRAM, executes the diffusion pipeline with `cudaMallocAsync` + automatic 4-bit NF4 quantization on memory-constrained systems, and saves outputs to an integrated gallery.
-- **Integrated Prompt Enhancer:** Rewrites short ideas into rich photographic prompts via your running local LLM with zero extra VRAM overhead.
+- **Zero ComfyUI / Zero Node Graphs:** Generate and edit images via pure Hugging Face **Diffusers** (`FLUX.2 Klein 9B`, `Z-Image-Turbo`, `Qwen-Image 2.1 / Turbo INT8 ConvRot`, `SDXL-Turbo`, `Realistic-Vision V5.1`), plus automatic architecture detection for arbitrary `.safetensors` checkpoints (`diffusers` header scan) and optional `.safetensors` **LoRA** loading.
+- **Universal Low-VRAM Adaptation:** Automatic PyTorch CUDA + Diffusers + `comfy-kitchen` installation into `./engines/media_venv/`, streaming CUDA loading on `18+ GB` GPUs and `bitsandbytes` 4-bit NF4 + CPU offload on `<18 GB` GPUs.
+- **Smart Single-GPU Arbitration:** Automatically unloads the active LLM for image jobs, pre-warms chat in the background afterward, and streams SSE status heartbeats so mobile browsers never time out during VRAM swaps.
+
+### 🔍 3. Live Hugging Face Hub Discovery & Hardware Fit
+- Built-in trending search bar (`/api/models/discover`) for both **GGUF** chat models and **Diffusers** image models, scoring each candidate against your live GPU VRAM / system RAM (`Optimal`, `Tight / Offload`, `Too Heavy`) with 1-click download.
+- Starter GGUF auto-download on fresh clones when no local `.gguf` exists.
 
 ### 🌐 3. Contextual Live Web Search (Zero API Keys)
 - Built-in privacy-first DuckDuckGo web search that extracts real titles, clean URLs, and snippets.
@@ -90,9 +95,9 @@ flowchart TD
 ### 📂 4. Local Codebase & Projects Assistant
 - Register local development workspaces and browse directory trees, inspect code files, and ask questions about your repository directly from your phone — protected with strict `Path.relative_to()` traversal guards and system-path allow/deny rules.
 
-### 📱 5. Built for Mobile & Tailscale
-- **Dynamic Network Discovery:** Automatically detects your machine's LAN IP and Tailscale VPN IP (`tailscale ip -4`) with zero hardcoded addresses.
-- **Capacitor Android Project Included:** Package the responsive React 19 UI as an Android APK or use it directly as a mobile web app.
+### 📱 5. Built for Mobile, WebGPU & Tailscale
+- **Dynamic Network Discovery & Tailscale HTTPS:** Automatically detects LAN IP, Tailscale IP, and MagicDNS domain (`run_server.py --https` issues/uses Tailscale TLS certificates so browsers unlock **WebGPU** and high-entropy client hints on mobile).
+- **On-Device WebGPU (`@mlc-ai/web-llm`) & Android Native Bridge:** Run compact chat models directly in the phone browser/WebView (`Android` & `Hybrid` modes), while Capacitor `MainActivity` exposes real device model and RAM telemetry.
 - **Optional API Token Lock:** Protect remote access with `OMNILOCAL_API_TOKEN` bearer authentication (`Authorization: Bearer <token>`).
 
 ---
@@ -138,7 +143,8 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 ### 3. Open the App
 - **Desktop / Local Browser:** `http://127.0.0.1:8000`
 - **Phone (LAN or Tailscale):** `http://<your-lan-or-tailscale-ip>:8000`
-- On first launch, if `llama-server` isn't already on your system, OmniLocal AI will download it automatically (or you can trigger/monitor setup from **Settings → Engine**).
+- **HTTPS (for mobile WebGPU / Client Hints):** run `start_standalone.bat --https` (or `python backend/run_server.py --https`) when Tailscale MagicDNS certs are enabled.
+- On first launch, if `llama-server` or a `.gguf` model isn't already on your system, OmniLocal AI bootstraps them automatically.
 
 ---
 
@@ -148,23 +154,25 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 omnilocal-ai/
 ├── backend/
 │   ├── main.py              # FastAPI server, SSE chat stream, auth middleware & REST APIs
+│   ├── run_server.py        # Portable HTTP / Tailscale HTTPS launcher
 │   ├── config.py            # Portable hardware, Python & model directory auto-discovery
-│   ├── llama_bootstrap.py   # Automatic ggml-org/llama.cpp GitHub release downloader
-│   ├── media_bootstrap.py   # Automatic PyTorch CUDA + Diffusers venv installer
-│   ├── llama_manager.py     # llama-server lifecycle, dynamic ports & GPU telemetry
-│   ├── media_engine.py      # Async job queue, gallery & LLM↔Diffusion VRAM arbiter
-│   ├── direct_engine.py     # Pure Diffusers CUDA runner (Qwen-Image 2.1, Krea 2, FLUX.2)
+│   ├── model_hub.py         # Hugging Face Hub live search & hardware fit scorer
+│   ├── llama_bootstrap.py   # Automatic llama.cpp binary + GGUF catalog downloader
+│   ├── media_bootstrap.py   # Automatic PyTorch CUDA + Diffusers + ConvRot venv installer & header scanner
+│   ├── llama_manager.py     # llama-server lifecycle, warm-attach & multi-platform telemetry
+│   ├── media_engine.py      # Async job queue, LoRA scan, gallery & LLM↔Diffusion VRAM arbiter
+│   ├── direct_engine.py     # Pure Diffusers CUDA runner (FLUX.2, Z-Image, Qwen 2.1 INT8, SDXL, SD1.5)
 │   ├── search.py            # Contextual DuckDuckGo search + follow-up query builder
-│   ├── projects_manager.py  # Sandboxed codebase browser & dynamic LAN/Tailscale detection
+│   ├── projects_manager.py  # Sandboxed codebase browser & dynamic LAN/Tailscale/DNS detection
 │   ├── prompt_enhancer.py   # Local LLM photography prompt expander
 │   ├── database.py          # SQLite persistence (chats, settings, media gallery, projects)
 │   └── requirements.txt
 ├── frontend/
-│   ├── src/                 # React 19 + Tailwind CSS v4 + Lucide icons
-│   ├── android/             # Capacitor 8 Android Studio project
+│   ├── src/                 # React 19 + WebLLM WebGPU + ModelDiscoverBar + Tailwind v4
+│   ├── android/             # Capacitor 8 Android project with OmniLocalDevice bridge
 │   └── package.json
 ├── start_server.bat         # Windows launcher
-├── start_standalone.bat     # Standalone launcher
+├── start_standalone.bat     # Standalone HTTP/HTTPS launcher
 ├── omnilocal_watchdog.ps1   # Windows auto-restart watchdog
 ├── CHANGELOG.md
 └── LICENSE
@@ -174,16 +182,15 @@ omnilocal-ai/
 
 ## 🗺️ Roadmap
 
-- [x] Automatic `llama.cpp` binary & CUDA runtime bootstrapper (no Ollama required)
-- [x] Standalone PyTorch CUDA + Hugging Face Diffusers engine & bootstrapper (zero ComfyUI required)
+- [x] Automatic `llama.cpp` binary & CUDA runtime bootstrapper + starter GGUF auto-download
+- [x] Standalone PyTorch CUDA + Diffusers engine (zero ComfyUI) with universal `.safetensors` detection, ConvRot INT8, LoRA UI, and 4-bit low-VRAM fallback
+- [x] Live Hugging Face Hub trending search & hardware fit recommender (`/api/models/discover`)
+- [x] On-device WebGPU inference (`@mlc-ai/web-llm`) + Capacitor Android hardware telemetry bridge (`OmniLocalDevice`)
 - [x] Contextual DuckDuckGo live web search with multi-turn follow-up resolution
-- [x] GPU VRAM Arbiter (automatic LLM eviction for Diffusion jobs)
-- [x] Dynamic LAN, Tailscale VPN, and hardware auto-detection
-- [x] Sandboxed local code workspace explorer & repo chat
-- [ ] **Optional `stable-diffusion.cpp` lightweight backend** for GGUF-only low-disk setups
+- [x] Dynamic LAN, Tailscale VPN, MagicDNS HTTPS, and sandboxed codebase workspace explorer
+- [x] **Closed Community GPU Mesh & Compute Points** (`OMNILOCAL_ROLE=worker`, X25519 E2EE reverse tunnel relay)
+- [ ] **OpenAI-Compatible API Gateway & Burst Fallback** (`/v1/chat/completions`, `/v1/images/generations`)
 - [ ] **Docker & Docker Compose** image for 1-command headless deployment
-- [ ] **1-Click Hugging Face GGUF / Safetensors downloader** inside Settings
-- [ ] **On-device native mobile inference bridge** (`llama.cpp` ARM64 NDK for offline Android)
 
 ---
 

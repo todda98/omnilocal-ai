@@ -5,6 +5,34 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.5.0] - 2026-12-01
+### 🔍 Ricerca Live Hugging Face Hub, Fit Hardware Reale, WebGPU On-Device & LoRA
+
+#### Aggiunto
+- **Ricerca Modelli HF Hub & Raccomandazione Hardware (`backend/model_hub.py`, `frontend/src/ModelDiscoverBar.tsx`):**
+  - Endpoint `GET /api/models/discover?kind=llm|image&q=...&sort=recommended|downloads` per cercare i modelli GGUF e Diffusers più scaricati e calcolare il fit reale sulla VRAM/RAM rilevata (`Perfetto`, `Al limite / Offload`, `Troppo pesante`).
+  - Supporto download diretto di qualsiasi GGUF da ricerca (`POST /api/models/download`) e registrazione custom repo Diffusers (`POST /api/media/custom-models`).
+- **Inferenza On-Device Reale & Bridge Android (`frontend/src/webllm.ts`, `MainActivity.java`):**
+  - Integrato `@mlc-ai/web-llm` in lazy-loading per eseguire modelli compatti direttamente via WebGPU in modalità `Android` e `Ibrido`, con fallback automatico su Server GPU.
+  - Aggiunto bridge `@JavascriptInterface OmniLocalDevice` nell'APK Android per leggere modello hardware, SoC e RAM reale del telefono (`SM-S938*` -> Samsung Galaxy S25 Ultra).
+  - Telemetria server multi-piattaforma (`nvidia-smi`, `rocm-smi`, PyTorch CUDA/MPS, `psutil`) e launcher HTTPS Tailscale (`backend/run_server.py --https`).
+- **Media Studio LoRA & Starter GGUF:**
+  - Scansione automatica `.safetensors` in `loras/` (`GET /api/media/loras`) e controlli LoRA + peso in Media Studio.
+  - Auto-download GGUF starter (`qwen2.5-3b-instruct`) su cloni privi di modelli locali e fix dtype FP32 VAE / FP16 UNet per `Img2Img` su `StableDiffusionImg2ImgPipeline`.
+  - Stream SSE chat non bloccante con eventi `status` live, keepalive HTTP e pre-caricamento LLM automatico in background dopo le generazioni immagine.
+
+---
+
+## [2.4.0] - 2026-11-30
+### ⚡ Motore Immagini 100% Standalone (Zero ComfyUI) & Supporto Universale `.safetensors`
+
+#### Aggiunto
+- Rimossa ogni dipendenza da ComfyUI: introdotto `direct_engine.py` + `media_bootstrap.py` con ambiente isolato `./engines/media_venv/`.
+- Streaming CUDA diretto a zero RAM host per `FLUX.2-klein-9B` BF16, `Z-Image-Turbo`, e caricamento nativo `INT8 ConvRot` (`comfy-kitchen`) per `Qwen-Image 2.1` e `Qwen-Image 2.1 Turbo`.
+- Rilevamento automatico architettura dai header `.safetensors` (`detect_checkpoint_architecture`), supporto `SDXL` / `SDXL-Turbo` / `SD 1.5` (DPM++ 2M Karras + VAE FP32) e fallback 4-bit `bitsandbytes` + CPU offload sotto i `18 GB` VRAM.
+
+---
+
 ## [2.3.0] - 2026-10-16
 ### 📱 Telemetria RAM Galaxy S25 Ultra & Indicatori Chat On-Device Dinamici
 
