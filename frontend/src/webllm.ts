@@ -166,8 +166,8 @@ export async function detectClientHardware(): Promise<ClientHardwareInfo> {
     const ramGb = browserMem >= 8 && effGpu && /Adreno.*830/i.test(effGpu) ? 12 : (browserMem >= 4 ? browserMem : 12);
     return {
       name: devName,
-      short: hintModel ? hintModel.replace('Samsung ', '') : (effGpu && /Adreno.*830/i.test(effGpu) ? 'Adreno 830' : 'Android'),
-      type: webgpuSupported ? `WebGPU ${effGpu || 'Android'}` : (effGpu ? `On-Device (${effGpu})` : 'On-Device NPU / RAM'),
+      short: hintModel ? hintModel.replace('Samsung ', '') : (effGpu && /Adreno.*830/i.test(effGpu) ? 'Snapdragon 8 Elite' : 'Android'),
+      type: webgpuSupported ? `RAM Unificata • WebGPU` : (effGpu ? `RAM Unificata • ${effGpu.replace('(TM) ', '')}` : 'RAM Unificata / NPU'),
       npu: effGpu || 'Acceleratore Mobile',
       tag: `${devName}${effGpu ? ' • ' + effGpu.split(',')[0].slice(0, 22) : ''}`,
       gpuRenderer: effGpu,

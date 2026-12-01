@@ -2449,7 +2449,7 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-blue-400"></span>
-                  <span>{clientDevice.short}: <strong className="text-blue-300">{clientDevice.type}</strong> (~{phoneRam.modelGb} GB)</span>
+                  <span>{clientDevice.short}: <strong className="text-blue-300">{clientDevice.type}</strong> (~{phoneRam.modelGb} / {phoneRam.totalRamGb} GB RAM)</span>
                 </div>
               </div>
             </div>
