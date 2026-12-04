@@ -326,7 +326,7 @@ export default function App() {
     reasoning_effort: 'medium',
     web_search: 'off',
     agent_mode: 'on',
-    agent_access_level: 'standard',
+    agent_access_level: 'full',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -577,7 +577,7 @@ export default function App() {
           reasoning_effort: data.reasoning_effort || 'medium',
           web_search: data.web_search || 'off',
           agent_mode: data.agent_mode || 'on',
-          agent_access_level: data.agent_access_level === 'full' ? 'full' : 'standard',
+          agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -1306,7 +1306,7 @@ export default function App() {
           model: selectedModel,
           web_search: settings.web_search === 'on',
           agent_mode: settings.agent_mode !== 'off',
-          agent_access_level: settings.agent_access_level || 'standard',
+          agent_access_level: settings.agent_access_level || 'full',
           reasoning_effort: settings.reasoning_effort
         }),
         signal: controller.signal

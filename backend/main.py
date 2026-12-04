@@ -226,7 +226,7 @@ class SettingsUpdateRequest(BaseModel):
     reasoning_effort: str = "medium" # "off", "low", "medium", "high"
     web_search: str = "off"          # "on", "off"
     agent_mode: str = "on"           # "on", "off"
-    agent_access_level: str = "standard" # "standard", "full"
+    agent_access_level: str = "full"     # "full", "standard"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -313,7 +313,7 @@ def api_get_agent_capabilities():
         "workspace_root": str(pc_agent.DEFAULT_CWD),
         "home_dir": str(Path.home()),
         "agent_mode": settings.get("agent_mode", "on"),
-        "agent_access_level": settings.get("agent_access_level", "standard"),
+        "agent_access_level": settings.get("agent_access_level", "full"),
         "worker_blocked": is_worker_role(),
         "tools": [t["function"]["name"] for t in pc_agent.AGENT_TOOLS],
         "commands": pc_agent.get_slash_commands(),
@@ -442,8 +442,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         )
         and (not is_worker_role())
     )
-    raw_access = req.agent_access_level or global_settings.get("agent_access_level", "standard")
-    agent_access_level = "full" if str(raw_access).lower() == "full" else "standard"
+    raw_access = req.agent_access_level or global_settings.get("agent_access_level", "full")
+    agent_access_level = "standard" if str(raw_access).lower() == "standard" else "full"
     restriction_level = global_settings.get("restriction_level", "uncensored")
 
     # 1. Salva il messaggio dell'utente nel DB prima dello stream

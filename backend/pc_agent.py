@@ -22,8 +22,8 @@ HOST_OS = platform.system()  # "Windows", "Linux", "Darwin"
 IS_WINDOWS = HOST_OS == "Windows"
 
 MAX_AGENT_STEPS = 10
-MAX_OUTPUT_CHARS = 14000
-DEFAULT_CMD_TIMEOUT = 30
+MAX_OUTPUT_CHARS = 18000
+DEFAULT_CMD_TIMEOUT = 45
 MAX_CMD_TIMEOUT = 120
 
 SKIP_DIRS = {
@@ -112,7 +112,12 @@ def _is_dangerous_command(cmd: str, access_level: str = "standard") -> Optional[
     return None
 
 
-def _run_shell_sync(command: str, cwd: Path, timeout_sec: int) -> Dict[str, Any]:
+def _run_shell_sync(
+    command: str,
+    cwd: Path,
+    timeout_sec: int,
+    stdout_limit: int = MAX_OUTPUT_CHARS // 2,
+) -> Dict[str, Any]:
     timeout = max(1, min(int(timeout_sec or DEFAULT_CMD_TIMEOUT), MAX_CMD_TIMEOUT))
     work_dir = str(cwd if cwd.exists() else DEFAULT_CWD)
     shell_info = get_host_shell_info()
@@ -142,7 +147,7 @@ def _run_shell_sync(command: str, cwd: Path, timeout_sec: int) -> Dict[str, Any]
     )
     return {
         "exit_code": proc.returncode,
-        "stdout": _truncate((proc.stdout or "").strip(), MAX_OUTPUT_CHARS // 2),
+        "stdout": _truncate((proc.stdout or "").strip(), stdout_limit),
         "stderr": _truncate((proc.stderr or "").strip(), MAX_OUTPUT_CHARS // 3),
     }
 
@@ -322,7 +327,7 @@ def _tool_run_command(
         return f"ERROR: {danger}"
     work_dir = _resolve_path(cwd) if cwd else DEFAULT_CWD
     try:
-        res = _run_shell_sync(command, work_dir, timeout_sec)
+        res = _run_shell_sync(command, work_dir, timeout_sec, stdout_limit=4500)
         parts = [f"OS: {HOST_OS}", f"CWD: {work_dir}", f"Exit Code: {res['exit_code']}"]
         if res["stdout"]:
             parts.append(f"STDOUT:\n{res['stdout']}")
@@ -404,51 +409,109 @@ def _find_tailscale_bin() -> Optional[str]:
     return None
 
 
-def _tool_network_security_audit(access_level: str = "standard") -> str:
-    """Audit di sicurezza multipiattaforma (Windows, Linux, macOS): porte TCP, firewall, Tailscale e configurazione OmniLocal."""
+def _tool_network_security_audit(access_level: str = "full") -> str:
+    """Deep security audit multipiattaforma (Windows, Linux, macOS): TCP/UDP con processi ed eseguibili reali, connessioni esterne, firewall allow-rules, SMB/RDP, LAN ARP/Gateway/DNS, Tailscale & probe Funnel."""
     findings: List[str] = []
     report_sections: List[str] = []
 
     try:
         if IS_WINDOWS:
             script = r"""
-$conns = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Select-Object LocalAddress, LocalPort, OwningProcess |
-    Sort-Object LocalPort -Unique
 $procs = @{}
-Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $procs[$_.Id] = $_.ProcessName }
-$rows = foreach ($c in $conns) {
-    $pname = if ($procs.ContainsKey($c.OwningProcess)) { $procs[$c.OwningProcess] } else { "PID:$($c.OwningProcess)" }
-    "$($c.LocalAddress):$($c.LocalPort) -> $pname (PID $($c.OwningProcess))"
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
+    $procs[[int]$_.ProcessId] = $_
 }
-"=== LISTENING PORTS ==="
-$rows -join "`n"
-"=== INTERFACES ==="
-(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-    Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -notlike '169.254.*' } |
-    ForEach-Object { "$($_.InterfaceAlias): $($_.IPAddress)/$($_.PrefixLength)" }) -join "`n"
+function Resolve-Proc([object]$owningPid) {
+    $k = [int]$owningPid
+    if ($procs.ContainsKey($k)) {
+        $p = $procs[$k]
+        $path = if ($p.ExecutablePath) { $p.ExecutablePath } else { $p.Name }
+        return "$($p.Name) (PID $k | $path)"
+    }
+    return "PID:$k"
+}
+
+"=== LISTENING TCP PORTS ==="
+$tcpListen = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+    Where-Object { $_.LocalPort -lt 49152 } |
+    Sort-Object LocalPort, LocalAddress
+($tcpListen | ForEach-Object {
+    "$($_.LocalAddress):$($_.LocalPort) -> $(Resolve-Proc $_.OwningProcess)"
+} | Select-Object -Unique | Select-Object -First 22) -join "`n"
+
+"=== LISTENING UDP PORTS (TOP 10) ==="
+$udpListen = Get-NetUDPEndpoint -ErrorAction SilentlyContinue |
+    Where-Object { $_.LocalPort -lt 49152 } |
+    Sort-Object LocalPort | Select-Object -First 10
+($udpListen | ForEach-Object {
+    "$($_.LocalAddress):$($_.LocalPort) -> $(Resolve-Proc $_.OwningProcess)"
+} | Select-Object -Unique) -join "`n"
+
+"=== ACTIVE EXTERNAL CONNECTIONS (ESTABLISHED) ==="
+$est = Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue |
+    Where-Object { $_.RemoteAddress -ne '127.0.0.1' -and $_.RemoteAddress -ne '::1' } |
+    Select-Object -First 12
+($est | ForEach-Object {
+    "$($_.LocalAddress):$($_.LocalPort) -> $($_.RemoteAddress):$($_.RemotePort) | $(Resolve-Proc $_.OwningProcess)"
+}) -join "`n"
+
+"=== INTERFACES, GATEWAY & DNS ==="
+(Get-NetIPConfiguration -ErrorAction SilentlyContinue | ForEach-Object {
+    $gw = ($_.IPv4DefaultGateway.NextHop -join ',')
+    $dns = ($_.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | ForEach-Object { $_.ServerAddresses }) -join ','
+    $ips = ($_.IPv4Address | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" }) -join ','
+    "$($_.InterfaceAlias) [Profile=$($_.NetProfile.NetworkCategory)] IPs=$ips GW=$gw DNS=$dns"
+}) -join "`n"
+
 "=== FIREWALL PROFILES ==="
 (netsh advfirewall show allprofiles state) -join "`n"
+
+"=== INBOUND FIREWALL ALLOW RULES (ENABLED NON-SYSTEM APPS) ==="
+(Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayGroup -notmatch 'Core Networking|Cast to Device|mDNS' -and $_.DisplayName -notmatch 'Core Networking|Funzionalit|WSD|Wi-Fi Direct|Ottimizzazione recapito|Assistenza remota' } |
+    Select-Object -First 12 |
+    ForEach-Object { "$($_.DisplayName) [Profile=$($_.Profile)]" }) -join "`n"
+
+"=== WINDOWS EXPOSURES (SMB SHARES & RDP) ==="
+(net share 2>$null) -join "`n"
+$rdp = Get-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -ErrorAction SilentlyContinue
+$nla = Get-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -ErrorAction SilentlyContinue
+"RDP Disabled (fDenyTSConnections): $($rdp.fDenyTSConnections) | NLA UserAuthentication: $($nla.UserAuthentication)"
+
+"=== LAN ARP NEIGHBORS (TOP 12) ==="
+(arp -a | Select-String -Pattern "^\s+\d+\.\d+\.\d+\.\d+" | Select-Object -First 12 | ForEach-Object { $_.Line.Trim() }) -join "`n"
 """
         elif HOST_OS == "Darwin":
             script = r"""
-echo "=== LISTENING PORTS ==="
-lsof -iTCP -sTCP:LISTEN -n -P 2>/dev/null || netstat -anv -p tcp | grep LISTEN
-echo "=== INTERFACES ==="
+echo "=== LISTENING TCP & UDP ==="
+lsof -i -n -P 2>/dev/null | grep -E "LISTEN|UDP" | head -n 60
+echo "=== ACTIVE EXTERNAL CONNECTIONS ==="
+lsof -iTCP -sTCP:ESTABLISHED -n -P 2>/dev/null | grep -v "127.0.0.1" | head -n 25
+echo "=== INTERFACES & DNS ==="
 ifconfig | grep "inet " | grep -v "127.0.0.1"
-echo "=== FIREWALL PROFILES ==="
-/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null || echo "macOS Firewall status unavailable without sudo"
+scutil --dns 2>/dev/null | grep "nameserver" | head -n 6
+echo "=== FIREWALL ==="
+/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null
+/usr/libexec/ApplicationFirewall/socketfilterfw --listapps 2>/dev/null | head -n 25
+echo "=== LAN NEIGHBORS ==="
+arp -an | head -n 25
 """
         else:
             script = r"""
-echo "=== LISTENING PORTS ==="
-ss -tulpen 2>/dev/null || netstat -tuln 2>/dev/null || echo "No ss/netstat found"
-echo "=== INTERFACES ==="
+echo "=== LISTENING TCP & UDP ==="
+ss -tulpen 2>/dev/null || netstat -tulpen 2>/dev/null || ss -tuln 2>/dev/null
+echo "=== ACTIVE EXTERNAL CONNECTIONS ==="
+ss -tpn state established 2>/dev/null | grep -v "127.0.0.1" | head -n 25
+echo "=== INTERFACES, ROUTES & DNS ==="
 ip -4 -brief addr 2>/dev/null || ifconfig 2>/dev/null | grep "inet "
-echo "=== FIREWALL PROFILES ==="
-(ufw status 2>/dev/null || firewall-cmd --state 2>/dev/null || echo "ufw/firewalld non attivi o privilegi root richiesti")
+ip route show default 2>/dev/null
+grep "^nameserver" /etc/resolv.conf 2>/dev/null
+echo "=== FIREWALL ==="
+(ufw status verbose 2>/dev/null || firewall-cmd --list-all 2>/dev/null || iptables -L INPUT -n 2>/dev/null | head -n 25 || echo "Firewall rules unavailable without root")
+echo "=== LAN NEIGHBORS ==="
+ip neigh 2>/dev/null | head -n 25
 """
-        shell_res = _run_shell_sync(script, DEFAULT_CWD, 15)
+        shell_res = _run_shell_sync(script, DEFAULT_CWD, 20, stdout_limit=15000)
         raw_out = shell_res.get("stdout", "")
         report_sections.append(raw_out)
 
@@ -459,8 +522,8 @@ echo "=== FIREWALL PROFILES ==="
         ]
         if exposed_ports:
             findings.append(
-                f"WARN: {len(exposed_ports)} servizi in ascolto su tutte le interfacce (0.0.0.0 / *): "
-                + ", ".join(p.split()[0] for p in exposed_ports[:10])
+                f"WARN: {len(exposed_ports)} socket in ascolto su tutte le interfacce (0.0.0.0 / *): "
+                + ", ".join(p.split()[0] for p in exposed_ports[:12])
             )
         if (
             "NON ATTIVO" in raw_out
@@ -470,25 +533,52 @@ echo "=== FIREWALL PROFILES ==="
         ):
             findings.append("CRITICAL: Firewall di sistema disattivato o inattivo!")
         else:
-            findings.append("OK: Firewall host rilevato attivo (o gestito a livello OS).")
+            findings.append("OK: Firewall host attivo su tutti i profili rilevati.")
+
+        if "NetworkCategory=Public" in raw_out or "[Profile=Public]" in raw_out:
+            findings.append("WARN: Interfaccia di rete configurata su profilo 'Public' o regole firewall esposte su Public.")
+        if "fDenyTSConnections: 0" in raw_out:
+            nla_off = "NLA UserAuthentication: 0" in raw_out
+            findings.append(
+                "CRITICAL: Desktop Remoto (RDP 3389) ABILITATO senza NLA!"
+                if nla_off
+                else "INFO: Desktop Remoto (RDP 3389) abilitato con NLA attiva."
+            )
     except Exception as exc:
         report_sections.append(f"ERROR inspecting OS sockets/firewall on {HOST_OS}: {exc}")
 
-    # Cross-platform Tailscale status & Serve/Funnel exposure
-    ts_lines: List[str] = ["=== TAILSCALE ==="]
+    # Cross-platform Tailscale status, peers, Serve/Funnel exposure & live endpoint probe
+    ts_lines: List[str] = ["=== TAILSCALE DEEP AUDIT ==="]
     ts_bin = _find_tailscale_bin()
     if ts_bin:
         try:
             ts_ip = subprocess.run([ts_bin, "ip", "-4"], capture_output=True, text=True, timeout=5)
             ts_lines.append(f"Tailscale IPv4: {(ts_ip.stdout or ts_ip.stderr).strip()}")
+            ts_st = subprocess.run([ts_bin, "status"], capture_output=True, text=True, timeout=5)
+            ts_lines.append("Tailnet Peers:\n" + _truncate((ts_st.stdout or ts_st.stderr or "").strip(), 1500))
             ts_serve = subprocess.run([ts_bin, "serve", "status"], capture_output=True, text=True, timeout=5)
             serve_out = (ts_serve.stdout or ts_serve.stderr or "").strip()
             ts_lines.append(f"Tailscale Serve:\n{serve_out}")
             ts_funnel = subprocess.run([ts_bin, "funnel", "status"], capture_output=True, text=True, timeout=5)
             funnel_out = (ts_funnel.stdout or ts_funnel.stderr or "").strip()
             ts_lines.append(f"Tailscale Funnel:\n{funnel_out}")
-            if "Funnel on" in funnel_out or ("https://" in funnel_out and "No serve config" not in funnel_out):
-                findings.append("CRITICAL: Tailscale Funnel attivo! Controllare servizi esposti su internet pubblico.")
+
+            url_match = re.search(r"(https://[^\s]+ts\.net[^\s]*)", funnel_out)
+            if url_match and "Funnel on" in funnel_out:
+                public_url = url_match.group(1).rstrip("/")
+                findings.append(f"CRITICAL: Tailscale Funnel pubblico attivo su {public_url} -> servizio raggiungibile da tutto internet!")
+                try:
+                    import urllib.request
+                    probe_req = urllib.request.Request(public_url, headers={"User-Agent": "OmniLocal-SecurityAudit/1.0"})
+                    with urllib.request.urlopen(probe_req, timeout=4.0) as pr:
+                        body_snippet = pr.read(600).decode("utf-8", errors="ignore")
+                        title_m = re.search(r"<title[^>]*>(.*?)</title>", body_snippet, re.IGNORECASE | re.DOTALL)
+                        title = title_m.group(1).strip() if title_m else "(no title)"
+                        srv = pr.headers.get("Server", "-")
+                        ts_lines.append(f"LIVE FUNNEL PROBE {public_url}: HTTP {pr.status} | Server={srv} | Title={title}")
+                        findings.append(f"CRITICAL: Endpoint pubblico {public_url} risponde HTTP {pr.status} (Title: {title}) senza blocco firewall IP.")
+                except Exception as p_exc:
+                    ts_lines.append(f"LIVE FUNNEL PROBE {public_url}: {p_exc}")
             else:
                 findings.append("OK: Tailscale Funnel pubblico disattivo (rete privata VPN).")
         except Exception as exc:
@@ -508,12 +598,12 @@ echo "=== FIREWALL PROFILES ==="
         f"PC Agent Mode: {'DISABLED on worker role' if role == 'worker' else 'ENABLED on local host'}",
     ]
     if not api_token:
-        findings.append("WARN: OMNILOCAL_API_TOKEN non impostato: chiunque raggiunga la porta 8000 su LAN/VPN puo chiamare le API.")
+        findings.append("WARN: OMNILOCAL_API_TOKEN non impostato: chiunque raggiunga la porta 8000 su LAN/VPN puo chiamare le API e usare PC Agent.")
     else:
         findings.append("OK: OMNILOCAL_API_TOKEN configurato per protezione API.")
     report_sections.append("\n".join(omni_lines))
 
-    summary = "=== SECURITY AUDIT SUMMARY ===\n" + "\n".join(f"- {item}" for item in findings)
+    summary = "=== DEEP SECURITY AUDIT SUMMARY ===\n" + "\n".join(f"- {item}" for item in findings)
     return _truncate(summary + "\n\n" + "\n\n".join(report_sections))
 
 
@@ -702,23 +792,27 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Analizza la struttura del progetto corrente e prepara un piano operativo dettagliato passo-passo.",
         "enable_web": False,
         "system_directive": (
-            "[AGENTE ATTIVO: /plan - ARCHITETTO & PLANNER]\n"
-            "Obiettivo: esplora prima i file e il contesto reale (`list_dir`, `grep_search`, `read_file`), individua vincoli e impatti, "
-            "e restituisci un piano chiaro a step numerati prima di proporre o applicare modifiche."
+            "[AGENTE ATTIVO: /plan - ARCHITETTO & PLANNER AUTONOMO]\n"
+            "Operativita stile Antigravity:\n"
+            "1. Esplora davvero il progetto e l'host con `list_dir`, `grep_search`, `read_file` e `get_system_info` (o `delegate_subagent` per analisi parallele su backend/frontend).\n"
+            "2. Verifica file reali, simboli esatti, dipendenze e possibili rischi.\n"
+            "3. Restituisci un piano operativo dettagliato passo-passo con percorsi file e comandi esatti, senza modificare nulla finche l'utente non approva (a meno che non chieda di procedere subito)."
         ),
     },
     {
         "command": "audit",
         "title": "Security & Network Auditor",
         "badge": "Sicurezza",
-        "description": "Controlla porte TCP aperte, firewall OS, esposizione Tailscale e token API di sicurezza.",
+        "description": "Deep audit reale: eseguibili su porte TCP/UDP, connessioni attive, firewall, SMB/RDP, LAN, Tailscale e test endpoint.",
         "placeholder": "ambito da verificare (opzionale)...",
-        "default_prompt": "Esegui un audit completo della sicurezza della rete e dell'host segnalando eventuali criticita.",
+        "default_prompt": "Esegui un deep security audit completo di rete, processi esposti, firewall e servizi attivi segnalando ogni rischio reale.",
         "enable_web": False,
         "system_directive": (
-            "[AGENTE ATTIVO: /audit - SECURITY & NETWORK AUDITOR]\n"
-            "Obiettivo: chiama subito `network_security_audit` e `get_system_info`, verifica porte in ascolto (0.0.0.0 vs 127.0.0.1), "
-            "firewall, Tailscale Funnel/Serve e configurazione API, poi classifica criticita e rimedi pratici."
+            "[AGENTE ATTIVO: /audit - DEEP SECURITY & PENETRATION AUDITOR]\n"
+            "Operativita chirurgica da Senior Security Engineer:\n"
+            "1. Chiama `network_security_audit` UNA volta (include gia porte TCP/UDP con percorsi eseguibili reali, connessioni attive, firewall, SMB/RDP, vicini LAN ARP, peer Tailscale e probe live su eventuali Funnel).\n"
+            "2. Approfondisci in modo mirato in 1-2 step extra SOLO i processi non di sistema su porte esposte 0.0.0.0/::: (es. `Get-CimInstance Win32_Process -Filter \"ProcessId=...\" | Select ProcessId,Name,CommandLine`), senza ripetere `netstat` o comandi gia eseguiti.\n"
+            "3. Distingui nettamente 127.0.0.1 (solo locale), 0.0.0.0 (LAN) e Tailscale Funnel (internet pubblico). Nei rimedi indica comandi verificati (es. `tailscale funnel off` per disattivare il Funnel mantenendo la VPN) e scrivi subito il report completo."
         ),
     },
     {
@@ -730,8 +824,11 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Analizza il codebase corrente e verifica lo stato dei componenti principali.",
         "enable_web": False,
         "system_directive": (
-            "[AGENTE ATTIVO: /coder - SENIOR FULL-STACK ENGINEER]\n"
-            "Obiettivo: cerca prima con `grep_search`/`read_file` le righe esatte, scrivi codice pulito e verifica sempre compilazione o test con `run_command`."
+            "[AGENTE ATTIVO: /coder - SENIOR FULL-STACK ENGINEER AUTONOMO]\n"
+            "Operativita stile Antigravity / Claude Code:\n"
+            "1. Cerca sempre i simboli con `grep_search` e leggi il contesto reale con `read_file` prima di modificare.\n"
+            "2. Applica modifiche pulite e modulari con `edit_file` o `write_file` su qualsiasi progetto del PC.\n"
+            "3. Dopo ogni modifica, ESEGUI compilazione, lint, build o test reali tramite `run_command`: se qualcosa fallisce, leggi l'errore, correggi e riesegui finche tutto passa."
         ),
     },
     {
@@ -743,9 +840,11 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Analizza lo stato completo di sistema, codice e sicurezza di OmniLocal usando sotto-agenti specializzati e produci un report unificato.",
         "enable_web": True,
         "system_directive": (
-            "[AGENTE ATTIVO: /team - COORDINATORE MULTI-AGENTE]\n"
-            "Obiettivo: scomponi il task in 2 o 3 ruoli specializzati distinti e invoca obbligatoriamente `delegate_subagent(role=..., task=...)` "
-            "per ciascuno prima di sintetizzare il risultato finale."
+            "[AGENTE ATTIVO: /team - COORDINATORE MULTI-AGENTE SWARM]\n"
+            "Operativita parallela stile Antigravity:\n"
+            "1. Scomponi il task in 2 o 3 sotto-ruoli specializzati (es. 'Code Researcher', 'Security Auditor', 'SysAdmin', 'Verifier').\n"
+            "2. Invoca `delegate_subagent(role=..., task=...)` in parallelo in un singolo turno dando a ciascun sub-agente obiettivi chiari e completi.\n"
+            "3. Se i risultati mostrano dubbi o file da controllare, approfondisci con un altro turno di tool/verifiche prima della sintesi finale."
         ),
     },
     {
@@ -757,8 +856,9 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Mostra lo stato completo del sistema: OS, shell, dischi, GPU/processi principali e dispositivi ADB collegati.",
         "enable_web": False,
         "system_directive": (
-            "[AGENTE ATTIVO: /sys - SYSADMIN & HARDWARE DIAGNOSTICIAN]\n"
-            "Obiettivo: esegui subito `get_system_info` e (se utile) comandi di diagnostica live con `run_command` per riportare metriche reali."
+            "[AGENTE ATTIVO: /sys - SYSADMIN & HARDWARE ENGINEER CON PIENO POTERE]\n"
+            "1. Chiama `get_system_info` e poi esegui comandi `run_command` mirati per leggere GPU/VRAM (`nvidia-smi`), RAM, processi piu pesanti, servizi, dischi e smartphone Android via `adb`.\n"
+            "2. Se l'utente chiede modifiche di sistema o avvio/riavvio servizi, eseguile con `run_command` e verifica lo stato finale."
         ),
     },
     {
@@ -770,8 +870,10 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Controlla i log recenti del server e cerca eventuali errori o warning nei file di progetto.",
         "enable_web": False,
         "system_directive": (
-            "[AGENTE ATTIVO: /fix - BUG HUNTER & AUTO-FIXER]\n"
-            "Obiettivo: individua la causa radice leggendo file e log reali con gli strumenti, applica la correzione minima con `edit_file` e verificala."
+            "[AGENTE ATTIVO: /fix - BUG HUNTER & AUTO-FIXER AUTONOMO]\n"
+            "1. Ispeziona subito log, traceback e processi attivi con `run_command`/`read_file` e cerca la causa radice con `grep_search`.\n"
+            "2. Applica la patch minima con `edit_file` (o usa `delegate_subagent` se il bug coinvolge piu file).\n"
+            "3. Verifica obbligatoriamente il fix con test/compilazione tramite `run_command` prima di chiudere."
         ),
     },
     {
@@ -783,8 +885,9 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Dimmi quale argomento o documentazione aggiornata vuoi approfondire online.",
         "enable_web": True,
         "system_directive": (
-            "[AGENTE ATTIVO: /research - DEEP WEB RESEARCHER]\n"
-            "Obiettivo: usa `web_search` con query mirate per raccogliere dati aggiornati e cita sempre gli URL trovati."
+            "[AGENTE ATTIVO: /research - DEEP WEB & DOCS RESEARCHER]\n"
+            "1. Esegui piu query `web_search` mirate (o incrociale con `read_file`/`grep_search` se riguarda librerie nel progetto).\n"
+            "2. Estrai i fatti concreti confrontando piu fonti e cita sempre gli URL esatti."
         ),
     },
     {
@@ -796,8 +899,9 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
         "default_prompt": "Verifica la directory corrente e i processi principali attivi.",
         "enable_web": False,
         "system_directive": (
-            "[AGENTE ATTIVO: /terminal - DIRECT SHELL EXECUTOR]\n"
-            "Obiettivo: traduci la richiesta in comandi precisi tramite `run_command` sulla shell nativa dell'host e riporta fedelmente exit code e output."
+            "[AGENTE ATTIVO: /terminal - DIRECT SHELL & OPS EXECUTOR]\n"
+            "1. Traduci la richiesta in comandi precisi su `run_command` (PowerShell su Windows, bash/sh su Linux/macOS).\n"
+            "2. Se un comando restituisce errore, diagnosticalo ed esegui il comando corretto finche l'operazione non riesce."
         ),
     },
 ]
@@ -932,28 +1036,28 @@ def _parse_xml_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
     return calls, cleaned
 
 
-def build_agent_system_addition(allow_web_search: bool, access_level: str = "standard") -> str:
+def build_agent_system_addition(allow_web_search: bool, access_level: str = "full") -> str:
     shell_info = get_host_shell_info()
     perm_desc = (
-        "ACCESSO TOTALE COMPLETO (nessun blocco su cartelle/comandi di sistema, opera con massima attenzione)"
+        "PIENO POTERE OPERATIVO (Accesso Completo Totale su file, configurazioni, processi, rete e shell — agisci come un Senior Engineer autonomo al 100%)"
         if access_level == "full"
-        else "Accesso completo a file utente, progetti, rete e shell (protetti solo file core/formattazione OS)"
+        else "Accesso completo a file utente, progetti, rete e shell (protetti solo file core OS)"
     )
     web_note = (
-        "- `web_search`: usa SOLO quando servono notizie o documentazione esterna aggiornata.\n"
+        "- `web_search`: usa liberamente quando servono notizie, CVE, documentazione ufficiale o pacchetti esterni aggiornati.\n"
         if allow_web_search
         else "- La ricerca web automatica è disattivata su richiesta utente, concentrati sugli strumenti locali del sistema.\n"
     )
     return (
-        "\n\n[MODALITA AGENTE SISTEMA ATTIVA]\n"
+        "\n\n[MODALITA AGENTE AUTONOMO CON PIENO POTERE ATTIVA]\n"
         f"Host corrente: {shell_info['os']} {shell_info['release']} ({shell_info['arch']}) | Shell: {shell_info['shell']} | Home: `{Path.home()}` | Workspace: `{DEFAULT_CWD}`\n"
         f"Livello permessi: {perm_desc}\n"
-        "Regole operative obbligatorie:\n"
-        "1. Per QUALSIASI domanda su file, cartelle, sistema operativo, hardware, processi, app, dispositivi Android/ADB, sicurezza rete, porte aperte o firewall, CHIAMA prima gli strumenti appropriati (`get_system_info`, `network_security_audit`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`) invece di indovinare o dire che non hai accesso.\n"
+        "Principi operativi obbligatori (stile Antigravity / Senior Engineer):\n"
+        "1. INDAGINE COMPLETA MULTI-STEP: non fermarti mai al primo risultato superficiale. Concatena più chiamate (`get_system_info`, `network_security_audit`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`, `delegate_subagent`) finché non hai verificato ogni dettaglio reale.\n"
         f"{web_note}"
-        "2. Non inventare mai output di file, porte, IP o comandi che non hai osservato direttamente dal risultato di uno strumento in questa sessione.\n"
-        "3. Se modifichi file o configurazioni, verifica sempre l'esito prima di rispondere.\n"
-        "4. Rispondi in modo chiaro, concreto e fedele ai dati reali osservati."
+        "2. DELEGA PARALLELA (`/team` o task complessi): puoi lanciare più chiamate `delegate_subagent` o più tool in un solo turno per far lavorare in parallelo specialisti diversi (es. Analista Rete, Ricercatore Codice, Verificatore).\n"
+        "3. VERIFICA PRIMA DI RISPONDERE: ogni file, processo, porta, PID, IP, comando o modifica al codice va verificato con i tool prima di dichiararlo completato. Non indovinare mai nomi o output.\n"
+        "4. Rispondi in italiano in modo diretto, tecnico, concreto e orientato all'azione."
     )
 
 
@@ -966,10 +1070,11 @@ async def run_subagent(
     allow_web_search: bool,
     access_level: str,
 ) -> str:
-    """Esegue un sub-agente isolato fino a 4 step operativi senza ricorsione infinita."""
+    """Esegue un sub-agente specializzato fino a 8 step autonomi completi con accesso pieno agli strumenti."""
     sys_msg = (
-        f"Sei un sub-agente specializzato con ruolo '{role}'. "
-        f"Esegui con precisione il task assegnato usando gli strumenti locali e restituisci un riepilogo tecnico conciso basato solo sui dati osservati."
+        f"Sei un sub-agente specializzato con ruolo '{role}' e pieno potere operativo sul sistema host. "
+        f"Investiga in profondità con tutti gli strumenti necessari (non fermarti a un solo controllo se servono approfondimenti) "
+        f"e restituisci un report tecnico preciso basato esclusivamente su dati e output reali osservati."
         + build_agent_system_addition(allow_web_search=allow_web_search, access_level=access_level)
     )
     sub_messages = [
@@ -983,11 +1088,11 @@ async def run_subagent(
         model_id=model_id,
         messages=sub_messages,
         temperature=max(0.2, min(temperature, 0.7)),
-        max_tokens=1536,
+        max_tokens=2048,
         reasoning_effort=None,
         allow_web_search=allow_web_search,
         access_level=access_level,
-        max_steps=4,
+        max_steps=8,
         allow_subagents=False,
     ):
         if ev.get("type") == "tool_call":
@@ -996,6 +1101,46 @@ async def run_subagent(
             sub_text = ev.get("full_text") or ""
     used = ", ".join(sub_tools) if sub_tools else "nessuno"
     return _truncate(f"[Sub-Agent '{role}' | tool usati: {used}]\n{sub_text or '(nessun output)'}", MAX_OUTPUT_CHARS // 2)
+
+
+def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int = 14000) -> List[Dict[str, Any]]:
+    """Compatta automaticamente i risultati tool meno recenti per evitare overflow del context window (es. 8K/16K)."""
+    def total_len(items: List[Dict[str, Any]]) -> int:
+        return sum(len(str(m.get("content") or "")) + len(str(m.get("tool_calls") or "")) for m in items)
+
+    compacted = [dict(m) for m in msgs]
+    if total_len(compacted) <= max_total_chars:
+        return compacted
+
+    # Pass 1: tronca output tool vecchi mantenendo intatto system prompt, user e gli ultimi 2 messaggi
+    cutoff = max(2, len(compacted) - 2)
+    for i in range(1, cutoff):
+        if compacted[i].get("role") == "tool":
+            raw = str(compacted[i].get("content") or "")
+            if len(raw) > 650:
+                compacted[i]["content"] = raw[:550] + "\n... [output precedente compattato per limite contesto]"
+
+    # Pass 2: se ancora oltre soglia, comprime ulteriormente anche gli ultimi tool e la cronologia vecchia
+    if total_len(compacted) > max_total_chars:
+        for i in range(1, len(compacted)):
+            if compacted[i].get("role") == "tool":
+                raw = str(compacted[i].get("content") or "")
+                limit = 2200 if i >= len(compacted) - 2 else 300
+                if len(raw) > limit:
+                    compacted[i]["content"] = raw[:limit] + "\n... [compattato]"
+
+    # Pass 3: se la chat aveva molti turni pregressi, mantiene system + ultimi messaggi recenti + turni correnti
+    while total_len(compacted) > max_total_chars and len(compacted) > 5:
+        removed = False
+        for i in range(1, len(compacted) - 3):
+            if compacted[i].get("role") in ("user", "assistant") and not compacted[i].get("tool_calls"):
+                compacted.pop(i)
+                removed = True
+                break
+        if not removed:
+            break
+
+    return compacted
 
 
 async def stream_agent_chat(
@@ -1027,100 +1172,120 @@ async def stream_agent_chat(
 
     async with httpx.AsyncClient(timeout=180.0) as client:
         for step in range(1, max_steps + 1):
-            payload: Dict[str, Any] = {
-                "model": model_id,
-                "messages": working_messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": True,
-                "tools": active_tools,
-                "tool_choice": "auto",
-            }
-            if reasoning_effort and "gpt-oss" in model_id.lower():
-                payload["reasoning_effort"] = reasoning_effort
-
             step_text = ""
             tool_chunks: Dict[int, Dict[str, str]] = {}
             suppressed_xml_buffer = ""
             inside_xml_tool = False
+            fatal_http_error = False
 
-            async with client.stream(
-                "POST",
-                f"{server_url}/v1/chat/completions",
-                json=payload,
-            ) as resp:
-                if resp.status_code != 200:
-                    err_body = await resp.aread()
-                    err_msg = err_body.decode(errors="ignore")
-                    yield {"type": "content", "text": f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"}
-                    accumulated_final_text += f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"
+            for attempt in range(2):
+                char_budget = 14000 if attempt == 0 else 8500
+                working_messages = _compact_working_messages(working_messages, max_total_chars=char_budget)
+
+                payload: Dict[str, Any] = {
+                    "model": model_id,
+                    "messages": working_messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "stream": True,
+                    "tools": active_tools,
+                    "tool_choice": "auto",
+                }
+                if reasoning_effort and "gpt-oss" in model_id.lower():
+                    payload["reasoning_effort"] = reasoning_effort
+
+                step_text = ""
+                tool_chunks = {}
+                suppressed_xml_buffer = ""
+                inside_xml_tool = False
+                retry_after_compact = False
+
+                async with client.stream(
+                    "POST",
+                    f"{server_url}/v1/chat/completions",
+                    json=payload,
+                ) as resp:
+                    if resp.status_code != 200:
+                        err_body = await resp.aread()
+                        err_msg = err_body.decode(errors="ignore")
+                        if attempt == 0 and "exceed_context_size_error" in err_msg:
+                            retry_after_compact = True
+                        else:
+                            yield {"type": "content", "text": f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"}
+                            accumulated_final_text += f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"
+                            fatal_http_error = True
+                    else:
+                        async for line in resp.aiter_lines():
+                            if not line.startswith("data: "):
+                                continue
+                            data_str = line[6:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk_json = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+
+                            choices = chunk_json.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta") or {}
+
+                            if delta.get("reasoning_content"):
+                                r_chunk = delta["reasoning_content"]
+                                accumulated_reasoning += r_chunk
+                                yield {"type": "reasoning", "text": r_chunk}
+
+                            if delta.get("tool_calls"):
+                                for tc in delta["tool_calls"]:
+                                    idx = int(tc.get("index", 0))
+                                    entry = tool_chunks.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                                    if tc.get("id"):
+                                        entry["id"] = tc["id"]
+                                    fn = tc.get("function") or {}
+                                    if fn.get("name"):
+                                        entry["name"] += fn["name"]
+                                    if fn.get("arguments"):
+                                        entry["arguments"] += fn["arguments"]
+
+                            if delta.get("content"):
+                                c_chunk = delta["content"]
+                                step_text += c_chunk
+
+                                combined = suppressed_xml_buffer + c_chunk
+                                if inside_xml_tool:
+                                    suppressed_xml_buffer = combined
+                                    if "</tool_call>" in suppressed_xml_buffer:
+                                        after = suppressed_xml_buffer.split("</tool_call>", 1)[1]
+                                        suppressed_xml_buffer = ""
+                                        inside_xml_tool = False
+                                        if after:
+                                            accumulated_final_text += after
+                                            yield {"type": "content", "text": after}
+                                    continue
+
+                                if "<tool_call" in combined:
+                                    before, rest = combined.split("<tool_call", 1)
+                                    if before:
+                                        accumulated_final_text += before
+                                        yield {"type": "content", "text": before}
+                                    suppressed_xml_buffer = "<tool_call" + rest
+                                    inside_xml_tool = True
+                                    continue
+
+                                if combined.endswith("<") or any(combined.endswith("<tool_call"[:k]) for k in range(1, 10)):
+                                    suppressed_xml_buffer = combined
+                                    continue
+
+                                suppressed_xml_buffer = ""
+                                accumulated_final_text += combined
+                                yield {"type": "content", "text": combined}
+
+                if not retry_after_compact:
                     break
 
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    data_str = line[6:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk_json = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-
-                    choices = chunk_json.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-
-                    if delta.get("reasoning_content"):
-                        r_chunk = delta["reasoning_content"]
-                        accumulated_reasoning += r_chunk
-                        yield {"type": "reasoning", "text": r_chunk}
-
-                    if delta.get("tool_calls"):
-                        for tc in delta["tool_calls"]:
-                            idx = int(tc.get("index", 0))
-                            entry = tool_chunks.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                            if tc.get("id"):
-                                entry["id"] = tc["id"]
-                            fn = tc.get("function") or {}
-                            if fn.get("name"):
-                                entry["name"] += fn["name"]
-                            if fn.get("arguments"):
-                                entry["arguments"] += fn["arguments"]
-
-                    if delta.get("content"):
-                        c_chunk = delta["content"]
-                        step_text += c_chunk
-
-                        combined = suppressed_xml_buffer + c_chunk
-                        if inside_xml_tool:
-                            suppressed_xml_buffer = combined
-                            if "</tool_call>" in suppressed_xml_buffer:
-                                after = suppressed_xml_buffer.split("</tool_call>", 1)[1]
-                                suppressed_xml_buffer = ""
-                                inside_xml_tool = False
-                                if after:
-                                    accumulated_final_text += after
-                                    yield {"type": "content", "text": after}
-                            continue
-
-                        if "<tool_call" in combined:
-                            before, rest = combined.split("<tool_call", 1)
-                            if before:
-                                accumulated_final_text += before
-                                yield {"type": "content", "text": before}
-                            suppressed_xml_buffer = "<tool_call" + rest
-                            inside_xml_tool = True
-                            continue
-
-                        if combined.endswith("<") or any(combined.endswith("<tool_call"[:k]) for k in range(1, 10)):
-                            suppressed_xml_buffer = combined
-                            continue
-
-                        suppressed_xml_buffer = ""
-                        accumulated_final_text += combined
-                        yield {"type": "content", "text": combined}
+            if fatal_http_error:
+                break
 
             if suppressed_xml_buffer and not inside_xml_tool:
                 accumulated_final_text += suppressed_xml_buffer
@@ -1173,11 +1338,13 @@ async def stream_agent_chat(
                     "arguments": tc["arguments"],
                     "step": step,
                 }
+
+            async def _run_one_call(tc_item: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
                 t0 = time.perf_counter()
-                if tc["name"] == "delegate_subagent" and allow_subagents:
-                    role_arg = str(tc["arguments"].get("role", "Specialist"))
-                    task_arg = str(tc["arguments"].get("task", ""))
-                    result_text = await run_subagent(
+                if tc_item["name"] == "delegate_subagent" and allow_subagents:
+                    role_arg = str(tc_item["arguments"].get("role", "Specialist"))
+                    task_arg = str(tc_item["arguments"].get("task", ""))
+                    res_txt = await run_subagent(
                         role=role_arg,
                         task=task_arg,
                         server_url=server_url,
@@ -1187,16 +1354,22 @@ async def stream_agent_chat(
                         access_level=access_level,
                     )
                 else:
-                    result_text = await execute_tool(tc["name"], tc["arguments"], access_level=access_level)
-                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                    res_txt = await execute_tool(tc_item["name"], tc_item["arguments"], access_level=access_level)
+                ms = int((time.perf_counter() - t0) * 1000)
+                return tc_item, res_txt, ms
+
+            executed = await asyncio.gather(*[_run_one_call(tc) for tc in parsed_calls])
+
+            for tc, result_text, elapsed_ms in executed:
                 ok = not result_text.startswith("ERROR:")
+                preview = _truncate(result_text, 2500)
 
                 tool_trace.append({
                     "id": tc["id"],
                     "step": step,
                     "name": tc["name"],
                     "arguments": tc["arguments"],
-                    "result_preview": _truncate(result_text, 1200),
+                    "result_preview": preview,
                     "duration_ms": elapsed_ms,
                     "ok": ok,
                 })
@@ -1204,7 +1377,7 @@ async def stream_agent_chat(
                     "type": "tool_result",
                     "id": tc["id"],
                     "name": tc["name"],
-                    "result": _truncate(result_text, 1200),
+                    "result": preview,
                     "duration_ms": elapsed_ms,
                     "ok": ok,
                 }
@@ -1215,9 +1388,41 @@ async def stream_agent_chat(
                 })
 
             if step == max_steps:
-                limit_note = "\n\n[Limite massimo di iterazioni agente raggiunto; riepilogo basato sui dati raccolti.]"
-                accumulated_final_text += limit_note
-                yield {"type": "content", "text": limit_note}
+                # Garantisce sempre una risposta finale sintetizzata sui dati gia raccolti
+                synth_messages = _compact_working_messages(
+                    working_messages + [{
+                        "role": "user",
+                        "content": "Sintetizza ora la risposta finale completa basandoti esclusivamente sui dati reali gia raccolti dagli strumenti precedenti (nessun altro tool call).",
+                    }],
+                    max_total_chars=12000,
+                )
+                synth_payload: Dict[str, Any] = {
+                    "model": model_id,
+                    "messages": synth_messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "stream": True,
+                }
+                async with client.stream(
+                    "POST",
+                    f"{server_url}/v1/chat/completions",
+                    json=synth_payload,
+                ) as sresp:
+                    if sresp.status_code == 200:
+                        async for sline in sresp.aiter_lines():
+                            if not sline.startswith("data: "):
+                                continue
+                            raw_s = sline[6:].strip()
+                            if raw_s == "[DONE]":
+                                break
+                            try:
+                                sj = json.loads(raw_s)
+                                sch = (sj.get("choices") or [{}])[0].get("delta") or {}
+                                if sch.get("content"):
+                                    accumulated_final_text += sch["content"]
+                                    yield {"type": "content", "text": sch["content"]}
+                            except Exception:
+                                continue
 
     yield {
         "type": "agent_done",

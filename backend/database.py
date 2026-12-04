@@ -90,7 +90,7 @@ def init_db():
             "reasoning_effort": "medium",
             "web_search": "off",
             "agent_mode": "on",
-            "agent_access_level": "standard",
+            "agent_access_level": "full",
             "restriction_level": "uncensored",
             "default_chat_model": "Qwen3.8-27B-ABLITERATED-GGUF",
             "default_image_model": "unsloth/Qwen-Image-2.1",
