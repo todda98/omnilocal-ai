@@ -32,6 +32,7 @@ from database import (
     save_settings
 )
 from search import search_web, should_search_web, clean_search_query, build_contextual_search_query
+import pc_agent
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -224,6 +225,7 @@ class SettingsUpdateRequest(BaseModel):
     context_window: int = 32768
     reasoning_effort: str = "medium" # "off", "low", "medium", "high"
     web_search: str = "off"          # "on", "off"
+    agent_mode: str = "on"           # "on", "off"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -234,6 +236,7 @@ class ChatMessageRequest(BaseModel):
     model: Optional[str] = None
     system_prompt: Optional[str] = None
     web_search: Optional[bool] = None
+    agent_mode: Optional[bool] = None
     reasoning_effort: Optional[str] = None
 
 def get_gpu_status() -> Dict[str, Any]:
@@ -404,6 +407,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     max_tokens = int(global_settings.get("max_tokens", 4096))
     reasoning_effort = global_settings.get("reasoning_effort", "medium")
     web_search_enabled = req.web_search if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
+    agent_enabled = (
+        (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "on") == "on"))
+        and (not is_worker_role())
+    )
     restriction_level = global_settings.get("restriction_level", "uncensored")
 
     # 1. Salva il messaggio dell'utente nel DB prima dello stream
@@ -467,6 +474,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     async def event_generator():
         collected_content = []
         collected_reasoning = []
+        collected_tool_events: List[Dict[str, Any]] = []
 
         # Avvia subito i task asincroni inviando keepalive/status SSE per evitare timeout HTTP/mobile
         if not llama_manager.check_health():
@@ -496,7 +504,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             return
 
         web_context = ""
-        if web_search_enabled and should_search_web(req.message):
+        if (not agent_enabled) and web_search_enabled and should_search_web(req.message):
             search_query = build_contextual_search_query(req.message, history_to_include)
             if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
                 yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca web in tempo reale: {search_query}'})}\n\n"
@@ -506,7 +514,11 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
 
-        llm_messages = [{"role": "system", "content": system_text + reasoning_directive}]
+        final_system_prompt = system_text + reasoning_directive
+        if agent_enabled:
+            final_system_prompt += pc_agent.build_agent_system_addition(allow_web_search=web_search_enabled)
+
+        llm_messages = [{"role": "system", "content": final_system_prompt}]
         for msg in history_to_include:
             llm_messages.append({"role": msg["role"], "content": msg["content"]})
 
@@ -524,56 +536,78 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         llm_messages.append({"role": "user", "content": enriched_user_message})
 
-        payload = {
-            "model": model_id,
-            "messages": llm_messages,
-            "stream": True,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "reasoning_effort": llama_reasoning_effort,
-        }
-        if chat_kwargs:
-            payload["chat_template_kwargs"] = chat_kwargs
-
         try:
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                async with client.stream(
-                    "POST",
-                    f"{llama_manager.server_url}/v1/chat/completions",
-                    json=payload,
-                    headers={"Content-Type": "application/json"}
-                ) as response:
-                    if response.status_code != 200:
-                        err_text = await response.aread()
-                        yield f"data: {json.dumps({'type': 'error', 'error': f'HTTP {response.status_code}: {err_text.decode()}'})}\n\n"
-                        return
+            if agent_enabled:
+                async for ev in pc_agent.stream_agent_chat(
+                    server_url=llama_manager.server_url,
+                    model_id=model_id,
+                    messages=llm_messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
+                    allow_web_search=web_search_enabled,
+                ):
+                    ev_type = ev.get("type")
+                    if ev_type == "reasoning":
+                        if reasoning_effort != "off" and ev.get("text"):
+                            collected_reasoning.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "content":
+                        if ev.get("text"):
+                            collected_content.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type in ("tool_call", "tool_result"):
+                        yield f"data: {json.dumps(ev)}\n\n"
+                    elif ev_type == "agent_done":
+                        collected_tool_events = ev.get("tool_events") or []
+            else:
+                payload = {
+                    "model": model_id,
+                    "messages": llm_messages,
+                    "stream": True,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "reasoning_effort": llama_reasoning_effort,
+                }
+                if chat_kwargs:
+                    payload["chat_template_kwargs"] = chat_kwargs
 
-                    async for line in response.aiter_lines():
-                        if not line:
-                            continue
-                        if line.startswith("data: "):
-                            raw_data = line[6:].strip()
-                            if raw_data == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(raw_data)
-                                choices = chunk.get("choices", [])
-                                if choices:
-                                    delta = choices[0].get("delta", {})
-                                    # Contenuto di ragionamento (Thinking)
-                                    if reasoning_effort != "off":
-                                        reasoning_piece = delta.get("reasoning_content")
-                                        if reasoning_piece:
-                                            collected_reasoning.append(reasoning_piece)
-                                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': reasoning_piece})}\n\n"
+                async with httpx.AsyncClient(timeout=180.0) as client:
+                    async with client.stream(
+                        "POST",
+                        f"{llama_manager.server_url}/v1/chat/completions",
+                        json=payload,
+                        headers={"Content-Type": "application/json"}
+                    ) as response:
+                        if response.status_code != 200:
+                            err_text = await response.aread()
+                            yield f"data: {json.dumps({'type': 'error', 'error': f'HTTP {response.status_code}: {err_text.decode()}'})}\n\n"
+                            return
 
-                                    # Contenuto di testo effettivo
-                                    content_piece = delta.get("content")
-                                    if content_piece:
-                                        collected_content.append(content_piece)
-                                        yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
-                            except Exception:
-                                pass
+                        async for line in response.aiter_lines():
+                            if not line:
+                                continue
+                            if line.startswith("data: "):
+                                raw_data = line[6:].strip()
+                                if raw_data == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(raw_data)
+                                    choices = chunk.get("choices", [])
+                                    if choices:
+                                        delta = choices[0].get("delta", {})
+                                        if reasoning_effort != "off":
+                                            reasoning_piece = delta.get("reasoning_content")
+                                            if reasoning_piece:
+                                                collected_reasoning.append(reasoning_piece)
+                                                yield f"data: {json.dumps({'type': 'reasoning', 'delta': reasoning_piece})}\n\n"
+
+                                        content_piece = delta.get("content")
+                                        if content_piece:
+                                            collected_content.append(content_piece)
+                                            yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
+                                except Exception:
+                                    pass
 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
@@ -585,15 +619,16 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 full_reasoning = None
             else:
                 full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
-            if full_text or full_reasoning:
+            if full_text or full_reasoning or collected_tool_events:
                 add_message(
                     conv_id,
                     role="assistant",
                     content=full_text,
                     reasoning_content=full_reasoning,
-                    model=model_id
+                    model=model_id,
+                    tool_events=collected_tool_events or None,
                 )
-            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 

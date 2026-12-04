@@ -56,6 +56,14 @@ def should_search_web(user_message: str) -> bool:
     if re.search(r'^\s*(continua|vai avanti|approfondisci|spiega meglio|dimmi di pi[uù]|fai un esempio)\s*$', text):
         return False
 
+    # G. Richieste locali su PC, file, rete domestica o codice (a meno che non chiedano esplicitamente il web)
+    explicit_web_intent = bool(re.search(r'\b(cerca online|sul web|su internet|cerca su google|cerca su duckduckgo)\b', text))
+    if not explicit_web_intent and re.search(
+        r'\b(mia rete|mio pc|sul pc|nel pc|nel progetto|questo progetto|cartella|leggimi|leggi il file|modifica il file|scrivi il file|esegui|porta \d+|firewall|tailscale|vram|ram|cpu|processi|sicurezza sulla mia)\b',
+        text
+    ):
+        return False
+
     # 2. INCLUSIONI SPECIFICHE (Richieste che beneficiano di dati web)
     # A. Richiesta esplicita di ricerca, piattaforme, media o internet
     if re.search(
@@ -123,12 +131,18 @@ def build_contextual_search_query(user_message: str, history: List[Dict[str, str
     base_query = clean_search_query(user_message)
     text_lower = user_message.lower()
 
-    needs_context = bool(
-        re.search(
-            r'\b(loro|suo|sua|suoi|sue|lui|lei|questo|questa|questi|queste|quel|quella|quelli|ci sono|esiste|esistono|hanno|fanno|video|canzoni|album|prezzo|link|dove|perch[eé]|come si chiama)\b',
-            text_lower,
+    has_self_contained_subject = bool(
+        re.search(r'\b(mia|mio|miei|mie|nostr[oaie]|questo progetto|questo file|mia rete|mio pc)\b', text_lower)
+    )
+    needs_context = (not has_self_contained_subject) and (
+        bool(
+            re.search(
+                r'\b(loro|suo|sua|suoi|sue|lui|lei|quel|quella|quelli|ci sono|esiste|esistono|hanno|fanno|video|canzoni|album|prezzo|link)\b',
+                text_lower,
+            )
         )
-    ) or len(base_query.split()) <= 5
+        or len(base_query.split()) <= 2
+    )
 
     if needs_context and history:
         topic = _extract_topic_from_history(history)

@@ -64,12 +64,24 @@ interface Conversation {
   updated_at: string;
 }
 
+interface ToolEvent {
+  id: string;
+  step?: number;
+  name: string;
+  arguments?: Record<string, any>;
+  result_preview?: string;
+  duration_ms?: number;
+  ok?: boolean;
+  status?: 'running' | 'done' | 'error';
+}
+
 interface Message {
   id: string;
   conversation_id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   reasoning_content?: string | null;
+  tool_events?: ToolEvent[];
   model?: string;
   created_at: string;
 }
@@ -131,6 +143,7 @@ interface GlobalSettings {
   context_window: number;
   reasoning_effort: 'off' | 'low' | 'medium' | 'high';
   web_search: 'on' | 'off';
+  agent_mode: 'on' | 'off';
   restriction_level: 'uncensored' | 'helpful' | 'coder';
   default_chat_model?: string;
   default_image_model?: string;
@@ -266,6 +279,8 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
+  const [streamingTools, setStreamingTools] = useState<ToolEvent[]>([]);
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [webSearchProgress, setWebSearchProgress] = useState<string>('');
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [serverOnline, setServerOnline] = useState<boolean>(true);
@@ -290,6 +305,7 @@ export default function App() {
     context_window: 32768,
     reasoning_effort: 'medium',
     web_search: 'off',
+    agent_mode: 'on',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -520,6 +536,7 @@ export default function App() {
           context_window: parseInt(data.context_window) || 32768,
           reasoning_effort: data.reasoning_effort || 'medium',
           web_search: data.web_search || 'off',
+          agent_mode: data.agent_mode || 'on',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -905,6 +922,104 @@ export default function App() {
     return '';
   };
 
+  const quickToggleSetting = async (patch: Partial<GlobalSettings>) => {
+    const updated: GlobalSettings = { ...settings, ...patch };
+    setSettings(updated);
+    try {
+      await fetch(getApi('/api/settings'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...updated,
+          default_chat_model: updated.default_chat_model || selectedModel,
+          default_image_model: updated.default_image_model || selectedImageModel,
+          default_device_target: updated.default_device_target || deviceTarget
+        })
+      });
+    } catch {
+      // ignore quick save error
+    }
+  };
+
+  const renderToolTrace = (events: ToolEvent[] | undefined, prefix: string) => {
+    if (!events || events.length === 0) return null;
+    return (
+      <div className="mb-3 space-y-1.5">
+        {events.map((ev, idx) => {
+          const key = `${prefix}-${ev.id || idx}`;
+          const isOpen = !!expandedTools[key];
+          const isRunning = ev.status === 'running';
+          const isOk = ev.status === 'error' || ev.ok === false ? false : true;
+          const argsObj = ev.arguments || {};
+          const previewArg =
+            argsObj.command || argsObj.path || argsObj.pattern || argsObj.query || '';
+          const shortArg =
+            typeof previewArg === 'string' && previewArg.length > 52
+              ? previewArg.slice(0, 52) + '...'
+              : String(previewArg || '');
+
+          return (
+            <div
+              key={key}
+              className="rounded-xl bg-zinc-950/85 border border-zinc-800/90 overflow-hidden text-xs"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedTools(prev => ({ ...prev, [key]: !prev[key] }))
+                }
+                className="flex items-center justify-between w-full px-3 py-1.5 text-left hover:bg-zinc-900/60 transition-colors gap-2"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {isRunning ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-400 shrink-0" />
+                  ) : isOk ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                  )}
+                  <Terminal className="h-3 w-3 text-purple-400 shrink-0" />
+                  <span className="font-mono font-semibold text-[11px] text-zinc-200 shrink-0">
+                    {ev.name}
+                  </span>
+                  {shortArg && (
+                    <span className="font-mono text-[10px] text-zinc-400 truncate">
+                      {shortArg}
+                    </span>
+                  )}
+                </span>
+                <span className="flex items-center gap-1.5 shrink-0 text-[10px] text-zinc-500 font-mono">
+                  {typeof ev.duration_ms === 'number' && (
+                    <span>{ev.duration_ms}ms</span>
+                  )}
+                  {isOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </span>
+              </button>
+              {isOpen && (
+                <div className="px-3 py-2 border-t border-zinc-800/60 bg-black/40 space-y-1.5">
+                  {Object.keys(argsObj).length > 0 && (
+                    <pre className="text-[10px] text-purple-300/90 font-mono whitespace-pre-wrap break-all">
+                      {JSON.stringify(argsObj, null, 2)}
+                    </pre>
+                  )}
+                  {ev.result_preview && (
+                    <pre className="text-[10px] text-zinc-300 font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border-t border-zinc-800/50 pt-1.5">
+                      {ev.result_preview}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   // Invia messaggio con streaming SSE
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
@@ -1038,6 +1153,7 @@ export default function App() {
           message: text,
           model: selectedModel,
           web_search: settings.web_search === 'on',
+          agent_mode: settings.agent_mode !== 'off',
           reasoning_effort: settings.reasoning_effort
         }),
         signal: controller.signal
@@ -1053,6 +1169,7 @@ export default function App() {
 
       let finalContent = '';
       let finalReasoning = '';
+      let finalTools: ToolEvent[] = [];
 
       while (true) {
         const { value, done } = await reader.read();
@@ -1070,6 +1187,35 @@ export default function App() {
               const data = JSON.parse(jsonStr);
               if (data.type === 'status') {
                 setWebSearchProgress(data.message || '');
+              } else if (data.type === 'tool_call') {
+                setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
+                finalTools = [
+                  ...finalTools,
+                  {
+                    id: data.id,
+                    step: data.step,
+                    name: data.name,
+                    arguments: data.arguments || {},
+                    status: 'running'
+                  }
+                ];
+                setStreamingTools([...finalTools]);
+              } else if (data.type === 'tool_result') {
+                const idx = finalTools.findIndex(t => t.id === data.id);
+                const updated: ToolEvent = {
+                  ...(idx >= 0 ? finalTools[idx] : { id: data.id, name: data.name }),
+                  result_preview: data.result,
+                  duration_ms: data.duration_ms,
+                  ok: data.ok,
+                  status: data.ok ? 'done' : 'error'
+                };
+                if (idx >= 0) {
+                  finalTools[idx] = updated;
+                } else {
+                  finalTools.push(updated);
+                }
+                finalTools = [...finalTools];
+                setStreamingTools(finalTools);
               } else if (data.type === 'reasoning') {
                 if (settings.reasoning_effort !== 'off') {
                   finalReasoning += data.delta;
@@ -1090,12 +1236,14 @@ export default function App() {
                   role: 'assistant',
                   content: data.content || finalContent,
                   reasoning_content: settings.reasoning_effort !== 'off' ? (data.reasoning || finalReasoning) : undefined,
+                  tool_events: (data.tool_events && data.tool_events.length > 0) ? data.tool_events : finalTools,
                   model: selectedModel,
                   created_at: new Date().toISOString()
                 };
                 setMessages(prev => [...prev, assistantMsg]);
                 setStreamingContent('');
                 setStreamingReasoning('');
+                setStreamingTools([]);
                 setWebSearchProgress('');
                 fetchConversations();
               }
@@ -1119,6 +1267,7 @@ export default function App() {
         }]);
         setStreamingContent('');
         setStreamingReasoning('');
+        setStreamingTools([]);
         setWebSearchProgress('');
       }
     } finally {
@@ -2239,6 +2388,32 @@ export default function App() {
                 </button>
               </div>
 
+              {/* 4-BIS. MODALITÀ AGENTE PC (CLAUDE CODE STYLE) */}
+              <div className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                <div className="space-y-0.5 pr-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                    <Terminal className="h-4 w-4 text-emerald-400" />
+                    Modalità Agente PC (Accesso Totale Host)
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Permette all'LLM di leggere/modificare file, eseguire comandi PowerShell e audit sicurezza rete sul PC.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettings({ ...settings, agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
+                  className={`w-12 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                    settings.agent_mode !== 'off' ? 'bg-emerald-600' : 'bg-zinc-800'
+                  }`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                      settings.agent_mode !== 'off' ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
               {/* 5. LIVELLI DI RESTRIZIONE & MODALITÀ */}
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
@@ -2539,6 +2714,9 @@ export default function App() {
                         : 'bg-zinc-900/90 text-zinc-200 border border-zinc-800 rounded-bl-xs shadow-sm'
                     }`}
                   >
+                    {/* AZIONI PC AGENT ESEGUITE */}
+                    {msg.role === 'assistant' && renderToolTrace(msg.tool_events, msg.id)}
+
                     {/* ACCORDION RAGIONAMENTO (THINKING) */}
                     {msg.role === 'assistant' && settings.reasoning_effort !== 'off' && msg.reasoning_content && (
                       <div className="mb-3 rounded-xl bg-zinc-950/80 border border-zinc-800/80 overflow-hidden text-xs">
@@ -2638,6 +2816,9 @@ export default function App() {
                         <span className="text-[11px] font-medium">{webSearchProgress}</span>
                       </div>
                     )}
+
+                    {/* AZIONI PC AGENT IN STREAMING */}
+                    {renderToolTrace(streamingTools, 'stream')}
 
                     {/* THOUGHT STREAMING */}
                     {settings.reasoning_effort !== 'off' && streamingReasoning && (
@@ -2740,7 +2921,27 @@ export default function App() {
                 <span>•</span>
                 <span>T° {settings.temperature}</span>
                 <span>•</span>
-                <span>{settings.web_search === 'on' ? '🌐 Web On' : '🔒 Offline'}</span>
+                <button
+                  type="button"
+                  onClick={() => quickToggleSetting({ agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
+                  className={`transition-colors cursor-pointer ${
+                    settings.agent_mode !== 'off' ? 'text-emerald-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                  title="Attiva/Disattiva accesso diretto Agente PC (File, Shell, Audit Rete)"
+                >
+                  {settings.agent_mode !== 'off' ? '⚡ PC Agent On' : 'PC Agent Off'}
+                </button>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => quickToggleSetting({ web_search: settings.web_search === 'on' ? 'off' : 'on' })}
+                  className={`transition-colors cursor-pointer ${
+                    settings.web_search === 'on' ? 'text-blue-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                  title="Attiva/Disattiva ricerca web"
+                >
+                  {settings.web_search === 'on' ? '🌐 Web On' : '🔒 Offline'}
+                </button>
                 <span>•</span>
                 <span>{settings.restriction_level === 'uncensored' ? '🔓 Uncensored' : settings.restriction_level}</span>
               </div>
@@ -5150,6 +5351,32 @@ export default function App() {
                     <div
                       className={`w-5 h-5 rounded-full bg-white transition-transform ${
                         settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* TOGGLE AGENTE PC NELLA SEZIONE IMPOSTAZIONI */}
+                <div className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                  <div className="space-y-0.5 pr-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                      <Terminal className="h-4 w-4 text-emerald-400" />
+                      Modalità Agente PC (File, Shell & Sicurezza Rete)
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      Abilita l'esecuzione autonoma di tool sul PC locale (file, PowerShell, audit porte/firewall).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSettings({ ...settings, agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
+                    className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                      settings.agent_mode !== 'off' ? 'bg-emerald-600' : 'bg-zinc-800'
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                        settings.agent_mode !== 'off' ? 'translate-x-6' : 'translate-x-0'
                       }`}
                     />
                   </button>
