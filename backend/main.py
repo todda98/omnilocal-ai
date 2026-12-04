@@ -316,7 +316,12 @@ def api_get_agent_capabilities():
         "agent_access_level": settings.get("agent_access_level", "standard"),
         "worker_blocked": is_worker_role(),
         "tools": [t["function"]["name"] for t in pc_agent.AGENT_TOOLS],
+        "commands": pc_agent.get_slash_commands(),
     }
+
+@app.get("/api/agent/commands")
+def api_get_agent_commands():
+    return {"commands": pc_agent.get_slash_commands()}
 
 @app.get("/api/models")
 async def list_available_models():
@@ -425,9 +430,16 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     temperature = float(global_settings.get("temperature", 0.7))
     max_tokens = int(global_settings.get("max_tokens", 4096))
     reasoning_effort = global_settings.get("reasoning_effort", "medium")
+    slash_meta, effective_prompt = pc_agent.resolve_slash_command(req.message)
     web_search_enabled = req.web_search if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
+    if slash_meta and slash_meta.get("enable_web"):
+        web_search_enabled = True
     agent_enabled = (
-        (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "on") == "on"))
+        (
+            True
+            if slash_meta
+            else (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "on") == "on"))
+        )
         and (not is_worker_role())
     )
     raw_access = req.agent_access_level or global_settings.get("agent_access_level", "standard")
@@ -526,17 +538,23 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             return
 
         web_context = ""
-        if (not agent_enabled) and web_search_enabled and should_search_web(req.message):
-            search_query = build_contextual_search_query(req.message, history_to_include)
+        if (not agent_enabled) and web_search_enabled and should_search_web(effective_prompt):
+            search_query = build_contextual_search_query(effective_prompt, history_to_include)
             if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
                 yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca web in tempo reale: {search_query}'})}\n\n"
                 snippets = await asyncio.to_thread(search_web, search_query, 5)
                 if snippets:
                     web_context = snippets
 
-        yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+        if slash_meta and agent_enabled:
+            agent_banner = f"Agente attivo: /{slash_meta['command']} ({slash_meta['title']})"
+            yield f"data: {json.dumps({'type': 'status', 'message': agent_banner})}\n\n"
+        else:
+            yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
 
         final_system_prompt = system_text + reasoning_directive
+        if slash_meta:
+            final_system_prompt += f"\n\n{slash_meta['system_directive']}"
         if agent_enabled:
             final_system_prompt += pc_agent.build_agent_system_addition(
                 allow_web_search=web_search_enabled,
@@ -550,14 +568,14 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if web_context:
             enriched_user_message = (
                 f"[DATI AGGIORNATI DA INTERNET (USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
-                f"[DOMANDA DELL'UTENTE]:\n{req.message}\n\n"
+                f"[DOMANDA DELL'UTENTE]:\n{effective_prompt}\n\n"
                 f"[ISTRUZIONI]:\n"
                 f"Rispondi alla domanda dell'utente in italiano in modo completo e focalizzato.\n"
                 f"CRITICO: Utilizza le informazioni web sopra fornite SOLO ED ESCLUSIVAMENTE se strettamente rilevanti per rispondere alla domanda dell'utente. "
                 f"Se i risultati web contengono informazioni fuori tema, equivoci semantici o omonimie (es. acronimi confusi con altri prodotti), IGNORALE TOTALMENTE e non citarle affatto."
             )
         else:
-            enriched_user_message = req.message
+            enriched_user_message = effective_prompt
 
         llm_messages.append({"role": "user", "content": enriched_user_message})
 
@@ -1112,7 +1130,10 @@ if FRONTEND_DIST.exists():
 
     @app.get("/")
     async def serve_root():
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
+        return FileResponse(
+            str(FRONTEND_DIST / "index.html"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
 
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
@@ -1127,4 +1148,7 @@ if FRONTEND_DIST.exists():
                 return FileResponse(str(file_path))
         except ValueError:
             pass
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
+        return FileResponse(
+            str(FRONTEND_DIST / "index.html"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )

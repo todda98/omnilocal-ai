@@ -668,7 +668,169 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "delegate_subagent",
+            "description": "Spawn a specialized sub-agent with its own clean context and full PC/network tools (up to 4 autonomous steps) to investigate or execute a distinct sub-task and return a verified summary.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "role": {
+                        "type": "string",
+                        "description": "Specialist role title, e.g. 'Security Auditor', 'Code Researcher', 'SysAdmin', 'Verifier'.",
+                    },
+                    "task": {
+                        "type": "string",
+                        "description": "Clear, concrete task assignment and what the sub-agent should return.",
+                    },
+                },
+                "required": ["role", "task"],
+            },
+        },
+    },
 ]
+
+
+SLASH_COMMANDS: List[Dict[str, Any]] = [
+    {
+        "command": "plan",
+        "title": "Planner & Architetto",
+        "badge": "Pianifica",
+        "description": "Ispeziona file e architettura, poi produce un piano operativo passo-passo prima di modificare.",
+        "placeholder": "obiettivo o feature da progettare...",
+        "default_prompt": "Analizza la struttura del progetto corrente e prepara un piano operativo dettagliato passo-passo.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /plan - ARCHITETTO & PLANNER]\n"
+            "Obiettivo: esplora prima i file e il contesto reale (`list_dir`, `grep_search`, `read_file`), individua vincoli e impatti, "
+            "e restituisci un piano chiaro a step numerati prima di proporre o applicare modifiche."
+        ),
+    },
+    {
+        "command": "audit",
+        "title": "Security & Network Auditor",
+        "badge": "Sicurezza",
+        "description": "Controlla porte TCP aperte, firewall OS, esposizione Tailscale e token API di sicurezza.",
+        "placeholder": "ambito da verificare (opzionale)...",
+        "default_prompt": "Esegui un audit completo della sicurezza della rete e dell'host segnalando eventuali criticita.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /audit - SECURITY & NETWORK AUDITOR]\n"
+            "Obiettivo: chiama subito `network_security_audit` e `get_system_info`, verifica porte in ascolto (0.0.0.0 vs 127.0.0.1), "
+            "firewall, Tailscale Funnel/Serve e configurazione API, poi classifica criticita e rimedi pratici."
+        ),
+    },
+    {
+        "command": "coder",
+        "title": "Full-Stack Code Agent",
+        "badge": "Codice",
+        "description": "Esplora file, implementa modifiche pulite con edit_file/write_file ed esegue test e build.",
+        "placeholder": "modifica o feature da implementare...",
+        "default_prompt": "Analizza il codebase corrente e verifica lo stato dei componenti principali.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /coder - SENIOR FULL-STACK ENGINEER]\n"
+            "Obiettivo: cerca prima con `grep_search`/`read_file` le righe esatte, scrivi codice pulito e verifica sempre compilazione o test con `run_command`."
+        ),
+    },
+    {
+        "command": "team",
+        "title": "Multi-Agent Swarm",
+        "badge": "Sub-Agenti",
+        "description": "Coordina sotto-agenti specializzati (Analyst, Coder, Verifier) tramite delegate_subagent.",
+        "placeholder": "task complesso da dividere tra piu agenti...",
+        "default_prompt": "Analizza lo stato completo di sistema, codice e sicurezza di OmniLocal usando sotto-agenti specializzati e produci un report unificato.",
+        "enable_web": True,
+        "system_directive": (
+            "[AGENTE ATTIVO: /team - COORDINATORE MULTI-AGENTE]\n"
+            "Obiettivo: scomponi il task in 2 o 3 ruoli specializzati distinti e invoca obbligatoriamente `delegate_subagent(role=..., task=...)` "
+            "per ciascuno prima di sintetizzare il risultato finale."
+        ),
+    },
+    {
+        "command": "sys",
+        "title": "SysAdmin & Hardware",
+        "badge": "Sistema",
+        "description": "Diagnostica OS, dischi, CPU/GPU, processi attivi e dispositivi Android collegati via ADB.",
+        "placeholder": "controllo hardware/processi (opzionale)...",
+        "default_prompt": "Mostra lo stato completo del sistema: OS, shell, dischi, GPU/processi principali e dispositivi ADB collegati.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /sys - SYSADMIN & HARDWARE DIAGNOSTICIAN]\n"
+            "Obiettivo: esegui subito `get_system_info` e (se utile) comandi di diagnostica live con `run_command` per riportare metriche reali."
+        ),
+    },
+    {
+        "command": "fix",
+        "title": "Bug Hunter & Auto-Fix",
+        "badge": "Debug",
+        "description": "Analizza log o stacktrace, trova la root cause nel codice, applica la patch e verifica.",
+        "placeholder": "errore o comportamento da risolvere...",
+        "default_prompt": "Controlla i log recenti del server e cerca eventuali errori o warning nei file di progetto.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /fix - BUG HUNTER & AUTO-FIXER]\n"
+            "Obiettivo: individua la causa radice leggendo file e log reali con gli strumenti, applica la correzione minima con `edit_file` e verificala."
+        ),
+    },
+    {
+        "command": "research",
+        "title": "Deep Web Researcher",
+        "badge": "Web Search",
+        "description": "Esegue ricerche web mirate con web_search e sintetizza fonti aggiornate con URL reali.",
+        "placeholder": "argomento o documentazione da cercare...",
+        "default_prompt": "Dimmi quale argomento o documentazione aggiornata vuoi approfondire online.",
+        "enable_web": True,
+        "system_directive": (
+            "[AGENTE ATTIVO: /research - DEEP WEB RESEARCHER]\n"
+            "Obiettivo: usa `web_search` con query mirate per raccogliere dati aggiornati e cita sempre gli URL trovati."
+        ),
+    },
+    {
+        "command": "terminal",
+        "title": "Direct Shell Executor",
+        "badge": "Shell",
+        "description": "Esegue comandi reali su PowerShell / Bash dell'host e interpreta l'output.",
+        "placeholder": "comando o operazione da eseguire...",
+        "default_prompt": "Verifica la directory corrente e i processi principali attivi.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /terminal - DIRECT SHELL EXECUTOR]\n"
+            "Obiettivo: traduci la richiesta in comandi precisi tramite `run_command` sulla shell nativa dell'host e riporta fedelmente exit code e output."
+        ),
+    },
+]
+
+
+def get_slash_commands() -> List[Dict[str, Any]]:
+    return [
+        {
+            "command": c["command"],
+            "title": c["title"],
+            "badge": c["badge"],
+            "description": c["description"],
+            "placeholder": c["placeholder"],
+        }
+        for c in SLASH_COMMANDS
+    ]
+
+
+def resolve_slash_command(raw_message: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Se il messaggio inizia con /comando, restituisce i metadati dell'agente e il prompt espanso."""
+    text = (raw_message or "").strip()
+    if not text.startswith("/"):
+        return None, raw_message
+    match = re.match(r"^/([a-zA-Z0-9_-]+)(?:\s+(.*))?$", text, re.DOTALL)
+    if not match:
+        return None, raw_message
+    cmd_name = match.group(1).lower()
+    remainder = (match.group(2) or "").strip()
+    for meta in SLASH_COMMANDS:
+        if meta["command"] == cmd_name:
+            effective = remainder if remainder else meta["default_prompt"]
+            return meta, effective
+    return None, raw_message
 
 
 async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "standard") -> str:
@@ -795,6 +957,47 @@ def build_agent_system_addition(allow_web_search: bool, access_level: str = "sta
     )
 
 
+async def run_subagent(
+    role: str,
+    task: str,
+    server_url: str,
+    model_id: str,
+    temperature: float,
+    allow_web_search: bool,
+    access_level: str,
+) -> str:
+    """Esegue un sub-agente isolato fino a 4 step operativi senza ricorsione infinita."""
+    sys_msg = (
+        f"Sei un sub-agente specializzato con ruolo '{role}'. "
+        f"Esegui con precisione il task assegnato usando gli strumenti locali e restituisci un riepilogo tecnico conciso basato solo sui dati osservati."
+        + build_agent_system_addition(allow_web_search=allow_web_search, access_level=access_level)
+    )
+    sub_messages = [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": task},
+    ]
+    sub_text = ""
+    sub_tools: List[str] = []
+    async for ev in stream_agent_chat(
+        server_url=server_url,
+        model_id=model_id,
+        messages=sub_messages,
+        temperature=max(0.2, min(temperature, 0.7)),
+        max_tokens=1536,
+        reasoning_effort=None,
+        allow_web_search=allow_web_search,
+        access_level=access_level,
+        max_steps=4,
+        allow_subagents=False,
+    ):
+        if ev.get("type") == "tool_call":
+            sub_tools.append(str(ev.get("name")))
+        elif ev.get("type") == "agent_done":
+            sub_text = ev.get("full_text") or ""
+    used = ", ".join(sub_tools) if sub_tools else "nessuno"
+    return _truncate(f"[Sub-Agent '{role}' | tool usati: {used}]\n{sub_text or '(nessun output)'}", MAX_OUTPUT_CHARS // 2)
+
+
 async def stream_agent_chat(
     server_url: str,
     model_id: str,
@@ -805,13 +1008,17 @@ async def stream_agent_chat(
     allow_web_search: bool = True,
     access_level: str = "standard",
     max_steps: int = MAX_AGENT_STEPS,
+    allow_subagents: bool = True,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro llama-server (multipiattaforma Windows/Linux/macOS).
     """
     working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
-    active_tools = AGENT_TOOLS if allow_web_search else [
-        t for t in AGENT_TOOLS if t["function"]["name"] != "web_search"
+    active_tools = [
+        t
+        for t in AGENT_TOOLS
+        if (allow_web_search or t["function"]["name"] != "web_search")
+        and (allow_subagents or t["function"]["name"] != "delegate_subagent")
     ]
 
     accumulated_final_text = ""
@@ -967,7 +1174,20 @@ async def stream_agent_chat(
                     "step": step,
                 }
                 t0 = time.perf_counter()
-                result_text = await execute_tool(tc["name"], tc["arguments"], access_level=access_level)
+                if tc["name"] == "delegate_subagent" and allow_subagents:
+                    role_arg = str(tc["arguments"].get("role", "Specialist"))
+                    task_arg = str(tc["arguments"].get("task", ""))
+                    result_text = await run_subagent(
+                        role=role_arg,
+                        task=task_arg,
+                        server_url=server_url,
+                        model_id=model_id,
+                        temperature=temperature,
+                        allow_web_search=allow_web_search,
+                        access_level=access_level,
+                    )
+                else:
+                    result_text = await execute_tool(tc["name"], tc["arguments"], access_level=access_level)
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 ok = not result_text.startswith("ERROR:")
 

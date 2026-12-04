@@ -75,6 +75,25 @@ interface ToolEvent {
   status?: 'running' | 'done' | 'error';
 }
 
+interface SlashCommandSpec {
+  command: string;
+  title: string;
+  badge: string;
+  description: string;
+  placeholder: string;
+}
+
+const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
+  { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
+  { command: 'audit', title: 'Security & Network Auditor', badge: 'Sicurezza', description: 'Analizza porte aperte, firewall OS, Tailscale e sicurezza rete.', placeholder: 'ambito da verificare (opzionale)...' },
+  { command: 'coder', title: 'Full-Stack Code Agent', badge: 'Codice', description: 'Scrive, modifica codice ed esegue build e test reali.', placeholder: 'modifica o feature da implementare...' },
+  { command: 'team', title: 'Multi-Agent Swarm', badge: 'Sub-Agenti', description: 'Coordina sotto-agenti specializzati (Analyst, Coder, Verifier).', placeholder: 'task complesso multi-agente...' },
+  { command: 'sys', title: 'SysAdmin & Hardware', badge: 'Sistema', description: 'Diagnostica OS, dischi, GPU/processi e dispositivi ADB.', placeholder: 'controllo hardware/processi (opzionale)...' },
+  { command: 'fix', title: 'Bug Hunter & Auto-Fix', badge: 'Debug', description: 'Trova errori nei file/log, applica la patch e verifica.', placeholder: 'errore o bug da risolvere...' },
+  { command: 'research', title: 'Deep Web Researcher', badge: 'Web Search', description: 'Cerca fonti e documentazione online aggiornata con URL reali.', placeholder: 'argomento o docs da cercare...' },
+  { command: 'terminal', title: 'Direct Shell Executor', badge: 'Shell', description: 'Esegue comandi reali PowerShell/Bash e spiega l’output.', placeholder: 'comando da eseguire...' },
+];
+
 interface Message {
   id: string;
   conversation_id: string;
@@ -319,7 +338,12 @@ export default function App() {
     shell: string;
     workspace_root: string;
     worker_blocked: boolean;
+    commands?: SlashCommandSpec[];
   } | null>(null);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandSpec[]>(DEFAULT_SLASH_COMMANDS);
+  const [slashManualOpen, setSlashManualOpen] = useState(false);
+  const [slashActiveIdx, setSlashActiveIdx] = useState(0);
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [phoneFullAccess, setPhoneFullAccess] = useState<boolean>(() => {
     try {
       return Boolean((window as any).OmniLocalDevice?.hasFullStorageAccess?.());
@@ -625,7 +649,11 @@ export default function App() {
         try {
           const capRes = await fetch(getApi('/api/agent/capabilities'));
           if (capRes.ok) {
-            setHostCaps(await capRes.json());
+            const capData = await capRes.json();
+            setHostCaps(capData);
+            if (Array.isArray(capData.commands) && capData.commands.length > 0) {
+              setSlashCommands(capData.commands);
+            }
           }
         } catch {
           // optional endpoint
@@ -1269,8 +1297,8 @@ export default function App() {
       }
     }
 
-    try {
-      const response = await fetch(getApi(`/api/conversations/${targetConvId}/chat`), {
+    const openChatStream = (cid: string) =>
+      fetch(getApi(`/api/conversations/${cid}/chat`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1283,6 +1311,25 @@ export default function App() {
         }),
         signal: controller.signal
       });
+
+    try {
+      let response = await openChatStream(targetConvId!);
+
+      // Recupero automatico se la conversazione attiva era obsoleta o eliminata (HTTP 404)
+      if (response.status === 404) {
+        const recreateRes = await fetch(getApi('/api/conversations'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+        });
+        if (recreateRes.ok) {
+          const newConv = await recreateRes.json();
+          targetConvId = newConv.id;
+          setActiveConvId(newConv.id);
+          fetchConversations();
+          response = await openChatStream(newConv.id);
+        }
+      }
 
       if (!response.ok || !response.body) {
         throw new Error(`Errore HTTP ${response.status}`);
@@ -2965,27 +3012,167 @@ export default function App() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* BARRA DI INPUT (CON SAFE-AREA PER GESTURE BAR IN BASSO) */}
-            <div className="safe-bottom-padding px-3 pt-2 pb-4 border-t border-zinc-800/80 bg-zinc-950">
+            {/* BARRA DI INPUT + MENU COMANDI SLASH "/" MULTI-AGENTE */}
+            <div className="safe-bottom-padding px-3 pt-2 pb-4 border-t border-zinc-800/80 bg-zinc-950 relative">
+              {(() => {
+                const trimmed = inputText.trimStart();
+                const autoSlash =
+                  trimmed.startsWith('/') &&
+                  !trimmed.slice(1).includes(' ') &&
+                  !trimmed.includes('\n');
+                const showPalette = slashManualOpen || autoSlash;
+                if (!showPalette) return null;
+
+                const filterToken = autoSlash ? trimmed.slice(1).toLowerCase() : '';
+                const matched = slashCommands.filter(
+                  c =>
+                    !filterToken ||
+                    c.command.toLowerCase().includes(filterToken) ||
+                    c.title.toLowerCase().includes(filterToken) ||
+                    c.badge.toLowerCase().includes(filterToken)
+                );
+                if (matched.length === 0) return null;
+                const safeIdx = Math.min(slashActiveIdx, matched.length - 1);
+
+                return (
+                  <div className="max-w-3xl mx-auto mb-2 rounded-2xl border border-purple-500/35 bg-zinc-900/98 shadow-2xl backdrop-blur-md overflow-hidden">
+                    <div className="flex items-center justify-between px-3 py-1.5 border-b border-zinc-800/80 bg-zinc-950/70 text-[10px] text-zinc-400">
+                      <span className="flex items-center gap-1.5 font-medium text-purple-300">
+                        <Zap className="h-3 w-3 text-purple-400" />
+                        Agenti & Workflow Rapidi (`/`)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSlashManualOpen(false)}
+                        className="text-zinc-500 hover:text-zinc-200 px-1 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="max-h-60 overflow-y-auto divide-y divide-zinc-800/50">
+                      {matched.map((cmd, i) => (
+                        <button
+                          key={cmd.command}
+                          type="button"
+                          onClick={() => {
+                            setInputText(`/${cmd.command} `);
+                            setSlashManualOpen(false);
+                            setSlashActiveIdx(0);
+                            setTimeout(() => chatInputRef.current?.focus(), 20);
+                          }}
+                          className={`w-full px-3 py-2 text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                            i === safeIdx
+                              ? 'bg-purple-600/20 text-white'
+                              : 'hover:bg-zinc-800/60 text-zinc-200'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-purple-300">
+                                /{cmd.command}
+                              </span>
+                              <span className="text-xs font-semibold text-zinc-100 truncate">
+                                {cmd.title}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              {cmd.description}
+                            </p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-zinc-800 text-zinc-300 shrink-0 border border-zinc-700/70">
+                            {cmd.badge}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <form
                 onSubmit={e => {
                   e.preventDefault();
+                  setSlashManualOpen(false);
                   handleSendMessage();
                 }}
                 className="max-w-3xl mx-auto flex items-end gap-2 bg-zinc-900/95 rounded-2xl border border-zinc-800 p-2 focus-within:border-purple-500/80 transition-colors shadow-lg"
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlashManualOpen(v => !v);
+                    setSlashActiveIdx(0);
+                  }}
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border text-xs font-mono font-bold shrink-0 transition-colors cursor-pointer ${
+                    slashManualOpen || inputText.trimStart().startsWith('/')
+                      ? 'bg-purple-600/25 border-purple-500/60 text-purple-300'
+                      : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                  }`}
+                  title="Comandi rapidi `/` per invocare agenti specializzati"
+                >
+                  /
+                </button>
                 <textarea
+                  ref={chatInputRef}
                   value={inputText}
-                  onChange={e => setInputText(e.target.value)}
+                  onChange={e => {
+                    setInputText(e.target.value);
+                    setSlashActiveIdx(0);
+                    if (slashManualOpen && e.target.value.includes(' ')) {
+                      setSlashManualOpen(false);
+                    }
+                  }}
                   onKeyDown={e => {
+                    const trimmed = inputText.trimStart();
+                    const autoSlash =
+                      trimmed.startsWith('/') &&
+                      !trimmed.slice(1).includes(' ') &&
+                      !trimmed.includes('\n');
+                    const paletteOpen = slashManualOpen || autoSlash;
+                    if (paletteOpen) {
+                      const filterToken = autoSlash ? trimmed.slice(1).toLowerCase() : '';
+                      const matched = slashCommands.filter(
+                        c =>
+                          !filterToken ||
+                          c.command.toLowerCase().includes(filterToken) ||
+                          c.title.toLowerCase().includes(filterToken) ||
+                          c.badge.toLowerCase().includes(filterToken)
+                      );
+                      if (matched.length > 0) {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setSlashActiveIdx(prev => (prev + 1) % matched.length);
+                          return;
+                        }
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setSlashActiveIdx(prev => (prev - 1 + matched.length) % matched.length);
+                          return;
+                        }
+                        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && trimmed.length > 0 && !matched.some(m => trimmed === `/${m.command}`))) {
+                          e.preventDefault();
+                          const chosen = matched[Math.min(slashActiveIdx, matched.length - 1)];
+                          setInputText(`/${chosen.command} `);
+                          setSlashManualOpen(false);
+                          setSlashActiveIdx(0);
+                          return;
+                        }
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setSlashManualOpen(false);
+                        return;
+                      }
+                    }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
+                      setSlashManualOpen(false);
                       handleSendMessage();
                     }
                   }}
-                  placeholder="Scrivi un messaggio o chiedi un'analisi..."
+                  placeholder="Scrivi un messaggio o digita / per invocare un agente..."
                   rows={1}
-                  className="flex-1 bg-transparent border-0 px-2.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none max-h-32 min-h-[40px] select-text"
+                  className="flex-1 bg-transparent border-0 px-1.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none max-h-32 min-h-[40px] select-text"
                 />
 
                 {isStreaming ? (
