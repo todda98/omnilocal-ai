@@ -2,6 +2,8 @@ package ai.unsloth.phone;
 
 import android.Manifest;
 import android.app.ActivityManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -153,6 +155,18 @@ public class MainActivity extends BridgeActivity {
                 return sb.toString();
             } catch (Exception e) {
                 return "ERROR: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public boolean copyText(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                cm.setPrimaryClip(ClipData.newPlainText("OmniLocal", text == null ? "" : text));
+                return true;
+            } catch (Exception e) {
+                return false;
             }
         }
     }

@@ -1457,10 +1457,51 @@ export default function App() {
     }
   };
 
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const copyTextUniversal = async (text: string): Promise<boolean> => {
+    try {
+      const nativeBridge = (window as any)?.OmniLocalDevice;
+      if (nativeBridge && typeof nativeBridge.copyText === 'function') {
+        if (nativeBridge.copyText(text)) return true;
+      }
+    } catch {
+      // fallback browser
+    }
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // fallback textarea
+    }
+
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const copyToClipboard = async (text: string, id: string) => {
+    const ok = await copyTextUniversal(text);
+    if (ok) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    }
   };
 
   const handleDownloadApk = () => {
@@ -3787,11 +3828,13 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         const errText = mediaJob.error || mediaJob.message || 'Errore sconosciuto';
-                        navigator.clipboard.writeText(errText);
-                        setCopiedError(true);
-                        setTimeout(() => setCopiedError(false), 2500);
+                        const ok = await copyTextUniversal(errText);
+                        if (ok) {
+                          setCopiedError(true);
+                          setTimeout(() => setCopiedError(false), 2500);
+                        }
                       }}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-900/60 hover:bg-red-800 text-red-100 text-[11px] font-medium border border-red-500/40 transition-colors active:scale-95 cursor-pointer"
                       title="Copia l'intero errore negli appunti per incollarlo in chat"
