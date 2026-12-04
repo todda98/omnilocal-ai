@@ -144,6 +144,7 @@ interface GlobalSettings {
   reasoning_effort: 'off' | 'low' | 'medium' | 'high';
   web_search: 'on' | 'off';
   agent_mode: 'on' | 'off';
+  agent_access_level: 'standard' | 'full';
   restriction_level: 'uncensored' | 'helpful' | 'coder';
   default_chat_model?: string;
   default_image_model?: string;
@@ -306,10 +307,25 @@ export default function App() {
     reasoning_effort: 'medium',
     web_search: 'off',
     agent_mode: 'on',
+    agent_access_level: 'standard',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
     default_device_target: 'server'
+  });
+  const [hostCaps, setHostCaps] = useState<{
+    os: string;
+    arch: string;
+    shell: string;
+    workspace_root: string;
+    worker_blocked: boolean;
+  } | null>(null);
+  const [phoneFullAccess, setPhoneFullAccess] = useState<boolean>(() => {
+    try {
+      return Boolean((window as any).OmniLocalDevice?.hasFullStorageAccess?.());
+    } catch {
+      return false;
+    }
   });
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -537,6 +553,7 @@ export default function App() {
           reasoning_effort: data.reasoning_effort || 'medium',
           web_search: data.web_search || 'off',
           agent_mode: data.agent_mode || 'on',
+          agent_access_level: data.agent_access_level === 'full' ? 'full' : 'standard',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -605,6 +622,21 @@ export default function App() {
         const data = await res.json();
         setStatus(data);
         setServerOnline(true);
+        try {
+          const capRes = await fetch(getApi('/api/agent/capabilities'));
+          if (capRes.ok) {
+            setHostCaps(await capRes.json());
+          }
+        } catch {
+          // optional endpoint
+        }
+        try {
+          if ((window as any).OmniLocalDevice?.hasFullStorageAccess) {
+            setPhoneFullAccess(Boolean((window as any).OmniLocalDevice.hasFullStorageAccess()));
+          }
+        } catch {
+          // ignore webview check
+        }
       } else {
         setServerOnline(false);
       }
@@ -1020,6 +1052,98 @@ export default function App() {
     );
   };
 
+  const renderAgentPermissionControls = () => {
+    const hasNativeBridge = typeof (window as any)?.OmniLocalDevice?.requestAllAccess === 'function';
+    return (
+      <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="space-y-0.5 pr-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200 flex-wrap">
+              <Terminal className="h-4 w-4 text-emerald-400" />
+              <span>Agente Sistema & PC Universale</span>
+              {hostCaps && (
+                <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[10px] font-mono text-zinc-300">
+                  {hostCaps.os} • {hostCaps.shell}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              Compatibile con Windows, macOS e Linux: file, shell, rete, dispositivi ADB e strumenti di sistema.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSettings({ ...settings, agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
+            className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+              settings.agent_mode !== 'off' ? 'bg-emerald-600' : 'bg-zinc-800'
+            }`}
+          >
+            <div
+              className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                settings.agent_mode !== 'off' ? 'translate-x-6' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {settings.agent_mode !== 'off' && (
+          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-zinc-800/70">
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, agent_access_level: 'standard' })}
+              className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                settings.agent_access_level !== 'full'
+                  ? 'border-emerald-500/60 bg-emerald-950/30 text-emerald-200'
+                  : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <div className="text-[11px] font-semibold">Standard</div>
+              <div className="text-[10px] opacity-80">Tutti i file & shell utente</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, agent_access_level: 'full' })}
+              className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                settings.agent_access_level === 'full'
+                  ? 'border-amber-500/70 bg-amber-950/35 text-amber-200'
+                  : 'border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <div className="text-[11px] font-semibold">Accesso Totale</div>
+              <div className="text-[10px] opacity-80">Nessun limite OS / Sistema</div>
+            </button>
+          </div>
+        )}
+
+        {hasNativeBridge && (
+          <div className="pt-2 border-t border-zinc-800/70 flex items-center justify-between gap-2">
+            <div className="text-[10px] text-zinc-400">
+              {phoneFullAccess
+                ? '✅ Permessi completi telefono attivi (file, audio, rete)'
+                : 'Concedi ad OmniLocal i permessi Android su questo telefono'}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  (window as any).OmniLocalDevice.requestAllAccess();
+                  setTimeout(() => {
+                    setPhoneFullAccess(Boolean((window as any).OmniLocalDevice?.hasFullStorageAccess?.()));
+                  }, 1200);
+                } catch {
+                  // ignore
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-purple-600/80 hover:bg-purple-500 text-white text-[10px] font-semibold shrink-0 cursor-pointer"
+            >
+              {phoneFullAccess ? 'Verifica Permessi' : 'Concedi Accesso'}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // Invia messaggio con streaming SSE
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
@@ -1154,6 +1278,7 @@ export default function App() {
           model: selectedModel,
           web_search: settings.web_search === 'on',
           agent_mode: settings.agent_mode !== 'off',
+          agent_access_level: settings.agent_access_level || 'standard',
           reasoning_effort: settings.reasoning_effort
         }),
         signal: controller.signal
@@ -2388,31 +2513,8 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 4-BIS. MODALITÀ AGENTE PC (CLAUDE CODE STYLE) */}
-              <div className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50">
-                <div className="space-y-0.5 pr-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                    <Terminal className="h-4 w-4 text-emerald-400" />
-                    Modalità Agente PC (Accesso Totale Host)
-                  </div>
-                  <p className="text-[11px] text-zinc-400">
-                    Permette all'LLM di leggere/modificare file, eseguire comandi PowerShell e audit sicurezza rete sul PC.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSettings({ ...settings, agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
-                  className={`w-12 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
-                    settings.agent_mode !== 'off' ? 'bg-emerald-600' : 'bg-zinc-800'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                      settings.agent_mode !== 'off' ? 'translate-x-6' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
+              {/* 4-BIS. MODALITÀ AGENTE PC UNIVERSALE */}
+              {renderAgentPermissionControls()}
 
               {/* 5. LIVELLI DI RESTRIZIONE & MODALITÀ */}
               <div className="space-y-1.5">
@@ -2925,11 +3027,19 @@ export default function App() {
                   type="button"
                   onClick={() => quickToggleSetting({ agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
                   className={`transition-colors cursor-pointer ${
-                    settings.agent_mode !== 'off' ? 'text-emerald-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
+                    settings.agent_mode !== 'off'
+                      ? settings.agent_access_level === 'full'
+                        ? 'text-amber-400 font-medium'
+                        : 'text-emerald-400 font-medium'
+                      : 'text-zinc-500 hover:text-zinc-300'
                   }`}
-                  title="Attiva/Disattiva accesso diretto Agente PC (File, Shell, Audit Rete)"
+                  title="Attiva/Disattiva accesso Agente Sistema (File, Shell, Audit Rete)"
                 >
-                  {settings.agent_mode !== 'off' ? '⚡ PC Agent On' : 'PC Agent Off'}
+                  {settings.agent_mode !== 'off'
+                    ? settings.agent_access_level === 'full'
+                      ? '⚡ Agent Full'
+                      : '⚡ Agent On'
+                    : 'Agent Off'}
                 </button>
                 <span>•</span>
                 <button
@@ -5356,31 +5466,8 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* TOGGLE AGENTE PC NELLA SEZIONE IMPOSTAZIONI */}
-                <div className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/50">
-                  <div className="space-y-0.5 pr-3">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                      <Terminal className="h-4 w-4 text-emerald-400" />
-                      Modalità Agente PC (File, Shell & Sicurezza Rete)
-                    </div>
-                    <p className="text-[11px] text-zinc-400">
-                      Abilita l'esecuzione autonoma di tool sul PC locale (file, PowerShell, audit porte/firewall).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSettings({ ...settings, agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
-                    className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
-                      settings.agent_mode !== 'off' ? 'bg-emerald-600' : 'bg-zinc-800'
-                    }`}
-                  >
-                    <div
-                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                        settings.agent_mode !== 'off' ? 'translate-x-6' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
+                {/* TOGGLE AGENTE SISTEMA UNIVERSALE NELLA SEZIONE IMPOSTAZIONI */}
+                {renderAgentPermissionControls()}
               </div>
 
               {/* PULSANTE GRANDE SALVA IN BASSO */}

@@ -1,16 +1,32 @@
 package ai.unsloth.phone;
 
+import android.Manifest;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -26,6 +42,7 @@ public class MainActivity extends BridgeActivity {
                 info.put("hardware", Build.HARDWARE);
                 info.put("androidVersion", Build.VERSION.RELEASE);
                 info.put("sdkInt", Build.VERSION.SDK_INT);
+                info.put("fullStorageAccess", hasFullStorageAccess());
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     info.put("socModel", Build.SOC_MODEL);
                 }
@@ -39,6 +56,103 @@ public class MainActivity extends BridgeActivity {
                 return info.toString();
             } catch (Exception e) {
                 return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean hasFullStorageAccess() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                return Environment.isExternalStorageManager();
+            }
+            return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void requestAllAccess() {
+            runOnUiThread(() -> {
+                try {
+                    List<String> perms = new ArrayList<>();
+                    perms.add(Manifest.permission.CAMERA);
+                    perms.add(Manifest.permission.RECORD_AUDIO);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        perms.add(Manifest.permission.READ_MEDIA_IMAGES);
+                        perms.add(Manifest.permission.READ_MEDIA_VIDEO);
+                        perms.add(Manifest.permission.READ_MEDIA_AUDIO);
+                    } else {
+                        perms.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+                            perms.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+                        }
+                    }
+                    ActivityCompat.requestPermissions(MainActivity.this, perms.toArray(new String[0]), 1001);
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+                    }
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String listPhoneDir(String rawPath) {
+            if (!hasFullStorageAccess()) {
+                return "{\"error\":\"Permesso archiviazione non ancora concesso. Tocca Concedi Accesso Completo.\"}";
+            }
+            try {
+                File dir = (rawPath == null || rawPath.trim().isEmpty())
+                    ? Environment.getExternalStorageDirectory()
+                    : new File(rawPath);
+                if (!dir.exists() || !dir.isDirectory()) {
+                    return "{\"error\":\"Directory non trovata\"}";
+                }
+                File[] children = dir.listFiles();
+                JSONArray arr = new JSONArray();
+                if (children != null) {
+                    int limit = Math.min(children.length, 150);
+                    for (int i = 0; i < limit; i++) {
+                        File f = children[i];
+                        JSONObject o = new JSONObject();
+                        o.put("name", f.getName());
+                        o.put("path", f.getAbsolutePath());
+                        o.put("isDir", f.isDirectory());
+                        o.put("size", f.isDirectory() ? 0 : f.length());
+                        arr.put(o);
+                    }
+                }
+                JSONObject res = new JSONObject();
+                res.put("path", dir.getAbsolutePath());
+                res.put("entries", arr);
+                return res.toString();
+            } catch (Exception e) {
+                return "{\"error\":\"" + e.getMessage() + "\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String readPhoneFile(String rawPath) {
+            if (!hasFullStorageAccess()) {
+                return "ERROR: Full storage permission not granted.";
+            }
+            try {
+                File f = new File(rawPath);
+                if (!f.exists() || !f.isFile()) return "ERROR: File not found.";
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                    String line;
+                    int chars = 0;
+                    while ((line = br.readLine()) != null && chars < 14000) {
+                        sb.append(line).append("\n");
+                        chars += line.length() + 1;
+                    }
+                }
+                return sb.toString();
+            } catch (Exception e) {
+                return "ERROR: " + e.getMessage();
             }
         }
     }
@@ -56,6 +170,13 @@ public class MainActivity extends BridgeActivity {
                 settings.setAllowFileAccess(true);
                 settings.setAllowContentAccess(true);
                 webView.addJavascriptInterface(new OmniLocalDeviceBridge(), "OmniLocalDevice");
+
+                webView.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public void onPermissionRequest(final PermissionRequest request) {
+                        runOnUiThread(() -> request.grant(request.getResources()));
+                    }
+                });
 
                 // Abilita il download dei file (es. APK) aprendo il download manager / browser di sistema
                 webView.setDownloadListener(new DownloadListener() {

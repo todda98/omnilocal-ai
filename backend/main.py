@@ -226,6 +226,7 @@ class SettingsUpdateRequest(BaseModel):
     reasoning_effort: str = "medium" # "off", "low", "medium", "high"
     web_search: str = "off"          # "on", "off"
     agent_mode: str = "on"           # "on", "off"
+    agent_access_level: str = "standard" # "standard", "full"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -237,6 +238,7 @@ class ChatMessageRequest(BaseModel):
     system_prompt: Optional[str] = None
     web_search: Optional[bool] = None
     agent_mode: Optional[bool] = None
+    agent_access_level: Optional[str] = None
     reasoning_effort: Optional[str] = None
 
 def get_gpu_status() -> Dict[str, Any]:
@@ -298,6 +300,23 @@ def api_get_settings():
 def api_save_settings(req: SettingsUpdateRequest):
     save_settings(req.dict())
     return {"success": True, "settings": get_settings()}
+
+@app.get("/api/agent/capabilities")
+def api_get_agent_capabilities():
+    settings = get_settings()
+    shell_info = pc_agent.get_host_shell_info()
+    return {
+        "os": shell_info["os"],
+        "release": shell_info["release"],
+        "arch": shell_info["arch"],
+        "shell": shell_info["shell"],
+        "workspace_root": str(pc_agent.DEFAULT_CWD),
+        "home_dir": str(Path.home()),
+        "agent_mode": settings.get("agent_mode", "on"),
+        "agent_access_level": settings.get("agent_access_level", "standard"),
+        "worker_blocked": is_worker_role(),
+        "tools": [t["function"]["name"] for t in pc_agent.AGENT_TOOLS],
+    }
 
 @app.get("/api/models")
 async def list_available_models():
@@ -411,6 +430,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "on") == "on"))
         and (not is_worker_role())
     )
+    raw_access = req.agent_access_level or global_settings.get("agent_access_level", "standard")
+    agent_access_level = "full" if str(raw_access).lower() == "full" else "standard"
     restriction_level = global_settings.get("restriction_level", "uncensored")
 
     # 1. Salva il messaggio dell'utente nel DB prima dello stream
@@ -478,7 +499,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         # Avvia subito i task asincroni inviando keepalive/status SSE per evitare timeout HTTP/mobile
         if not llama_manager.check_health():
-            yield f"data: {json.dumps({'type': 'status', 'message': 'Ricaricamento modello LLM su Tesla V100 in corso...'})}\n\n"
+            gpu_label = get_gpu_status().get("name", "GPU host")
+            yield f"data: {json.dumps({'type': 'status', 'message': f'Ricaricamento modello LLM su {gpu_label} in corso...'})}\n\n"
             ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server))
             last_msg = ""
             while not ensure_task.done():
@@ -516,7 +538,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         final_system_prompt = system_text + reasoning_directive
         if agent_enabled:
-            final_system_prompt += pc_agent.build_agent_system_addition(allow_web_search=web_search_enabled)
+            final_system_prompt += pc_agent.build_agent_system_addition(
+                allow_web_search=web_search_enabled,
+                access_level=agent_access_level,
+            )
 
         llm_messages = [{"role": "system", "content": final_system_prompt}]
         for msg in history_to_include:
@@ -546,6 +571,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     max_tokens=max_tokens,
                     reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
                     allow_web_search=web_search_enabled,
+                    access_level=agent_access_level,
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":
