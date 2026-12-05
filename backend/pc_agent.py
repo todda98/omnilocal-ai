@@ -16,6 +16,7 @@ import httpx
 
 import search as web_search_mod
 import database
+import memory_manager
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
@@ -1139,7 +1140,7 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
         return await asyncio.to_thread(_tool_fetch_url_sync, str(args.get("url", "")))
     if name == "save_memory":
         def _do_save():
-            res = database.add_or_update_memory(
+            res = memory_manager.store_memory(
                 content=str(args.get("content", "")),
                 category=str(args.get("category", "fact")),
                 scope=str(args.get("scope", "global")),
@@ -1151,13 +1152,11 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
     if name == "search_memory":
         def _do_search():
             q = str(args.get("query", "")).strip()
-            mems = database.list_memories(limit=30, query=q)
-            if not mems and q:
-                mems = database.list_memories(limit=25, query="")
+            mems = memory_manager.search_memories_semantic(q, limit=20)
             sums = database.list_recent_conversation_summaries(limit=6)
             out = []
             if mems:
-                out.append("Ricordi trovati:")
+                out.append("Ricordi trovati (ranking semantico cross-chat e cross-progetto):")
                 for m in mems[:20]:
                     p = f" [Progetto: {m['project_name']}]" if m.get("project_name") else ""
                     out.append(f"- ({m['category']}{p}) {m['content']}")

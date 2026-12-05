@@ -97,10 +97,20 @@ def init_db():
                 keywords TEXT DEFAULT '',
                 importance INTEGER NOT NULL DEFAULT 3,
                 source_conv_id TEXT,
+                embedding BLOB,
+                embed_model TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
         """)
+        for col_sql in (
+            "ALTER TABLE memories ADD COLUMN embedding BLOB",
+            "ALTER TABLE memories ADD COLUMN embed_model TEXT DEFAULT ''",
+        ):
+            try:
+                cursor.execute(col_sql)
+            except Exception:
+                pass
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_memories_scope_proj ON memories(scope, project_id)")
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS conversation_summaries (
@@ -468,11 +478,19 @@ def list_memories(
     query: str = "",
     scope: Optional[str] = None,
     project_id: Optional[str] = None,
+    include_embeddings: bool = False,
 ) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        sql = """
-            SELECT m.*, p.name AS project_name
+        cols = (
+            "m.id, m.scope, m.project_id, m.category, m.content, m.keywords, m.importance, "
+            "m.source_conv_id, COALESCE(m.embed_model, '') AS embed_model, "
+            "(m.embedding IS NOT NULL) AS has_vector, m.created_at, m.updated_at, p.name AS project_name"
+        )
+        if include_embeddings:
+            cols += ", m.embedding"
+        sql = f"""
+            SELECT {cols}
             FROM memories m
             LEFT JOIN projects p ON m.project_id = p.id
             WHERE 1=1
@@ -491,7 +509,12 @@ def list_memories(
         sql += " ORDER BY m.importance DESC, m.updated_at DESC LIMIT ?"
         params.append(limit)
         cursor.execute(sql, params)
-        return [dict(r) for r in cursor.fetchall()]
+        rows = []
+        for r in cursor.fetchall():
+            d = dict(r)
+            d["has_vector"] = bool(d.get("has_vector"))
+            rows.append(d)
+        return rows
 
 
 def add_or_update_memory(
@@ -502,6 +525,8 @@ def add_or_update_memory(
     keywords: str = "",
     importance: int = 3,
     source_conv_id: Optional[str] = None,
+    embedding: Optional[bytes] = None,
+    embed_model: str = "",
 ) -> Dict[str, Any]:
     clean = " ".join((content or "").strip().split())
     if not clean:
@@ -519,7 +544,7 @@ def add_or_update_memory(
         cursor = conn.cursor()
         # Verifica duplicati o fatti sovrascrivibili sullo stesso scope/categoria
         cursor.execute(
-            "SELECT id, content, category, importance, keywords FROM memories WHERE scope = ? AND COALESCE(project_id, '') = ?",
+            "SELECT id, content, category, importance, keywords, project_id FROM memories WHERE scope = ? AND COALESCE(project_id, '') = ?",
             (scope, project_id or ""),
         )
         rows = cursor.fetchall()
@@ -535,26 +560,44 @@ def add_or_update_memory(
                 inter = len(new_tokens & old_tokens)
                 union = len(new_tokens | old_tokens)
                 jaccard = inter / max(1, union)
-                # Identità singole (es. nome utente) si sovrascrivono anche se il nome nuovo cambia
                 is_name_pair = (
                     category == "identity"
                     and r["category"] == "identity"
                     and ("chiam" in norm_lower or "nome" in norm_lower)
                     and ("chiam" in existing_text.lower() or "nome" in existing_text.lower())
                 )
-                if is_name_pair or (jaccard >= 0.65 and jaccard > best_overlap):
+                is_proj_map = (
+                    category == "project"
+                    and r["category"] == "project"
+                    and existing_text.lower().startswith("mappa progetto ")
+                    and norm_lower.startswith("mappa progetto ")
+                )
+                if is_name_pair or is_proj_map or (jaccard >= 0.65 and jaccard > best_overlap):
                     best_overlap = jaccard
                     matched_id = r["id"]
 
         if matched_id:
-            cursor.execute(
-                """
-                UPDATE memories
-                SET content = ?, category = ?, keywords = ?, importance = ?, source_conv_id = COALESCE(?, source_conv_id), updated_at = ?
-                WHERE id = ?
-                """,
-                (clean, category, keywords or "", importance, source_conv_id, now, matched_id),
-            )
+            if embedding is not None:
+                cursor.execute(
+                    """
+                    UPDATE memories
+                    SET content = ?, category = ?, keywords = ?, importance = ?,
+                        source_conv_id = COALESCE(?, source_conv_id),
+                        embedding = ?, embed_model = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (clean, category, keywords or "", importance, source_conv_id, embedding, embed_model or "", now, matched_id),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE memories
+                    SET content = ?, category = ?, keywords = ?, importance = ?,
+                        source_conv_id = COALESCE(?, source_conv_id), updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (clean, category, keywords or "", importance, source_conv_id, now, matched_id),
+                )
             conn.commit()
             return {
                 "id": matched_id,
@@ -564,6 +607,8 @@ def add_or_update_memory(
                 "content": clean,
                 "keywords": keywords or "",
                 "importance": importance,
+                "has_vector": embedding is not None,
+                "embed_model": embed_model or "",
                 "updated_at": now,
                 "updated": True,
             }
@@ -571,10 +616,10 @@ def add_or_update_memory(
         mem_id = str(uuid.uuid4())
         cursor.execute(
             """
-            INSERT INTO memories (id, scope, project_id, category, content, keywords, importance, source_conv_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO memories (id, scope, project_id, category, content, keywords, importance, source_conv_id, embedding, embed_model, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (mem_id, scope, project_id, category, clean, keywords or "", importance, source_conv_id, now, now),
+            (mem_id, scope, project_id, category, clean, keywords or "", importance, source_conv_id, embedding, embed_model or "", now, now),
         )
         conn.commit()
         return {
@@ -585,10 +630,38 @@ def add_or_update_memory(
             "content": clean,
             "keywords": keywords or "",
             "importance": importance,
+            "has_vector": embedding is not None,
+            "embed_model": embed_model or "",
             "created_at": now,
             "updated_at": now,
             "updated": False,
         }
+
+
+def update_memory_embedding(memory_id: str, embedding: bytes, embed_model: str):
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE memories SET embedding = ?, embed_model = ? WHERE id = ?",
+            (embedding, embed_model, memory_id),
+        )
+        conn.commit()
+
+
+def list_memories_needing_embedding(target_model: str, limit: int = 100) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, content, keywords
+            FROM memories
+            WHERE embedding IS NULL OR COALESCE(embed_model, '') != ?
+            ORDER BY importance DESC, updated_at DESC
+            LIMIT ?
+            """,
+            (target_model, limit),
+        )
+        return [dict(r) for r in cursor.fetchall()]
 
 
 def delete_memory(memory_id: str) -> bool:

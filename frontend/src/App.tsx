@@ -393,6 +393,8 @@ export default function App() {
   const [memoryFilter, setMemoryFilter] = useState('');
   const [newMemoryText, setNewMemoryText] = useState('');
   const [loadingMemories, setLoadingMemories] = useState(false);
+  const [vectorStatus, setVectorStatus] = useState<{ neural_ready: boolean; neural_model: string; dim: number } | null>(null);
+  const [reindexingProjects, setReindexingProjects] = useState(false);
   const [hostCaps, setHostCaps] = useState<{
     os: string;
     arch: string;
@@ -1957,11 +1959,26 @@ export default function App() {
         const data = await res.json();
         setMemories(Array.isArray(data.memories) ? data.memories : []);
         setMemorySummaries(Array.isArray(data.summaries) ? data.summaries : []);
+        if (data.vector_status) setVectorStatus(data.vector_status);
       }
     } catch (e) {
       console.error('Errore fetch memories:', e);
     } finally {
       setLoadingMemories(false);
+    }
+  };
+
+  const handleReindexProjectsMemory = async () => {
+    setReindexingProjects(true);
+    try {
+      const res = await fetch(getApi('/api/memories/reindex-projects'), { method: 'POST' });
+      if (res.ok) {
+        await fetchMemories();
+      }
+    } catch (e) {
+      console.error('Errore reindex progetti memoria:', e);
+    } finally {
+      setReindexingProjects(false);
     }
   };
 
@@ -5886,11 +5903,27 @@ export default function App() {
                   </div>
 
                   <div className="bg-[#131314] border border-white/[0.08] rounded-xl p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-zinc-300">
-                        {loadingMemories ? 'Caricamento memoria...' : `${memories.length} ricordi salvati • ${memorySummaries.length} sessioni indicizzate`}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[11px] font-medium text-zinc-300">
+                          {loadingMemories ? 'Caricamento memoria...' : `${memories.length} ricordi • ${memorySummaries.length} sessioni`}
+                        </span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                          vectorStatus?.neural_ready ? 'bg-emerald-500/15 text-emerald-300' : 'bg-blue-500/15 text-blue-300'
+                        }`}>
+                          {vectorStatus?.neural_ready ? `Vettori: ${vectorStatus.neural_model} (384d)` : 'Vettori: Ibrido Multilingua'}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleReindexProjectsMemory}
+                          disabled={reindexingProjects}
+                          className="text-[11px] px-2 py-1 rounded-lg bg-purple-900/50 hover:bg-purple-800/60 text-purple-200 cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <FolderGit2 className="h-3 w-3" />
+                          {reindexingProjects ? 'Indicizzo...' : 'Indicizza Progetti'}
+                        </button>
                         <button
                           type="button"
                           onClick={fetchMemories}

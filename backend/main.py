@@ -154,8 +154,9 @@ async def startup_event():
             asyncio.create_task(asyncio.to_thread(ensure_llama_server))
         return
     logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
-    # Avvia il caricamento automatico in background senza bloccare il boot di FastAPI
+    # Avvia il caricamento automatico e i servizi di memoria semantica/progetti in background senza bloccare FastAPI
     asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+    memory_manager.startup_memory_services()
 
 @app.get("/api/models/active")
 async def api_get_active_model():
@@ -432,15 +433,25 @@ class MemoryCreateRequest(BaseModel):
 
 @app.get("/api/memories")
 def api_list_memories(q: str = "", scope: Optional[str] = None, project_id: Optional[str] = None):
-    mems = list_memories(limit=300, query=q, scope=scope, project_id=project_id)
+    if q.strip():
+        mems = memory_manager.search_memories_semantic(q, project_id=project_id, limit=150)
+        if scope:
+            mems = [m for m in mems if m.get("scope") == scope]
+    else:
+        mems = list_memories(limit=300, query="", scope=scope, project_id=project_id)
     sums = list_recent_conversation_summaries(limit=12)
-    return {"memories": mems, "summaries": sums, "count": len(mems)}
+    return {
+        "memories": mems,
+        "summaries": sums,
+        "count": len(mems),
+        "vector_status": memory_manager.get_embedding_status(),
+    }
 
 
 @app.post("/api/memories")
 def api_create_memory(req: MemoryCreateRequest):
     try:
-        item = add_or_update_memory(
+        item = memory_manager.store_memory(
             content=req.content,
             category=req.category,
             scope=req.scope,
@@ -451,6 +462,18 @@ def api_create_memory(req: MemoryCreateRequest):
         return {"success": True, "memory": item}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/memories/reindex-projects")
+def api_reindex_projects_memory():
+    res = memory_manager.index_all_projects_to_memory(force_scan=True)
+    backfilled = memory_manager.backfill_missing_embeddings(limit=200)
+    return {
+        "success": True,
+        **res,
+        "backfilled_vectors": backfilled,
+        "vector_status": memory_manager.get_embedding_status(),
+    }
 
 
 @app.delete("/api/memories/{memory_id}")
@@ -1154,10 +1177,18 @@ def api_list_projects(rescan: bool = False):
     """Restituisce tutti i progetti scoperti e registrati con telemetria di rete."""
     if rescan:
         projs = projects_manager.scan_and_sync_projects()
+        try:
+            memory_manager.index_all_projects_to_memory(force_scan=False)
+        except Exception:
+            pass
     else:
         projs = projects_manager.list_db_projects()
         if not projs:
             projs = projects_manager.scan_and_sync_projects()
+            try:
+                memory_manager.index_all_projects_to_memory(force_scan=False)
+            except Exception:
+                pass
         else:
             for p in projs:
                 p_path = Path(p["path"])
@@ -1176,6 +1207,10 @@ def api_connect_project(req: ProjectConnectRequest):
             custom_name=req.name,
             device_origin=req.device_origin
         )
+        try:
+            memory_manager.index_all_projects_to_memory(force_scan=False)
+        except Exception:
+            pass
         return {"success": True, "project": proj}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
