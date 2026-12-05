@@ -567,18 +567,28 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
             return
 
-        is_web_focus = agent_enabled and web_search_enabled and pc_agent.is_external_web_query(effective_prompt)
+        intent_mode = pc_agent.classify_intent(
+            req.message,
+            agent_mode_enabled=agent_enabled,
+            web_search_enabled=web_search_enabled,
+            has_project=bool(proj_id),
+        )
+        if slash_meta and slash_meta.get("command") == "research":
+            is_web_focus = True
+        else:
+            is_web_focus = (intent_mode == "web_live")
+        run_with_tools = agent_enabled and intent_mode in ("pc_agent", "web_live")
+
         now_dt = datetime.now()
         today_label = now_dt.strftime("%Y-%m-%d %H:%M")
 
         web_context = ""
-        if ((not agent_enabled) or is_web_focus) and web_search_enabled and (is_web_focus or should_search_web(effective_prompt)):
-            search_query = effective_prompt if is_web_focus else build_contextual_search_query(effective_prompt, history_to_include)
-            search_query = clean_search_query(search_query) if is_web_focus else search_query
+        if (intent_mode == "web_live" or (not run_with_tools and web_search_enabled and should_search_web(effective_prompt))):
+            search_query = build_contextual_search_query(effective_prompt, history_to_include) if not is_web_focus else clean_search_query(effective_prompt)
             if is_web_focus and not re.search(r"\b202[0-9]\b", search_query):
                 search_query = f"{search_query} {now_dt.strftime('%B %Y')}"
             if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
-                yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca web in tempo reale ({now_dt.year}): {search_query}'})}\n\n"
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca live Google News + Web ({now_dt.year}): {search_query}'})}\n\n"
                 snippets = await asyncio.to_thread(search_web, search_query, 6)
                 if snippets:
                     web_context = snippets
@@ -586,7 +596,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if slash_meta and agent_enabled:
             agent_banner = f"Agente attivo: /{slash_meta['command']} ({slash_meta['title']})"
             yield f"data: {json.dumps({'type': 'status', 'message': agent_banner})}\n\n"
-        else:
+        elif not web_context:
             yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
 
         final_system_prompt = (
@@ -596,7 +606,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         )
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
-        if agent_enabled:
+        if run_with_tools:
             final_system_prompt += pc_agent.build_agent_system_addition(
                 allow_web_search=web_search_enabled,
                 access_level=agent_access_level,
@@ -604,13 +614,41 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             )
 
         llm_messages = [{"role": "system", "content": final_system_prompt}]
-        for msg in history_to_include:
-            # Se l'utente chiede informazioni web/news esterne, esclude vecchi dump locali su progetto/audit che deviano il contesto
-            if is_web_focus and any(k in (msg.get("content") or "").lower() for k in ("revers engineer app", "omnilocal.ai", "network_security_audit", "list_dir", "freecupcut", "feedback sul progetto")):
-                continue
+        is_correction_affirmative = bool(re.match(r"^(no[\s,]+(voglio|vorrei|dico|parlami|dimmi|dammi|cerca)|non ho chiesto|non c[\'’]entra)\b", effective_prompt.strip().lower()))
+
+        def _is_pc_workspace_msg(msg_item: Dict[str, Any]) -> bool:
+            tev = msg_item.get("tool_events") or []
+            if any((ev.get("tool") not in ("web_search", "fetch_url")) for ev in tev if isinstance(ev, dict)):
+                return True
+            txt_l = (msg_item.get("content") or "").lower()
+            return bool(re.search(
+                r"(revers engineer app|omnilocal\.ai|network_security_audit|list_dir|read_file|get_system_info|run_command|freecupcut|feedback sul progetto|\b(cartella|directory)\s+(backend|frontend|progetto)\b|[a-z]:\\)",
+                txt_l,
+            ))
+
+        # Isola topic esterni/correzioni: rimuove turni PC/workspace (coppie user+assistant) e, in caso di correzione esplicita su web_live, azzera la coda contaminata
+        filtered_history: List[Dict[str, Any]] = []
+        if (is_web_focus or intent_mode == "chat_direct") and not proj_id:
+            if not (is_correction_affirmative and is_web_focus):
+                idx = 0
+                while idx < len(history_to_include):
+                    cur = history_to_include[idx]
+                    nxt = history_to_include[idx + 1] if (idx + 1 < len(history_to_include) and cur.get("role") == "user" and history_to_include[idx + 1].get("role") == "assistant") else None
+                    if _is_pc_workspace_msg(cur) or (nxt and _is_pc_workspace_msg(nxt)):
+                        idx += 2 if nxt else 1
+                        continue
+                    filtered_history.append(cur)
+                    if nxt:
+                        filtered_history.append(nxt)
+                        idx += 2
+                    else:
+                        idx += 1
+        else:
+            filtered_history = list(history_to_include)
+
+        for msg in filtered_history:
             llm_messages.append({"role": msg["role"], "content": msg["content"]})
 
-        is_correction_affirmative = bool(re.match(r"^no[\s,]+(voglio|vorrei|dico|parlami|dimmi|dammi|cerca)\b", effective_prompt.strip().lower()))
         correction_hint = (
             f"\n[NOTA: Con '{effective_prompt.strip()}', l'utente sta correggendo il turno precedente per CHIEDERE QUESTO argomento (non sta rifiutando l'argomento). Fornisci direttamente le informazioni aggiornate al {now_dt.year}.]"
             if is_correction_affirmative
@@ -632,7 +670,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         llm_messages.append({"role": "user", "content": enriched_user_message})
 
         try:
-            if agent_enabled:
+            if run_with_tools:
                 async for ev in pc_agent.stream_agent_chat(
                     server_url=llama_manager.server_url,
                     model_id=model_id,

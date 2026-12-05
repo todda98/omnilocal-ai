@@ -667,6 +667,39 @@ def is_external_web_query(message: str) -> bool:
     ))
 
 
+def classify_intent(
+    message: str,
+    agent_mode_enabled: bool,
+    web_search_enabled: bool,
+    has_project: bool = False,
+) -> str:
+    """
+    Router di intento stile Gemini:
+      - 'pc_agent': task locali su PC, file, codice, rete, comandi o slash commands `/`
+      - 'web_live': domande informative/news/prezzi live quando Web e' attivo
+      - 'chat_direct': conversazione generale, spiegazioni teoriche, traduzioni, brainstorming (zero overhead tool!)
+    """
+    text = (message or "").strip()
+    lower = text.lower()
+    if text.startswith("/") or has_project:
+        return "pc_agent"
+
+    if web_search_mod._SMALLTALK_RE.match(lower):
+        return "chat_direct"
+
+    has_pc_keywords = bool(re.search(
+        r"(\b(pc|computer|host|sistema|hardware|file|cartell[ae]|directory|leggimi|leggi il|scrivi un file|modifica il|crea il|elimina|esegui|lancia|comando|powershell|bash|terminale|cmd|rete|porta|porte|firewall|tailscale|vram|gpu|cpu|ram|disco|dischi|processi|servizi|log|crash|traceback|errore|repository|repo|git|build|apk|android|adb|telefono collegato|sicurezza della|audit|omnilocal|pc_agent)\b|[a-z]:\\|~/|\.(py|tsx?|jsx?|json|ya?ml|md|bat|ps1|sh|sql)\b)",
+        lower,
+    ))
+    if agent_mode_enabled and has_pc_keywords:
+        return "pc_agent"
+
+    if web_search_enabled and (is_external_web_query(text) or web_search_mod.should_search_web(text)):
+        return "web_live"
+
+    return "chat_direct"
+
+
 AGENT_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
@@ -1256,6 +1289,7 @@ async def stream_agent_chat(
     accumulated_final_text = ""
     accumulated_reasoning = ""
     tool_trace: List[Dict[str, Any]] = []
+    seen_calls: Dict[str, str] = {}
     t_overall_start = time.perf_counter()
     ttft_s: Optional[float] = None
     total_completion_tokens = 0
@@ -1471,6 +1505,12 @@ async def stream_agent_chat(
 
             async def _run_one_call(tc_item: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
                 t0 = time.perf_counter()
+                sig = f"{tc_item['name']}:{json.dumps(tc_item.get('arguments') or {}, sort_keys=True, ensure_ascii=False)}"
+                if sig in seen_calls and tc_item["name"] not in ("write_file", "edit_file", "delete_path"):
+                    return tc_item, (
+                        f"[TOOL GIA ESEGUITO]: Hai già chiamato `{tc_item['name']}` con gli stessi argomenti nello step precedente. "
+                        f"Non ripeterlo; usa i dati già raccolti o rispondi all'utente."
+                    ), 1
                 if tc_item["name"] == "delegate_subagent" and allow_subagents:
                     role_arg = str(tc_item["arguments"].get("role", "Specialist"))
                     task_arg = str(tc_item["arguments"].get("task", ""))
@@ -1485,6 +1525,7 @@ async def stream_agent_chat(
                     )
                 else:
                     res_txt = await execute_tool(tc_item["name"], tc_item["arguments"], access_level=access_level)
+                seen_calls[sig] = res_txt
                 ms = int((time.perf_counter() - t0) * 1000)
                 return tc_item, res_txt, ms
 

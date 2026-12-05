@@ -1,12 +1,20 @@
 import html
+import json
 import re
 import urllib.parse
 import urllib.request
-from typing import Dict, List
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from typing import Dict, List, Optional
 
 
 _GREETING_RE = re.compile(
-    r'^\s*(ciao|salve|buongiorno|buonasera|ehi|hello|hi|hey|come stai|come va|chi sei|cosa puoi fare|grazie|prego|ok|perfetto|bene|d[\'’]accordo)\b'
+    r'^\s*(ciao|salve|buongiorno|buonasera|ehi|hello|hi|hey|come stai|come va|tutto bene|chi sei|cosa puoi fare|cosa sai fare|grazie|prego|ok|perfetto|bene|d[\'’]accordo)\b'
+)
+
+_SMALLTALK_RE = re.compile(
+    r'^[\s,\.!\?]*(ciao|salve|buongiorno|buonasera|ehi|hello|hi|hey|come stai|come va|tutto bene|chi sei|cosa puoi fare|cosa sai fare|grazie|prego|ok|perfetto|bene|d[\'’]accordo|e tu|tu come stai|piacere)([\s,\.!\?]+(ciao|salve|buongiorno|buonasera|come stai|come va|tutto bene|chi sei|grazie|e tu|piacere))*[\s,\.!\?]*$'
 )
 
 
@@ -17,14 +25,16 @@ def should_search_web(user_message: str) -> bool:
     text = user_message.lower().strip()
 
     # 1. ESCLUSIONI CATEGORICHE (Nessuna ricerca web superflua)
-    # A. Saluti, convenevoli, chit-chat
+    # A. Saluti, convenevoli, chit-chat (inclusi composti tipo "Ciao come stai?")
+    if _SMALLTALK_RE.match(text):
+        return False
     if _GREETING_RE.search(text):
         remaining = re.sub(
-            r'^\s*(ciao|salve|buongiorno|buonasera|ehi|hello|hi|hey|come stai|come va|chi sei|cosa puoi fare|grazie|prego|ok|perfetto|bene|d[\'’]accordo)[\s,\.!\?]+',
+            r'^\s*(ciao|salve|buongiorno|buonasera|ehi|hello|hi|hey|come stai|come va|tutto bene|chi sei|cosa puoi fare|cosa sai fare|grazie|prego|ok|perfetto|bene|d[\'’]accordo)[\s,\.!\?]+',
             '',
             text,
         ).strip()
-        if not remaining or len(remaining) < 4:
+        if not remaining or len(remaining) < 4 or _SMALLTALK_RE.match(remaining):
             return False
 
     # B. Calcoli matematici ed espressioni numeriche
@@ -182,24 +192,108 @@ def _decode_ddg_url(raw_href: str) -> str:
     return href
 
 
-def search_web(query: str, max_results: int = 5) -> str:
-    """Esegue una ricerca web su DuckDuckGo HTML restituendo titoli, URL reali e snippet puliti."""
+_CRYPTO_MAP = {
+    "btc": ("bitcoin", "Bitcoin (BTC)"),
+    "bitcoin": ("bitcoin", "Bitcoin (BTC)"),
+    "eth": ("ethereum", "Ethereum (ETH)"),
+    "ethereum": ("ethereum", "Ethereum (ETH)"),
+    "sol": ("solana", "Solana (SOL)"),
+    "solana": ("solana", "Solana (SOL)"),
+    "xrp": ("ripple", "XRP"),
+    "ada": ("cardano", "Cardano (ADA)"),
+    "doge": ("dogecoin", "Dogecoin (DOGE)"),
+    "bnb": ("binancecoin", "BNB"),
+}
+
+
+def _fetch_live_crypto_spot(query: str) -> str:
+    """Recupera quotazione spot reale USD/EUR da CoinGecko se la query cita una crypto."""
+    tokens = set(re.findall(r"\b[a-z0-9]+\b", (query or "").lower()))
+    matched: Dict[str, str] = {}
+    for tok in tokens:
+        if tok in _CRYPTO_MAP:
+            cid, label = _CRYPTO_MAP[tok]
+            matched[cid] = label
+    if not matched:
+        return ""
+    try:
+        ids_param = ",".join(sorted(matched.keys()))
+        url = (
+            f"https://api.coingecko.com/api/v3/simple/price?"
+            f"ids={ids_param}&vs_currencies=usd,eur&include_24hr_change=true"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "OmniLocal-AI/1.0"})
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        lines = [f"### PREZZO SPOT LIVE (CoinGecko - {now_str})"]
+        for cid, label in matched.items():
+            info = data.get(cid)
+            if not isinstance(info, dict):
+                continue
+            usd = info.get("usd")
+            eur = info.get("eur")
+            chg = info.get("usd_24h_change")
+            chg_str = f" | 24h: {chg:+.2f}%" if isinstance(chg, (int, float)) else ""
+            if usd is not None or eur is not None:
+                usd_s = f"${usd:,.2f}" if isinstance(usd, (int, float)) else "-"
+                eur_s = f"€{eur:,.2f}" if isinstance(eur, (int, float)) else "-"
+                lines.append(f"- **{label}**: {usd_s} USD / {eur_s} EUR{chg_str}")
+        return "\n".join(lines) if len(lines) > 1 else ""
+    except Exception:
+        return ""
+
+
+def _fetch_google_news_rss(query: str, max_items: int = 5) -> str:
+    """Recupera notizie aggiornate con data di pubblicazione reale tramite Google News RSS."""
     if not query or not query.strip():
         return ""
+    try:
+        encoded = urllib.parse.quote_plus(query.strip())
+        url = f"https://news.google.com/rss/search?q={encoded}&hl=it&gl=IT&ceid=IT:it"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; OmniLocal-AI/1.0)"},
+        )
+        with urllib.request.urlopen(req, timeout=4.5) as resp:
+            xml_bytes = resp.read(200_000)
+        root = ET.fromstring(xml_bytes)
+        items = root.findall(".//item")[:max_items]
+        lines: List[str] = []
+        for item in items:
+            title = (item.findtext("title") or "").strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            src_el = item.find("source")
+            source = (src_el.text or "").strip() if src_el is not None else ""
+            if title:
+                meta = " | ".join(p for p in (source, pub_date) if p)
+                lines.append(f"- **{title}** ({meta})\n  URL: {link}")
+        if not lines:
+            return ""
+        return "### ULTIME NOTIZIE (Google News RSS)\n" + "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def _fetch_ddg_structured(query: str, max_results: int = 5) -> List[Dict[str, str]]:
+    """Interroga DuckDuckGo HTML restituendo risultati strutturati."""
+    results: List[Dict[str, str]] = []
+    if not query or not query.strip():
+        return results
     try:
         encoded = urllib.parse.quote_plus(query.strip())
         url = f"https://html.duckduckgo.com/html/?q={encoded}"
         req = urllib.request.Request(
             url,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
                 "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
             },
         )
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
+        with urllib.request.urlopen(req, timeout=5.5) as resp:
             raw_html = resp.read().decode("utf-8", errors="ignore")
 
-        # Estrai blocchi risultato completi (titolo + link + snippet)
         titles_links = re.findall(
             r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
             raw_html,
@@ -211,7 +305,6 @@ def search_web(query: str, max_results: int = 5) -> str:
             re.DOTALL,
         )
 
-        items: List[str] = []
         count = max(len(titles_links), len(snippets))
         for idx in range(count):
             title = ""
@@ -224,19 +317,87 @@ def search_web(query: str, max_results: int = 5) -> str:
             if idx < len(snippets):
                 snippet = html.unescape(re.sub(r'<[^>]+>', '', snippets[idx]))
                 snippet = re.sub(r'\s+', ' ', snippet).strip()
-
-            if title and link and snippet:
-                items.append(f"- **{title}** ({link}): {snippet}")
-            elif title and link:
-                items.append(f"- **{title}** ({link})")
-            elif snippet and len(snippet) > 15:
-                items.append(f"- {snippet}")
-
-            if len(items) >= max_results:
+            if title or snippet:
+                results.append({"title": title, "url": link, "snippet": snippet})
+            if len(results) >= max_results:
                 break
-
-        if items:
-            return "\n".join(items)
     except Exception as e:
-        print(f"[WebSearch] Errore durante la ricerca: {e}")
-    return ""
+        print(f"[WebSearch] Errore DuckDuckGo: {e}")
+    return results
+
+
+def _fetch_page_excerpt(url: str, max_chars: int = 1300) -> str:
+    """Scarica un estratto leggibile dalla prima fonte web valida (senza js/captcha)."""
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        return ""
+    lower = url.lower()
+    if any(b in lower for b in ("youtube.com", "youtu.be", "x.com", "twitter.com", "instagram.com", "tiktok.com", ".pdf")):
+        return ""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+                "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "html" not in ctype and "text" not in ctype:
+                return ""
+            raw = resp.read(90_000).decode("utf-8", errors="ignore")
+        body = re.sub(r"<(script|style|noscript|nav|header|footer)[^>]*>.*?</\1>", " ", raw, flags=re.DOTALL | re.IGNORECASE)
+        body = re.sub(r"<[^>]+>", " ", body)
+        body = html.unescape(re.sub(r"\s+", " ", body)).strip()
+        if len(body) < 160 or any(w in body[:400].lower() for w in ("enable javascript", "just a moment", "cloudflare", "captcha")):
+            return ""
+        return body[:max_chars] + ("..." if len(body) > max_chars else "")
+    except Exception:
+        return ""
+
+
+def search_web(query: str, max_results: int = 5, deep: bool = True) -> str:
+    """Ricerca ibrida parallela: Spot Crypto Live + Google News RSS (con pubDate) + DuckDuckGo + lettura prima pagina."""
+    if not query or not query.strip():
+        return ""
+    q = query.strip()
+    is_news_or_market = bool(re.search(
+        r"\b(news|notizie|ultim[eo]|oggi|prezzo|quotazione|btc|bitcoin|eth|ethereum|crypto|cripto|borsa|azioni|mercato|2026)\b",
+        q.lower(),
+    ))
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fut_ddg = pool.submit(_fetch_ddg_structured, q, max_results)
+        fut_news = pool.submit(_fetch_google_news_rss, q, min(5, max_results)) if is_news_or_market else None
+        fut_crypto = pool.submit(_fetch_live_crypto_spot, q)
+
+        ddg_rows = fut_ddg.result()
+        news_block = fut_news.result() if fut_news else ""
+        crypto_block = fut_crypto.result()
+
+    sections: List[str] = []
+    if crypto_block:
+        sections.append(crypto_block)
+    if news_block:
+        sections.append(news_block)
+
+    if ddg_rows:
+        ddg_lines = ["### RISULTATI WEB (DuckDuckGo)"]
+        for r in ddg_rows:
+            t, u, s = r["title"], r["url"], r["snippet"]
+            if t and u and s:
+                ddg_lines.append(f"- **{t}** ({u}): {s}")
+            elif t and u:
+                ddg_lines.append(f"- **{t}** ({u})")
+            elif s:
+                ddg_lines.append(f"- {s}")
+        sections.append("\n".join(ddg_lines))
+
+        if deep:
+            for r in ddg_rows[:2]:
+                excerpt = _fetch_page_excerpt(r["url"])
+                if excerpt:
+                    sections.append(f"### ESTRATTO ARTICOLO ({r['url']})\n{excerpt}")
+                    break
+
+    return "\n\n".join(sections)
