@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
@@ -566,12 +567,19 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
             return
 
+        is_web_focus = agent_enabled and web_search_enabled and pc_agent.is_external_web_query(effective_prompt)
+        now_dt = datetime.now()
+        today_label = now_dt.strftime("%Y-%m-%d %H:%M")
+
         web_context = ""
-        if (not agent_enabled) and web_search_enabled and should_search_web(effective_prompt):
-            search_query = build_contextual_search_query(effective_prompt, history_to_include)
+        if ((not agent_enabled) or is_web_focus) and web_search_enabled and (is_web_focus or should_search_web(effective_prompt)):
+            search_query = effective_prompt if is_web_focus else build_contextual_search_query(effective_prompt, history_to_include)
+            search_query = clean_search_query(search_query) if is_web_focus else search_query
+            if is_web_focus and not re.search(r"\b202[0-9]\b", search_query):
+                search_query = f"{search_query} {now_dt.strftime('%B %Y')}"
             if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
-                yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca web in tempo reale: {search_query}'})}\n\n"
-                snippets = await asyncio.to_thread(search_web, search_query, 5)
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca web in tempo reale ({now_dt.year}): {search_query}'})}\n\n"
+                snippets = await asyncio.to_thread(search_web, search_query, 6)
                 if snippets:
                     web_context = snippets
 
@@ -581,30 +589,45 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         else:
             yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
 
-        final_system_prompt = system_text + reasoning_directive
+        final_system_prompt = (
+            f"{system_text}{reasoning_directive}\n"
+            f"[DATA E ORA REALE DEL SISTEMA: {today_label} (Anno corrente: {now_dt.year}). "
+            f"Considera sempre l'anno {now_dt.year} come presente reale e abbandona argomenti vecchi se l'utente cambia o corregge il tema nell'ultimo messaggio.]"
+        )
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
         if agent_enabled:
             final_system_prompt += pc_agent.build_agent_system_addition(
                 allow_web_search=web_search_enabled,
                 access_level=agent_access_level,
+                web_focus=is_web_focus,
             )
 
         llm_messages = [{"role": "system", "content": final_system_prompt}]
         for msg in history_to_include:
+            # Se l'utente chiede informazioni web/news esterne, esclude vecchi dump locali su progetto/audit che deviano il contesto
+            if is_web_focus and any(k in (msg.get("content") or "").lower() for k in ("revers engineer app", "omnilocal.ai", "network_security_audit", "list_dir", "freecupcut", "feedback sul progetto")):
+                continue
             llm_messages.append({"role": msg["role"], "content": msg["content"]})
+
+        is_correction_affirmative = bool(re.match(r"^no[\s,]+(voglio|vorrei|dico|parlami|dimmi|dammi|cerca)\b", effective_prompt.strip().lower()))
+        correction_hint = (
+            f"\n[NOTA: Con '{effective_prompt.strip()}', l'utente sta correggendo il turno precedente per CHIEDERE QUESTO argomento (non sta rifiutando l'argomento). Fornisci direttamente le informazioni aggiornate al {now_dt.year}.]"
+            if is_correction_affirmative
+            else ""
+        )
 
         if web_context:
             enriched_user_message = (
-                f"[DATI AGGIORNATI DA INTERNET (USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
-                f"[DOMANDA DELL'UTENTE]:\n{effective_prompt}\n\n"
+                f"[DATI AGGIORNATI DA INTERNET ({today_label} - USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
+                f"[DOMANDA DELL'UTENTE]:\n{effective_prompt}{correction_hint}\n\n"
                 f"[ISTRUZIONI]:\n"
-                f"Rispondi alla domanda dell'utente in italiano in modo completo e focalizzato.\n"
+                f"Rispondi alla domanda dell'utente in italiano in modo completo, focalizzato e aggiornato al {now_dt.year}.\n"
                 f"CRITICO: Utilizza le informazioni web sopra fornite SOLO ED ESCLUSIVAMENTE se strettamente rilevanti per rispondere alla domanda dell'utente. "
                 f"Se i risultati web contengono informazioni fuori tema, equivoci semantici o omonimie (es. acronimi confusi con altri prodotti), IGNORALE TOTALMENTE e non citarle affatto."
             )
         else:
-            enriched_user_message = effective_prompt
+            enriched_user_message = f"{effective_prompt}{correction_hint}"
 
         llm_messages.append({"role": "user", "content": enriched_user_message})
 
@@ -620,6 +643,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     allow_web_search=web_search_enabled,
                     access_level=agent_access_level,
                     context_window=context_window_val,
+                    web_focus=is_web_focus,
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":

@@ -2,11 +2,13 @@ import os
 import re
 import json
 import time
+import html
 import shutil
 import asyncio
 import fnmatch
 import platform
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
@@ -611,10 +613,58 @@ async def _tool_web_search(query: str) -> str:
     clean_q = (query or "").strip()
     if not clean_q:
         return "ERROR: Empty search query."
-    formatted = await asyncio.to_thread(web_search_mod.search_web, clean_q, 5)
+    now = datetime.now()
+    # Se la query chiede prezzi, crypto, notizie o stato attuale senza anno esplicito, ancora all'anno/mese corrente
+    if not re.search(r"\b202[0-9]\b", clean_q) and re.search(
+        r"\b(btc|bitcoin|eth|crypto|prezzo|price|quotazione|news|notizie|oggi|today|meteo|attuali?|mercato)\b",
+        clean_q.lower(),
+    ):
+        clean_q = f"{clean_q} {now.strftime('%B %Y')}"
+    formatted = await asyncio.to_thread(web_search_mod.search_web, clean_q, 6)
     if not formatted:
         return f"No web results found for: {clean_q}"
     return _truncate(formatted)
+
+
+def _tool_fetch_url_sync(url: str) -> str:
+    target = (url or "").strip()
+    if not (target.startswith("http://") or target.startswith("https://")):
+        return "ERROR: URL must start with http:// or https://"
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            target,
+            headers={"User-Agent": "OmniLocal-Agent/1.0 (+https://github.com/todda98/omnilocal-ai)"},
+        )
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            raw = resp.read(120_000).decode("utf-8", errors="replace")
+        if "json" in ctype or raw.lstrip().startswith("{") or raw.lstrip().startswith("["):
+            return _truncate(f"URL: {target}\n{raw}", 6000)
+        # Strip script/style & HTML tags cleanly
+        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+        cleaned = html.unescape(re.sub(r"\s+", " ", cleaned)).strip()
+        return _truncate(f"URL: {target}\n{cleaned}", 6000)
+    except Exception as exc:
+        return f"ERROR fetching {target}: {exc}"
+
+
+def is_external_web_query(message: str) -> bool:
+    """Rileva se la richiesta riguarda esplicitamente mercati/news/web esterni senza coinvolgere file/rete del PC."""
+    text = (message or "").lower().strip()
+    if not text or text.startswith("/"):
+        return False
+    has_pc_intent = bool(re.search(
+        r"\b(pc|computer|file|cartell[ae]|codice|progetto|script|powershell|bash|terminale|rete|porte|firewall|tailscale|vram|gpu|processi|ram|disco|android|adb|omnilocal|app\.tsx|main\.py)\b",
+        text,
+    ))
+    if has_pc_intent:
+        return False
+    return bool(re.search(
+        r"\b(btc|bitcoin|eth|ethereum|solana|crypto|cripto|borsa|azioni|nasdaq|sp500|prezzo|quotazione|news|notizie|attualit[aà]|meteo|oggi|2026|2025)\b",
+        text,
+    ))
 
 
 AGENT_TOOLS: List[Dict[str, Any]] = [
@@ -748,13 +798,27 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "Search public internet websites via DuckDuckGo when up-to-date external information is required.",
+            "description": "Search public internet websites via DuckDuckGo for real-time news, crypto/stock prices, current events, or documentation.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Concise web search query."}
+                    "query": {"type": "string", "description": "Concise web search query (always include current year e.g. 2026 for recent news/prices)."}
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_url",
+            "description": "Fetch live text or JSON from an HTTP/HTTPS URL (news article, docs page, or public API like CoinGecko).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Full http:// or https:// URL to fetch."}
+                },
+                "required": ["url"],
             },
         },
     },
@@ -991,6 +1055,8 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
         return await asyncio.to_thread(_tool_network_security_audit, access_level)
     if name == "web_search":
         return await _tool_web_search(str(args.get("query", "")))
+    if name == "fetch_url":
+        return await asyncio.to_thread(_tool_fetch_url_sync, str(args.get("url", "")))
     return f"ERROR: Unknown tool `{name}`."
 
 
@@ -1036,7 +1102,21 @@ def _parse_xml_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
     return calls, cleaned
 
 
-def build_agent_system_addition(allow_web_search: bool, access_level: str = "full") -> str:
+def build_agent_system_addition(allow_web_search: bool, access_level: str = "full", web_focus: bool = False) -> str:
+    now = datetime.now()
+    date_str = now.strftime("%Y-%m-%d %H:%M")
+    year_str = str(now.year)
+
+    if web_focus:
+        return (
+            "\n\n[MODALITA RICERCA WEB & NEWS IN TEMPO REALE]\n"
+            f"Data e ora reale corrente: {date_str} (Anno corrente: {year_str}).\n"
+            "Regole obbligatorie:\n"
+            f"1. Rispondi ESCLUSIVAMENTE alla domanda web/crypto/news dell'utente usando `web_search` / `fetch_url` e i dati web del {year_str} già forniti.\n"
+            f"2. Non riportare MAI notizie o prezzi del 2024/2025 come se fossero di oggi ({year_str}). Se ti servono dettagli aggiuntivi da un articolo o API, chiama `web_search` o `fetch_url`.\n"
+            "3. Ignora completamente eventuali turni precedenti riguardanti codice, workspace o altri progetti locali. Rispondi in italiano in modo chiaro e aggiornato."
+        )
+
     shell_info = get_host_shell_info()
     perm_desc = (
         "PIENO POTERE OPERATIVO (Accesso Completo Totale su file, configurazioni, processi, rete e shell — agisci come un Senior Engineer autonomo al 100%)"
@@ -1044,20 +1124,22 @@ def build_agent_system_addition(allow_web_search: bool, access_level: str = "ful
         else "Accesso completo a file utente, progetti, rete e shell (protetti solo file core OS)"
     )
     web_note = (
-        "- `web_search`: usa liberamente quando servono notizie, CVE, documentazione ufficiale o pacchetti esterni aggiornati.\n"
+        f"- `web_search` / `fetch_url`: OGGI E' IL {date_str} (ANNO {year_str}). Per prezzi (BTC, azioni, tassi), notizie o eventi recenti CHIAMA sempre `web_search` includendo '{now.strftime('%B %Y')}' o '{year_str}' e NON riportare mai prezzi/notizie del 2024 o 2025 come se fossero attuali.\n"
         if allow_web_search
-        else "- La ricerca web automatica è disattivata su richiesta utente, concentrati sugli strumenti locali del sistema.\n"
+        else "- La ricerca web automatica è disattivata su richiesta utente.\n"
     )
     return (
-        "\n\n[MODALITA AGENTE AUTONOMO CON PIENO POTERE ATTIVA]\n"
-        f"Host corrente: {shell_info['os']} {shell_info['release']} ({shell_info['arch']}) | Shell: {shell_info['shell']} | Home: `{Path.home()}` | Workspace: `{DEFAULT_CWD}`\n"
+        "\n\n[MODALITA AGENTE AUTONOMO ATTIVA]\n"
+        f"Data e ora reale corrente: {date_str} (Anno corrente: {year_str})\n"
+        f"Host corrente: {shell_info['os']} {shell_info['release']} ({shell_info['arch']}) | Shell: {shell_info['shell']} | Home: `{Path.home()}` | Directory progetto predefinita: `{DEFAULT_CWD}`\n"
         f"Livello permessi: {perm_desc}\n"
-        "Principi operativi obbligatori (stile Antigravity / Senior Engineer):\n"
-        "1. INDAGINE COMPLETA MULTI-STEP: non fermarti mai al primo risultato superficiale. Concatena più chiamate (`get_system_info`, `network_security_audit`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`, `delegate_subagent`) finché non hai verificato ogni dettaglio reale.\n"
+        "Principi operativi obbligatori:\n"
+        "1. PRIORITA ALL'ULTIMO MESSAGGIO: Se l'utente corregge l'argomento, abbandona subito il vecchio argomento in cronologia e rispondi solo al nuovo.\n"
+        "- CONTESTO WORKSPACE vs CHAT GENERALE: NON chiamare tool sui file (`list_dir`, `read_file`, `grep_search`, `network_security_audit`) per domande generali o esterne se l'utente non nomina file, codice, PC o questo progetto.\n"
         f"{web_note}"
-        "2. DELEGA PARALLELA (`/team` o task complessi): puoi lanciare più chiamate `delegate_subagent` o più tool in un solo turno per far lavorare in parallelo specialisti diversi (es. Analista Rete, Ricercatore Codice, Verificatore).\n"
-        "3. VERIFICA PRIMA DI RISPONDERE: ogni file, processo, porta, PID, IP, comando o modifica al codice va verificato con i tool prima di dichiararlo completato. Non indovinare mai nomi o output.\n"
-        "4. Rispondi in italiano in modo diretto, tecnico, concreto e orientato all'azione."
+        "2. Quando operi su PC/file/rete/codice: concatena più chiamate (`get_system_info`, `network_security_audit`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`, `delegate_subagent`) finché non hai verificato ogni dettaglio reale.\n"
+        f"3. Non inventare mai output, file, prezzi o date precedenti al {year_str} spacciandole per attuali.\n"
+        "4. Rispondi in italiano in modo diretto, preciso e concreto."
     )
 
 
@@ -1155,17 +1237,21 @@ async def stream_agent_chat(
     context_window: int = 51200,
     max_steps: int = MAX_AGENT_STEPS,
     allow_subagents: bool = True,
+    web_focus: bool = False,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro llama-server (multipiattaforma Windows/Linux/macOS).
     """
     working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
-    active_tools = [
-        t
-        for t in AGENT_TOOLS
-        if (allow_web_search or t["function"]["name"] != "web_search")
-        and (allow_subagents or t["function"]["name"] != "delegate_subagent")
-    ]
+    if web_focus and allow_web_search:
+        active_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in ("web_search", "fetch_url")]
+    else:
+        active_tools = [
+            t
+            for t in AGENT_TOOLS
+            if (allow_web_search or t["function"]["name"] not in ("web_search", "fetch_url"))
+            and (allow_subagents or t["function"]["name"] != "delegate_subagent")
+        ]
 
     accumulated_final_text = ""
     accumulated_reasoning = ""
@@ -1352,6 +1438,11 @@ async def stream_agent_chat(
                     parsed_calls = xml_calls
                     step_text = cleaned_text
 
+            if not parsed_calls:
+                break
+
+            allowed_names = {t["function"]["name"] for t in active_tools}
+            parsed_calls = [tc for tc in parsed_calls if tc.get("name") in allowed_names]
             if not parsed_calls:
                 break
 

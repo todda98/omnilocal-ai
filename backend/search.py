@@ -74,7 +74,7 @@ def should_search_web(user_message: str) -> bool:
 
     # B. Attualità, eventi recenti, date, prezzi o esistenza/verifiche reali
     if re.search(
-        r'\b(ultim[eo]|notizi[ae]|news|ultimi aggiornamenti|oggi|ieri|meteo|prezzo|quotazione|quanto costa|uscita|rilasciat[oa]|esiste|esistono|ci sono|hanno fatto|chi sono|cosa sono|che cos[\'’][eè]|chi [eè]|parlami di|conosci|sai qualcosa|2024|2025|2026)\b',
+        r'\b(ultim[eo]|notizi[ae]|news|ultimi aggiornamenti|oggi|ieri|meteo|prezzo|quotazione|quanto costa|btc|bitcoin|eth|ethereum|crypto|cripto|uscita|rilasciat[oa]|esiste|esistono|ci sono|hanno fatto|chi sono|cosa sono|che cos[\'’][eè]|chi [eè]|parlami di|conosci|sai qualcosa|2024|2025|2026)\b',
         text,
     ):
         return True
@@ -92,12 +92,17 @@ def should_search_web(user_message: str) -> bool:
 
 def clean_search_query(user_message: str) -> str:
     """Pulisce la query dai convenevoli e normalizza errori di battitura noti."""
-    cleaned = re.sub(
-        r'^(scusa|scusami|ciao|ehi|per favore|intendevo|volevo dire|volevo cercare|cerca|trova|trovami|dimmi di|dimmi|parlami di|sai qualcosa di|sai qualcosa su|notizie su|news su|hai visto|cosa ne pensi di|ultime news su|l[\'’]ultima news su|conosci)\s+',
-        '',
-        user_message,
-        flags=re.IGNORECASE,
-    ).strip()
+    cleaned = user_message.strip()
+    for _ in range(3):
+        updated = re.sub(
+            r'^(no[,\s]+|no\b|scusa|scusami|ciao|ehi|per favore|intendevo|volevo dire|volevo cercare|dico di|dico|voglio|vorrei|dammi|cerca|trova|trovami|dimmi di|dimmi|parlami di|sai qualcosa di|sai qualcosa su|le news su|news su|le notizie su|notizie su|hai visto|cosa ne pensi di|ultime news su|l[\'’]ultima news su|conosci)\s+',
+            '',
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
     cleaned = re.sub(r'[\?\.!]+$', '', cleaned).strip()
     cleaned = re.sub(r'\b(s0amr|s0arm|soamr|amr\s*s)[\-_]?100\b', 'SO-ARM100', cleaned, flags=re.IGNORECASE)
     return cleaned or user_message
