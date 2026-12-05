@@ -252,14 +252,29 @@ class LlamaServerManager:
                     continue
         return preferred
 
+    def _get_configured_ctx_size(self, fallback: int = 51200) -> int:
+        try:
+            from database import get_settings
+            raw = int(get_settings().get("context_window", fallback))
+            return max(4096, min(raw, 131072))
+        except Exception:
+            return fallback
+
     def start_model(
         self,
         model_path: Optional[str] = None,
         mmproj_path: Optional[str] = None,
-        ctx_size: int = 8192,
+        ctx_size: Optional[int] = None,
         n_gpu_layers: int = 99
     ) -> bool:
         """Avvia llama-server con il modello specificato su GPU (CUDA/Vulkan/Metal), scaricandolo al primo avvio se assente."""
+        telemetry = self.get_gpu_telemetry()
+        total_vram_mb = int(telemetry.get("vram_total_mb") or 0)
+        requested_ctx = ctx_size or self._get_configured_ctx_size(51200)
+        if total_vram_mb and total_vram_mb < 14000 and requested_ctx > 16384:
+            logger.info(f"VRAM totale ({total_vram_mb} MB) < 14GB: ridimensionamento automatico ctx_size a 16384.")
+            requested_ctx = 16384
+        ctx_size = requested_ctx
         llama_bin = self.get_binary_path()
         if not llama_bin or not os.path.isfile(llama_bin):
             logger.info("llama-server non trovato localmente: avvio download automatico da GitHub Releases...")
@@ -306,9 +321,11 @@ class LlamaServerManager:
             logger.error(self.status_message)
             return False
 
-        # Se llama-server è già attivo o in caricamento con QUESTO stesso modello, non riavviare
+        # Se llama-server è già attivo o in caricamento con QUESTO stesso modello e stesso ctx_size, non riavviare
         if self.proc is not None and self.proc.poll() is None:
-            if self.current_model_info and self.current_model_info.get("path") == model_path:
+            same_path = self.current_model_info and self.current_model_info.get("path") == model_path
+            same_ctx = abs(int(self.current_model_info.get("ctx_size") or 0) - ctx_size) <= 256 if self.current_model_info else False
+            if same_path and same_ctx:
                 if self.check_health():
                     self.status = "ready"
                     self.status_message = "Pronto su GPU"
@@ -317,7 +334,7 @@ class LlamaServerManager:
                     logger.info(f"Modello {model_path} ancora in fase di caricamento. Riutilizzo istanza in corso senza interrompere.")
                     return True
 
-        # Riaggancia un llama-server già caldo in ascolto (es. dopo riavvio uvicorn) se serve lo stesso modello
+        # Riaggancia un llama-server già caldo in ascolto (es. dopo riavvio uvicorn) se serve stesso modello e ctx adeguato
         if self.proc is None:
             norm_target = os.path.normcase(os.path.abspath(model_path))
             for probe_port in range(8080, 8090):
@@ -332,7 +349,10 @@ class LlamaServerManager:
                         mdata = mr.json().get("data", [])
                         if mdata and mdata[0].get("owned_by") == "llamacpp":
                             loaded_id = mdata[0].get("id") or ""
-                            if os.path.normcase(os.path.abspath(loaded_id)) == norm_target or Path(loaded_id).name == Path(model_path).name:
+                            loaded_ctx = int(mdata[0].get("meta", {}).get("n_ctx") or 0)
+                            ctx_ok = loaded_ctx == 0 or abs(loaded_ctx - ctx_size) <= 256
+                            if (os.path.normcase(os.path.abspath(loaded_id)) == norm_target or Path(loaded_id).name == Path(model_path).name) and ctx_ok:
+                                effective_ctx = loaded_ctx or ctx_size
                                 self.port = probe_port
                                 self.server_url = f"http://127.0.0.1:{probe_port}"
                                 self.status = "ready"
@@ -341,11 +361,11 @@ class LlamaServerManager:
                                     "name": Path(model_path).stem,
                                     "path": str(model_path),
                                     "mmproj": str(mmproj_path) if mmproj_path else None,
-                                    "ctx_size": ctx_size,
+                                    "ctx_size": effective_ctx,
                                     "n_gpu_layers": n_gpu_layers,
                                     "started_at": time.time(),
                                 }
-                                logger.info(f"Riagganciato llama-server già attivo su {self.server_url} per {Path(model_path).name}")
+                                logger.info(f"Riagganciato llama-server già attivo su {self.server_url} per {Path(model_path).name} (ctx={effective_ctx})")
                                 return True
                 except Exception:
                     continue

@@ -1152,6 +1152,7 @@ async def stream_agent_chat(
     reasoning_effort: Optional[str],
     allow_web_search: bool = True,
     access_level: str = "standard",
+    context_window: int = 51200,
     max_steps: int = MAX_AGENT_STEPS,
     allow_subagents: bool = True,
 ) -> AsyncGenerator[Dict[str, Any], None]:
@@ -1169,6 +1170,14 @@ async def stream_agent_chat(
     accumulated_final_text = ""
     accumulated_reasoning = ""
     tool_trace: List[Dict[str, Any]] = []
+    t_overall_start = time.perf_counter()
+    ttft_s: Optional[float] = None
+    total_completion_tokens = 0
+    last_prompt_tokens = 0
+    total_llm_gen_s = 0.0
+    reported_tps_samples: List[float] = []
+
+    base_char_budget = max(14000, min(int(context_window * 2.2), 110000))
 
     async with httpx.AsyncClient(timeout=180.0) as client:
         for step in range(1, max_steps + 1):
@@ -1179,7 +1188,7 @@ async def stream_agent_chat(
             fatal_http_error = False
 
             for attempt in range(2):
-                char_budget = 14000 if attempt == 0 else 8500
+                char_budget = base_char_budget if attempt == 0 else max(8500, base_char_budget // 2)
                 working_messages = _compact_working_messages(working_messages, max_total_chars=char_budget)
 
                 payload: Dict[str, Any] = {
@@ -1188,6 +1197,7 @@ async def stream_agent_chat(
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                     "stream": True,
+                    "stream_options": {"include_usage": True},
                     "tools": active_tools,
                     "tool_choice": "auto",
                 }
@@ -1199,6 +1209,8 @@ async def stream_agent_chat(
                 suppressed_xml_buffer = ""
                 inside_xml_tool = False
                 retry_after_compact = False
+                t_step_start = time.perf_counter()
+                step_timings_tokens = 0
 
                 async with client.stream(
                     "POST",
@@ -1226,12 +1238,31 @@ async def stream_agent_chat(
                             except json.JSONDecodeError:
                                 continue
 
+                            timings = chunk_json.get("timings")
+                            if isinstance(timings, dict):
+                                pn = int(timings.get("predicted_n") or 0)
+                                if pn > 0:
+                                    step_timings_tokens = pn
+                                if timings.get("prompt_n"):
+                                    last_prompt_tokens = int(timings["prompt_n"])
+                                if timings.get("predicted_per_second"):
+                                    reported_tps_samples.append(float(timings["predicted_per_second"]))
+
+                            usage = chunk_json.get("usage")
+                            if isinstance(usage, dict):
+                                if usage.get("completion_tokens") and step_timings_tokens == 0:
+                                    step_timings_tokens = int(usage["completion_tokens"])
+                                if usage.get("prompt_tokens") and not last_prompt_tokens:
+                                    last_prompt_tokens = int(usage["prompt_tokens"])
+
                             choices = chunk_json.get("choices") or []
                             if not choices:
                                 continue
                             delta = choices[0].get("delta") or {}
 
                             if delta.get("reasoning_content"):
+                                if ttft_s is None:
+                                    ttft_s = round(time.perf_counter() - t_overall_start, 2)
                                 r_chunk = delta["reasoning_content"]
                                 accumulated_reasoning += r_chunk
                                 yield {"type": "reasoning", "text": r_chunk}
@@ -1249,6 +1280,8 @@ async def stream_agent_chat(
                                         entry["arguments"] += fn["arguments"]
 
                             if delta.get("content"):
+                                if ttft_s is None:
+                                    ttft_s = round(time.perf_counter() - t_overall_start, 2)
                                 c_chunk = delta["content"]
                                 step_text += c_chunk
 
@@ -1282,6 +1315,12 @@ async def stream_agent_chat(
                                 yield {"type": "content", "text": combined}
 
                 if not retry_after_compact:
+                    step_elapsed = max(0.05, time.perf_counter() - t_step_start)
+                    total_llm_gen_s += step_elapsed
+                    if step_timings_tokens == 0:
+                        raw_tc_chars = sum(len(v["name"]) + len(v["arguments"]) for v in tool_chunks.values())
+                        step_timings_tokens = max(1, (len(step_text) + raw_tc_chars) // 4)
+                    total_completion_tokens += step_timings_tokens
                     break
 
             if fatal_http_error:
@@ -1424,9 +1463,22 @@ async def stream_agent_chat(
                             except Exception:
                                 continue
 
+    total_duration_s = round(max(0.05, time.perf_counter() - t_overall_start), 2)
+    if reported_tps_samples:
+        avg_tps = round(sum(reported_tps_samples) / len(reported_tps_samples), 1)
+    else:
+        avg_tps = round(total_completion_tokens / max(0.1, total_llm_gen_s), 1)
+
     yield {
         "type": "agent_done",
         "full_text": accumulated_final_text.strip(),
         "full_reasoning": accumulated_reasoning.strip(),
         "tool_events": tool_trace,
+        "telemetry": {
+            "duration_s": total_duration_s,
+            "ttft_s": ttft_s,
+            "completion_tokens": total_completion_tokens,
+            "prompt_tokens": last_prompt_tokens,
+            "tokens_per_sec": avg_tps,
+        },
     }

@@ -108,7 +108,7 @@ from llama_manager import llama_manager
 class LoadModelRequest(BaseModel):
     model_id: str
     model_path: Optional[str] = None
-    ctx_size: Optional[int] = 8192
+    ctx_size: Optional[int] = None
 
 def ensure_llama_server() -> bool:
     """Verifica se il modello LLM è attivo su GPU; se necessario avvia il modello flagship."""
@@ -121,7 +121,8 @@ def ensure_llama_server() -> bool:
 
     evict_media_for_chat()
     if llama_manager.status != "loading":
-        started = llama_manager.start_model()
+        configured_ctx = int(get_settings().get("context_window", 51200) or 51200)
+        started = llama_manager.start_model(ctx_size=configured_ctx)
         if not started:
             return False
 
@@ -191,7 +192,7 @@ async def api_load_model(req: LoadModelRequest):
     success = llama_manager.start_model(
         model_path=target_path,
         mmproj_path=target_mmproj,
-        ctx_size=req.ctx_size or 8192,
+        ctx_size=req.ctx_size,
         n_gpu_layers=99
     )
 
@@ -222,7 +223,7 @@ class UpdateConvRequest(BaseModel):
 class SettingsUpdateRequest(BaseModel):
     temperature: float = 0.7
     max_tokens: int = 4096
-    context_window: int = 32768
+    context_window: int = 51200
     reasoning_effort: str = "medium" # "off", "low", "medium", "high"
     web_search: str = "off"          # "on", "off"
     agent_mode: str = "on"           # "on", "off"
@@ -297,8 +298,28 @@ def api_get_settings():
     return get_settings()
 
 @app.post("/api/settings")
-def api_save_settings(req: SettingsUpdateRequest):
+async def api_save_settings(req: SettingsUpdateRequest):
+    prev = get_settings()
+    prev_ctx = int(prev.get("context_window", 51200) or 51200)
     save_settings(req.dict())
+    new_ctx = int(req.context_window or 51200)
+    if (
+        new_ctx != prev_ctx
+        and llama_manager.current_model_info
+        and abs(int(llama_manager.current_model_info.get("ctx_size") or 0) - new_ctx) > 256
+    ):
+        cur_path = llama_manager.current_model_info.get("path")
+        cur_mmproj = llama_manager.current_model_info.get("mmproj")
+        if cur_path and os.path.isfile(cur_path):
+            asyncio.create_task(
+                asyncio.to_thread(
+                    llama_manager.start_model,
+                    cur_path,
+                    cur_mmproj,
+                    new_ctx,
+                    99,
+                )
+            )
     return {"success": True, "settings": get_settings()}
 
 @app.get("/api/agent/capabilities")
@@ -347,14 +368,15 @@ async def list_available_models():
             is_lfm = "lfm" in lower_name
             if is_lfm:
                 has_lfm = True
-            
+
+            cfg_ctx = int(get_settings().get("context_window", 51200) or 51200)
             models.append({
                 "id": path,
                 "name": f"{clean_name} ({lm.get('size_gb', 0)} GB)",
                 "type": "llm_gguf",
                 "active": is_active,
                 "vram_mb": int(lm.get("size_gb", 4) * 1024),
-                "context_tokens": 8192,
+                "context_tokens": cfg_ctx,
                 "recommended": is_lfm or is_active
             })
         models.sort(key=lambda m: (bool(m.get("active")), bool(m.get("recommended")), "lfm" in m["name"].lower()), reverse=True)
@@ -508,6 +530,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         collected_content = []
         collected_reasoning = []
         collected_tool_events: List[Dict[str, Any]] = []
+        response_telemetry: Optional[Dict[str, Any]] = None
+        stream_start_t = time.perf_counter()
+        first_tok_t: Optional[float] = None
+        non_agent_tps: Optional[float] = None
+        non_agent_comp_tokens = 0
+        non_agent_prompt_tokens = 0
+        context_window_val = int(global_settings.get("context_window", 51200) or 51200)
 
         # Avvia subito i task asincroni inviando keepalive/status SSE per evitare timeout HTTP/mobile
         if not llama_manager.check_health():
@@ -590,6 +619,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
                     allow_web_search=web_search_enabled,
                     access_level=agent_access_level,
+                    context_window=context_window_val,
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":
@@ -604,11 +634,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []
+                        response_telemetry = ev.get("telemetry")
             else:
                 payload = {
                     "model": model_id,
                     "messages": llm_messages,
                     "stream": True,
+                    "stream_options": {"include_usage": True},
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                     "reasoning_effort": llama_reasoning_effort,
@@ -637,17 +669,36 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                                     break
                                 try:
                                     chunk = json.loads(raw_data)
+                                    timings = chunk.get("timings")
+                                    if isinstance(timings, dict):
+                                        if timings.get("predicted_n"):
+                                            non_agent_comp_tokens = int(timings["predicted_n"])
+                                        if timings.get("prompt_n"):
+                                            non_agent_prompt_tokens = int(timings["prompt_n"])
+                                        if timings.get("predicted_per_second"):
+                                            non_agent_tps = round(float(timings["predicted_per_second"]), 1)
+                                    usage = chunk.get("usage")
+                                    if isinstance(usage, dict):
+                                        if usage.get("completion_tokens") and non_agent_comp_tokens == 0:
+                                            non_agent_comp_tokens = int(usage["completion_tokens"])
+                                        if usage.get("prompt_tokens") and non_agent_prompt_tokens == 0:
+                                            non_agent_prompt_tokens = int(usage["prompt_tokens"])
+
                                     choices = chunk.get("choices", [])
                                     if choices:
                                         delta = choices[0].get("delta", {})
                                         if reasoning_effort != "off":
                                             reasoning_piece = delta.get("reasoning_content")
                                             if reasoning_piece:
+                                                if first_tok_t is None:
+                                                    first_tok_t = round(time.perf_counter() - stream_start_t, 2)
                                                 collected_reasoning.append(reasoning_piece)
                                                 yield f"data: {json.dumps({'type': 'reasoning', 'delta': reasoning_piece})}\n\n"
 
                                         content_piece = delta.get("content")
                                         if content_piece:
+                                            if first_tok_t is None:
+                                                first_tok_t = round(time.perf_counter() - stream_start_t, 2)
                                             collected_content.append(content_piece)
                                             yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
                                 except Exception:
@@ -663,6 +714,21 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 full_reasoning = None
             else:
                 full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
+
+            if response_telemetry is None:
+                dur_s = round(max(0.05, time.perf_counter() - stream_start_t), 2)
+                if non_agent_comp_tokens == 0:
+                    est_chars = len(full_text) + len(full_reasoning or "")
+                    non_agent_comp_tokens = max(1, est_chars // 4) if est_chars else 0
+                tps_val = non_agent_tps if non_agent_tps is not None else round(non_agent_comp_tokens / max(0.1, dur_s), 1)
+                response_telemetry = {
+                    "duration_s": dur_s,
+                    "ttft_s": first_tok_t,
+                    "completion_tokens": non_agent_comp_tokens,
+                    "prompt_tokens": non_agent_prompt_tokens,
+                    "tokens_per_sec": tps_val,
+                }
+
             if full_text or full_reasoning or collected_tool_events:
                 add_message(
                     conv_id,
@@ -671,8 +737,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     reasoning_content=full_reasoning,
                     model=model_id,
                     tool_events=collected_tool_events or None,
+                    telemetry=response_telemetry,
                 )
-            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 

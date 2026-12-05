@@ -51,12 +51,17 @@ def init_db():
                 reasoning_content TEXT,
                 model TEXT,
                 tool_events TEXT,
+                telemetry TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
             )
         """)
         try:
             cursor.execute("ALTER TABLE messages ADD COLUMN tool_events TEXT")
+        except Exception:
+            pass
+        try:
+            cursor.execute("ALTER TABLE messages ADD COLUMN telemetry TEXT")
         except Exception:
             pass
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)")
@@ -86,7 +91,7 @@ def init_db():
         defaults = {
             "temperature": "0.7",
             "max_tokens": "4096",
-            "context_window": "32768",
+            "context_window": "51200",
             "reasoning_effort": "medium",
             "web_search": "off",
             "agent_mode": "on",
@@ -186,7 +191,7 @@ def get_messages(conv_id: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT id, conversation_id, role, content, reasoning_content, model, tool_events, created_at
+            SELECT id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, created_at
             FROM messages
             WHERE conversation_id = ?
             ORDER BY created_at ASC
@@ -195,14 +200,15 @@ def get_messages(conv_id: str) -> List[Dict[str, Any]]:
         result: List[Dict[str, Any]] = []
         for row in rows:
             item = dict(row)
-            raw_te = item.get("tool_events")
-            if raw_te:
-                try:
-                    item["tool_events"] = json.loads(raw_te)
-                except Exception:
-                    item["tool_events"] = []
-            else:
-                item["tool_events"] = []
+            for col, empty_val in (("tool_events", []), ("telemetry", None)):
+                raw_val = item.get(col)
+                if raw_val:
+                    try:
+                        item[col] = json.loads(raw_val)
+                    except Exception:
+                        item[col] = empty_val
+                else:
+                    item[col] = empty_val
             result.append(item)
         return result
 
@@ -213,16 +219,18 @@ def add_message(
     reasoning_content: Optional[str] = None,
     model: Optional[str] = None,
     tool_events: Optional[List[Dict[str, Any]]] = None,
+    telemetry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     msg_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     tool_events_json = json.dumps(tool_events, ensure_ascii=False) if tool_events else None
+    telemetry_json = json.dumps(telemetry, ensure_ascii=False) if telemetry else None
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO messages (id, conversation_id, role, content, reasoning_content, model, tool_events, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (msg_id, conv_id, role, content, reasoning_content, model, tool_events_json, now))
+            INSERT INTO messages (id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (msg_id, conv_id, role, content, reasoning_content, model, tool_events_json, telemetry_json, now))
         cursor.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conv_id))
         conn.commit()
     return {
@@ -233,6 +241,7 @@ def add_message(
         "reasoning_content": reasoning_content,
         "model": model,
         "tool_events": tool_events or [],
+        "telemetry": telemetry,
         "created_at": now
     }
 
