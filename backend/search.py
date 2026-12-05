@@ -74,6 +74,13 @@ def should_search_web(user_message: str) -> bool:
     ):
         return False
 
+    # H. Domande meta-conversazionali rivolte all'assistente, memoria o ipotetiche personali ("Se ti do un nome te lo ricordi?")
+    if not explicit_web_intent and re.search(
+        r'\b(te lo ricordi|ti ricordi|ricordarti|ricorda che|memorizza|hai (una )?memoria|la tua memoria|come ti chiami|che modello sei|se ti do|se ti dico|mi chiamo|secondo te|tu puoi|puoi ricord|sai ricord|riesci a ricord)\b',
+        text,
+    ):
+        return False
+
     # 2. INCLUSIONI SPECIFICHE (Richieste che beneficiano di dati web)
     # A. Richiesta esplicita di ricerca, piattaforme, media o internet
     if re.search(
@@ -93,9 +100,12 @@ def should_search_web(user_message: str) -> bool:
     if re.search(r'(https?:\/\/|[a-z0-9\-]+\.(com|org|io|net|it|ai|dev))', text):
         return True
 
-    # D. Domande informative dirette (quando l'utente ha attivato Web On)
-    if '?' in text and len(text) >= 10:
-        return True
+    # D. Domande fattuali esterne con '?' (esclude domande rivolte direttamente all'assistente: "puoi...", "ti...", "tuo...")
+    if '?' in text and len(text) >= 12:
+        directed_at_ai = bool(re.search(r'\b(ti|tu|tuo|tua|tuoi|tue|te lo|ricordi|puoi|sai|riesci|sei|hai|vuoi)\b', text))
+        factual_wh = bool(re.search(r'\b(cos[\'’]?[eè]|chi [eè]|quando|dove|quanti|quanto|qual [eè]|chi ha|perch[eé] nel)\b', text))
+        if factual_wh and not directed_at_ai:
+            return True
 
     return False
 
