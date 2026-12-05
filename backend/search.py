@@ -74,9 +74,9 @@ def should_search_web(user_message: str) -> bool:
     ):
         return False
 
-    # H. Domande meta-conversazionali rivolte all'assistente, memoria o ipotetiche personali ("Se ti do un nome te lo ricordi?")
+    # H. Domande meta-conversazionali rivolte all'assistente, memoria o cross-chat ("Se ti do un nome te lo ricordi?", "Come mi chiamo?")
     if not explicit_web_intent and re.search(
-        r'\b(te lo ricordi|ti ricordi|ricordarti|ricorda che|memorizza|hai (una )?memoria|la tua memoria|come ti chiami|che modello sei|se ti do|se ti dico|mi chiamo|secondo te|tu puoi|puoi ricord|sai ricord|riesci a ricord)\b',
+        r'\b(te lo ricordi|ti ricordi|ricordarti|ricorda che|memorizza|hai (una )?memoria|la tua memoria|come ti chiami|come mi chiamo|chi sono|cosa sai di me|cosa ti ho detto|di cosa parlavamo|nell[\'’]altro progetto|altri progetti|altre chat|che modello sei|se ti do|se ti dico|mi chiamo|secondo te|tu puoi|puoi ricord|sai ricord|riesci a ricord)\b',
         text,
     ):
         return False

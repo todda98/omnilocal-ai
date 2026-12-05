@@ -197,10 +197,31 @@ interface GlobalSettings {
   web_search: 'on' | 'off';
   agent_mode: 'on' | 'off';
   agent_access_level: 'standard' | 'full';
+  memory_enabled?: 'on' | 'off';
   restriction_level: 'uncensored' | 'helpful' | 'coder';
   default_chat_model?: string;
   default_image_model?: string;
   default_device_target?: 'server' | 'device' | 'hybrid';
+}
+
+interface MemoryItem {
+  id: string;
+  scope: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  category: string;
+  content: string;
+  importance: number;
+  updated_at: string;
+}
+
+interface ConversationSummaryItem {
+  conversation_id: string;
+  project_id?: string | null;
+  project_name?: string;
+  title: string;
+  summary: string;
+  updated_at: string;
 }
 
 interface ImageModel {
@@ -361,11 +382,17 @@ export default function App() {
     web_search: 'off',
     agent_mode: 'on',
     agent_access_level: 'full',
+    memory_enabled: 'on',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
     default_device_target: 'server'
   });
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [memorySummaries, setMemorySummaries] = useState<ConversationSummaryItem[]>([]);
+  const [memoryFilter, setMemoryFilter] = useState('');
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [loadingMemories, setLoadingMemories] = useState(false);
   const [hostCaps, setHostCaps] = useState<{
     os: string;
     arch: string;
@@ -612,6 +639,7 @@ export default function App() {
           web_search: data.web_search || 'off',
           agent_mode: data.agent_mode || 'on',
           agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
+          memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -1921,9 +1949,68 @@ export default function App() {
     setInputText(`Analizziamo il file \`${file.path}\` di questo progetto. Puoi spiegarmi come funziona e se ci sono punti di miglioramento o bug?`);
   };
 
+  const fetchMemories = async () => {
+    setLoadingMemories(true);
+    try {
+      const res = await fetch(getApi('/api/memories'));
+      if (res.ok) {
+        const data = await res.json();
+        setMemories(Array.isArray(data.memories) ? data.memories : []);
+        setMemorySummaries(Array.isArray(data.summaries) ? data.summaries : []);
+      }
+    } catch (e) {
+      console.error('Errore fetch memories:', e);
+    } finally {
+      setLoadingMemories(false);
+    }
+  };
+
+  const handleAddMemory = async () => {
+    const clean = newMemoryText.trim();
+    if (!clean) return;
+    try {
+      const res = await fetch(getApi('/api/memories'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: clean, category: 'fact', scope: 'global', importance: 5 })
+      });
+      if (res.ok) {
+        setNewMemoryText('');
+        await fetchMemories();
+      }
+    } catch (e) {
+      console.error('Errore salvataggio memoria:', e);
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId: string) => {
+    try {
+      const res = await fetch(getApi(`/api/memories/${memoryId}`), { method: 'DELETE' });
+      if (res.ok) {
+        setMemories(prev => prev.filter(m => m.id !== memoryId));
+      }
+    } catch (e) {
+      console.error('Errore eliminazione memoria:', e);
+    }
+  };
+
+  const handleClearMemories = async () => {
+    try {
+      const res = await fetch(getApi('/api/memories'), { method: 'DELETE' });
+      if (res.ok) {
+        setMemories([]);
+        setMemorySummaries([]);
+      }
+    } catch (e) {
+      console.error('Errore reset memoria:', e);
+    }
+  };
+
   useEffect(() => {
     if (activeTab === 'projects') {
       fetchProjects(false);
+    } else if (activeTab === 'settings') {
+      fetchMemories();
     }
   }, [activeTab]);
 
@@ -1936,6 +2023,7 @@ export default function App() {
     fetchStatus();
     fetchModels();
     fetchSettings();
+    fetchMemories();
     fetchConversations();
     fetchImageModels();
     fetchGgufCatalog();
@@ -5769,6 +5857,128 @@ export default function App() {
 
                 {/* TOGGLE AGENTE SISTEMA UNIVERSALE NELLA SEZIONE IMPOSTAZIONI */}
                 {renderAgentPermissionControls()}
+
+                {/* MEMORIA PERSISTENTE GLOBALE CROSS-CHAT & CROSS-PROGETTO */}
+                <div className="pt-3 border-t border-zinc-800/60 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                        <Layers className="h-4 w-4 text-purple-400" />
+                        Memoria Persistente Cross-Chat & Progetti
+                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        Ricorda automaticamente fatti, identità, preferenze e decisioni tra tutte le chat e tutti i progetti.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSettings({ ...settings, memory_enabled: settings.memory_enabled === 'off' ? 'on' : 'off' })}
+                      className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                        settings.memory_enabled !== 'off' ? 'bg-purple-600' : 'bg-zinc-800'
+                      }`}
+                    >
+                      <div
+                        className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                          settings.memory_enabled !== 'off' ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="bg-[#131314] border border-white/[0.08] rounded-xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-300">
+                        {loadingMemories ? 'Caricamento memoria...' : `${memories.length} ricordi salvati • ${memorySummaries.length} sessioni indicizzate`}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={fetchMemories}
+                          className="text-[11px] px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer flex items-center gap-1"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Aggiorna
+                        </button>
+                        {memories.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleClearMemories}
+                            className="text-[11px] px-2 py-1 rounded-lg bg-red-950/60 hover:bg-red-900/70 text-red-300 cursor-pointer flex items-center gap-1"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Svuota
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newMemoryText}
+                        onChange={e => setNewMemoryText(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddMemory(); } }}
+                        placeholder="Aggiungi un ricordo permanente (es. Mi chiamo Matteo, usa porte alte...)"
+                        className="flex-1 bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddMemory}
+                        disabled={!newMemoryText.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer flex items-center gap-1"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Salva
+                      </button>
+                    </div>
+
+                    {memories.length > 0 && (
+                      <div className="relative">
+                        <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={memoryFilter}
+                          onChange={e => setMemoryFilter(e.target.value)}
+                          placeholder="Filtra ricordi..."
+                          className="w-full bg-[#1e1f20] border border-white/10 rounded-lg pl-8 pr-2.5 py-1 text-[11px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-400"
+                        />
+                      </div>
+                    )}
+
+                    <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                      {memories
+                        .filter(m => !memoryFilter.trim() || m.content.toLowerCase().includes(memoryFilter.toLowerCase()) || (m.project_name || '').toLowerCase().includes(memoryFilter.toLowerCase()))
+                        .map(m => (
+                          <div key={m.id} className="flex items-start justify-between gap-2 bg-[#1e1f20] border border-white/[0.06] rounded-lg px-2.5 py-1.5">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 font-medium">
+                                  {m.category}
+                                </span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
+                                  {m.project_name ? `Progetto: ${m.project_name}` : 'Globale'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-zinc-200 break-words">{m.content}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMemory(m.id)}
+                              title="Elimina ricordo"
+                              className="p-1 text-zinc-500 hover:text-red-400 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      {memories.length === 0 && (
+                        <p className="text-[11px] text-zinc-500 italic py-1">
+                          Nessun ricordo ancora salvato. OmniLocal memorizzerà automaticamente nomi, preferenze e decisioni dalle tue chat.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* PULSANTE GRANDE SALVA IN BASSO */}

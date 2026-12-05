@@ -87,6 +87,30 @@ def init_db():
                 value TEXT NOT NULL
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS memories (
+                id TEXT PRIMARY KEY,
+                scope TEXT NOT NULL DEFAULT 'global',
+                project_id TEXT,
+                category TEXT NOT NULL DEFAULT 'fact',
+                content TEXT NOT NULL,
+                keywords TEXT DEFAULT '',
+                importance INTEGER NOT NULL DEFAULT 3,
+                source_conv_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_memories_scope_proj ON memories(scope, project_id)")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                title TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            )
+        """)
         # Valori predefiniti globali
         defaults = {
             "temperature": "0.7",
@@ -96,6 +120,7 @@ def init_db():
             "web_search": "off",
             "agent_mode": "on",
             "agent_access_level": "full",
+            "memory_enabled": "on",
             "restriction_level": "uncensored",
             "default_chat_model": "Qwen3.8-27B-ABLITERATED-GGUF",
             "default_image_model": "unsloth/Qwen-Image-2.1",
@@ -431,4 +456,236 @@ def toggle_project_favorite(project_id: str) -> Optional[bool]:
         cursor.execute("UPDATE projects SET is_favorite = ? WHERE id = ?", (new_fav, project_id))
         conn.commit()
         return new_fav == 1
+
+
+def _norm_tokens(text: str) -> set:
+    import re
+    return {t for t in re.findall(r"[a-z0-9àèéìòù]{3,}", (text or "").lower())}
+
+
+def list_memories(
+    limit: int = 200,
+    query: str = "",
+    scope: Optional[str] = None,
+    project_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        sql = """
+            SELECT m.*, p.name AS project_name
+            FROM memories m
+            LEFT JOIN projects p ON m.project_id = p.id
+            WHERE 1=1
+        """
+        params: List[Any] = []
+        if scope:
+            sql += " AND m.scope = ?"
+            params.append(scope)
+        if project_id:
+            sql += " AND m.project_id = ?"
+            params.append(project_id)
+        if query.strip():
+            like_q = f"%{query.strip()}%"
+            sql += " AND (m.content LIKE ? OR m.keywords LIKE ? OR m.category LIKE ?)"
+            params.extend([like_q, like_q, like_q])
+        sql += " ORDER BY m.importance DESC, m.updated_at DESC LIMIT ?"
+        params.append(limit)
+        cursor.execute(sql, params)
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def add_or_update_memory(
+    content: str,
+    category: str = "fact",
+    scope: str = "global",
+    project_id: Optional[str] = None,
+    keywords: str = "",
+    importance: int = 3,
+    source_conv_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    clean = " ".join((content or "").strip().split())
+    if not clean:
+        raise ValueError("Contenuto memoria vuoto")
+    scope = "project" if (scope == "project" and project_id) else "global"
+    category = (category or "fact").strip().lower()
+    if category not in ("identity", "preference", "project", "fact", "rule", "episode"):
+        category = "fact"
+    importance = max(1, min(5, int(importance or 3)))
+    now = datetime.utcnow().isoformat()
+    new_tokens = _norm_tokens(clean)
+    norm_lower = clean.lower()
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        # Verifica duplicati o fatti sovrascrivibili sullo stesso scope/categoria
+        cursor.execute(
+            "SELECT id, content, category, importance, keywords FROM memories WHERE scope = ? AND COALESCE(project_id, '') = ?",
+            (scope, project_id or ""),
+        )
+        rows = cursor.fetchall()
+        matched_id = None
+        best_overlap = 0.0
+        for r in rows:
+            existing_text = (r["content"] or "").strip()
+            if existing_text.lower() == norm_lower:
+                matched_id = r["id"]
+                break
+            old_tokens = _norm_tokens(existing_text)
+            if new_tokens and old_tokens:
+                inter = len(new_tokens & old_tokens)
+                union = len(new_tokens | old_tokens)
+                jaccard = inter / max(1, union)
+                # Identità singole (es. nome utente) si sovrascrivono anche se il nome nuovo cambia
+                is_name_pair = (
+                    category == "identity"
+                    and r["category"] == "identity"
+                    and ("chiam" in norm_lower or "nome" in norm_lower)
+                    and ("chiam" in existing_text.lower() or "nome" in existing_text.lower())
+                )
+                if is_name_pair or (jaccard >= 0.65 and jaccard > best_overlap):
+                    best_overlap = jaccard
+                    matched_id = r["id"]
+
+        if matched_id:
+            cursor.execute(
+                """
+                UPDATE memories
+                SET content = ?, category = ?, keywords = ?, importance = ?, source_conv_id = COALESCE(?, source_conv_id), updated_at = ?
+                WHERE id = ?
+                """,
+                (clean, category, keywords or "", importance, source_conv_id, now, matched_id),
+            )
+            conn.commit()
+            return {
+                "id": matched_id,
+                "scope": scope,
+                "project_id": project_id,
+                "category": category,
+                "content": clean,
+                "keywords": keywords or "",
+                "importance": importance,
+                "updated_at": now,
+                "updated": True,
+            }
+
+        mem_id = str(uuid.uuid4())
+        cursor.execute(
+            """
+            INSERT INTO memories (id, scope, project_id, category, content, keywords, importance, source_conv_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (mem_id, scope, project_id, category, clean, keywords or "", importance, source_conv_id, now, now),
+        )
+        conn.commit()
+        return {
+            "id": mem_id,
+            "scope": scope,
+            "project_id": project_id,
+            "category": category,
+            "content": clean,
+            "keywords": keywords or "",
+            "importance": importance,
+            "created_at": now,
+            "updated_at": now,
+            "updated": False,
+        }
+
+
+def delete_memory(memory_id: str) -> bool:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def delete_memories_matching(query_text: str) -> int:
+    q = (query_text or "").strip().lower()
+    if not q:
+        return 0
+    tokens = _norm_tokens(q)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, content, keywords FROM memories")
+        rows = cursor.fetchall()
+        to_delete = []
+        for r in rows:
+            hay = f"{r['content']} {r['keywords']}".lower()
+            if q in hay:
+                to_delete.append(r["id"])
+                continue
+            if tokens:
+                row_tokens = _norm_tokens(hay)
+                if len(tokens & row_tokens) >= max(1, min(len(tokens), 2)) and (len(tokens & row_tokens) / max(1, len(tokens))) >= 0.6:
+                    to_delete.append(r["id"])
+        for mid in to_delete:
+            cursor.execute("DELETE FROM memories WHERE id = ?", (mid,))
+        conn.commit()
+        return len(to_delete)
+
+
+def clear_memories(scope: Optional[str] = None, project_id: Optional[str] = None) -> int:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if scope and project_id:
+            cursor.execute("DELETE FROM memories WHERE scope = ? AND project_id = ?", (scope, project_id))
+        elif scope:
+            cursor.execute("DELETE FROM memories WHERE scope = ?", (scope,))
+        else:
+            cursor.execute("DELETE FROM memories")
+            cursor.execute("DELETE FROM conversation_summaries")
+        conn.commit()
+        return cursor.rowcount
+
+
+def upsert_conversation_summary(
+    conversation_id: str,
+    summary: str,
+    title: str = "",
+    project_id: Optional[str] = None,
+):
+    clean = " ".join((summary or "").strip().split())
+    if not clean:
+        return
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO conversation_summaries (conversation_id, project_id, title, summary, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(conversation_id) DO UPDATE SET
+                project_id = COALESCE(excluded.project_id, conversation_summaries.project_id),
+                title = CASE WHEN excluded.title != '' THEN excluded.title ELSE conversation_summaries.title END,
+                summary = excluded.summary,
+                updated_at = excluded.updated_at
+            """,
+            (conversation_id, project_id, title or "", clean, now),
+        )
+        conn.commit()
+
+
+def list_recent_conversation_summaries(
+    exclude_conv_id: Optional[str] = None,
+    limit: int = 8,
+) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        sql = """
+            SELECT cs.conversation_id, cs.project_id, COALESCE(p.name, '') AS project_name,
+                   COALESCE(NULLIF(cs.title, ''), c.title, 'Chat') AS title,
+                   cs.summary, cs.updated_at
+            FROM conversation_summaries cs
+            LEFT JOIN conversations c ON cs.conversation_id = c.id
+            LEFT JOIN projects p ON cs.project_id = p.id
+            WHERE cs.summary != ''
+        """
+        params: List[Any] = []
+        if exclude_conv_id:
+            sql += " AND cs.conversation_id != ?"
+            params.append(exclude_conv_id)
+        sql += " ORDER BY cs.updated_at DESC LIMIT ?"
+        params.append(limit)
+        cursor.execute(sql, params)
+        return [dict(r) for r in cursor.fetchall()]
 

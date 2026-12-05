@@ -30,10 +30,16 @@ from database import (
     get_messages,
     add_message,
     get_settings,
-    save_settings
+    save_settings,
+    list_memories,
+    add_or_update_memory,
+    delete_memory,
+    clear_memories,
+    list_recent_conversation_summaries,
 )
 from search import search_web, should_search_web, clean_search_query, build_contextual_search_query
 import pc_agent
+import memory_manager
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -414,6 +420,52 @@ async def list_available_models():
 def api_get_conversations():
     return list_conversations()
 
+
+class MemoryCreateRequest(BaseModel):
+    content: str
+    category: str = "fact"
+    scope: str = "global"
+    project_id: Optional[str] = None
+    importance: int = 4
+    keywords: str = ""
+
+
+@app.get("/api/memories")
+def api_list_memories(q: str = "", scope: Optional[str] = None, project_id: Optional[str] = None):
+    mems = list_memories(limit=300, query=q, scope=scope, project_id=project_id)
+    sums = list_recent_conversation_summaries(limit=12)
+    return {"memories": mems, "summaries": sums, "count": len(mems)}
+
+
+@app.post("/api/memories")
+def api_create_memory(req: MemoryCreateRequest):
+    try:
+        item = add_or_update_memory(
+            content=req.content,
+            category=req.category,
+            scope=req.scope,
+            project_id=req.project_id,
+            keywords=req.keywords,
+            importance=req.importance,
+        )
+        return {"success": True, "memory": item}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/memories/{memory_id}")
+def api_delete_memory(memory_id: str):
+    ok = delete_memory(memory_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Ricordo non trovato")
+    return {"success": True}
+
+
+@app.delete("/api/memories")
+def api_clear_memories(scope: Optional[str] = None, project_id: Optional[str] = None):
+    removed = clear_memories(scope=scope, project_id=project_id)
+    return {"success": True, "deleted": removed}
+
 @app.post("/api/conversations")
 def api_create_conversation(req: CreateConvRequest):
     return create_conversation(title=req.title, model=req.model)
@@ -481,6 +533,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
     # 2. System prompt
     proj_id = conv.get("project_id")
+    proj_name: Optional[str] = None
     if not proj_id and conv["title"].startswith("Progetto: "):
         candidate_name = conv["title"].replace("Progetto: ", "").strip()
         all_p = projects_manager.list_db_projects()
@@ -523,7 +576,15 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         llama_reasoning_effort = "medium"
         reasoning_directive = ""
 
-    history_to_include = existing_messages[:-1][-15:] if len(existing_messages) > 1 else []
+    memory_enabled = (global_settings.get("memory_enabled", "on") != "off")
+    if memory_enabled:
+        memory_manager.capture_explicit_memory_fast(
+            req.message,
+            conv_id=conv_id,
+            project_id=proj_id,
+        )
+
+    history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
     model_id = req.model or conv["model"]
     chat_kwargs = {"preserve_thinking": False} if reasoning_effort == "off" else {}
 
@@ -604,6 +665,15 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             f"[DATA E ORA REALE DEL SISTEMA: {today_label} (Anno corrente: {now_dt.year}). "
             f"Considera sempre l'anno {now_dt.year} come presente reale e abbandona argomenti vecchi se l'utente cambia o corregge il tema nell'ultimo messaggio.]"
         )
+        if memory_enabled:
+            mem_ctx = memory_manager.build_memory_context(
+                query=effective_prompt,
+                conv_id=conv_id,
+                project_id=proj_id,
+                web_focus=is_web_focus,
+            )
+            if mem_ctx:
+                final_system_prompt += mem_ctx
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
         if run_with_tools:
@@ -802,6 +872,20 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     telemetry=response_telemetry,
                 )
             yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry})}\n\n"
+
+            if memory_enabled and full_text and not is_worker_role():
+                asyncio.create_task(
+                    memory_manager.extract_and_store_memories_async(
+                        conv_id=conv_id,
+                        conv_title=conv.get("title") or "Chat",
+                        project_id=proj_id,
+                        project_name=proj_name,
+                        user_message=req.message,
+                        assistant_message=full_text,
+                        server_url=llama_manager.server_url,
+                        model_id=model_id,
+                    )
+                )
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 

@@ -15,6 +15,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 import httpx
 
 import search as web_search_mod
+import database
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
@@ -876,6 +877,52 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_memory",
+            "description": "Persist a durable fact, user preference, project architecture note, or decision into global long-term memory so it is remembered across ALL future chats and projects.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string", "description": "Concise self-contained fact to remember permanently."},
+                    "category": {"type": "string", "enum": ["identity", "preference", "project", "fact", "rule"], "description": "Memory category."},
+                    "scope": {"type": "string", "enum": ["global", "project"], "description": "'global' shares across all chats and projects; 'project' tags a project."},
+                    "importance": {"type": "integer", "description": "1 (low) to 5 (critical permanent identity/rule)."},
+                    "keywords": {"type": "string", "description": "Optional search keywords."},
+                },
+                "required": ["content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_memory",
+            "description": "Search persistent long-term memory and recent session summaries across ALL past chats and projects.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Topic, keyword, project name, or concept to recall."}
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_memory",
+            "description": "Delete memories matching a keyword or phrase when the user asks to forget or update old info.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Keyword or phrase to remove from long-term memory."}
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 
@@ -1090,6 +1137,40 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
         return await _tool_web_search(str(args.get("query", "")))
     if name == "fetch_url":
         return await asyncio.to_thread(_tool_fetch_url_sync, str(args.get("url", "")))
+    if name == "save_memory":
+        def _do_save():
+            res = database.add_or_update_memory(
+                content=str(args.get("content", "")),
+                category=str(args.get("category", "fact")),
+                scope=str(args.get("scope", "global")),
+                keywords=str(args.get("keywords", "")),
+                importance=int(args.get("importance", 4) or 4),
+            )
+            return f"Memoria salvata ({'aggiornata' if res.get('updated') else 'nuova'}): {res['content']}"
+        return await asyncio.to_thread(_do_save)
+    if name == "search_memory":
+        def _do_search():
+            q = str(args.get("query", "")).strip()
+            mems = database.list_memories(limit=30, query=q)
+            if not mems and q:
+                mems = database.list_memories(limit=25, query="")
+            sums = database.list_recent_conversation_summaries(limit=6)
+            out = []
+            if mems:
+                out.append("Ricordi trovati:")
+                for m in mems[:20]:
+                    p = f" [Progetto: {m['project_name']}]" if m.get("project_name") else ""
+                    out.append(f"- ({m['category']}{p}) {m['content']}")
+            if sums:
+                out.append("\nSessioni recenti cross-chat:")
+                for s in sums:
+                    lbl = s.get("project_name") or s.get("title") or "Chat"
+                    out.append(f"- [{lbl}] {s['summary']}")
+            return "\n".join(out) if out else "Nessun ricordo trovato in memoria persistente."
+        return await asyncio.to_thread(_do_search)
+    if name == "forget_memory":
+        n_del = await asyncio.to_thread(database.delete_memories_matching, str(args.get("query", "")))
+        return f"Rimossi {n_del} ricordi corrispondenti dalla memoria globale."
     return f"ERROR: Unknown tool `{name}`."
 
 
