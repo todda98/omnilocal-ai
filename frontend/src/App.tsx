@@ -1370,10 +1370,10 @@ export default function App() {
           setSpeakingMsgId(prev => (prev === msgId ? null : prev));
         }
       },
-      () => setSpeakingMsgId(prev => (prev === msgId ? null : prev))
+      () => setSpeakingMsgId(prev => (prev === msgId ? null : prev)),
+      errMsg => setWebSearchProgress(errMsg)
     );
     chatTtsRef.current = q;
-    // Suddivide per frasi per partenza vocale istantanea
     const sentences = text.match(/[\s\S]{1,350}?(?:[.!?]+(?:\s+|$)|\n+|$)/g) || [text];
     sentences.forEach(s => {
       if (s.trim()) q.enqueue(s.trim());
@@ -1583,6 +1583,23 @@ export default function App() {
         });
       };
 
+      let ttsSentenceBuf = '';
+      const streamMsgId = `asst-${Date.now()}`;
+      if (autoVoiceReply) {
+        setSpeakingMsgId(streamMsgId);
+        chatTtsRef.current = createStreamingTtsQueue(
+          getApi,
+          () => 1.05,
+          speaking => {
+            if (!speaking) {
+              setSpeakingMsgId(prev => (prev === streamMsgId ? null : prev));
+            }
+          },
+          () => setSpeakingMsgId(prev => (prev === streamMsgId ? null : prev)),
+          errMsg => setWebSearchProgress(errMsg)
+        );
+      }
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -1643,6 +1660,16 @@ export default function App() {
                 chunkUnits += 1;
                 setStreamingContent(finalContent);
                 refreshLiveStats();
+                if (autoVoiceReply && chatTtsRef.current) {
+                  ttsSentenceBuf += data.delta;
+                  while (true) {
+                    const match = ttsSentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
+                    if (!match) break;
+                    const sentenceChunk = match[1];
+                    ttsSentenceBuf = ttsSentenceBuf.slice(sentenceChunk.length);
+                    chatTtsRef.current.enqueue(sentenceChunk);
+                  }
+                }
               } else if (data.type === 'error') {
                 setWebSearchProgress('');
                 finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
@@ -1656,7 +1683,7 @@ export default function App() {
                   tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
                 };
                 const assistantMsg: Message = {
-                  id: `asst-${Date.now()}`,
+                  id: streamMsgId,
                   conversation_id: targetConvId!,
                   role: 'assistant',
                   content: data.content || finalContent,
@@ -1673,9 +1700,14 @@ export default function App() {
                 setStreamingStats(null);
                 setWebSearchProgress('');
                 fetchConversations();
-                if (autoVoiceReply) {
-                  const spoken = (data.content || finalContent || '').trim();
-                  if (spoken) handleSpeakText(assistantMsg.id, spoken);
+                if (autoVoiceReply && chatTtsRef.current) {
+                  const tail = ttsSentenceBuf.trim();
+                  ttsSentenceBuf = '';
+                  if (tail) {
+                    chatTtsRef.current.enqueue(tail);
+                  } else if (!finalContent.trim() && data.content) {
+                    chatTtsRef.current.enqueue(data.content);
+                  }
                 }
               }
             } catch (err) {

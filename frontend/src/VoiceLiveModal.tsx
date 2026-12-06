@@ -115,7 +115,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     ttsRateRef.current = ttsRate;
   }, [ttsRate]);
 
-  const stopAllAudioHardware = () => {
+  const releaseMicHardware = () => {
     if (vadTimerRef.current !== null) {
       window.clearInterval(vadTimerRef.current);
       vadTimerRef.current = null;
@@ -136,6 +136,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     } catch {}
     audioCtxRef.current = null;
     analyserRef.current = null;
+    setMicLevel(0);
   };
 
   const stopSpeechAndLlm = () => {
@@ -195,6 +196,9 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
           return;
         }
 
+        // Rilascia temporaneamente il microfono durante la sintesi/riproduzione vocale
+        // così su Android/Bluetooth l'audio esce sempre dalle casse principali anziché dalla capsula chiamata!
+        releaseMicHardware();
         await processRecordedTurn(audioBlob, recMime);
       };
 
@@ -206,13 +210,101 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     }
   };
 
+  const openMicAndListen = async () => {
+    if (closedRef.current || mutedRef.current) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      updatePhase('blocked');
+      setStatusNote(
+        !window.isSecureContext
+          ? 'Il browser richiede HTTPS per aprire microfono e audio Live da remoto.'
+          : 'Microfono non supportato su questo browser.'
+      );
+      return;
+    }
+
+    try {
+      releaseMicHardware();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (closedRef.current || mutedRef.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+
+      const dataArr = new Uint8Array(analyser.fftSize);
+      updatePhase('listening');
+      setStatusNote('In ascolto... parla naturalmente');
+      startFreshRecorder();
+
+      vadTimerRef.current = window.setInterval(() => {
+        if (closedRef.current || !analyserRef.current) return;
+        analyserRef.current.getByteTimeDomainData(dataArr);
+        let sumSq = 0;
+        for (let i = 0; i < dataArr.length; i++) {
+          const norm = (dataArr[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / dataArr.length);
+        const scaled = Math.min(1, rms * 9.5);
+        setMicLevel(phaseRef.current === 'listening' && !mutedRef.current ? scaled : 0);
+
+        if (phaseRef.current !== 'listening' || mutedRef.current) return;
+        const now = Date.now();
+
+        if (rms > 0.022) {
+          if (!speechStartedRef.current) {
+            speechStartedRef.current = true;
+            speechStartTsRef.current = now;
+            setStatusNote('Ti sto ascoltando...');
+          }
+          lastVoiceTsRef.current = now;
+        } else if (speechStartedRef.current) {
+          const silenceMs = now - lastVoiceTsRef.current;
+          const spokenMs = now - speechStartTsRef.current;
+          if (silenceMs >= 1150 && spokenMs >= 380) {
+            if (recorderRef.current && recorderRef.current.state === 'recording') {
+              discardOnStopRef.current = false;
+              recorderRef.current.stop();
+            }
+          }
+        } else {
+          if (now - recorderStartTsRef.current > 6000 && recorderRef.current?.state === 'recording') {
+            discardOnStopRef.current = true;
+            recorderRef.current.stop();
+          }
+        }
+      }, 65);
+    } catch (err: any) {
+      updatePhase('blocked');
+      setStatusNote(`Permesso microfono negato o non disponibile: ${err?.message || err}`);
+    }
+  };
+
   const resumeListeningIfDone = () => {
     if (closedRef.current) return;
     if (streamFinishedRef.current && !ttsQueueRef.current?.isBusy()) {
-      if (phaseRef.current === 'speaking' || phaseRef.current === 'thinking') {
-        setStatusNote(mutedRef.current ? 'Microfono in pausa' : 'In ascolto...');
-        updatePhase(mutedRef.current ? 'muted' : 'listening');
-        if (!mutedRef.current) startFreshRecorder();
+      if (phaseRef.current === 'speaking' || phaseRef.current === 'thinking' || phaseRef.current === 'transcribing') {
+        if (mutedRef.current) {
+          updatePhase('muted');
+          setStatusNote('Microfono in pausa');
+        } else {
+          openMicAndListen();
+        }
       }
     }
   };
@@ -239,9 +331,12 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       const spokenText = (sttData.text || '').trim();
       if (!spokenText || spokenText.length < 2 || /^(sottotitoli|amara\.org|grazie\.?|allora\.?)$/i.test(spokenText)) {
         if (!closedRef.current) {
-          setStatusNote('In ascolto...');
-          updatePhase(mutedRef.current ? 'muted' : 'listening');
-          if (!mutedRef.current) startFreshRecorder();
+          if (mutedRef.current) {
+            updatePhase('muted');
+            setStatusNote('Microfono in pausa');
+          } else {
+            openMicAndListen();
+          }
         }
         return;
       }
@@ -355,8 +450,11 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       if (err?.name === 'AbortError' || closedRef.current) return;
       setStatusNote(`Errore: ${err?.message || err}`);
       if (!closedRef.current) {
-        updatePhase(mutedRef.current ? 'muted' : 'listening');
-        if (!mutedRef.current) startFreshRecorder();
+        if (mutedRef.current) {
+          updatePhase('muted');
+        } else {
+          openMicAndListen();
+        }
       }
     } finally {
       chatAbortRef.current = null;
@@ -367,7 +465,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     if (!open) {
       closedRef.current = true;
       stopSpeechAndLlm();
-      stopAllAudioHardware();
+      releaseMicHardware();
       return;
     }
 
@@ -389,7 +487,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
           setStatusNote('OmniLocal sta parlando (tocca per interrompere)...');
         }
       },
-      () => resumeListeningIfDone()
+      () => resumeListeningIfDone(),
+      errMsg => setStatusNote(errMsg)
     );
 
     fetch(apiBase('/api/voice/warmup'), { method: 'POST' })
@@ -401,95 +500,12 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       .then(d => d && setSttInfo(d))
       .catch(() => {});
 
-    const initMic = async () => {
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        updatePhase('blocked');
-        setStatusNote(
-          !window.isSecureContext
-            ? 'Il browser richiede HTTPS per aprire microfono e audio Live da remoto.'
-            : 'Microfono non supportato su questo browser.'
-        );
-        return;
-      }
-
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        if (closedRef.current) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 1024;
-        source.connect(analyser);
-        audioCtxRef.current = ctx;
-        analyserRef.current = analyser;
-
-        const dataArr = new Uint8Array(analyser.fftSize);
-        updatePhase('listening');
-        setStatusNote('In ascolto... parla naturalmente');
-        startFreshRecorder();
-
-        vadTimerRef.current = window.setInterval(() => {
-          if (closedRef.current || !analyserRef.current) return;
-          analyserRef.current.getByteTimeDomainData(dataArr);
-          let sumSq = 0;
-          for (let i = 0; i < dataArr.length; i++) {
-            const norm = (dataArr[i] - 128) / 128;
-            sumSq += norm * norm;
-          }
-          const rms = Math.sqrt(sumSq / dataArr.length);
-          const scaled = Math.min(1, rms * 9.5);
-          setMicLevel(phaseRef.current === 'listening' && !mutedRef.current ? scaled : 0);
-
-          if (phaseRef.current !== 'listening' || mutedRef.current) return;
-          const now = Date.now();
-
-          if (rms > 0.022) {
-            if (!speechStartedRef.current) {
-              speechStartedRef.current = true;
-              speechStartTsRef.current = now;
-              setStatusNote('Ti sto ascoltando...');
-            }
-            lastVoiceTsRef.current = now;
-          } else if (speechStartedRef.current) {
-            const silenceMs = now - lastVoiceTsRef.current;
-            const spokenMs = now - speechStartTsRef.current;
-            if (silenceMs >= 1150 && spokenMs >= 380) {
-              if (recorderRef.current && recorderRef.current.state === 'recording') {
-                discardOnStopRef.current = false;
-                recorderRef.current.stop();
-              }
-            }
-          } else {
-            if (now - recorderStartTsRef.current > 6000 && recorderRef.current?.state === 'recording') {
-              discardOnStopRef.current = true;
-              recorderRef.current.stop();
-            }
-          }
-        }, 65);
-      } catch (err: any) {
-        updatePhase('blocked');
-        setStatusNote(`Permesso microfono negato o non disponibile: ${err?.message || err}`);
-      }
-    };
-
-    initMic();
+    openMicAndListen();
 
     return () => {
       closedRef.current = true;
       stopSpeechAndLlm();
-      stopAllAudioHardware();
+      releaseMicHardware();
     };
   }, [open]);
 
@@ -502,9 +518,12 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     unlockSharedAudioSync();
     if (phase === 'speaking' || phase === 'thinking') {
       stopSpeechAndLlm();
-      setStatusNote(muted ? 'Microfono in pausa' : 'Interrotto. In ascolto...');
-      updatePhase(muted ? 'muted' : 'listening');
-      if (!muted) startFreshRecorder();
+      if (muted) {
+        updatePhase('muted');
+        setStatusNote('Microfono in pausa');
+      } else {
+        openMicAndListen();
+      }
       return;
     }
     if (phase === 'listening' && recorderRef.current?.state === 'recording') {
@@ -520,19 +539,14 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     setMuted(next);
     mutedRef.current = next;
     if (next) {
-      if (recorderRef.current && recorderRef.current.state === 'recording') {
-        discardOnStopRef.current = true;
-        recorderRef.current.stop();
-      }
+      releaseMicHardware();
       if (phase === 'listening') {
         updatePhase('muted');
         setStatusNote('Microfono disattivato');
       }
     } else {
       if (phase === 'muted' || phase === 'listening') {
-        updatePhase('listening');
-        setStatusNote('In ascolto...');
-        startFreshRecorder();
+        openMicAndListen();
       }
     }
   };
