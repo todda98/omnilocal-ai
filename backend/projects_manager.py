@@ -689,14 +689,20 @@ def _find_tailscale_exe() -> str:
     return "tailscale"
 
 
+_TS_IP_CACHE: Optional[str] = None
+_TS_DNS_CACHE: Optional[str] = None
+
+
 def detect_tailscale_ip() -> Optional[str]:
     """Rileva dinamicamente l'eventuale IP Tailscale (range CGNAT 100.64.0.0/10) su questo host."""
+    global _TS_IP_CACHE
     ts_bin = _find_tailscale_exe()
     try:
-        out = subprocess.check_output([ts_bin, "ip", "-4"], text=True, stderr=subprocess.DEVNULL, timeout=1.5).strip()
+        out = subprocess.check_output([ts_bin, "ip", "-4"], text=True, stderr=subprocess.DEVNULL, timeout=3.0).strip()
         if out:
             first = out.splitlines()[0].strip()
             if first:
+                _TS_IP_CACHE = first
                 return first
     except Exception:
         pass
@@ -708,29 +714,33 @@ def detect_tailscale_ip() -> Optional[str]:
             ip_str = info[4][0]
             try:
                 if ipaddress.ip_address(ip_str) in cgnat:
+                    _TS_IP_CACHE = ip_str
                     return ip_str
             except Exception:
                 pass
     except Exception:
         pass
-    return None
+    return _TS_IP_CACHE
 
 
 def detect_tailscale_dns() -> Optional[str]:
     """Rileva il dominio MagicDNS Tailscale (necessario per certificati HTTPS e WebGPU mobile)."""
+    global _TS_DNS_CACHE
     ts_bin = _find_tailscale_exe()
     try:
-        raw = subprocess.check_output([ts_bin, "status", "--json"], text=True, stderr=subprocess.DEVNULL, timeout=2.0)
+        raw = subprocess.check_output([ts_bin, "status", "--json"], text=True, stderr=subprocess.DEVNULL, timeout=3.0)
         data = json.loads(raw)
         cert_domains = data.get("CertDomains") or []
         if cert_domains:
-            return str(cert_domains[0]).rstrip(".")
+            _TS_DNS_CACHE = str(cert_domains[0]).rstrip(".")
+            return _TS_DNS_CACHE
         dns_name = (data.get("Self") or {}).get("DNSName") or ""
         if dns_name:
-            return str(dns_name).rstrip(".")
+            _TS_DNS_CACHE = str(dns_name).rstrip(".")
+            return _TS_DNS_CACHE
     except Exception:
         pass
-    return None
+    return _TS_DNS_CACHE
 
 
 def get_https_cert_paths() -> Optional[Dict[str, str]]:

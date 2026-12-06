@@ -43,7 +43,9 @@ import {
   Monitor,
   Wifi,
   Radio,
-  AlertCircle
+  AlertCircle,
+  Mic,
+  AudioWaveform
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -55,6 +57,7 @@ import {
 } from './webllm';
 import { ModelDiscoverBar } from './ModelDiscoverBar';
 import { MeshPanel } from './MeshPanel';
+import { VoiceLiveModal, type VoiceLiveTurnResult } from './VoiceLiveModal';
 
 interface Conversation {
   id: string;
@@ -415,6 +418,9 @@ export default function App() {
     }
   });
   const [savingSettings, setSavingSettings] = useState(false);
+  const [voiceLiveOpen, setVoiceLiveOpen] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const dictationRecRef = useRef<{ stop: () => void } | null>(null);
 
   // Stati Sezione Media & Immagini (Diffusers Standalone)
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
@@ -1237,6 +1243,104 @@ export default function App() {
   };
 
   // Invia messaggio con streaming SSE
+  const ensureActiveConversation = async (): Promise<string | null> => {
+    if (activeConvId) return activeConvId;
+    try {
+      const res = await fetch(getApi('/api/conversations'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+      });
+      if (res.ok) {
+        const newConv = await res.json();
+        setActiveConvId(newConv.id);
+        setConversations(prev => [newConv, ...prev]);
+        return newConv.id;
+      }
+    } catch (err) {
+      console.error(err);
+    }
+    return null;
+  };
+
+  const handleVoiceTurnComplete = (convId: string, result: VoiceLiveTurnResult) => {
+    const nowIso = new Date().toISOString();
+    setActiveConvId(convId);
+    setMessages(prev => [
+      ...prev,
+      {
+        id: `voice-u-${Date.now()}`,
+        conversation_id: convId,
+        role: 'user',
+        content: result.userText,
+        created_at: nowIso,
+      },
+      {
+        id: `voice-a-${Date.now() + 1}`,
+        conversation_id: convId,
+        role: 'assistant',
+        content: result.assistantText,
+        reasoning_content: result.reasoningText || null,
+        tool_events: result.toolEvents,
+        telemetry: result.telemetry || null,
+        model: selectedModel,
+        created_at: nowIso,
+      },
+    ]);
+    fetchConversations();
+  };
+
+  const handleToggleDictation = async () => {
+    if (isDictating && dictationRecRef.current) {
+      dictationRecRef.current.stop();
+      dictationRecRef.current = null;
+      setIsDictating(false);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceLiveOpen(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      const chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+      const rec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+      rec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        setIsDictating(false);
+        const blob = new Blob(chunks, { type: rec.mimeType || chosenMime || 'audio/webm' });
+        if (blob.size < 800) return;
+        setWebSearchProgress('Trascrizione Whisper...');
+        try {
+          const buf = await blob.arrayBuffer();
+          const res = await fetch(getApi(`/api/voice/stt?language=it&mime=${encodeURIComponent(blob.type)}`), {
+            method: 'POST',
+            headers: { 'Content-Type': blob.type || 'audio/webm' },
+            body: buf,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.text) {
+              setInputText(prev => (prev ? `${prev.trim()} ${data.text}` : data.text));
+              setTimeout(() => chatInputRef.current?.focus(), 30);
+            }
+          }
+        } finally {
+          setWebSearchProgress('');
+        }
+      };
+      dictationRecRef.current = rec;
+      rec.start(150);
+      setIsDictating(true);
+    } catch {
+      setIsDictating(false);
+      setVoiceLiveOpen(true);
+    }
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
     if (!text || isStreaming) return;
@@ -3415,25 +3519,50 @@ export default function App() {
                     </span>
                   </div>
 
-                  {isStreaming ? (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={handleStopStreaming}
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500 hover:bg-red-400 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
-                      title="Interrompi generazione"
+                      onClick={handleToggleDictation}
+                      className={`flex h-9 w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
+                        isDictating
+                          ? 'bg-red-500/20 text-red-300 border border-red-400/50 animate-pulse'
+                          : 'bg-[#282a2c] hover:bg-[#333537] text-[#c4c7c5]'
+                      }`}
+                      title={isDictating ? 'Ferma dettatura' : 'Detta con microfono'}
                     >
-                      <Square className="h-4 w-4" />
+                      <Mic className="h-4 w-4" />
                     </button>
-                  ) : (
+
                     <button
-                      type="submit"
-                      disabled={!inputText.trim()}
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e3e3e3] hover:bg-white disabled:bg-[#282a2c] disabled:text-[#5f6368] text-[#131314] shrink-0 transition-all cursor-pointer"
-                      title="Invia messaggio"
+                      type="button"
+                      onClick={() => setVoiceLiveOpen(true)}
+                      className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285f4]/25 via-[#9b72cb]/25 to-[#d96570]/25 hover:from-[#4285f4]/40 hover:to-[#d96570]/40 border border-blue-400/30 text-[#c2e7ff] text-xs font-medium shrink-0 transition-all cursor-pointer"
+                      title="Apri Chat Vocale Live (stile Gemini Live)"
                     >
-                      <Send className="h-4 w-4" />
+                      <AudioWaveform className="h-4 w-4" />
+                      <span className="hidden sm:inline">Live</span>
                     </button>
-                  )}
+
+                    {isStreaming ? (
+                      <button
+                        type="button"
+                        onClick={handleStopStreaming}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500 hover:bg-red-400 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
+                        title="Interrompi generazione"
+                      >
+                        <Square className="h-4 w-4" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!inputText.trim()}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e3e3e3] hover:bg-white disabled:bg-[#282a2c] disabled:text-[#5f6368] text-[#131314] shrink-0 transition-all cursor-pointer"
+                        title="Invia messaggio"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </form>
               <div className="text-center text-[10px] text-[#8e918f] mt-2">
@@ -6030,6 +6159,20 @@ export default function App() {
           </div>
         )}
       </main>
+      <VoiceLiveModal
+        open={voiceLiveOpen}
+        onClose={() => setVoiceLiveOpen(false)}
+        apiBase={getApi}
+        conversationId={activeConvId}
+        ensureConversationId={ensureActiveConversation}
+        selectedModel={selectedModel}
+        webSearch={settings.web_search === 'on'}
+        agentMode={settings.agent_mode !== 'off'}
+        agentAccessLevel={settings.agent_access_level || 'full'}
+        reasoningEffort={settings.reasoning_effort || 'medium'}
+        tailscaleDns={status?.tailscale_dns}
+        onTurnComplete={handleVoiceTurnComplete}
+      />
     </div>
   );
 }

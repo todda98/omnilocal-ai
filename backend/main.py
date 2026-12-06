@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hmac
 import json
 import logging
@@ -40,6 +41,7 @@ from database import (
 from search import search_web, should_search_web, clean_search_query, build_contextual_search_query
 import pc_agent
 import memory_manager
+import voice_engine
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -154,6 +156,12 @@ async def startup_event():
             asyncio.create_task(asyncio.to_thread(ensure_llama_server))
         return
     logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
+    # Pre-riscalda cache Tailscale prima di avviare worker ML pesanti
+    try:
+        projects_manager.detect_tailscale_ip()
+        projects_manager.detect_tailscale_dns()
+    except Exception:
+        pass
     # Avvia il caricamento automatico e i servizi di memoria semantica/progetti in background senza bloccare FastAPI
     asyncio.create_task(asyncio.to_thread(ensure_llama_server))
     memory_manager.startup_memory_services()
@@ -236,6 +244,7 @@ class SettingsUpdateRequest(BaseModel):
     web_search: str = "off"          # "on", "off"
     agent_mode: str = "on"           # "on", "off"
     agent_access_level: str = "full"     # "full", "standard"
+    memory_enabled: str = "on"       # "on", "off"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -249,6 +258,7 @@ class ChatMessageRequest(BaseModel):
     agent_mode: Optional[bool] = None
     agent_access_level: Optional[str] = None
     reasoning_effort: Optional[str] = None
+    voice_mode: bool = False
 
 def get_gpu_status() -> Dict[str, Any]:
     tel = llama_manager.get_gpu_telemetry()
@@ -476,6 +486,55 @@ def api_reindex_projects_memory():
     }
 
 
+@app.get("/api/voice/status")
+def api_voice_status():
+    ts_dns = projects_manager.detect_tailscale_dns()
+    st = voice_engine.get_stt_status()
+    st["tailscale_https_url"] = f"https://{ts_dns}:8443" if ts_dns else None
+    return st
+
+
+@app.post("/api/voice/warmup")
+def api_voice_warmup():
+    voice_engine.warmup_stt()
+    return voice_engine.get_stt_status()
+
+
+@app.post("/api/voice/stt")
+async def api_voice_stt(request: Request, language: str = "it", mime: str = ""):
+    ctype = (request.headers.get("content-type") or "").lower()
+    raw_bytes = await request.body()
+    audio_mime = mime or ctype or "audio/webm"
+    lang = language or "it"
+
+    if "application/json" in ctype:
+        try:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Payload JSON audio non valido")
+        b64 = str(payload.get("audio_b64") or "").strip()
+        if "," in b64 and b64.startswith("data:"):
+            hdr, b64 = b64.split(",", 1)
+            audio_mime = hdr.split(";")[0].replace("data:", "") or audio_mime
+        if payload.get("mime"):
+            audio_mime = str(payload["mime"])
+        if payload.get("language"):
+            lang = str(payload["language"])
+        try:
+            raw_bytes = base64.b64decode(b64)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Base64 audio non valido")
+
+    if not raw_bytes or len(raw_bytes) < 256:
+        return {"text": "", "language": lang, "duration_ms": 0}
+
+    try:
+        res = await asyncio.to_thread(voice_engine.transcribe_audio, raw_bytes, audio_mime, lang)
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Errore trascrizione locale Whisper: {e}")
+
+
 @app.delete("/api/memories/{memory_id}")
 def api_delete_memory(memory_id: str):
     ok = delete_memory(memory_id)
@@ -699,6 +758,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 final_system_prompt += mem_ctx
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
+        if req.voice_mode:
+            final_system_prompt += (
+                "\n\n[MODALITA CHAT VOCALE LIVE ATTIVA]: "
+                "Stai parlando ad alta voce in una conversazione vocale diretta come Gemini Live. "
+                "Rispondi in italiano naturale, chiaro, conversazionale e diretto (2-5 frasi ben strutturate salvo richieste approfondite), "
+                "evitando tabelle markdown, elenchi eccessivi o caratteri speciali inutili per la sintesi vocale."
+            )
         if run_with_tools:
             final_system_prompt += pc_agent.build_agent_system_addition(
                 allow_web_search=web_search_enabled,

@@ -1,0 +1,767 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AudioWaveform,
+  Lock,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Send,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+
+export interface VoiceLiveTurnResult {
+  userText: string;
+  assistantText: string;
+  reasoningText?: string;
+  telemetry?: any;
+  toolEvents?: any[];
+}
+
+interface VoiceLiveModalProps {
+  open: boolean;
+  onClose: () => void;
+  apiBase: (path: string) => string;
+  conversationId: string | null;
+  ensureConversationId: () => Promise<string | null>;
+  selectedModel: string;
+  webSearch: boolean;
+  agentMode: boolean;
+  agentAccessLevel: 'standard' | 'full';
+  reasoningEffort: string;
+  tailscaleDns?: string | null;
+  onTurnComplete: (convId: string, result: VoiceLiveTurnResult) => void;
+}
+
+type LivePhase = 'connecting' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'muted' | 'blocked' | 'error';
+
+function stripMarkdownForSpeech(raw: string): string {
+  return (raw || '')
+    .replace(/```[\s\S]*?```/g, ' Blocco di codice omesso. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
+    .replace(/[*_~>#]+/g, ' ')
+    .replace(/\|/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
+  open,
+  onClose,
+  apiBase,
+  conversationId,
+  ensureConversationId,
+  selectedModel,
+  webSearch,
+  agentMode,
+  agentAccessLevel,
+  reasoningEffort,
+  tailscaleDns,
+  onTurnComplete,
+}) => {
+  const [phase, setPhase] = useState<LivePhase>('connecting');
+  const [micLevel, setMicLevel] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [ttsMuted, setTtsMuted] = useState(false);
+  const [ttsRate, setTtsRate] = useState(1.05);
+  const [userTranscript, setUserTranscript] = useState('');
+  const [assistantTranscript, setAssistantTranscript] = useState('');
+  const [statusNote, setStatusNote] = useState('Avvio microfono e Whisper locale...');
+  const [sttInfo, setSttInfo] = useState<{ stt_ready?: boolean; model?: string; device?: string; tailscale_https_url?: string | null } | null>(null);
+
+  const phaseRef = useRef<LivePhase>('connecting');
+  const mutedRef = useRef(false);
+  const ttsMutedRef = useRef(false);
+  const ttsRateRef = useRef(1.05);
+  const closedRef = useRef(false);
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const speechStartedRef = useRef(false);
+  const speechStartTsRef = useRef(0);
+  const lastVoiceTsRef = useRef(0);
+  const recorderStartTsRef = useRef(0);
+  const discardOnStopRef = useRef(false);
+  const vadTimerRef = useRef<number | null>(null);
+
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const activeUtterancesRef = useRef(0);
+  const streamFinishedRef = useRef(false);
+  const ttsQueueDoneCheckRef = useRef<() => void>(() => {});
+
+  const updatePhase = (next: LivePhase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  };
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    ttsMutedRef.current = ttsMuted;
+    if (ttsMuted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      activeUtterancesRef.current = 0;
+    }
+  }, [ttsMuted]);
+
+  useEffect(() => {
+    ttsRateRef.current = ttsRate;
+  }, [ttsRate]);
+
+  const stopAllAudioHardware = () => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        discardOnStopRef.current = true;
+        recorderRef.current.stop();
+      }
+    } catch {}
+    recorderRef.current = null;
+    try {
+      streamRef.current?.getTracks().forEach(t => t.stop());
+    } catch {}
+    streamRef.current = null;
+    try {
+      audioCtxRef.current?.close();
+    } catch {}
+    audioCtxRef.current = null;
+    analyserRef.current = null;
+  };
+
+  const stopSpeechAndLlm = () => {
+    try {
+      chatAbortRef.current?.abort();
+    } catch {}
+    chatAbortRef.current = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    activeUtterancesRef.current = 0;
+    streamFinishedRef.current = true;
+  };
+
+  const pickItalianVoice = (): SpeechSynthesisVoice | null => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const itVoices = voices.filter(v => v.lang.toLowerCase().startsWith('it'));
+    if (!itVoices.length) return voices[0] || null;
+    return (
+      itVoices.find(v => /google|natural|neural|elsa|diego|isabella|alice/i.test(v.name)) ||
+      itVoices[0]
+    );
+  };
+
+  const speakSentence = (rawSentence: string) => {
+    if (closedRef.current || ttsMutedRef.current) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const clean = stripMarkdownForSpeech(rawSentence);
+    if (!clean || clean.length < 2) return;
+
+    const utter = new SpeechSynthesisUtterance(clean);
+    const voice = pickItalianVoice();
+    if (voice) {
+      utter.voice = voice;
+      utter.lang = voice.lang;
+    } else {
+      utter.lang = 'it-IT';
+    }
+    utter.rate = ttsRateRef.current;
+    utter.pitch = 1.0;
+
+    activeUtterancesRef.current += 1;
+    updatePhase('speaking');
+    utter.onend = () => {
+      activeUtterancesRef.current = Math.max(0, activeUtterancesRef.current - 1);
+      ttsQueueDoneCheckRef.current();
+    };
+    utter.onerror = () => {
+      activeUtterancesRef.current = Math.max(0, activeUtterancesRef.current - 1);
+      ttsQueueDoneCheckRef.current();
+    };
+    window.speechSynthesis.speak(utter);
+  };
+
+  const startFreshRecorder = () => {
+    if (closedRef.current || !streamRef.current || mutedRef.current) return;
+    if (phaseRef.current !== 'listening') return;
+
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        return;
+      }
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const chosenMime = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
+      const rec = chosenMime ? new MediaRecorder(streamRef.current, { mimeType: chosenMime }) : new MediaRecorder(streamRef.current);
+
+      chunksRef.current = [];
+      speechStartedRef.current = false;
+      speechStartTsRef.current = 0;
+      lastVoiceTsRef.current = 0;
+      recorderStartTsRef.current = Date.now();
+      discardOnStopRef.current = false;
+
+      rec.ondataavailable = ev => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      rec.onstop = async () => {
+        const shouldDiscard = discardOnStopRef.current || closedRef.current;
+        const hadSpeech = speechStartedRef.current;
+        const blobParts = chunksRef.current.slice();
+        const recMime = rec.mimeType || chosenMime || 'audio/webm';
+        chunksRef.current = [];
+        recorderRef.current = null;
+
+        if (shouldDiscard || !hadSpeech || !blobParts.length) {
+          if (!closedRef.current && !mutedRef.current && phaseRef.current === 'listening') {
+            startFreshRecorder();
+          }
+          return;
+        }
+
+        const audioBlob = new Blob(blobParts, { type: recMime });
+        if (audioBlob.size < 1200) {
+          if (!closedRef.current && !mutedRef.current && phaseRef.current === 'listening') {
+            startFreshRecorder();
+          }
+          return;
+        }
+
+        await processRecordedTurn(audioBlob, recMime);
+      };
+
+      recorderRef.current = rec;
+      rec.start(150);
+    } catch (e: any) {
+      setStatusNote(`Errore registrazione audio: ${e?.message || e}`);
+      updatePhase('error');
+    }
+  };
+
+  const processRecordedTurn = async (audioBlob: Blob, mime: string) => {
+    if (closedRef.current) return;
+    updatePhase('transcribing');
+    setStatusNote('Trascrizione vocale con Whisper...');
+
+    try {
+      const arrayBuf = await audioBlob.arrayBuffer();
+      const sttRes = await fetch(apiBase(`/api/voice/stt?language=it&mime=${encodeURIComponent(mime)}`), {
+        method: 'POST',
+        headers: { 'Content-Type': mime || 'audio/webm' },
+        body: arrayBuf,
+      });
+
+      if (!sttRes.ok) {
+        const errJson = await sttRes.json().catch(() => ({}));
+        throw new Error(errJson.detail || `Errore STT HTTP ${sttRes.status}`);
+      }
+
+      const sttData = await sttRes.json();
+      const spokenText = (sttData.text || '').trim();
+      // Ignora allucinazioni tipiche di Whisper sul silenzio breve
+      if (!spokenText || spokenText.length < 2 || /^(sottotitoli|amara\.org|grazie\.?|allora\.?)$/i.test(spokenText)) {
+        if (!closedRef.current) {
+          setStatusNote('In ascolto...');
+          updatePhase(mutedRef.current ? 'muted' : 'listening');
+          if (!mutedRef.current) startFreshRecorder();
+        }
+        return;
+      }
+
+      setUserTranscript(spokenText);
+      setAssistantTranscript('');
+      updatePhase('thinking');
+      setStatusNote('Elaborazione risposta AI...');
+
+      const cid = conversationId || (await ensureConversationId());
+      if (!cid || closedRef.current) {
+        throw new Error('Impossibile creare la conversazione');
+      }
+
+      const controller = new AbortController();
+      chatAbortRef.current = controller;
+      streamFinishedRef.current = false;
+      activeUtterancesRef.current = 0;
+
+      ttsQueueDoneCheckRef.current = () => {
+        if (closedRef.current) return;
+        if (streamFinishedRef.current && activeUtterancesRef.current === 0) {
+          if (phaseRef.current === 'speaking' || phaseRef.current === 'thinking') {
+            setStatusNote(mutedRef.current ? 'Microfono in pausa' : 'In ascolto...');
+            updatePhase(mutedRef.current ? 'muted' : 'listening');
+            if (!mutedRef.current) startFreshRecorder();
+          }
+        }
+      };
+
+      const chatRes = await fetch(apiBase(`/api/conversations/${cid}/chat`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: spokenText,
+          model: selectedModel,
+          web_search: webSearch,
+          agent_mode: agentMode,
+          agent_access_level: agentAccessLevel,
+          reasoning_effort: reasoningEffort,
+          voice_mode: true,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!chatRes.ok || !chatRes.body) {
+        throw new Error(`Errore LLM HTTP ${chatRes.status}`);
+      }
+
+      const reader = chatRes.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let sseBuf = '';
+      let sentenceBuf = '';
+      let fullReply = '';
+      let fullReasoning = '';
+      let finalTelemetry: any = null;
+      let finalTools: any[] = [];
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuf += decoder.decode(value, { stream: true });
+        const lines = sseBuf.split('\n');
+        sseBuf = lines.pop() || '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data: ')) continue;
+          const payloadStr = line.slice(6);
+          if (payloadStr === '[DONE]') continue;
+          try {
+            const ev = JSON.parse(payloadStr);
+            if (ev.type === 'reasoning' && ev.delta) {
+              fullReasoning += ev.delta;
+            } else if (ev.type === 'content' && ev.delta) {
+              fullReply += ev.delta;
+              setAssistantTranscript(fullReply);
+              sentenceBuf += ev.delta;
+
+              // Estrae frasi complete per parlare subito in streaming
+              while (true) {
+                const match = sentenceBuf.match(/^([\s\S]{16,}?(?:[.!?]+(?:\s+|$)|\n+))/);
+                if (!match) break;
+                const chunk = match[1];
+                sentenceBuf = sentenceBuf.slice(chunk.length);
+                speakSentence(chunk);
+              }
+            } else if (ev.type === 'status' && ev.message) {
+              setStatusNote(ev.message);
+            } else if (ev.type === 'done') {
+              if (ev.content) {
+                fullReply = ev.content;
+                setAssistantTranscript(fullReply);
+              }
+              if (ev.telemetry) finalTelemetry = ev.telemetry;
+              if (ev.tool_events) finalTools = ev.tool_events;
+            }
+          } catch {}
+        }
+      }
+
+      if (sentenceBuf.trim()) {
+        speakSentence(sentenceBuf.trim());
+        sentenceBuf = '';
+      }
+
+      streamFinishedRef.current = true;
+      onTurnComplete(cid, {
+        userText: spokenText,
+        assistantText: fullReply,
+        reasoningText: fullReasoning || undefined,
+        telemetry: finalTelemetry,
+        toolEvents: finalTools,
+      });
+
+      if (ttsMutedRef.current || activeUtterancesRef.current === 0) {
+        ttsQueueDoneCheckRef.current();
+      } else {
+        setStatusNote('In riproduzione vocale (tocca l’orb per interrompere)...');
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || closedRef.current) return;
+      setStatusNote(`Errore: ${err?.message || err}`);
+      if (!closedRef.current) {
+        updatePhase(mutedRef.current ? 'muted' : 'listening');
+        if (!mutedRef.current) startFreshRecorder();
+      }
+    } finally {
+      chatAbortRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!open) {
+      closedRef.current = true;
+      stopSpeechAndLlm();
+      stopAllAudioHardware();
+      return;
+    }
+
+    closedRef.current = false;
+    setMuted(false);
+    mutedRef.current = false;
+    setUserTranscript('');
+    setAssistantTranscript('');
+    updatePhase('connecting');
+    setStatusNote('Preparazione microfono e Whisper locale...');
+
+    // Warm-up Whisper + controllo URL HTTPS
+    fetch(apiBase('/api/voice/warmup'), { method: 'POST' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => d && setSttInfo(d))
+      .catch(() => {});
+    fetch(apiBase('/api/voice/status'))
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => d && setSttInfo(d))
+      .catch(() => {});
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+    }
+
+    const initMic = async () => {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        updatePhase('blocked');
+        setStatusNote(
+          !window.isSecureContext
+            ? 'Il browser richiede HTTPS per aprire microfono e audio Live da remoto.'
+            : 'Microfono non supportato su questo browser.'
+        );
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        if (closedRef.current) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        source.connect(analyser);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+
+        const dataArr = new Uint8Array(analyser.fftSize);
+        updatePhase('listening');
+        setStatusNote('In ascolto... parla naturalmente');
+        startFreshRecorder();
+
+        vadTimerRef.current = window.setInterval(() => {
+          if (closedRef.current || !analyserRef.current) return;
+          analyserRef.current.getByteTimeDomainData(dataArr);
+          let sumSq = 0;
+          for (let i = 0; i < dataArr.length; i++) {
+            const norm = (dataArr[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / dataArr.length);
+          const scaled = Math.min(1, rms * 9.5);
+          setMicLevel(phaseRef.current === 'listening' && !mutedRef.current ? scaled : 0);
+
+          if (phaseRef.current !== 'listening' || mutedRef.current) return;
+          const now = Date.now();
+
+          if (rms > 0.022) {
+            if (!speechStartedRef.current) {
+              speechStartedRef.current = true;
+              speechStartTsRef.current = now;
+              setStatusNote('Ti sto ascoltando...');
+            }
+            lastVoiceTsRef.current = now;
+          } else if (speechStartedRef.current) {
+            const silenceMs = now - lastVoiceTsRef.current;
+            const spokenMs = now - speechStartTsRef.current;
+            if (silenceMs >= 1150 && spokenMs >= 380) {
+              if (recorderRef.current && recorderRef.current.state === 'recording') {
+                discardOnStopRef.current = false;
+                recorderRef.current.stop();
+              }
+            }
+          } else {
+            // Nessuna voce per 6s: ricicla il container senza inviare a Whisper
+            if (now - recorderStartTsRef.current > 6000 && recorderRef.current?.state === 'recording') {
+              discardOnStopRef.current = true;
+              recorderRef.current.stop();
+            }
+          }
+        }, 65);
+      } catch (err: any) {
+        updatePhase('blocked');
+        setStatusNote(`Permesso microfono negato o non disponibile: ${err?.message || err}`);
+      }
+    };
+
+    initMic();
+
+    return () => {
+      closedRef.current = true;
+      stopSpeechAndLlm();
+      stopAllAudioHardware();
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  const httpsTargetUrl =
+    sttInfo?.tailscale_https_url || (tailscaleDns ? `https://${tailscaleDns}:8443` : null);
+
+  const handleOrbTap = () => {
+    if (phase === 'speaking' || phase === 'thinking') {
+      stopSpeechAndLlm();
+      setStatusNote(muted ? 'Microfono in pausa' : 'Interrotto. In ascolto...');
+      updatePhase(muted ? 'muted' : 'listening');
+      if (!muted) startFreshRecorder();
+      return;
+    }
+    if (phase === 'listening' && recorderRef.current?.state === 'recording') {
+      speechStartedRef.current = true;
+      discardOnStopRef.current = false;
+      recorderRef.current.stop();
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    mutedRef.current = next;
+    if (next) {
+      if (recorderRef.current && recorderRef.current.state === 'recording') {
+        discardOnStopRef.current = true;
+        recorderRef.current.stop();
+      }
+      if (phase === 'listening') {
+        updatePhase('muted');
+        setStatusNote('Microfono disattivato');
+      }
+    } else {
+      if (phase === 'muted' || phase === 'listening') {
+        updatePhase('listening');
+        setStatusNote('In ascolto...');
+        startFreshRecorder();
+      }
+    }
+  };
+
+  const orbScale =
+    phase === 'listening'
+      ? 1 + micLevel * 0.42
+      : phase === 'speaking'
+      ? 1.15
+      : phase === 'thinking' || phase === 'transcribing'
+      ? 1.06
+      : 0.95;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#131314] text-[#e3e3e3] flex flex-col justify-between p-4 sm:p-6 select-none">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between gap-2 max-w-2xl w-full mx-auto">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-full bg-[#1e1f20] border border-white/10 flex items-center justify-center shrink-0">
+            <Sparkles className="h-4 w-4 text-blue-400" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-[#e3e3e3] flex items-center gap-2">
+              <span>OmniLocal Live</span>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">
+                {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'small'} (${sttInfo.device || 'cpu'})` : 'Whisper in avvio'}
+              </span>
+            </div>
+            <div className="text-[11px] text-[#8e918f] truncate">{selectedModel}</div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTtsRate(r => (r >= 1.25 ? 0.95 : Number((r + 0.15).toFixed(2))))}
+            className="px-2.5 py-1.5 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-xs font-mono text-[#c4c7c5] cursor-pointer"
+            title="Velocità voce AI"
+          >
+            {ttsRate.toFixed(2)}x
+          </button>
+          <button
+            type="button"
+            onClick={() => setTtsMuted(v => !v)}
+            className="p-2 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-[#c4c7c5] cursor-pointer"
+            title={ttsMuted ? 'Riattiva voce AI' : 'Silenzia voce AI'}
+          >
+            {ttsMuted ? <VolumeX className="h-4 w-4 text-amber-400" /> : <Volume2 className="h-4 w-4 text-blue-300" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-[#c4c7c5] cursor-pointer"
+            title="Chiudi Live"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Center Gemini Orb & Live Transcripts */}
+      <div className="flex-1 flex flex-col items-center justify-center max-w-xl w-full mx-auto gap-6 py-4 overflow-hidden">
+        {phase === 'blocked' ? (
+          <div className="w-full rounded-2xl bg-[#1e1f20] border border-amber-500/30 p-5 text-center space-y-3">
+            <div className="w-12 h-12 rounded-full bg-amber-500/15 text-amber-300 flex items-center justify-center mx-auto">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h3 className="text-base font-semibold text-white">Microfono bloccato su HTTP non cifrato</h3>
+            <p className="text-xs text-[#c4c7c5] leading-relaxed">{statusNote}</p>
+            {httpsTargetUrl && (
+              <a
+                href={httpsTargetUrl}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Apri su HTTPS Tailscale ({httpsTargetUrl})
+              </a>
+            )}
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={handleOrbTap}
+              className="relative flex items-center justify-center w-48 h-48 cursor-pointer focus:outline-none group"
+              title={
+                phase === 'speaking' || phase === 'thinking'
+                  ? 'Tocca per interrompere'
+                  : 'Tocca per inviare subito'
+              }
+            >
+              <div
+                className="absolute inset-0 rounded-full blur-2xl opacity-55 transition-transform duration-150"
+                style={{
+                  transform: `scale(${orbScale})`,
+                  background:
+                    phase === 'speaking'
+                      ? 'radial-gradient(circle, #a8c7fa 0%, #9b72cb 45%, #d96570 80%, transparent 100%)'
+                      : phase === 'thinking' || phase === 'transcribing'
+                      ? 'radial-gradient(circle, #c2e7ff 0%, #7c3aed 55%, transparent 100%)'
+                      : 'radial-gradient(circle, #4285f4 0%, #1a73e8 45%, #004a77 75%, transparent 100%)',
+                }}
+              />
+              <div
+                className={`relative w-32 h-32 rounded-full flex items-center justify-center border border-white/20 shadow-2xl transition-transform duration-150 ${
+                  phase === 'thinking' || phase === 'transcribing' ? 'animate-pulse' : ''
+                }`}
+                style={{
+                  transform: `scale(${Math.min(1.22, 0.94 + micLevel * 0.25)})`,
+                  background:
+                    phase === 'muted'
+                      ? '#282a2c'
+                      : 'linear-gradient(135deg, rgba(66,133,244,0.88), rgba(155,114,203,0.85), rgba(217,101,112,0.82))',
+                }}
+              >
+                {phase === 'muted' ? (
+                  <MicOff className="h-10 w-10 text-zinc-400" />
+                ) : phase === 'speaking' ? (
+                  <Volume2 className="h-10 w-10 text-white animate-pulse" />
+                ) : (
+                  <AudioWaveform className="h-10 w-10 text-white" />
+                )}
+              </div>
+            </button>
+
+            <div className="text-xs font-medium text-[#c2e7ff] tracking-wide text-center px-4">
+              {statusNote}
+            </div>
+
+            {(userTranscript || assistantTranscript) && (
+              <div className="w-full max-h-48 overflow-y-auto rounded-2xl bg-[#1e1f20]/90 border border-white/[0.08] p-4 space-y-2.5 text-left">
+                {userTranscript && (
+                  <p className="text-xs text-[#9aa0a6]">
+                    <span className="font-semibold text-[#c2e7ff]">Tu: </span>
+                    {userTranscript}
+                  </p>
+                )}
+                {assistantTranscript && (
+                  <p className="text-sm text-[#e3e3e3] leading-relaxed">
+                    {assistantTranscript}
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Bottom Controls */}
+      <div className="flex items-center justify-center gap-5 pb-2 max-w-md w-full mx-auto">
+        <button
+          type="button"
+          onClick={toggleMute}
+          className={`h-14 w-14 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+            muted ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40' : 'bg-[#1e1f20] hover:bg-[#282a2c] text-[#e3e3e3] border border-white/10'
+          }`}
+          title={muted ? 'Riattiva microfono' : 'Metti in muto'}
+        >
+          {muted ? <MicOff className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
+        </button>
+
+        {phase === 'listening' && (
+          <button
+            type="button"
+            onClick={handleOrbTap}
+            className="h-14 px-5 rounded-full bg-[#004a77] hover:bg-[#005f99] text-[#c2e7ff] text-xs font-semibold flex items-center gap-2 cursor-pointer transition-all"
+            title="Invia frase registrata subito"
+          >
+            <Send className="h-4 w-4" />
+            Invia ora
+          </button>
+        )}
+
+        {(phase === 'speaking' || phase === 'thinking') && (
+          <button
+            type="button"
+            onClick={handleOrbTap}
+            className="h-14 px-5 rounded-full bg-[#282a2c] hover:bg-[#333537] text-[#e3e3e3] text-xs font-semibold flex items-center gap-2 cursor-pointer border border-white/10 transition-all"
+          >
+            Interrompi
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-14 w-14 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow-lg cursor-pointer transition-all"
+          title="Termina Live"
+        >
+          <PhoneOff className="h-6 w-6" />
+        </button>
+      </div>
+    </div>
+  );
+};

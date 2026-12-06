@@ -23,6 +23,7 @@ import httpx
 import numpy as np
 
 import database
+from ml_client import ml_client
 
 logger = logging.getLogger("omnilocal.memory")
 
@@ -97,112 +98,28 @@ def _fast_multilingual_vec(text: str) -> np.ndarray:
     return vec
 
 
-def _find_embed_python() -> Optional[str]:
-    env_py = os.environ.get("OMNILOCAL_EMBED_PYTHON", "").strip()
-    if env_py and Path(env_py).is_file():
-        return env_py
-    candidates = [
-        Path.home() / ".unsloth" / "studio" / "unsloth_studio" / "Scripts" / "python.exe",
-        Path.home() / ".unsloth" / "studio" / "unsloth_studio" / "bin" / "python",
-        Path(sys.executable),
-    ]
-    for c in candidates:
-        if c.is_file():
-            # Verifica rapida esistenza cartella sentence_transformers senza import pesante
-            sp_dir = c.parent.parent / "Lib" / "site-packages" / "sentence_transformers"
-            sp_posix = c.parent.parent / "lib"
-            if sp_dir.is_dir() or any(sp_posix.glob("python*/site-packages/sentence_transformers")):
-                return str(c)
-    return None
-
-
 class _NeuralEmbedClient:
-    """Client persistente non-bloccante per bge-small-en-v1.5 su CPU tramite embed_worker.py."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._proc: Optional[subprocess.Popen] = None
-        self._ready = False
-        self._starting = False
-        self._failed = False
-        self._req_id = 0
+    """Wrapper su ml_client unificato (zero processi Python duplicati)."""
 
     def start_background(self):
-        with self._lock:
-            if self._ready or self._starting or self._failed:
-                return
-            py_bin = _find_embed_python()
-            worker_path = Path(__file__).resolve().parent / "embed_worker.py"
-            if not py_bin or not worker_path.is_file():
-                self._failed = True
-                return
-            self._starting = True
-
-        def _boot():
-            try:
-                flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-                proc = subprocess.Popen(
-                    [py_bin, str(worker_path)],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    bufsize=1,
-                    creationflags=flags,
-                )
-                first_line = proc.stdout.readline() if proc.stdout else ""
-                info = json.loads(first_line) if first_line else {}
-                if info.get("ready"):
-                    with self._lock:
-                        self._proc = proc
-                        self._ready = True
-                        self._starting = False
-                    logger.info(f"Semantic Embedder pronto su CPU: {info.get('model')} ({info.get('dim')}d)")
-                    # Backfill vettori neurali sui ricordi esistenti e indicizza progetti
-                    try:
-                        backfill_missing_embeddings()
-                    except Exception as e:
-                        logger.debug(f"Backfill embeddings error: {e}")
-                    return
-                proc.terminate()
-                raise RuntimeError(info.get("error", "Worker non pronto"))
-            except Exception as e:
-                logger.info(f"Embedder neurale opzionale non attivo ({e}); uso vettori NumPy ibridi.")
-                with self._lock:
-                    self._starting = False
-                    self._failed = True
-
-        threading.Thread(target=_boot, daemon=True).start()
+        ml_client.start_background(on_ready=lambda: backfill_missing_embeddings())
 
     @property
     def is_ready(self) -> bool:
-        return self._ready and self._proc is not None and self._proc.poll() is None
+        return ml_client.embed_ready
 
     def encode_batch(self, texts: List[str]) -> Optional[List[bytes]]:
         if not texts or not self.is_ready:
             return None
-        with self._lock:
-            if not self.is_ready:
+        try:
+            res = ml_client.request({"op": "embed", "texts": texts})
+            vecs = res.get("vectors")
+            if not isinstance(vecs, list) or len(vecs) != len(texts):
                 return None
-            try:
-                self._req_id += 1
-                rid = self._req_id
-                payload = json.dumps({"id": rid, "texts": texts}, ensure_ascii=False) + "\n"
-                assert self._proc and self._proc.stdin and self._proc.stdout
-                self._proc.stdin.write(payload)
-                self._proc.stdin.flush()
-                line = self._proc.stdout.readline()
-                if not line:
-                    raise EOFError("EOF embed_worker")
-                res = json.loads(line)
-                vecs = res.get("vectors")
-                if not isinstance(vecs, list) or len(vecs) != len(texts):
-                    return None
-                return [np.asarray(v, dtype=np.float32).tobytes() for v in vecs]
-            except Exception as e:
-                logger.warning(f"Errore embed_worker ({e}), passo a fallback NumPy.")
-                self._ready = False
-                return None
+            return [np.asarray(v, dtype=np.float32).tobytes() for v in vecs]
+        except Exception as e:
+            logger.warning(f"Errore embedder unificato ({e}), passo a fallback NumPy.")
+            return None
 
 
 _EMBEDDER = _NeuralEmbedClient()
