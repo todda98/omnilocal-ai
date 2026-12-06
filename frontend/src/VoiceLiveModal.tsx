@@ -25,6 +25,15 @@ export interface VoiceLiveTurnResult {
   toolEvents?: any[];
 }
 
+interface VoiceOption {
+  id: string;
+  name: string;
+  label: string;
+  gender?: string;
+  quality?: string;
+  downloaded?: boolean;
+}
+
 interface VoiceLiveModalProps {
   open: boolean;
   onClose: () => void;
@@ -36,6 +45,8 @@ interface VoiceLiveModalProps {
   agentMode: boolean;
   agentAccessLevel: 'standard' | 'full';
   reasoningEffort: string;
+  ttsVoice: string;
+  onChangeTtsVoice: (voiceId: string) => void;
   tailscaleDns?: string | null;
   onTurnComplete: (convId: string, result: VoiceLiveTurnResult) => void;
 }
@@ -53,6 +64,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   agentMode,
   agentAccessLevel,
   reasoningEffort,
+  ttsVoice,
+  onChangeTtsVoice,
   tailscaleDns,
   onTurnComplete,
 }) => {
@@ -61,6 +74,11 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const [muted, setMuted] = useState(false);
   const [ttsMuted, setTtsMuted] = useState(false);
   const [ttsRate, setTtsRate] = useState(1.05);
+  const [voicesList, setVoicesList] = useState<VoiceOption[]>([
+    { id: 'it_IT-paola-medium', name: 'Paola', label: 'Paola (Femminile)' },
+    { id: 'it_IT-serena-high', name: 'Serena HD', label: 'Serena HD (Alta Qualità)' },
+    { id: 'it_IT-riccardo-x_low', name: 'Riccardo', label: 'Riccardo (Maschile)' },
+  ]);
   const [userTranscript, setUserTranscript] = useState('');
   const [assistantTranscript, setAssistantTranscript] = useState('');
   const [statusNote, setStatusNote] = useState('Avvio microfono, Whisper e voce Piper IT...');
@@ -77,6 +95,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const mutedRef = useRef(false);
   const ttsMutedRef = useRef(false);
   const ttsRateRef = useRef(1.05);
+  const ttsVoiceRef = useRef(ttsVoice || 'it_IT-paola-medium');
   const closedRef = useRef(false);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -114,6 +133,10 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   useEffect(() => {
     ttsRateRef.current = ttsRate;
   }, [ttsRate]);
+
+  useEffect(() => {
+    ttsVoiceRef.current = ttsVoice || 'it_IT-paola-medium';
+  }, [ttsVoice]);
 
   const releaseMicHardware = () => {
     if (vadTimerRef.current !== null) {
@@ -488,12 +511,19 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         }
       },
       () => resumeListeningIfDone(),
-      errMsg => setStatusNote(errMsg)
+      errMsg => setStatusNote(errMsg),
+      () => ttsVoiceRef.current
     );
 
-    fetch(apiBase('/api/voice/warmup'), { method: 'POST' })
+    fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(ttsVoiceRef.current)}`), { method: 'POST' })
       .then(r => (r.ok ? r.json() : null))
       .then(d => d && setSttInfo(d))
+      .catch(() => {});
+    fetch(apiBase('/api/voice/voices'))
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (d?.voices?.length) setVoicesList(d.voices);
+      })
       .catch(() => {});
     fetch(apiBase('/api/voice/status'))
       .then(r => (r.ok ? r.json() : null))
@@ -574,9 +604,24 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">
                 {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'base'}` : 'Whisper...'}
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300">
-                {sttInfo?.tts_ready ? 'Voce Paola IT' : 'Piper IT...'}
-              </span>
+              <select
+                value={ttsVoice || 'it_IT-paola-medium'}
+                onChange={e => {
+                  const vid = e.target.value;
+                  unlockSharedAudioSync();
+                  ttsVoiceRef.current = vid;
+                  onChangeTtsVoice(vid);
+                  fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
+                }}
+                className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
+                title="Cambia voce AI"
+              >
+                {voicesList.map(v => (
+                  <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
+                    {v.name} ({v.gender === 'M' ? 'M' : 'F'})
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="text-[11px] text-[#8e918f] truncate">{selectedModel}</div>
           </div>

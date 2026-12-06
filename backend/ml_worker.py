@@ -55,14 +55,20 @@ def _decode_audio_pyav(audio_path: str):
         container.close()
 
 
-def _find_piper_onnx() -> str | None:
+def _find_piper_onnx(voice_id: str) -> str | None:
     env_p = os.environ.get("OMNILOCAL_PIPER_ONNX", "").strip()
-    if env_p and os.path.isfile(env_p):
+    if env_p and os.path.isfile(env_p) and voice_id in os.path.basename(env_p):
         return env_p
     proj_piper = Path(__file__).resolve().parent.parent / "models" / "piper"
     if proj_piper.is_dir():
-        for f in sorted(proj_piper.rglob("*.onnx")):
+        exact = proj_piper / f"{voice_id}.onnx"
+        if exact.is_file():
+            return str(exact)
+        for f in sorted(proj_piper.rglob(f"{voice_id}.onnx")):
             if f.is_file():
+                return str(f)
+        for f in sorted(proj_piper.rglob("*.onnx")):
+            if f.is_file() and voice_id in f.stem:
                 return str(f)
     return None
 
@@ -73,8 +79,8 @@ def main():
     embed_dim = 384
     whisper_model = None
     whisper_name = os.environ.get("OMNILOCAL_WHISPER_MODEL", "base").strip() or "base"
-    tts_voice = None
-    tts_model_name = os.environ.get("OMNILOCAL_PIPER_VOICE", "it_IT-paola-medium").strip() or "it_IT-paola-medium"
+    tts_voices = {}
+    tts_default_voice = os.environ.get("OMNILOCAL_PIPER_VOICE", "it_IT-paola-medium").strip() or "it_IT-paola-medium"
 
     try:
         if bge_dir:
@@ -107,30 +113,33 @@ def main():
             whisper_model = whisper.load_model(whisper_name, device="cpu")
         return whisper_model
 
-    def _ensure_tts():
-        nonlocal tts_voice
-        if tts_voice is None:
-            from piper_tts.voice import PiperVoice
+    def _ensure_tts(voice_id: str | None = None):
+        vid = (voice_id or tts_default_voice).strip() or tts_default_voice
+        if vid in tts_voices:
+            return tts_voices[vid], vid
+        from piper_tts.voice import PiperVoice
 
-            onnx_path = _find_piper_onnx()
-            if not onnx_path:
-                # Auto-download prima volta nella cartella ./models/piper/
-                import subprocess
+        onnx_path = _find_piper_onnx(vid)
+        if not onnx_path:
+            import subprocess
 
-                piper_dir = Path(__file__).resolve().parent.parent / "models" / "piper"
-                piper_dir.mkdir(parents=True, exist_ok=True)
-                subprocess.run(
-                    [sys.executable, "-m", "piper_tts.download_voices", "--data-dir", str(piper_dir), tts_model_name],
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=180,
-                )
-                onnx_path = _find_piper_onnx()
-            if not onnx_path:
-                raise FileNotFoundError(f"Modello vocale Piper {tts_model_name} non trovato")
-            tts_voice = PiperVoice.load(onnx_path, use_cuda=False)
-        return tts_voice
+            piper_dir = Path(__file__).resolve().parent.parent / "models" / "piper"
+            piper_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [sys.executable, "-m", "piper.download_voices", "--data-dir", str(piper_dir), vid],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=180,
+            )
+            onnx_path = _find_piper_onnx(vid)
+        if not onnx_path:
+            raise FileNotFoundError(f"Modello vocale Piper {vid} non trovato")
+        if len(tts_voices) >= 2:
+            oldest_key = next(iter(tts_voices))
+            tts_voices.pop(oldest_key, None)
+        tts_voices[vid] = PiperVoice.load(onnx_path, use_cuda=False)
+        return tts_voices[vid], vid
 
     for line in sys.stdin:
         raw = line.strip()
@@ -165,8 +174,8 @@ def main():
                 continue
 
             if op == "warmup_tts":
-                _ensure_tts()
-                sys.stdout.write(json.dumps({"id": req_id, "tts_ready": True, "voice": tts_model_name}) + "\n")
+                _, vid = _ensure_tts(req.get("voice"))
+                sys.stdout.write(json.dumps({"id": req_id, "tts_ready": True, "voice": vid}) + "\n")
                 sys.stdout.flush()
                 continue
 
@@ -177,7 +186,7 @@ def main():
                     sys.stdout.write(json.dumps({"id": req_id, "wav_b64": ""}) + "\n")
                     sys.stdout.flush()
                     continue
-                tv = _ensure_tts()
+                tv, vid = _ensure_tts(req.get("voice"))
                 from piper_tts.config import SynthesisConfig
 
                 length_scale = max(0.65, min(1.45, 1.0 / max(0.5, speed)))
@@ -186,7 +195,7 @@ def main():
                 with wave.open(buf, "wb") as wf:
                     tv.synthesize_wav(text, wf, syn_config=syn_cfg)
                 wav_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-                sys.stdout.write(json.dumps({"id": req_id, "wav_b64": wav_b64, "voice": tts_model_name}) + "\n")
+                sys.stdout.write(json.dumps({"id": req_id, "wav_b64": wav_b64, "voice": vid}) + "\n")
                 sys.stdout.flush()
                 continue
 

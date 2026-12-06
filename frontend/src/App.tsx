@@ -204,6 +204,7 @@ interface GlobalSettings {
   agent_mode: 'on' | 'off';
   agent_access_level: 'standard' | 'full';
   memory_enabled?: 'on' | 'off';
+  tts_voice?: string;
   restriction_level: 'uncensored' | 'helpful' | 'coder';
   default_chat_model?: string;
   default_image_model?: string;
@@ -389,6 +390,7 @@ export default function App() {
     agent_mode: 'on',
     agent_access_level: 'full',
     memory_enabled: 'on',
+    tts_voice: 'it_IT-paola-medium',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -433,6 +435,11 @@ export default function App() {
   });
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const chatTtsRef = useRef<StreamingTtsQueue | null>(null);
+  const [availableVoices, setAvailableVoices] = useState<Array<{ id: string; name: string; label: string; gender?: string; quality?: string; downloaded?: boolean }>>([
+    { id: 'it_IT-paola-medium', name: 'Paola', label: 'Paola (Femminile • Equilibrata)' },
+    { id: 'it_IT-serena-high', name: 'Serena HD', label: 'Serena HD (Femminile • Alta Qualità)' },
+    { id: 'it_IT-riccardo-x_low', name: 'Riccardo', label: 'Riccardo (Maschile • Rapida)' },
+  ]);
 
   // Stati Sezione Media & Immagini (Diffusers Standalone)
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
@@ -660,6 +667,7 @@ export default function App() {
           agent_mode: data.agent_mode || 'on',
           agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
           memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
+          tts_voice: data.tts_voice || 'it_IT-paola-medium',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -1371,7 +1379,8 @@ export default function App() {
         }
       },
       () => setSpeakingMsgId(prev => (prev === msgId ? null : prev)),
-      errMsg => setWebSearchProgress(errMsg)
+      errMsg => setWebSearchProgress(errMsg),
+      () => settings.tts_voice || 'it_IT-paola-medium'
     );
     chatTtsRef.current = q;
     const sentences = text.match(/[\s\S]{1,350}?(?:[.!?]+(?:\s+|$)|\n+|$)/g) || [text];
@@ -1596,7 +1605,8 @@ export default function App() {
             }
           },
           () => setSpeakingMsgId(prev => (prev === streamMsgId ? null : prev)),
-          errMsg => setWebSearchProgress(errMsg)
+          errMsg => setWebSearchProgress(errMsg),
+          () => settings.tts_voice || 'it_IT-paola-medium'
         );
       }
 
@@ -2241,6 +2251,9 @@ export default function App() {
     fetchModels();
     fetchSettings();
     fetchMemories();
+    fetch(getApi('/api/voice/voices')).then(r => (r.ok ? r.json() : null)).then(d => {
+      if (d?.voices?.length) setAvailableVoices(d.voices);
+    }).catch(() => {});
     fetchConversations();
     fetchImageModels();
     fetchGgufCatalog();
@@ -6141,6 +6154,39 @@ export default function App() {
                 {/* TOGGLE AGENTE SISTEMA UNIVERSALE NELLA SEZIONE IMPOSTAZIONI */}
                 {renderAgentPermissionControls()}
 
+                {/* VOCE AI (PIPER TTS LOCALE) */}
+                <div className="pt-3 border-t border-zinc-800/60 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                      <Volume2 className="h-4 w-4 text-purple-400" />
+                      Voce AI (Piper TTS Locale)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSpeakText('test-voice-preview', 'Ciao! Questa è una prova della voce selezionata su OmniLocal.')}
+                      className="text-[11px] px-2.5 py-1 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 cursor-pointer flex items-center gap-1"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      Prova voce
+                    </button>
+                  </div>
+                  <select
+                    value={settings.tts_voice || 'it_IT-paola-medium'}
+                    onChange={e => {
+                      const vid = e.target.value;
+                      quickToggleSetting({ tts_voice: vid });
+                      fetch(getApi(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
+                    }}
+                    className="w-full bg-[#131314] border border-white/10 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-purple-400"
+                  >
+                    {availableVoices.map(v => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}{v.downloaded ? ' • Pronto' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 {/* MEMORIA PERSISTENTE GLOBALE CROSS-CHAT & CROSS-PROGETTO */}
                 <div className="pt-3 border-t border-zinc-800/60 space-y-3">
                   <div className="flex items-center justify-between">
@@ -6307,6 +6353,8 @@ export default function App() {
         agentMode={settings.agent_mode !== 'off'}
         agentAccessLevel={settings.agent_access_level || 'full'}
         reasoningEffort={settings.reasoning_effort || 'medium'}
+        ttsVoice={settings.tts_voice || 'it_IT-paola-medium'}
+        onChangeTtsVoice={vid => quickToggleSetting({ tts_voice: vid })}
         tailscaleDns={status?.tailscale_dns}
         onTurnComplete={handleVoiceTurnComplete}
       />

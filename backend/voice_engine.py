@@ -10,32 +10,49 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from ml_client import ml_client
 
 logger = logging.getLogger("omnilocal.voice")
+
+PIPER_VOICES_CATALOG: List[Dict[str, str]] = [
+    {"id": "it_IT-paola-medium", "name": "Paola", "label": "Paola (Femminile • Equilibrata)", "gender": "F", "quality": "medium"},
+    {"id": "it_IT-serena-high", "name": "Serena HD", "label": "Serena HD (Femminile • Alta Qualità)", "gender": "F", "quality": "high"},
+    {"id": "it_IT-riccardo-x_low", "name": "Riccardo", "label": "Riccardo (Maschile • Rapida)", "gender": "M", "quality": "x_low"},
+    {"id": "it_IT-serena-medium", "name": "Serena", "label": "Serena (Femminile • Leggera)", "gender": "F", "quality": "medium"},
+]
+
+
+def list_available_voices() -> List[Dict[str, Any]]:
+    piper_dir = Path(__file__).resolve().parent.parent / "models" / "piper"
+    out = []
+    for item in PIPER_VOICES_CATALOG:
+        vid = item["id"]
+        downloaded = (piper_dir / f"{vid}.onnx").is_file()
+        out.append({**item, "downloaded": downloaded})
+    return out
 
 
 def warmup_stt():
     ml_client.warmup_stt()
 
 
-def warmup_tts():
-    ml_client.warmup_tts()
+def warmup_tts(voice: Optional[str] = None):
+    ml_client.warmup_tts(voice=voice)
 
 
 def get_stt_status() -> Dict[str, Any]:
     return ml_client.get_stt_status()
 
 
-def synthesize_speech(text: str, speed: float = 1.05) -> bytes:
+def synthesize_speech(text: str, speed: float = 1.05, voice: Optional[str] = None) -> bytes:
     clean = " ".join((text or "").strip().split())
     if not clean:
         return b""
 
     if not ml_client.tts_ready:
-        ml_client.warmup_tts()
+        ml_client.warmup_tts(voice=voice)
         for _ in range(120):
             if ml_client.tts_ready:
                 break
@@ -44,7 +61,10 @@ def synthesize_speech(text: str, speed: float = 1.05) -> bytes:
                 raise RuntimeError(st["error"])
             time.sleep(0.25)
 
-    res = ml_client.request({"op": "tts", "text": clean[:2500], "speed": float(speed or 1.05)})
+    payload: Dict[str, Any] = {"op": "tts", "text": clean[:2500], "speed": float(speed or 1.05)}
+    if voice:
+        payload["voice"] = voice
+    res = ml_client.request(payload)
     if res.get("error"):
         raise RuntimeError(res["error"])
     wav_b64 = res.get("wav_b64") or ""

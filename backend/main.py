@@ -245,6 +245,7 @@ class SettingsUpdateRequest(BaseModel):
     agent_mode: str = "on"           # "on", "off"
     agent_access_level: str = "full"     # "full", "standard"
     memory_enabled: str = "on"       # "on", "off"
+    tts_voice: str = "it_IT-paola-medium"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -494,24 +495,33 @@ def api_voice_status():
     return st
 
 
+@app.get("/api/voice/voices")
+def api_voice_list():
+    active = get_settings().get("tts_voice", "it_IT-paola-medium")
+    return {"voices": voice_engine.list_available_voices(), "active_voice": active}
+
+
 @app.post("/api/voice/warmup")
-def api_voice_warmup():
+def api_voice_warmup(voice: Optional[str] = None):
+    active = voice or get_settings().get("tts_voice", "it_IT-paola-medium")
     voice_engine.warmup_stt()
-    voice_engine.warmup_tts()
+    voice_engine.warmup_tts(voice=active)
     return voice_engine.get_stt_status()
 
 
 class TtsRequest(BaseModel):
     text: str
     speed: float = 1.05
+    voice: Optional[str] = None
 
 
 @app.post("/api/voice/tts")
 async def api_voice_tts(req: TtsRequest):
     if not (req.text or "").strip():
         raise HTTPException(status_code=400, detail="Testo vuoto")
+    chosen_voice = (req.voice or get_settings().get("tts_voice") or "it_IT-paola-medium").strip()
     try:
-        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed)
+        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed, chosen_voice)
         return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Errore sintesi vocale Piper: {e}")

@@ -56,7 +56,8 @@ export function createStreamingTtsQueue(
   getSpeed: () => number,
   onSpeakingChange: (speaking: boolean) => void,
   onIdle?: () => void,
-  onError?: (msg: string) => void
+  onError?: (msg: string) => void,
+  getVoice?: () => string
 ): StreamingTtsQueue {
   const queue: Array<{ text: string; audioPromise: Promise<ArrayBuffer | null> }> = [];
   let running = false;
@@ -211,7 +212,11 @@ export function createStreamingTtsQueue(
     const audioPromise = fetch(apiBase('/api/voice/tts'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: clean, speed: getSpeed() }),
+      body: JSON.stringify({
+        text: clean,
+        speed: getSpeed(),
+        ...(getVoice?.() ? { voice: getVoice() } : {}),
+      }),
       signal: ctrl.signal,
     })
       .then(async res => {

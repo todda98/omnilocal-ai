@@ -193,8 +193,8 @@ class _UnifiedMlClient:
 
         threading.Thread(target=_warm, daemon=True).start()
 
-    def warmup_tts(self):
-        if self.tts_ready or self._tts_warming:
+    def warmup_tts(self, voice: Optional[str] = None):
+        if self._tts_warming or (self.tts_ready and (not voice or voice == self._tts_voice)):
             return
         self._tts_warming = True
         self.start_background()
@@ -208,7 +208,10 @@ class _UnifiedMlClient:
                         return
                     time.sleep(0.5)
                 if self.worker_alive:
-                    res = self.request({"op": "warmup_tts"})
+                    req: Dict[str, Any] = {"op": "warmup_tts"}
+                    if voice:
+                        req["voice"] = voice
+                    res = self.request(req)
                     if res.get("tts_ready"):
                         self._tts_ready = True
                         self._tts_voice = res.get("voice") or self._tts_voice

@@ -131,6 +131,7 @@ def init_db():
             "agent_mode": "on",
             "agent_access_level": "full",
             "memory_enabled": "on",
+            "tts_voice": "it_IT-paola-medium",
             "restriction_level": "uncensored",
             "default_chat_model": "Qwen3.8-27B-ABLITERATED-GGUF",
             "default_image_model": "unsloth/Qwen-Image-2.1",
