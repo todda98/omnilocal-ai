@@ -4,6 +4,7 @@ Delega la decodifica audio in-process (PyAV) e la trascrizione locale Whisper
 al processo condiviso `ml_worker.py` tramite `ml_client`, evitando duplicazioni DLL su Windows.
 """
 
+import base64
 import logging
 import shutil
 import tempfile
@@ -20,8 +21,34 @@ def warmup_stt():
     ml_client.warmup_stt()
 
 
+def warmup_tts():
+    ml_client.warmup_tts()
+
+
 def get_stt_status() -> Dict[str, Any]:
     return ml_client.get_stt_status()
+
+
+def synthesize_speech(text: str, speed: float = 1.05) -> bytes:
+    clean = " ".join((text or "").strip().split())
+    if not clean:
+        return b""
+
+    if not ml_client.tts_ready:
+        ml_client.warmup_tts()
+        for _ in range(120):
+            if ml_client.tts_ready:
+                break
+            st = ml_client.get_stt_status()
+            if not st.get("tts_warming") and st.get("error"):
+                raise RuntimeError(st["error"])
+            time.sleep(0.25)
+
+    res = ml_client.request({"op": "tts", "text": clean[:2500], "speed": float(speed or 1.05)})
+    if res.get("error"):
+        raise RuntimeError(res["error"])
+    wav_b64 = res.get("wav_b64") or ""
+    return base64.b64decode(wav_b64) if wav_b64 else b""
 
 
 def transcribe_audio(audio_bytes: bytes, mime: str = "audio/webm", language: str = "it") -> Dict[str, Any]:

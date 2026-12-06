@@ -45,7 +45,9 @@ import {
   Radio,
   AlertCircle,
   Mic,
-  AudioWaveform
+  AudioWaveform,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -58,6 +60,7 @@ import {
 import { ModelDiscoverBar } from './ModelDiscoverBar';
 import { MeshPanel } from './MeshPanel';
 import { VoiceLiveModal, type VoiceLiveTurnResult } from './VoiceLiveModal';
+import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from './ttsPlayer';
 
 interface Conversation {
   id: string;
@@ -421,6 +424,15 @@ export default function App() {
   const [voiceLiveOpen, setVoiceLiveOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
   const dictationRecRef = useRef<{ stop: () => void } | null>(null);
+  const [autoVoiceReply, setAutoVoiceReply] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omnilocal_auto_voice') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const chatTtsRef = useRef<StreamingTtsQueue | null>(null);
 
   // Stati Sezione Media & Immagini (Diffusers Standalone)
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
@@ -1341,9 +1353,56 @@ export default function App() {
     }
   };
 
+  const handleSpeakText = (msgId: string, text: string) => {
+    unlockSharedAudioSync();
+    if (speakingMsgId === msgId) {
+      chatTtsRef.current?.stop();
+      setSpeakingMsgId(null);
+      return;
+    }
+    chatTtsRef.current?.stop();
+    setSpeakingMsgId(msgId);
+    const q = createStreamingTtsQueue(
+      getApi,
+      () => 1.05,
+      speaking => {
+        if (!speaking) {
+          setSpeakingMsgId(prev => (prev === msgId ? null : prev));
+        }
+      },
+      () => setSpeakingMsgId(prev => (prev === msgId ? null : prev))
+    );
+    chatTtsRef.current = q;
+    // Suddivide per frasi per partenza vocale istantanea
+    const sentences = text.match(/[\s\S]{1,350}?(?:[.!?]+(?:\s+|$)|\n+|$)/g) || [text];
+    sentences.forEach(s => {
+      if (s.trim()) q.enqueue(s.trim());
+    });
+  };
+
+  const handleToggleAutoVoice = () => {
+    unlockSharedAudioSync();
+    const next = !autoVoiceReply;
+    setAutoVoiceReply(next);
+    try {
+      localStorage.setItem('omnilocal_auto_voice', next ? '1' : '0');
+    } catch {}
+    if (next) {
+      fetch(getApi('/api/voice/warmup'), { method: 'POST' }).catch(() => {});
+    } else {
+      chatTtsRef.current?.stop();
+      setSpeakingMsgId(null);
+    }
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
     if (!text || isStreaming) return;
+    if (autoVoiceReply) {
+      unlockSharedAudioSync();
+      chatTtsRef.current?.stop();
+      setSpeakingMsgId(null);
+    }
 
     let targetConvId = activeConvId;
     if (!targetConvId) {
@@ -1475,7 +1534,8 @@ export default function App() {
           web_search: settings.web_search === 'on',
           agent_mode: settings.agent_mode !== 'off',
           agent_access_level: settings.agent_access_level || 'full',
-          reasoning_effort: settings.reasoning_effort
+          reasoning_effort: settings.reasoning_effort,
+          voice_mode: autoVoiceReply
         }),
         signal: controller.signal
       });
@@ -1613,6 +1673,10 @@ export default function App() {
                 setStreamingStats(null);
                 setWebSearchProgress('');
                 fetchConversations();
+                if (autoVoiceReply) {
+                  const spoken = (data.content || finalContent || '').trim();
+                  if (spoken) handleSpeakText(assistantMsg.id, spoken);
+                }
               }
             } catch (err) {
               console.error('Errore parsing chunk:', err);
@@ -3232,6 +3296,30 @@ export default function App() {
                                 </>
                               )}
                             </button>
+                            {msg.content && (
+                              <button
+                                type="button"
+                                onClick={() => handleSpeakText(msg.id, msg.content)}
+                                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                                  speakingMsgId === msg.id
+                                    ? 'bg-purple-500/20 text-purple-300'
+                                    : 'hover:bg-[#1e1f20] hover:text-[#e3e3e3]'
+                                }`}
+                                title={speakingMsgId === msg.id ? 'Ferma lettura vocale' : 'Ascolta risposta con voce AI'}
+                              >
+                                {speakingMsgId === msg.id ? (
+                                  <>
+                                    <Square className="h-3 w-3" />
+                                    <span>Stop</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="h-3.5 w-3.5" />
+                                    <span>Ascolta</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
                             {msg.model && (
                               <span className="hidden sm:inline text-[#8e918f]/70 font-mono text-[10px]">
                                 {msg.model.split('\\').pop()?.replace('.gguf', '')}
@@ -3514,6 +3602,20 @@ export default function App() {
                       {settings.web_search === 'on' ? '🌐 Web' : 'Offline'}
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoVoice}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        autoVoiceReply
+                          ? 'bg-purple-500/20 text-purple-300'
+                          : 'text-[#8e918f] hover:bg-[#282a2c]'
+                      }`}
+                      title="Leggi automaticamente ad alta voce le risposte AI"
+                    >
+                      {autoVoiceReply ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                      <span>Voce</span>
+                    </button>
+
                     <span className="hidden sm:inline text-[11px] font-mono text-[#8e918f] px-1.5">
                       {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
                     </span>
@@ -3535,7 +3637,10 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={() => setVoiceLiveOpen(true)}
+                      onClick={() => {
+                        unlockSharedAudioSync();
+                        setVoiceLiveOpen(true);
+                      }}
                       className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285f4]/25 via-[#9b72cb]/25 to-[#d96570]/25 hover:from-[#4285f4]/40 hover:to-[#d96570]/40 border border-blue-400/30 text-[#c2e7ff] text-xs font-medium shrink-0 transition-all cursor-pointer"
                       title="Apri Chat Vocale Live (stile Gemini Live)"
                     >

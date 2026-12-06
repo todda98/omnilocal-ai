@@ -11,6 +11,11 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  createStreamingTtsQueue,
+  type StreamingTtsQueue,
+  unlockSharedAudioSync,
+} from './ttsPlayer';
 
 export interface VoiceLiveTurnResult {
   userText: string;
@@ -37,17 +42,6 @@ interface VoiceLiveModalProps {
 
 type LivePhase = 'connecting' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'muted' | 'blocked' | 'error';
 
-function stripMarkdownForSpeech(raw: string): string {
-  return (raw || '')
-    .replace(/```[\s\S]*?```/g, ' Blocco di codice omesso. ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
-    .replace(/[*_~>#]+/g, ' ')
-    .replace(/\|/g, ', ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   open,
   onClose,
@@ -69,8 +63,15 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const [ttsRate, setTtsRate] = useState(1.05);
   const [userTranscript, setUserTranscript] = useState('');
   const [assistantTranscript, setAssistantTranscript] = useState('');
-  const [statusNote, setStatusNote] = useState('Avvio microfono e Whisper locale...');
-  const [sttInfo, setSttInfo] = useState<{ stt_ready?: boolean; model?: string; device?: string; tailscale_https_url?: string | null } | null>(null);
+  const [statusNote, setStatusNote] = useState('Avvio microfono, Whisper e voce Piper IT...');
+  const [sttInfo, setSttInfo] = useState<{
+    stt_ready?: boolean;
+    tts_ready?: boolean;
+    tts_voice?: string;
+    model?: string;
+    device?: string;
+    tailscale_https_url?: string | null;
+  } | null>(null);
 
   const phaseRef = useRef<LivePhase>('connecting');
   const mutedRef = useRef(false);
@@ -91,9 +92,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const vadTimerRef = useRef<number | null>(null);
 
   const chatAbortRef = useRef<AbortController | null>(null);
-  const activeUtterancesRef = useRef(0);
   const streamFinishedRef = useRef(false);
-  const ttsQueueDoneCheckRef = useRef<() => void>(() => {});
+  const ttsQueueRef = useRef<StreamingTtsQueue | null>(null);
 
   const updatePhase = (next: LivePhase) => {
     phaseRef.current = next;
@@ -106,9 +106,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
   useEffect(() => {
     ttsMutedRef.current = ttsMuted;
-    if (ttsMuted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      activeUtterancesRef.current = 0;
+    if (ttsMuted) {
+      ttsQueueRef.current?.stop();
     }
   }, [ttsMuted]);
 
@@ -144,52 +143,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       chatAbortRef.current?.abort();
     } catch {}
     chatAbortRef.current = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    activeUtterancesRef.current = 0;
+    ttsQueueRef.current?.stop();
     streamFinishedRef.current = true;
-  };
-
-  const pickItalianVoice = (): SpeechSynthesisVoice | null => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-    const voices = window.speechSynthesis.getVoices() || [];
-    const itVoices = voices.filter(v => v.lang.toLowerCase().startsWith('it'));
-    if (!itVoices.length) return voices[0] || null;
-    return (
-      itVoices.find(v => /google|natural|neural|elsa|diego|isabella|alice/i.test(v.name)) ||
-      itVoices[0]
-    );
-  };
-
-  const speakSentence = (rawSentence: string) => {
-    if (closedRef.current || ttsMutedRef.current) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const clean = stripMarkdownForSpeech(rawSentence);
-    if (!clean || clean.length < 2) return;
-
-    const utter = new SpeechSynthesisUtterance(clean);
-    const voice = pickItalianVoice();
-    if (voice) {
-      utter.voice = voice;
-      utter.lang = voice.lang;
-    } else {
-      utter.lang = 'it-IT';
-    }
-    utter.rate = ttsRateRef.current;
-    utter.pitch = 1.0;
-
-    activeUtterancesRef.current += 1;
-    updatePhase('speaking');
-    utter.onend = () => {
-      activeUtterancesRef.current = Math.max(0, activeUtterancesRef.current - 1);
-      ttsQueueDoneCheckRef.current();
-    };
-    utter.onerror = () => {
-      activeUtterancesRef.current = Math.max(0, activeUtterancesRef.current - 1);
-      ttsQueueDoneCheckRef.current();
-    };
-    window.speechSynthesis.speak(utter);
   };
 
   const startFreshRecorder = () => {
@@ -251,6 +206,17 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     }
   };
 
+  const resumeListeningIfDone = () => {
+    if (closedRef.current) return;
+    if (streamFinishedRef.current && !ttsQueueRef.current?.isBusy()) {
+      if (phaseRef.current === 'speaking' || phaseRef.current === 'thinking') {
+        setStatusNote(mutedRef.current ? 'Microfono in pausa' : 'In ascolto...');
+        updatePhase(mutedRef.current ? 'muted' : 'listening');
+        if (!mutedRef.current) startFreshRecorder();
+      }
+    }
+  };
+
   const processRecordedTurn = async (audioBlob: Blob, mime: string) => {
     if (closedRef.current) return;
     updatePhase('transcribing');
@@ -271,7 +237,6 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
       const sttData = await sttRes.json();
       const spokenText = (sttData.text || '').trim();
-      // Ignora allucinazioni tipiche di Whisper sul silenzio breve
       if (!spokenText || spokenText.length < 2 || /^(sottotitoli|amara\.org|grazie\.?|allora\.?)$/i.test(spokenText)) {
         if (!closedRef.current) {
           setStatusNote('In ascolto...');
@@ -294,18 +259,6 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       const controller = new AbortController();
       chatAbortRef.current = controller;
       streamFinishedRef.current = false;
-      activeUtterancesRef.current = 0;
-
-      ttsQueueDoneCheckRef.current = () => {
-        if (closedRef.current) return;
-        if (streamFinishedRef.current && activeUtterancesRef.current === 0) {
-          if (phaseRef.current === 'speaking' || phaseRef.current === 'thinking') {
-            setStatusNote(mutedRef.current ? 'Microfono in pausa' : 'In ascolto...');
-            updatePhase(mutedRef.current ? 'muted' : 'listening');
-            if (!mutedRef.current) startFreshRecorder();
-          }
-        }
-      };
 
       const chatRes = await fetch(apiBase(`/api/conversations/${cid}/chat`), {
         method: 'POST',
@@ -356,13 +309,14 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
               setAssistantTranscript(fullReply);
               sentenceBuf += ev.delta;
 
-              // Estrae frasi complete per parlare subito in streaming
               while (true) {
-                const match = sentenceBuf.match(/^([\s\S]{16,}?(?:[.!?]+(?:\s+|$)|\n+))/);
+                const match = sentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
                 if (!match) break;
                 const chunk = match[1];
                 sentenceBuf = sentenceBuf.slice(chunk.length);
-                speakSentence(chunk);
+                if (!ttsMutedRef.current) {
+                  ttsQueueRef.current?.enqueue(chunk);
+                }
               }
             } else if (ev.type === 'status' && ev.message) {
               setStatusNote(ev.message);
@@ -378,8 +332,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         }
       }
 
-      if (sentenceBuf.trim()) {
-        speakSentence(sentenceBuf.trim());
+      if (sentenceBuf.trim() && !ttsMutedRef.current) {
+        ttsQueueRef.current?.enqueue(sentenceBuf.trim());
         sentenceBuf = '';
       }
 
@@ -392,8 +346,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         toolEvents: finalTools,
       });
 
-      if (ttsMutedRef.current || activeUtterancesRef.current === 0) {
-        ttsQueueDoneCheckRef.current();
+      if (ttsMutedRef.current || !ttsQueueRef.current?.isBusy()) {
+        resumeListeningIfDone();
       } else {
         setStatusNote('In riproduzione vocale (tocca l’orb per interrompere)...');
       }
@@ -423,9 +377,21 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     setUserTranscript('');
     setAssistantTranscript('');
     updatePhase('connecting');
-    setStatusNote('Preparazione microfono e Whisper locale...');
+    setStatusNote('Preparazione microfono, Whisper e voce Piper IT...');
 
-    // Warm-up Whisper + controllo URL HTTPS
+    ttsQueueRef.current = createStreamingTtsQueue(
+      apiBase,
+      () => ttsRateRef.current,
+      speaking => {
+        if (closedRef.current) return;
+        if (speaking) {
+          updatePhase('speaking');
+          setStatusNote('OmniLocal sta parlando (tocca per interrompere)...');
+        }
+      },
+      () => resumeListeningIfDone()
+    );
+
     fetch(apiBase('/api/voice/warmup'), { method: 'POST' })
       .then(r => (r.ok ? r.json() : null))
       .then(d => d && setSttInfo(d))
@@ -434,10 +400,6 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       .then(r => (r.ok ? r.json() : null))
       .then(d => d && setSttInfo(d))
       .catch(() => {});
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.getVoices();
-    }
 
     const initMic = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -510,7 +472,6 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
               }
             }
           } else {
-            // Nessuna voce per 6s: ricicla il container senza inviare a Whisper
             if (now - recorderStartTsRef.current > 6000 && recorderRef.current?.state === 'recording') {
               discardOnStopRef.current = true;
               recorderRef.current.stop();
@@ -538,6 +499,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     sttInfo?.tailscale_https_url || (tailscaleDns ? `https://${tailscaleDns}:8443` : null);
 
   const handleOrbTap = () => {
+    unlockSharedAudioSync();
     if (phase === 'speaking' || phase === 'thinking') {
       stopSpeechAndLlm();
       setStatusNote(muted ? 'Microfono in pausa' : 'Interrotto. In ascolto...');
@@ -553,6 +515,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   };
 
   const toggleMute = () => {
+    unlockSharedAudioSync();
     const next = !muted;
     setMuted(next);
     mutedRef.current = next;
@@ -592,10 +555,13 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
             <Sparkles className="h-4 w-4 text-blue-400" />
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#e3e3e3] flex items-center gap-2">
+            <div className="text-sm font-semibold text-[#e3e3e3] flex items-center gap-2 flex-wrap">
               <span>OmniLocal Live</span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">
-                {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'small'} (${sttInfo.device || 'cpu'})` : 'Whisper in avvio'}
+                {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'base'}` : 'Whisper...'}
+              </span>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300">
+                {sttInfo?.tts_ready ? 'Voce Paola IT' : 'Piper IT...'}
               </span>
             </div>
             <div className="text-[11px] text-[#8e918f] truncate">{selectedModel}</div>

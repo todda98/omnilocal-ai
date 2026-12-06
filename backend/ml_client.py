@@ -48,6 +48,9 @@ class _UnifiedMlClient:
         self._embed_ready = False
         self._stt_ready = False
         self._stt_warming = False
+        self._tts_ready = False
+        self._tts_warming = False
+        self._tts_voice = os.environ.get("OMNILOCAL_PIPER_VOICE", "it_IT-paola-medium")
         self._whisper_model = os.environ.get("OMNILOCAL_WHISPER_MODEL", "base")
         self._error: Optional[str] = None
         self._req_id = 0
@@ -127,10 +130,17 @@ class _UnifiedMlClient:
     def stt_ready(self) -> bool:
         return self.worker_alive and self._stt_ready
 
+    @property
+    def tts_ready(self) -> bool:
+        return self.worker_alive and self._tts_ready
+
     def get_stt_status(self) -> Dict[str, Any]:
         return {
             "stt_ready": self.stt_ready,
             "stt_warming": self._stt_warming or self._starting,
+            "tts_ready": self.tts_ready,
+            "tts_warming": self._tts_warming or self._starting,
+            "tts_voice": self._tts_voice,
             "model": self._whisper_model,
             "device": "cpu",
             "whisper_python_available": bool(find_ml_python()),
@@ -182,6 +192,35 @@ class _UnifiedMlClient:
                 self._stt_warming = False
 
         threading.Thread(target=_warm, daemon=True).start()
+
+    def warmup_tts(self):
+        if self.tts_ready or self._tts_warming:
+            return
+        self._tts_warming = True
+        self.start_background()
+
+        def _warm_tts():
+            try:
+                for _ in range(180):
+                    if self.worker_alive:
+                        break
+                    if self._failed:
+                        return
+                    time.sleep(0.5)
+                if self.worker_alive:
+                    res = self.request({"op": "warmup_tts"})
+                    if res.get("tts_ready"):
+                        self._tts_ready = True
+                        self._tts_voice = res.get("voice") or self._tts_voice
+                        logger.info(f"Piper TTS neurale pronto su CPU ({self._tts_voice})")
+                    elif res.get("error"):
+                        self._error = res["error"]
+            except Exception as e:
+                logger.warning(f"Warmup TTS warn: {e}")
+            finally:
+                self._tts_warming = False
+
+        threading.Thread(target=_warm_tts, daemon=True).start()
 
 
 ml_client = _UnifiedMlClient()

@@ -16,7 +16,7 @@ logger = logging.getLogger("unsloth_phone")
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -497,7 +497,24 @@ def api_voice_status():
 @app.post("/api/voice/warmup")
 def api_voice_warmup():
     voice_engine.warmup_stt()
+    voice_engine.warmup_tts()
     return voice_engine.get_stt_status()
+
+
+class TtsRequest(BaseModel):
+    text: str
+    speed: float = 1.05
+
+
+@app.post("/api/voice/tts")
+async def api_voice_tts(req: TtsRequest):
+    if not (req.text or "").strip():
+        raise HTTPException(status_code=400, detail="Testo vuoto")
+    try:
+        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed)
+        return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Errore sintesi vocale Piper: {e}")
 
 
 @app.post("/api/voice/stt")
