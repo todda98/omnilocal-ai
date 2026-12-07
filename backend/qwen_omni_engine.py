@@ -43,11 +43,13 @@ QWEN_OMNI_CATALOG: List[Dict[str, Any]] = [
 ]
 
 QWEN_OMNI_SPEAKERS: List[Dict[str, str]] = [
-    {"id": "piper:it_IT-serena-high", "name": "Serena HD (IT)", "gender": "F", "label": "Serena HD (Italiano Naturale · Consigliata)"},
-    {"id": "piper:it_IT-paola-medium", "name": "Paola (IT)", "gender": "F", "label": "Paola (Italiano Naturale)"},
-    {"id": "piper:it_IT-riccardo-x_low", "name": "Riccardo (IT)", "gender": "M", "label": "Riccardo (Italiano Maschile)"},
-    {"id": "Chelsie", "name": "Chelsie (EN Nativa)", "gender": "F", "label": "Chelsie (Voce Qwen Nativa · Accento EN)"},
-    {"id": "Ethan", "name": "Ethan (EN Nativo)", "gender": "M", "label": "Ethan (Voce Qwen Nativa · Accento EN)"},
+    {"id": "edge:it-IT-IsabellaNeural", "name": "Isabella · Neural (IT)", "gender": "F", "label": "Isabella · Neural (Italiano Naturale)"},
+    {"id": "edge:it-IT-GiuseppeMultilingualNeural", "name": "Giuseppe · Neural (IT)", "gender": "M", "label": "Giuseppe · Neural (Italiano Naturale)"},
+    {"id": "qwen3:serena", "name": "Serena · Qwen3 (GPU)", "gender": "F", "label": "Serena · Qwen3-TTS 1.7B Locale"},
+    {"id": "qwen3:ryan", "name": "Ryan · Qwen3 (GPU)", "gender": "M", "label": "Ryan · Qwen3-TTS 1.7B Locale"},
+    {"id": "piper:it_IT-serena-high", "name": "Serena · Piper Offline", "gender": "F", "label": "Serena · Piper CPU Offline"},
+    {"id": "Chelsie", "name": "Chelsie (EN Nativa)", "gender": "F", "label": "Chelsie (Voce Qwen Nativa · EN)"},
+    {"id": "Ethan", "name": "Ethan (EN Nativo)", "gender": "M", "label": "Ethan (Voce Qwen Nativa · EN)"},
 ]
 
 
@@ -337,9 +339,10 @@ class QwenOmniManager:
         mime: str = "audio/webm",
         user_text: str = "",
         history: Optional[List[Dict[str, Any]]] = None,
-        speaker: str = "Chelsie",
+        speaker: str = "edge:it-IT-IsabellaNeural",
         system_prompt: str = "",
         max_new_tokens: int = 320,
+        language: str = "it",
     ) -> Dict[str, Any]:
         st = self.get_status()
         if not st["loaded"]:
@@ -355,7 +358,7 @@ class QwenOmniManager:
             if not has_audio and not user_text.strip():
                 return {"text": "", "wav_b64": "", "empty_audio": True}
 
-            generate_audio = not str(speaker or "").startswith("piper:")
+            generate_audio = not str(speaker or "").startswith(("piper:", "edge:", "qwen3:"))
             res = self._send_request({
                 "op": "chat",
                 "audio_wav_path": wav_in_path if has_audio else "",
@@ -363,6 +366,7 @@ class QwenOmniManager:
                 "history": history or [],
                 "speaker": speaker if generate_audio else "Chelsie",
                 "generate_audio": generate_audio,
+                "language": (language or "it").strip().lower(),
                 "system_prompt": system_prompt,
                 "max_new_tokens": int(max_new_tokens or 320),
             })

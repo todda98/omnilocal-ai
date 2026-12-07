@@ -1,36 +1,145 @@
 """
-OmniLocal AI - Voice STT Engine Manager
-Delega la decodifica audio in-process (PyAV) e la trascrizione locale Whisper
-al processo condiviso `ml_worker.py` tramite `ml_client`, evitando duplicazioni DLL su Windows.
+OmniLocal AI - Multilingual Voice STT & Multi-Engine TTS Manager
+Supporta:
+  1. Edge Neural TTS (`edge:...`) — voci neurali multilingua ad alta fedeltà (0 MB VRAM)
+  2. Qwen3-TTS 1.7B (`qwen3:...`) — sintesi neurale locale su GPU CUDA (`engines/tts_venv`)
+  3. Piper ONNX (`piper:...` / legacy `it_IT-...`) — fallback CPU offline
+  4. STT locale Whisper via `ml_client` nella lingua selezionata
 """
 
+import asyncio
 import base64
+import io
 import logging
 import shutil
 import tempfile
 import time
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 from ml_client import ml_client
 
 logger = logging.getLogger("omnilocal.voice")
 
+SUPPORTED_LANGUAGES: List[Dict[str, str]] = [
+    {"code": "it", "name": "Italiano", "native": "Italiano", "qwen3_name": "Italian", "flag": "🇮🇹"},
+    {"code": "en", "name": "Inglese", "native": "English", "qwen3_name": "English", "flag": "🇺🇸"},
+    {"code": "es", "name": "Spagnolo", "native": "Español", "qwen3_name": "Spanish", "flag": "🇪🇸"},
+    {"code": "fr", "name": "Francese", "native": "Français", "qwen3_name": "French", "flag": "🇫🇷"},
+    {"code": "de", "name": "Tedesco", "native": "Deutsch", "qwen3_name": "German", "flag": "🇩🇪"},
+    {"code": "pt", "name": "Portoghese", "native": "Português", "qwen3_name": "Portuguese", "flag": "🇵🇹"},
+    {"code": "zh", "name": "Cinese", "native": "中文", "qwen3_name": "Chinese", "flag": "🇨🇳"},
+    {"code": "ja", "name": "Giapponese", "native": "日本語", "qwen3_name": "Japanese", "flag": "🇯🇵"},
+    {"code": "ko", "name": "Coreano", "native": "한국어", "qwen3_name": "Korean", "flag": "🇰🇷"},
+    {"code": "ru", "name": "Russo", "native": "Русский", "qwen3_name": "Russian", "flag": "🇷🇺"},
+]
+
+LANGUAGE_MAP: Dict[str, Dict[str, str]] = {item["code"]: item for item in SUPPORTED_LANGUAGES}
+
+EDGE_VOICES_CATALOG: List[Dict[str, str]] = [
+    # Italiano
+    {"id": "edge:it-IT-IsabellaNeural", "name": "Isabella", "label": "Isabella · Neural (IT)", "gender": "F", "lang": "it", "engine": "edge", "quality": "neural"},
+    {"id": "edge:it-IT-GiuseppeMultilingualNeural", "name": "Giuseppe", "label": "Giuseppe · Neural (IT)", "gender": "M", "lang": "it", "engine": "edge", "quality": "neural"},
+    {"id": "edge:it-IT-ElsaNeural", "name": "Elsa", "label": "Elsa · Neural (IT)", "gender": "F", "lang": "it", "engine": "edge", "quality": "neural"},
+    {"id": "edge:it-IT-DiegoNeural", "name": "Diego", "label": "Diego · Neural (IT)", "gender": "M", "lang": "it", "engine": "edge", "quality": "neural"},
+    # English
+    {"id": "edge:en-US-AvaMultilingualNeural", "name": "Ava", "label": "Ava · Neural (EN-US)", "gender": "F", "lang": "en", "engine": "edge", "quality": "neural"},
+    {"id": "edge:en-US-AndrewMultilingualNeural", "name": "Andrew", "label": "Andrew · Neural (EN-US)", "gender": "M", "lang": "en", "engine": "edge", "quality": "neural"},
+    {"id": "edge:en-GB-SoniaNeural", "name": "Sonia", "label": "Sonia · Neural (EN-UK)", "gender": "F", "lang": "en", "engine": "edge", "quality": "neural"},
+    # Español
+    {"id": "edge:es-ES-XimenaNeural", "name": "Ximena", "label": "Ximena · Neural (ES)", "gender": "F", "lang": "es", "engine": "edge", "quality": "neural"},
+    {"id": "edge:es-ES-AlvaroNeural", "name": "Alvaro", "label": "Alvaro · Neural (ES)", "gender": "M", "lang": "es", "engine": "edge", "quality": "neural"},
+    # Français
+    {"id": "edge:fr-FR-VivienneMultilingualNeural", "name": "Vivienne", "label": "Vivienne · Neural (FR)", "gender": "F", "lang": "fr", "engine": "edge", "quality": "neural"},
+    {"id": "edge:fr-FR-RemyMultilingualNeural", "name": "Remy", "label": "Remy · Neural (FR)", "gender": "M", "lang": "fr", "engine": "edge", "quality": "neural"},
+    # Deutsch
+    {"id": "edge:de-DE-SeraphinaMultilingualNeural", "name": "Seraphina", "label": "Seraphina · Neural (DE)", "gender": "F", "lang": "de", "engine": "edge", "quality": "neural"},
+    {"id": "edge:de-DE-FlorianMultilingualNeural", "name": "Florian", "label": "Florian · Neural (DE)", "gender": "M", "lang": "de", "engine": "edge", "quality": "neural"},
+    # Português
+    {"id": "edge:pt-BR-ThalitaMultilingualNeural", "name": "Thalita", "label": "Thalita · Neural (PT)", "gender": "F", "lang": "pt", "engine": "edge", "quality": "neural"},
+    {"id": "edge:pt-PT-DuarteNeural", "name": "Duarte", "label": "Duarte · Neural (PT)", "gender": "M", "lang": "pt", "engine": "edge", "quality": "neural"},
+    # 中文
+    {"id": "edge:zh-CN-XiaoxiaoNeural", "name": "Xiaoxiao", "label": "Xiaoxiao · Neural (ZH)", "gender": "F", "lang": "zh", "engine": "edge", "quality": "neural"},
+    {"id": "edge:zh-CN-YunxiNeural", "name": "Yunxi", "label": "Yunxi · Neural (ZH)", "gender": "M", "lang": "zh", "engine": "edge", "quality": "neural"},
+    # 日本語
+    {"id": "edge:ja-JP-NanamiNeural", "name": "Nanami", "label": "Nanami · Neural (JA)", "gender": "F", "lang": "ja", "engine": "edge", "quality": "neural"},
+    {"id": "edge:ja-JP-KeitaNeural", "name": "Keita", "label": "Keita · Neural (JA)", "gender": "M", "lang": "ja", "engine": "edge", "quality": "neural"},
+    # 한국어
+    {"id": "edge:ko-KR-SunHiNeural", "name": "SunHi", "label": "SunHi · Neural (KO)", "gender": "F", "lang": "ko", "engine": "edge", "quality": "neural"},
+    {"id": "edge:ko-KR-InJoonNeural", "name": "InJoon", "label": "InJoon · Neural (KO)", "gender": "M", "lang": "ko", "engine": "edge", "quality": "neural"},
+    # Русский
+    {"id": "edge:ru-RU-SvetlanaNeural", "name": "Svetlana", "label": "Svetlana · Neural (RU)", "gender": "F", "lang": "ru", "engine": "edge", "quality": "neural"},
+    {"id": "edge:ru-RU-DmitryNeural", "name": "Dmitry", "label": "Dmitry · Neural (RU)", "gender": "M", "lang": "ru", "engine": "edge", "quality": "neural"},
+]
+
+QWEN3_VOICES_CATALOG: List[Dict[str, str]] = [
+    {"id": "qwen3:serena", "name": "Serena · Qwen3", "label": "Serena · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:vivian", "name": "Vivian · Qwen3", "label": "Vivian · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:ryan", "name": "Ryan · Qwen3", "label": "Ryan · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:aiden", "name": "Aiden · Qwen3", "label": "Aiden · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:eric", "name": "Eric · Qwen3", "label": "Eric · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:dylan", "name": "Dylan · Qwen3", "label": "Dylan · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:ono_anna", "name": "Anna · Qwen3", "label": "Anna · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:sohee", "name": "Sohee · Qwen3", "label": "Sohee · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+]
+
 PIPER_VOICES_CATALOG: List[Dict[str, str]] = [
-    {"id": "it_IT-paola-medium", "name": "Paola", "label": "Paola (Femminile • Equilibrata)", "gender": "F", "quality": "medium"},
-    {"id": "it_IT-serena-high", "name": "Serena HD", "label": "Serena HD (Femminile • Alta Qualità)", "gender": "F", "quality": "high"},
-    {"id": "it_IT-riccardo-x_low", "name": "Riccardo", "label": "Riccardo (Maschile • Rapida)", "gender": "M", "quality": "x_low"},
-    {"id": "it_IT-serena-medium", "name": "Serena", "label": "Serena (Femminile • Leggera)", "gender": "F", "quality": "medium"},
+    {"id": "piper:it_IT-paola-medium", "name": "Paola · Piper", "label": "Paola · Piper Offline (CPU)", "gender": "F", "lang": "it", "engine": "piper", "quality": "offline"},
+    {"id": "piper:it_IT-serena-high", "name": "Serena · Piper", "label": "Serena · Piper Offline (CPU)", "gender": "F", "lang": "it", "engine": "piper", "quality": "offline"},
+    {"id": "piper:it_IT-riccardo-x_low", "name": "Riccardo · Piper", "label": "Riccardo · Piper Offline (CPU)", "gender": "M", "lang": "it", "engine": "piper", "quality": "offline"},
 ]
 
 
-def list_available_voices() -> List[Dict[str, Any]]:
+def normalize_language_code(lang: Optional[str]) -> str:
+    code = (lang or "it").strip().lower().split("-")[0].split("_")[0]
+    return code if code in LANGUAGE_MAP else "it"
+
+
+def get_language_meta(lang: Optional[str]) -> Dict[str, str]:
+    return LANGUAGE_MAP[normalize_language_code(lang)]
+
+
+def get_default_voice_for_language(lang: Optional[str]) -> str:
+    code = normalize_language_code(lang)
+    for item in EDGE_VOICES_CATALOG:
+        if item["lang"] == code:
+            return item["id"]
+    return "edge:it-IT-IsabellaNeural"
+
+
+def list_supported_languages() -> List[Dict[str, str]]:
+    return SUPPORTED_LANGUAGES
+
+
+def list_available_voices(language: Optional[str] = None) -> List[Dict[str, Any]]:
+    lang = normalize_language_code(language) if language else None
     piper_dir = Path(__file__).resolve().parent.parent / "models" / "piper"
-    out = []
+
+    qwen3_installed = False
+    try:
+        from qwen3_tts_engine import qwen3_tts_manager
+        qwen3_installed = qwen3_tts_manager.is_ready_or_downloaded()
+    except Exception:
+        pass
+
+    out: List[Dict[str, Any]] = []
+    for item in EDGE_VOICES_CATALOG:
+        if lang and item["lang"] != lang:
+            continue
+        out.append({**item, "downloaded": True})
+
+    for item in QWEN3_VOICES_CATALOG:
+        out.append({**item, "downloaded": qwen3_installed})
+
     for item in PIPER_VOICES_CATALOG:
-        vid = item["id"]
-        downloaded = (piper_dir / f"{vid}.onnx").is_file()
-        out.append({**item, "downloaded": downloaded})
+        if lang and item["lang"] != lang:
+            continue
+        raw_vid = item["id"].split(":", 1)[1]
+        out.append({**item, "downloaded": (piper_dir / f"{raw_vid}.onnx").is_file()})
+
     return out
 
 
@@ -39,20 +148,79 @@ def warmup_stt():
 
 
 def warmup_tts(voice: Optional[str] = None):
-    ml_client.warmup_tts(voice=voice)
+    chosen = (voice or "").strip()
+    if chosen.startswith("edge:"):
+        return
+    if chosen.startswith("qwen3:"):
+        try:
+            from qwen3_tts_engine import qwen3_tts_manager
+            qwen3_tts_manager.start_warmup()
+        except Exception as e:
+            logger.warning(f"Warmup Qwen3-TTS non riuscito: {e}")
+        return
+    raw_vid = chosen.split(":", 1)[1] if chosen.startswith("piper:") else (chosen or "it_IT-paola-medium")
+    ml_client.warmup_tts(voice=raw_vid)
 
 
 def get_stt_status() -> Dict[str, Any]:
     return ml_client.get_stt_status()
 
 
-def synthesize_speech(text: str, speed: float = 1.05, voice: Optional[str] = None) -> bytes:
-    clean = " ".join((text or "").strip().split())
-    if not clean:
-        return b""
+def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
+    """Decodifica stream MP3 di Edge TTS in WAV PCM mono 24kHz tramite PyAV per massima compatibilità browser."""
+    import av
 
+    in_buf = io.BytesIO(mp3_bytes)
+    container = av.open(in_buf, format="mp3")
+    try:
+        resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=24000)
+        chunks: List[np.ndarray] = []
+        for frame in container.decode(audio=0):
+            for rf in resampler.resample(frame):
+                chunks.append(rf.to_ndarray().reshape(-1))
+        pcm = np.concatenate(chunks).astype(np.int16, copy=False) if chunks else np.zeros(0, dtype=np.int16)
+    finally:
+        container.close()
+
+    out_buf = io.BytesIO()
+    with wave.open(out_buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes(pcm.tobytes())
+    return out_buf.getvalue()
+
+
+def _synthesize_edge_tts_wav(text: str, edge_voice: str, speed: float = 1.05) -> bytes:
+    import edge_tts
+
+    pct = round((float(speed or 1.0) - 1.0) * 100)
+    pct = max(-40, min(50, pct))
+    rate_str = f"{pct:+d}%"
+
+    async def _run() -> bytes:
+        comm = edge_tts.Communicate(text=text, voice=edge_voice, rate=rate_str)
+        chunks = bytearray()
+        async for ev in comm.stream():
+            if ev.get("type") == "audio" and ev.get("data"):
+                chunks.extend(ev["data"])
+        return bytes(chunks)
+
+    loop = asyncio.new_event_loop()
+    try:
+        mp3_bytes = loop.run_until_complete(_run())
+    finally:
+        loop.close()
+
+    if not mp3_bytes:
+        raise RuntimeError("Nessun byte audio ricevuto da Edge Neural TTS")
+    return _mp3_bytes_to_wav(mp3_bytes)
+
+
+def _synthesize_piper_wav(text: str, piper_vid: str, speed: float = 1.05) -> bytes:
+    raw_vid = piper_vid.split(":", 1)[1] if piper_vid.startswith("piper:") else piper_vid
     if not ml_client.tts_ready:
-        ml_client.warmup_tts(voice=voice)
+        ml_client.warmup_tts(voice=raw_vid)
         for _ in range(120):
             if ml_client.tts_ready:
                 break
@@ -61,19 +229,58 @@ def synthesize_speech(text: str, speed: float = 1.05, voice: Optional[str] = Non
                 raise RuntimeError(st["error"])
             time.sleep(0.25)
 
-    payload: Dict[str, Any] = {"op": "tts", "text": clean[:2500], "speed": float(speed or 1.05)}
-    if voice:
-        payload["voice"] = voice
-    res = ml_client.request(payload)
+    res = ml_client.request({
+        "op": "tts",
+        "text": text,
+        "speed": float(speed or 1.05),
+        "voice": raw_vid,
+    })
     if res.get("error"):
         raise RuntimeError(res["error"])
     wav_b64 = res.get("wav_b64") or ""
     return base64.b64decode(wav_b64) if wav_b64 else b""
 
 
+def synthesize_speech(
+    text: str,
+    speed: float = 1.05,
+    voice: Optional[str] = None,
+    language: Optional[str] = None,
+) -> bytes:
+    clean = " ".join((text or "").strip().split())
+    if not clean:
+        return b""
+
+    lang_code = normalize_language_code(language)
+    chosen = (voice or "").strip() or get_default_voice_for_language(lang_code)
+
+    if chosen.startswith("qwen3:"):
+        from qwen3_tts_engine import qwen3_tts_manager
+
+        speaker_name = chosen.split(":", 1)[1].strip() or "serena"
+        qwen_lang = get_language_meta(lang_code)["qwen3_name"]
+        try:
+            return qwen3_tts_manager.synthesize(clean[:1800], speaker=speaker_name, language=qwen_lang)
+        except Exception as e:
+            logger.warning(f"Qwen3-TTS non pronto o errore ({e}); fallback Edge Neural...")
+            chosen = get_default_voice_for_language(lang_code)
+
+    if chosen.startswith("edge:"):
+        edge_name = chosen.split(":", 1)[1].strip()
+        try:
+            return _synthesize_edge_tts_wav(clean[:2500], edge_name, speed=speed)
+        except Exception as e:
+            logger.warning(f"Edge Neural TTS errore ({edge_name}: {e}); fallback Piper locale...")
+            chosen = "piper:it_IT-paola-medium"
+
+    return _synthesize_piper_wav(clean[:2500], chosen, speed=speed)
+
+
 def transcribe_audio(audio_bytes: bytes, mime: str = "audio/webm", language: str = "it") -> Dict[str, Any]:
     if not audio_bytes or len(audio_bytes) < 256:
         return {"text": "", "error": "Audio troppo breve"}
+
+    lang = normalize_language_code(language)
 
     if not ml_client.stt_ready:
         ml_client.warmup_stt()
@@ -110,14 +317,14 @@ def transcribe_audio(audio_bytes: bytes, mime: str = "audio/webm", language: str
             {
                 "op": "stt",
                 "audio_path": str(raw_path),
-                "language": language or "it",
+                "language": lang,
             }
         )
         if res.get("error"):
             raise RuntimeError(res["error"])
         return {
             "text": (res.get("text") or "").strip(),
-            "language": res.get("language") or language,
+            "language": res.get("language") or lang,
             "duration_ms": round((time.perf_counter() - t0) * 1000),
             "model": res.get("model") or "base",
             "device": res.get("device") or "cpu",

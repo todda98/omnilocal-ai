@@ -30,8 +30,17 @@ interface VoiceOption {
   name: string;
   label: string;
   gender?: string;
+  lang?: string;
+  engine?: string;
   quality?: string;
   downloaded?: boolean;
+}
+
+interface LanguageOption {
+  code: string;
+  name: string;
+  native: string;
+  flag: string;
 }
 
 interface OmniStatusInfo {
@@ -59,6 +68,8 @@ interface VoiceLiveModalProps {
   reasoningEffort: string;
   ttsVoice: string;
   onChangeTtsVoice: (voiceId: string) => void;
+  voiceLanguage: string;
+  onChangeVoiceLanguage: (langCode: string, nextTtsVoice?: string, nextOmniSpeaker?: string) => void;
   voiceEngine: 'pipeline' | 'qwen_omni';
   omniModel: string;
   omniSpeaker: string;
@@ -93,6 +104,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   reasoningEffort,
   ttsVoice,
   onChangeTtsVoice,
+  voiceLanguage,
+  onChangeVoiceLanguage,
   voiceEngine,
   omniModel,
   omniSpeaker,
@@ -108,9 +121,22 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const [ttsMuted, setTtsMuted] = useState(false);
   const [ttsRate, setTtsRate] = useState(1.05);
   const [voicesList, setVoicesList] = useState<VoiceOption[]>([
-    { id: 'it_IT-paola-medium', name: 'Paola', label: 'Paola (Femminile)' },
-    { id: 'it_IT-serena-high', name: 'Serena HD', label: 'Serena HD (Alta Qualità)' },
-    { id: 'it_IT-riccardo-x_low', name: 'Riccardo', label: 'Riccardo (Maschile)' },
+    { id: 'edge:it-IT-IsabellaNeural', name: 'Isabella', label: 'Isabella · Neural (IT)', gender: 'F', lang: 'it', engine: 'edge', downloaded: true },
+    { id: 'edge:it-IT-GiuseppeMultilingualNeural', name: 'Giuseppe', label: 'Giuseppe · Neural (IT)', gender: 'M', lang: 'it', engine: 'edge', downloaded: true },
+    { id: 'qwen3:serena', name: 'Serena · Qwen3', label: 'Serena · Qwen3 1.7B (GPU)', gender: 'F', lang: 'all', engine: 'qwen3', downloaded: false },
+    { id: 'piper:it_IT-paola-medium', name: 'Paola · Piper', label: 'Paola · Piper Offline (CPU)', gender: 'F', lang: 'it', engine: 'piper', downloaded: true },
+  ]);
+  const [languagesList, setLanguagesList] = useState<LanguageOption[]>([
+    { code: 'it', name: 'Italiano', native: 'Italiano', flag: '🇮🇹' },
+    { code: 'en', name: 'Inglese', native: 'English', flag: '🇺🇸' },
+    { code: 'es', name: 'Spagnolo', native: 'Español', flag: '🇪🇸' },
+    { code: 'fr', name: 'Francese', native: 'Français', flag: '🇫🇷' },
+    { code: 'de', name: 'Tedesco', native: 'Deutsch', flag: '🇩🇪' },
+    { code: 'pt', name: 'Portoghese', native: 'Português', flag: '🇵🇹' },
+    { code: 'zh', name: 'Cinese', native: '中文', flag: '🇨🇳' },
+    { code: 'ja', name: 'Giapponese', native: '日本語', flag: '🇯🇵' },
+    { code: 'ko', name: 'Coreano', native: '한국어', flag: '🇰🇷' },
+    { code: 'ru', name: 'Russo', native: 'Русский', flag: '🇷🇺' },
   ]);
   const [userTranscript, setUserTranscript] = useState('');
   const [assistantTranscript, setAssistantTranscript] = useState('');
@@ -130,10 +156,11 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const mutedRef = useRef(false);
   const ttsMutedRef = useRef(false);
   const ttsRateRef = useRef(1.05);
-  const ttsVoiceRef = useRef(ttsVoice || 'it_IT-paola-medium');
+  const ttsVoiceRef = useRef(ttsVoice || 'edge:it-IT-IsabellaNeural');
+  const voiceLanguageRef = useRef(voiceLanguage || 'it');
   const voiceEngineRef = useRef<'pipeline' | 'qwen_omni'>(voiceEngine || 'pipeline');
   const omniModelRef = useRef(omniModel || 'Qwen/Qwen2.5-Omni-3B');
-  const omniSpeakerRef = useRef(omniSpeaker || 'piper:it_IT-serena-high');
+  const omniSpeakerRef = useRef(omniSpeaker || 'edge:it-IT-IsabellaNeural');
   const omniStatusRef = useRef<OmniStatusInfo | null>(null);
   const closedRef = useRef(false);
 
@@ -174,8 +201,12 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   }, [ttsRate]);
 
   useEffect(() => {
-    ttsVoiceRef.current = ttsVoice || 'it_IT-paola-medium';
+    ttsVoiceRef.current = ttsVoice || 'edge:it-IT-IsabellaNeural';
   }, [ttsVoice]);
+
+  useEffect(() => {
+    voiceLanguageRef.current = voiceLanguage || 'it';
+  }, [voiceLanguage]);
 
   useEffect(() => {
     voiceEngineRef.current = voiceEngine || 'pipeline';
@@ -186,7 +217,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   }, [omniModel]);
 
   useEffect(() => {
-    omniSpeakerRef.current = omniSpeaker || 'piper:it_IT-serena-high';
+    omniSpeakerRef.current = omniSpeaker || 'edge:it-IT-IsabellaNeural';
   }, [omniSpeaker]);
 
   useEffect(() => {
@@ -454,7 +485,9 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         const url = apiBase(
           `/api/voice/omni/chat?conversation_id=${encodeURIComponent(cid)}&speaker=${encodeURIComponent(
             omniSpeakerRef.current
-          )}&model_id=${encodeURIComponent(omniModelRef.current)}&mime=${encodeURIComponent(mime)}`
+          )}&model_id=${encodeURIComponent(omniModelRef.current)}&language=${encodeURIComponent(
+            voiceLanguageRef.current
+          )}&mime=${encodeURIComponent(mime)}`
         );
         const res = await fetch(url, {
           method: 'POST',
@@ -519,11 +552,14 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
     try {
       const arrayBuf = await audioBlob.arrayBuffer();
-      const sttRes = await fetch(apiBase(`/api/voice/stt?language=it&mime=${encodeURIComponent(mime)}`), {
-        method: 'POST',
-        headers: { 'Content-Type': mime || 'audio/webm' },
-        body: arrayBuf,
-      });
+      const sttRes = await fetch(
+        apiBase(`/api/voice/stt?language=${encodeURIComponent(voiceLanguageRef.current)}&mime=${encodeURIComponent(mime)}`),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': mime || 'audio/webm' },
+          body: arrayBuf,
+        }
+      );
 
       if (!sttRes.ok) {
         const errJson = await sttRes.json().catch(() => ({}));
@@ -569,6 +605,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
           agent_access_level: agentAccessLevel,
           reasoning_effort: reasoningEffort,
           voice_mode: true,
+          language: voiceLanguageRef.current,
         }),
         signal: controller.signal,
       });
@@ -678,7 +715,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     setUserTranscript('');
     setAssistantTranscript('');
     updatePhase('connecting');
-    setStatusNote('Preparazione microfono, Whisper e voce Piper IT...');
+    setStatusNote('Preparazione microfono e voce neurale...');
 
     ttsQueueRef.current = createStreamingTtsQueue(
       apiBase,
@@ -692,7 +729,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       },
       () => resumeListeningIfDone(),
       errMsg => setStatusNote(errMsg),
-      () => ttsVoiceRef.current
+      () => ttsVoiceRef.current,
+      () => voiceLanguageRef.current
     );
 
     if (voiceEngineRef.current === 'qwen_omni') {
@@ -714,6 +752,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
         if (d?.voices?.length) setVoicesList(d.voices);
+        if (d?.languages?.length) setLanguagesList(d.languages);
       })
       .catch(() => {});
     fetch(apiBase('/api/voice/status'))
@@ -795,6 +834,31 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[#e3e3e3] flex items-center gap-2 flex-wrap">
               <span>OmniLocal Live</span>
+              <select
+                value={voiceLanguage || 'it'}
+                onChange={e => {
+                  const nextLang = e.target.value;
+                  unlockSharedAudioSync();
+                  voiceLanguageRef.current = nextLang;
+                  const matchingEdge = voicesList.find(v => v.engine === 'edge' && v.lang === nextLang);
+                  const keepTtsQwen3 = (ttsVoiceRef.current || '').startsWith('qwen3:');
+                  const keepOmniQwen3 = (omniSpeakerRef.current || '').startsWith('qwen3:');
+                  const nextTts = keepTtsQwen3 ? ttsVoiceRef.current : (matchingEdge?.id || ttsVoiceRef.current);
+                  const nextOmni = keepOmniQwen3 ? omniSpeakerRef.current : (matchingEdge?.id || omniSpeakerRef.current);
+                  if (nextTts) ttsVoiceRef.current = nextTts;
+                  if (nextOmni) omniSpeakerRef.current = nextOmni;
+                  onChangeVoiceLanguage(nextLang, nextTts, nextOmni);
+                }}
+                className="text-[11px] bg-[#1e1f20] border border-cyan-500/30 rounded-full px-2 py-0.5 text-cyan-200 focus:outline-none cursor-pointer"
+                title="Seleziona lingua conversazione"
+              >
+                {languagesList.map(l => (
+                  <option key={l.code} value={l.code} className="bg-[#1e1f20] text-[#e3e3e3]">
+                    {l.flag} {l.native}
+                  </option>
+                ))}
+              </select>
+
               <div className="inline-flex rounded-full bg-[#1e1f20] border border-white/10 p-0.5 text-[10px]">
                 <button
                   type="button"
@@ -803,13 +867,13 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                     onChangeVoiceEngine('pipeline');
                     fetch(apiBase('/api/voice/omni/unload?restore_llm=true'), { method: 'POST' }).catch(() => {});
                     fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(ttsVoiceRef.current)}`), { method: 'POST' }).catch(() => {});
-                    setStatusNote('Modalità Whisper + Piper attiva');
+                    setStatusNote('Modalità Whisper + Voce Neurale attiva');
                   }}
                   className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
                     voiceEngine === 'pipeline' ? 'bg-blue-500/25 text-blue-200 font-semibold' : 'text-[#8e918f] hover:text-white'
                   }`}
                 >
-                  Piper + LLM
+                  Neurale + LLM
                 </button>
                 <button
                   type="button"
@@ -858,28 +922,32 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                     </option>
                   </select>
                   <select
-                    value={omniSpeaker || 'piper:it_IT-serena-high'}
+                    value={omniSpeaker || 'edge:it-IT-IsabellaNeural'}
                     onChange={e => {
+                      const spk = e.target.value;
                       unlockSharedAudioSync();
-                      onChangeOmniSpeaker(e.target.value);
+                      omniSpeakerRef.current = spk;
+                      onChangeOmniSpeaker(spk);
+                      if (spk.startsWith('qwen3:')) {
+                        fetch(apiBase('/api/voice/qwen3/warmup'), { method: 'POST' }).catch(() => {});
+                        setStatusNote('Caricamento Qwen3-TTS 1.7B sulla V100 in corso...');
+                      }
                     }}
                     className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
-                    title="Voce output Qwen-Omni"
+                    title="Voce output multilingua"
                   >
-                    <option value="piper:it_IT-serena-high" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Serena HD (IT 🇮🇹)
-                    </option>
-                    <option value="piper:it_IT-paola-medium" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Paola (IT 🇮🇹)
-                    </option>
-                    <option value="piper:it_IT-riccardo-x_low" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Riccardo (IT 🇮🇹)
-                    </option>
+                    {voicesList
+                      .filter(v => !v.lang || v.lang === 'all' || v.lang === (voiceLanguage || 'it'))
+                      .map(v => (
+                        <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
+                          {v.label}
+                        </option>
+                      ))}
                     <option value="Chelsie" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Chelsie (EN Nativa)
+                      Chelsie · Qwen Nativa (EN)
                     </option>
                     <option value="Ethan" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Ethan (EN Nativo)
+                      Ethan · Qwen Nativo (EN)
                     </option>
                   </select>
                   <span
@@ -908,7 +976,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                     {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'base'}` : 'Whisper...'}
                   </span>
                   <select
-                    value={ttsVoice || 'it_IT-paola-medium'}
+                    value={ttsVoice || 'edge:it-IT-IsabellaNeural'}
                     onChange={e => {
                       const vid = e.target.value;
                       unlockSharedAudioSync();
@@ -919,11 +987,13 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                     className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
                     title="Cambia voce AI"
                   >
-                    {voicesList.map(v => (
-                      <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
-                        {v.name} ({v.gender === 'M' ? 'M' : 'F'})
-                      </option>
-                    ))}
+                    {voicesList
+                      .filter(v => !v.lang || v.lang === 'all' || v.lang === (voiceLanguage || 'it'))
+                      .map(v => (
+                        <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
+                          {v.label}
+                        </option>
+                      ))}
                   </select>
                 </>
               )}

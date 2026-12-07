@@ -258,10 +258,11 @@ class SettingsUpdateRequest(BaseModel):
     agent_mode: str = "on"           # "on", "off"
     agent_access_level: str = "full"     # "full", "standard"
     memory_enabled: str = "on"       # "on", "off"
-    tts_voice: str = "it_IT-paola-medium"
+    tts_voice: str = "edge:it-IT-IsabellaNeural"
+    voice_language: str = "it"
     voice_engine: str = "pipeline"   # "pipeline" | "qwen_omni"
     omni_model: str = "Qwen/Qwen2.5-Omni-3B"
-    omni_speaker: str = "piper:it_IT-serena-high"
+    omni_speaker: str = "edge:it-IT-IsabellaNeural"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -276,6 +277,7 @@ class ChatMessageRequest(BaseModel):
     agent_access_level: Optional[str] = None
     reasoning_effort: Optional[str] = None
     voice_mode: bool = False
+    language: Optional[str] = None
 
 def get_gpu_status() -> Dict[str, Any]:
     tel = llama_manager.get_gpu_telemetry()
@@ -511,44 +513,80 @@ def api_voice_status():
     return st
 
 
+@app.get("/api/voice/languages")
+def api_voice_languages():
+    active_lang = voice_engine.normalize_language_code(get_settings().get("voice_language", "it"))
+    return {"languages": voice_engine.list_supported_languages(), "active_language": active_lang}
+
+
 @app.get("/api/voice/voices")
-def api_voice_list():
-    active = get_settings().get("tts_voice", "it_IT-paola-medium")
-    return {"voices": voice_engine.list_available_voices(), "active_voice": active}
+def api_voice_list(language: Optional[str] = None):
+    cfg = get_settings()
+    active_lang = voice_engine.normalize_language_code(language or cfg.get("voice_language", "it"))
+    active = cfg.get("tts_voice", voice_engine.get_default_voice_for_language(active_lang))
+    return {
+        "voices": voice_engine.list_available_voices(language=language),
+        "active_voice": active,
+        "active_language": active_lang,
+        "languages": voice_engine.list_supported_languages(),
+    }
 
 
 @app.post("/api/voice/warmup")
 def api_voice_warmup(voice: Optional[str] = None):
-    active = voice or get_settings().get("tts_voice", "it_IT-paola-medium")
+    cfg = get_settings()
+    lang = cfg.get("voice_language", "it")
+    active = voice or cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(lang)
     voice_engine.warmup_stt()
     voice_engine.warmup_tts(voice=active)
     return voice_engine.get_stt_status()
+
+
+@app.get("/api/voice/qwen3/status")
+def api_qwen3_tts_status():
+    from qwen3_tts_engine import qwen3_tts_manager
+    return qwen3_tts_manager.get_status()
+
+
+@app.post("/api/voice/qwen3/warmup")
+async def api_qwen3_tts_warmup():
+    from qwen3_tts_engine import qwen3_tts_manager
+    return await asyncio.to_thread(qwen3_tts_manager.start_warmup)
+
+
+@app.post("/api/voice/qwen3/unload")
+async def api_qwen3_tts_unload():
+    from qwen3_tts_engine import qwen3_tts_manager
+    return await asyncio.to_thread(qwen3_tts_manager.unload)
 
 
 class TtsRequest(BaseModel):
     text: str
     speed: float = 1.05
     voice: Optional[str] = None
+    language: Optional[str] = None
 
 
 @app.post("/api/voice/tts")
 async def api_voice_tts(req: TtsRequest):
     if not (req.text or "").strip():
         raise HTTPException(status_code=400, detail="Testo vuoto")
-    chosen_voice = (req.voice or get_settings().get("tts_voice") or "it_IT-paola-medium").strip()
+    cfg = get_settings()
+    lang = voice_engine.normalize_language_code(req.language or cfg.get("voice_language", "it"))
+    chosen_voice = (req.voice or cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(lang)).strip()
     try:
-        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed, chosen_voice)
+        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed, chosen_voice, lang)
         return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Errore sintesi vocale Piper: {e}")
+        raise HTTPException(status_code=500, detail=f"Errore sintesi vocale: {e}")
 
 
 @app.post("/api/voice/stt")
-async def api_voice_stt(request: Request, language: str = "it", mime: str = ""):
+async def api_voice_stt(request: Request, language: Optional[str] = None, mime: str = ""):
     ctype = (request.headers.get("content-type") or "").lower()
     raw_bytes = await request.body()
     audio_mime = mime or ctype or "audio/webm"
-    lang = language or "it"
+    lang = voice_engine.normalize_language_code(language or get_settings().get("voice_language", "it"))
 
     if "application/json" in ctype:
         try:
@@ -608,6 +646,7 @@ async def api_qwen_omni_chat(
     conversation_id: Optional[str] = None,
     speaker: Optional[str] = None,
     model_id: Optional[str] = None,
+    language: Optional[str] = None,
     text: str = "",
     mime: str = "",
 ):
@@ -615,6 +654,7 @@ async def api_qwen_omni_chat(
     ctype = (request.headers.get("content-type") or "").lower()
     audio_mime = mime or ctype or "audio/webm"
     user_text_input = (text or "").strip()
+    req_lang = language
 
     if "application/json" in ctype and raw_bytes:
         try:
@@ -627,6 +667,8 @@ async def api_qwen_omni_chat(
                 audio_mime = str(payload["mime"])
             if payload.get("speaker") and not speaker:
                 speaker = str(payload["speaker"])
+            if payload.get("language") and not req_lang:
+                req_lang = str(payload["language"])
             if payload.get("conversation_id") and not conversation_id:
                 conversation_id = str(payload["conversation_id"])
             if payload.get("text") and not user_text_input:
@@ -636,10 +678,8 @@ async def api_qwen_omni_chat(
             raise HTTPException(status_code=400, detail="Payload JSON audio Qwen-Omni non valido")
 
     settings_dict = get_settings()
-    chosen_speaker = (speaker or settings_dict.get("omni_speaker") or "piper:it_IT-serena-high").strip()
-    if chosen_speaker in ("Chelsie", "Ethan") and not speaker:
-        # Se era salvata una vecchia impostazione generica, mantienila solo se scelta esplicitamente
-        pass
+    chosen_lang = voice_engine.normalize_language_code(req_lang or settings_dict.get("voice_language", "it"))
+    chosen_speaker = (speaker or settings_dict.get("omni_speaker") or voice_engine.get_default_voice_for_language(chosen_lang)).strip()
     st = qwen_omni_manager.get_status()
     if not st["loaded"]:
         chosen_model = (model_id or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
@@ -666,6 +706,7 @@ async def api_qwen_omni_chat(
             chosen_speaker,
             "",
             320,
+            chosen_lang,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Errore Qwen-Omni: {e}")
@@ -677,16 +718,15 @@ async def api_qwen_omni_chat(
     wav_b64 = res.get("wav_b64") or ""
     sample_rate = res.get("sample_rate") or 24000
 
-    # Voce Piper Italiana HD abbinata al cervello audio Qwen-Omni (zero accento inglese!)
-    if reply_text and chosen_speaker.startswith("piper:"):
-        piper_vid = chosen_speaker.split(":", 1)[1].strip() or "it_IT-serena-high"
+    # Voce multilingua naturale (Edge Neural / Qwen3-TTS 1.7B / Piper fallback) sul cervello audio Qwen-Omni
+    if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:")):
         try:
-            wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, piper_vid)
+            wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
             if wav_bytes:
                 wav_b64 = base64.b64encode(wav_bytes).decode("ascii")
-                sample_rate = 22050
+                sample_rate = 24000
         except Exception as e:
-            logger.warning(f"Errore sintesi Piper IT su Qwen-Omni ({piper_vid}): {e}")
+            logger.warning(f"Errore sintesi vocale su Qwen-Omni ({chosen_speaker}): {e}")
 
     logged_user_text = user_text_input or "🎙️ Messaggio vocale (Qwen-Omni)"
     active_omni_model = res.get("model_id") or st.get("active_model") or "Qwen/Qwen2.5-Omni-3B"
@@ -942,10 +982,11 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
         if req.voice_mode:
+            vlang = voice_engine.get_language_meta(req.language or current_settings.get("voice_language", "it"))
             final_system_prompt += (
                 "\n\n[MODALITA CHAT VOCALE LIVE ATTIVA]: "
                 "Stai parlando ad alta voce in una conversazione vocale diretta come Gemini Live. "
-                "Rispondi in italiano naturale, chiaro, conversazionale e diretto (2-5 frasi ben strutturate salvo richieste approfondite), "
+                f"Rispondi SEMPRE in {vlang['native']} ({vlang['name']}) naturale, chiaro, conversazionale e diretto (2-5 frasi ben strutturate), "
                 "evitando tabelle markdown, elenchi eccessivi o caratteri speciali inutili per la sintesi vocale."
             )
         if run_with_tools:

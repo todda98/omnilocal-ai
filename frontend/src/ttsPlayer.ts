@@ -58,7 +58,8 @@ export function createStreamingTtsQueue(
   onSpeakingChange: (speaking: boolean) => void,
   onIdle?: () => void,
   onError?: (msg: string) => void,
-  getVoice?: () => string
+  getVoice?: () => string,
+  getLanguage?: () => string
 ): StreamingTtsQueue {
   const queue: Array<{ text: string; audioPromise: Promise<ArrayBuffer | null> }> = [];
   let running = false;
@@ -217,6 +218,7 @@ export function createStreamingTtsQueue(
         text: clean,
         speed: getSpeed(),
         ...(getVoice?.() ? { voice: getVoice() } : {}),
+        ...(getLanguage?.() ? { language: getLanguage() } : {}),
       }),
       signal: ctrl.signal,
     })

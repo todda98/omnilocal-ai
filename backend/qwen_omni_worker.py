@@ -249,17 +249,28 @@ def main() -> None:
                     speaker = "Chelsie"
                 max_new_tokens = int(req.get("max_new_tokens") or 320)
                 history = req.get("history") or []
+                language = str(req.get("language") or "it").strip().lower()
                 extra_sys = str(req.get("system_prompt") or "").strip()
+
+                lang_directives = {
+                    "it": "Rispondi sempre in italiano naturale, diretto e conversazionale (2-4 frasi chiare adatte alla voce), senza tabelle o markdown.",
+                    "en": "Always reply in natural, conversational English (2-4 clear spoken sentences), without markdown tables.",
+                    "es": "Responde siempre en español natural y conversacional (2-4 frases claras para voz), sin tablas markdown.",
+                    "fr": "Réponds toujours en français naturel et conversationnel (2 à 4 phrases claires pour la voix), sans tableaux markdown.",
+                    "de": "Antworte immer auf natürlichem, gesprächigem Deutsch (2-4 klare gesprochene Sätze), ohne Markdown-Tabellen.",
+                    "pt": "Responda sempre em português natural e conversacional (2-4 frases claras para voz), sem tabelas markdown.",
+                    "zh": "请始终使用自然口语化的中文回复（2-4句清晰的口语表达），不要使用Markdown表格。",
+                    "ja": "常に自然で会話的な日本語で返答してください（音声向けに2〜4文で明確に、Markdown表は使わないでください）。",
+                    "ko": "항상 자연스럽고 대화적인 한국어로 답변하세요(음성 대화에 맞게 2~4문장으로 명확하게, 마크다운 표 제외).",
+                    "ru": "Всегда отвечай на естественном разговорном русском языке (2-4 понятных фразы для голоса), без таблиц markdown.",
+                }
+                lang_rule = lang_directives.get(language, lang_directives["it"])
 
                 sys_text = QWEN_OMNI_IDENTITY
                 if extra_sys:
-                    sys_text = f"{QWEN_OMNI_IDENTITY}\n\n{extra_sys}"
+                    sys_text = f"{QWEN_OMNI_IDENTITY}\n\n{lang_rule}\n{extra_sys}"
                 else:
-                    sys_text = (
-                        f"{QWEN_OMNI_IDENTITY}\n"
-                        "Rispondi sempre in italiano naturale, diretto e conversazionale (2-4 frasi chiare adatte alla voce), "
-                        "senza tabelle o markdown complessi."
-                    )
+                    sys_text = f"{QWEN_OMNI_IDENTITY}\n{lang_rule}"
 
                 conversation: List[Dict[str, Any]] = [
                     {"role": "system", "content": [{"type": "text", "text": sys_text}]}

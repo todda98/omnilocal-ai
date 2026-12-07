@@ -205,6 +205,7 @@ interface GlobalSettings {
   agent_access_level: 'standard' | 'full';
   memory_enabled?: 'on' | 'off';
   tts_voice?: string;
+  voice_language?: string;
   voice_engine?: 'pipeline' | 'qwen_omni';
   omni_model?: string;
   omni_speaker?: string;
@@ -393,10 +394,11 @@ export default function App() {
     agent_mode: 'on',
     agent_access_level: 'full',
     memory_enabled: 'on',
-    tts_voice: 'it_IT-paola-medium',
+    tts_voice: 'edge:it-IT-IsabellaNeural',
+    voice_language: 'it',
     voice_engine: 'pipeline',
     omni_model: 'Qwen/Qwen2.5-Omni-3B',
-    omni_speaker: 'piper:it_IT-serena-high',
+    omni_speaker: 'edge:it-IT-IsabellaNeural',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -441,10 +443,23 @@ export default function App() {
   });
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const chatTtsRef = useRef<StreamingTtsQueue | null>(null);
-  const [availableVoices, setAvailableVoices] = useState<Array<{ id: string; name: string; label: string; gender?: string; quality?: string; downloaded?: boolean }>>([
-    { id: 'it_IT-paola-medium', name: 'Paola', label: 'Paola (Femminile • Equilibrata)' },
-    { id: 'it_IT-serena-high', name: 'Serena HD', label: 'Serena HD (Femminile • Alta Qualità)' },
-    { id: 'it_IT-riccardo-x_low', name: 'Riccardo', label: 'Riccardo (Maschile • Rapida)' },
+  const [availableVoices, setAvailableVoices] = useState<Array<{ id: string; name: string; label: string; gender?: string; lang?: string; engine?: string; quality?: string; downloaded?: boolean }>>([
+    { id: 'edge:it-IT-IsabellaNeural', name: 'Isabella', label: 'Isabella · Neural (IT)', gender: 'F', lang: 'it', engine: 'edge', downloaded: true },
+    { id: 'edge:it-IT-GiuseppeMultilingualNeural', name: 'Giuseppe', label: 'Giuseppe · Neural (IT)', gender: 'M', lang: 'it', engine: 'edge', downloaded: true },
+    { id: 'qwen3:serena', name: 'Serena · Qwen3', label: 'Serena · Qwen3 1.7B (GPU)', gender: 'F', lang: 'all', engine: 'qwen3', downloaded: false },
+    { id: 'piper:it_IT-paola-medium', name: 'Paola · Piper', label: 'Paola · Piper Offline (CPU)', gender: 'F', lang: 'it', engine: 'piper', downloaded: true },
+  ]);
+  const [availableLanguages, setAvailableLanguages] = useState<Array<{ code: string; name: string; native: string; flag: string }>>([
+    { code: 'it', name: 'Italiano', native: 'Italiano', flag: '🇮🇹' },
+    { code: 'en', name: 'Inglese', native: 'English', flag: '🇺🇸' },
+    { code: 'es', name: 'Spagnolo', native: 'Español', flag: '🇪🇸' },
+    { code: 'fr', name: 'Francese', native: 'Français', flag: '🇫🇷' },
+    { code: 'de', name: 'Tedesco', native: 'Deutsch', flag: '🇩🇪' },
+    { code: 'pt', name: 'Portoghese', native: 'Português', flag: '🇵🇹' },
+    { code: 'zh', name: 'Cinese', native: '中文', flag: '🇨🇳' },
+    { code: 'ja', name: 'Giapponese', native: '日本語', flag: '🇯🇵' },
+    { code: 'ko', name: 'Coreano', native: '한국어', flag: '🇰🇷' },
+    { code: 'ru', name: 'Russo', native: 'Русский', flag: '🇷🇺' },
   ]);
 
   // Stati Sezione Media & Immagini (Diffusers Standalone)
@@ -673,10 +688,11 @@ export default function App() {
           agent_mode: data.agent_mode || 'on',
           agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
           memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
-          tts_voice: data.tts_voice || 'it_IT-paola-medium',
+          tts_voice: data.tts_voice || 'edge:it-IT-IsabellaNeural',
+          voice_language: data.voice_language || 'it',
           voice_engine: data.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline',
           omni_model: data.omni_model || 'Qwen/Qwen2.5-Omni-3B',
-          omni_speaker: data.omni_speaker || 'piper:it_IT-serena-high',
+          omni_speaker: data.omni_speaker || 'edge:it-IT-IsabellaNeural',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -1389,7 +1405,8 @@ export default function App() {
       },
       () => setSpeakingMsgId(prev => (prev === msgId ? null : prev)),
       errMsg => setWebSearchProgress(errMsg),
-      () => settings.tts_voice || 'it_IT-paola-medium'
+      () => settings.tts_voice || 'edge:it-IT-IsabellaNeural',
+      () => settings.voice_language || 'it'
     );
     chatTtsRef.current = q;
     const sentences = text.match(/[\s\S]{1,350}?(?:[.!?]+(?:\s+|$)|\n+|$)/g) || [text];
@@ -1615,7 +1632,8 @@ export default function App() {
           },
           () => setSpeakingMsgId(prev => (prev === streamMsgId ? null : prev)),
           errMsg => setWebSearchProgress(errMsg),
-          () => settings.tts_voice || 'it_IT-paola-medium'
+          () => settings.tts_voice || 'edge:it-IT-IsabellaNeural',
+          () => settings.voice_language || 'it'
         );
       }
 
@@ -2262,6 +2280,7 @@ export default function App() {
     fetchMemories();
     fetch(getApi('/api/voice/voices')).then(r => (r.ok ? r.json() : null)).then(d => {
       if (d?.voices?.length) setAvailableVoices(d.voices);
+      if (d?.languages?.length) setAvailableLanguages(d.languages);
     }).catch(() => {});
     fetchConversations();
     fetchImageModels();
@@ -6163,37 +6182,79 @@ export default function App() {
                 {/* TOGGLE AGENTE SISTEMA UNIVERSALE NELLA SEZIONE IMPOSTAZIONI */}
                 {renderAgentPermissionControls()}
 
-                {/* VOCE AI (PIPER TTS LOCALE) */}
-                <div className="pt-3 border-t border-zinc-800/60 space-y-2">
+                {/* LINGUA & VOCE AI MULTILINGUA */}
+                <div className="pt-3 border-t border-zinc-800/60 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
                       <Volume2 className="h-4 w-4 text-purple-400" />
-                      Voce AI (Piper TTS Locale)
+                      Lingua & Voce AI (Edge Neural / Qwen3-TTS GPU)
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleSpeakText('test-voice-preview', 'Ciao! Questa è una prova della voce selezionata su OmniLocal.')}
+                      onClick={() => {
+                        const sampleMap: Record<string, string> = {
+                          it: 'Ciao! Questa è la nuova voce neurale naturale su OmniLocal.',
+                          en: 'Hello! This is the natural neural voice on OmniLocal.',
+                          es: '¡Hola! Esta es la voz neuronal natural en OmniLocal.',
+                          fr: 'Bonjour ! Voici la voix neuronale naturelle sur OmniLocal.',
+                          de: 'Hallo! Dies ist die natürliche neuronale Stimme auf OmniLocal.',
+                          pt: 'Olá! Esta é a voz neural natural no OmniLocal.',
+                          zh: '你好！这是 OmniLocal 上的自然神经语音。',
+                          ja: 'こんにちは！OmniLocal の自然な音声です。',
+                          ko: '안녕하세요! OmniLocal의 자연스러운 음성입니다.',
+                          ru: 'Привет! Это естественный нейронный голос в OmniLocal.',
+                        };
+                        const langCode = settings.voice_language || 'it';
+                        handleSpeakText('test-voice-preview', sampleMap[langCode] || sampleMap.it);
+                      }}
                       className="text-[11px] px-2.5 py-1 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 cursor-pointer flex items-center gap-1"
                     >
                       <Volume2 className="h-3 w-3" />
                       Prova voce
                     </button>
                   </div>
-                  <select
-                    value={settings.tts_voice || 'it_IT-paola-medium'}
-                    onChange={e => {
-                      const vid = e.target.value;
-                      quickToggleSetting({ tts_voice: vid });
-                      fetch(getApi(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
-                    }}
-                    className="w-full bg-[#131314] border border-white/10 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-purple-400"
-                  >
-                    {availableVoices.map(v => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}{v.downloaded ? ' • Pronto' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={settings.voice_language || 'it'}
+                      onChange={e => {
+                        const nextLang = e.target.value;
+                        const matchingEdge = availableVoices.find(v => v.engine === 'edge' && v.lang === nextLang);
+                        const keepQwen3 = (settings.tts_voice || '').startsWith('qwen3:');
+                        const keepOmniQwen3 = (settings.omni_speaker || '').startsWith('qwen3:');
+                        const nextVoice = keepQwen3 ? settings.tts_voice : (matchingEdge?.id || settings.tts_voice);
+                        const nextOmniSpk = keepOmniQwen3 ? settings.omni_speaker : (matchingEdge?.id || settings.omni_speaker);
+                        quickToggleSetting({
+                          voice_language: nextLang,
+                          ...(nextVoice ? { tts_voice: nextVoice } : {}),
+                          ...(nextOmniSpk ? { omni_speaker: nextOmniSpk } : {}),
+                        });
+                      }}
+                      className="w-full bg-[#131314] border border-white/10 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-purple-400"
+                    >
+                      {availableLanguages.map(l => (
+                        <option key={l.code} value={l.code}>
+                          {l.flag} {l.native} ({l.name})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={settings.tts_voice || 'edge:it-IT-IsabellaNeural'}
+                      onChange={e => {
+                        const vid = e.target.value;
+                        quickToggleSetting({ tts_voice: vid });
+                        fetch(getApi(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
+                      }}
+                      className="w-full bg-[#131314] border border-white/10 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-purple-400"
+                    >
+                      {availableVoices
+                        .filter(v => !v.lang || v.lang === 'all' || v.lang === (settings.voice_language || 'it'))
+                        .map(v => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}{v.engine === 'qwen3' ? (v.downloaded ? ' • Pronto' : ' • Scarica al 1° uso') : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
                 </div>
 
                 {/* MEMORIA PERSISTENTE GLOBALE CROSS-CHAT & CROSS-PROGETTO */}
@@ -6362,11 +6423,19 @@ export default function App() {
         agentMode={settings.agent_mode !== 'off'}
         agentAccessLevel={settings.agent_access_level || 'full'}
         reasoningEffort={settings.reasoning_effort || 'medium'}
-        ttsVoice={settings.tts_voice || 'it_IT-paola-medium'}
+        ttsVoice={settings.tts_voice || 'edge:it-IT-IsabellaNeural'}
         onChangeTtsVoice={vid => quickToggleSetting({ tts_voice: vid })}
+        voiceLanguage={settings.voice_language || 'it'}
+        onChangeVoiceLanguage={(lang, nextVoice, nextOmniSpk) => {
+          quickToggleSetting({
+            voice_language: lang,
+            ...(nextVoice ? { tts_voice: nextVoice } : {}),
+            ...(nextOmniSpk ? { omni_speaker: nextOmniSpk } : {}),
+          });
+        }}
         voiceEngine={settings.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline'}
         omniModel={settings.omni_model || 'Qwen/Qwen2.5-Omni-3B'}
-        omniSpeaker={settings.omni_speaker || 'piper:it_IT-serena-high'}
+        omniSpeaker={settings.omni_speaker || 'edge:it-IT-IsabellaNeural'}
         onChangeVoiceEngine={eng => quickToggleSetting({ voice_engine: eng })}
         onChangeOmniModel={mid => quickToggleSetting({ omni_model: mid })}
         onChangeOmniSpeaker={spk => quickToggleSetting({ omni_speaker: spk })}
