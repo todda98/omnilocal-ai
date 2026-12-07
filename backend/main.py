@@ -27,6 +27,7 @@ from database import (
     create_conversation,
     update_conversation_title,
     update_conversation_project,
+    touch_conversation,
     delete_conversation,
     get_messages,
     add_message,
@@ -42,7 +43,7 @@ from search import search_web, should_search_web, clean_search_query, build_cont
 import pc_agent
 import memory_manager
 import voice_engine
-from qwen_omni_engine import qwen_omni_manager
+from qwen_omni_engine import qwen_omni_manager, is_model_downloaded as is_omni_model_downloaded
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -129,6 +130,7 @@ def ensure_llama_server() -> bool:
     if llama_manager.check_health():
         return True
 
+    qwen_omni_manager.unload_if_active()
     evict_media_for_chat()
     if llama_manager.status != "loading":
         configured_ctx = int(get_settings().get("context_window", 51200) or 51200)
@@ -164,7 +166,16 @@ async def startup_event():
     except Exception:
         pass
     # Avvia il caricamento automatico e i servizi di memoria semantica/progetti in background senza bloccare FastAPI
-    asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+    startup_cfg = get_settings()
+    if startup_cfg.get("voice_engine") == "qwen_omni":
+        chosen_omni = (startup_cfg.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+        if is_omni_model_downloaded(chosen_omni):
+            logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU V100...")
+            asyncio.create_task(asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_omni, llama_manager))
+        else:
+            asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+    else:
+        asyncio.create_task(asyncio.to_thread(ensure_llama_server))
     memory_manager.startup_memory_services()
 
 @app.get("/api/models/active")
@@ -578,6 +589,8 @@ def api_qwen_omni_status():
 @app.post("/api/voice/omni/warmup")
 async def api_qwen_omni_warmup(model: Optional[str] = None):
     chosen_model = (model or get_settings().get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+    if model and chosen_model:
+        save_settings({"omni_model": chosen_model})
     return await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
 
 

@@ -48,6 +48,10 @@ QWEN_OMNI_SPEAKERS: List[Dict[str, str]] = [
 ]
 
 
+def is_model_downloaded(repo_id: str) -> bool:
+    return _is_snapshot_downloaded(repo_id)
+
+
 def _is_snapshot_downloaded(repo_id: str) -> bool:
     folder = f"models--{repo_id.replace('/', '--')}"
     roots: List[Path] = []
@@ -262,6 +266,7 @@ class QwenOmniManager:
                 return self.get_status()
 
             downloaded = _is_snapshot_downloaded(chosen)
+            self._active_model = None
             self._state = "loading" if downloaded else "downloading"
             self._progress_pct = 15 if downloaded else 5
             self._error = None
