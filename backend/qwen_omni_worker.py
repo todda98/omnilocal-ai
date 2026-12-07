@@ -253,24 +253,27 @@ def main() -> None:
                 extra_sys = str(req.get("system_prompt") or "").strip()
 
                 lang_directives = {
-                    "it": "Rispondi sempre in italiano naturale, diretto e conversazionale (2-4 frasi chiare adatte alla voce), senza tabelle o markdown.",
-                    "en": "Always reply in natural, conversational English (2-4 clear spoken sentences), without markdown tables.",
-                    "es": "Responde siempre en español natural y conversacional (2-4 frases claras para voz), sin tablas markdown.",
-                    "fr": "Réponds toujours en français naturel et conversationnel (2 à 4 phrases claires pour la voix), sans tableaux markdown.",
-                    "de": "Antworte immer auf natürlichem, gesprächigem Deutsch (2-4 klare gesprochene Sätze), ohne Markdown-Tabellen.",
-                    "pt": "Responda sempre em português natural e conversacional (2-4 frases claras para voz), sem tabelas markdown.",
-                    "zh": "请始终使用自然口语化的中文回复（2-4句清晰的口语表达），不要使用Markdown表格。",
-                    "ja": "常に自然で会話的な日本語で返答してください（音声向けに2〜4文で明確に、Markdown表は使わないでください）。",
-                    "ko": "항상 자연스럽고 대화적인 한국어로 답변하세요(음성 대화에 맞게 2~4문장으로 명확하게, 마크다운 표 제외).",
-                    "ru": "Всегда отвечай на естественном разговорном русском языке (2-4 понятных фразы для голоса), без таблиц markdown.",
+                    "it": ("Rispondi sempre e SOLO in Italiano naturale parlato (2-4 frasi chiare), mai in cinese o altre lingue.", "(Rispondi esclusivamente in Italiano naturale, mai in cinese.)"),
+                    "en": ("Always reply ONLY in natural spoken English (2-4 clear sentences), never in Chinese or other languages.", "(Reply exclusively in natural English, never in Chinese.)"),
+                    "es": ("Responde siempre y SOLO en español natural hablado (2-4 frases claras), nunca en chino.", "(Responde exclusivamente en español, nunca en chino.)"),
+                    "fr": ("Réponds toujours et UNIQUEMENT en français naturel parlé (2-4 phrases claires), jamais en chinois.", "(Réponds uniquement en français, jamais en chinois.)"),
+                    "de": ("Antworte immer und NUR auf natürlichem Deutsch (2-4 klare Sätze), niemals auf Chinesisch.", "(Antworte ausschließlich auf Deutsch, niemals auf Chinesisch.)"),
+                    "pt": ("Responda sempre e APENAS em português natural falado (2-4 frases claras), nunca em chinês.", "(Responda exclusivamente em português, nunca em chinês.)"),
+                    "zh": ("请始终使用自然口语化的中文回复（2-4句清晰的口语表达），不要使用Markdown表格。", "（请只用自然中文回复。）"),
+                    "ja": ("常に自然で会話的な日本語のみで返答してください（2〜4文で明確に、中国語は使わないでください）。", "（必ず日本語のみで返答してください。）"),
+                    "ko": ("항상 자연스럽고 대화적인 한국어로만 답변하세요(2~4문장, 중국어 사용 금지).", "(반드시 한국어로만 답변하세요.)"),
+                    "ru": ("Всегда отвечай ТОЛЬКО на естественном разговорном русском языке (2-4 фразы), без китайского.", "(Отвечай исключительно на русском языке.)"),
                 }
-                lang_rule = lang_directives.get(language, lang_directives["it"])
+                lang_rule, user_lang_lock = lang_directives.get(language, lang_directives["it"])
 
-                sys_text = QWEN_OMNI_IDENTITY
+                sys_text = f"{QWEN_OMNI_IDENTITY}\nCRITICAL LANGUAGE RULE: {lang_rule}"
                 if extra_sys:
-                    sys_text = f"{QWEN_OMNI_IDENTITY}\n\n{lang_rule}\n{extra_sys}"
-                else:
-                    sys_text = f"{QWEN_OMNI_IDENTITY}\n{lang_rule}"
+                    sys_text = f"{sys_text}\n{extra_sys}"
+
+                def _has_unexpected_cjk(txt: str) -> bool:
+                    if language in ("zh", "ja", "ko"):
+                        return False
+                    return any("\u4e00" <= ch <= "\u9fff" for ch in (txt or ""))
 
                 conversation: List[Dict[str, Any]] = [
                     {"role": "system", "content": [{"type": "text", "text": sys_text}]}
@@ -279,7 +282,7 @@ def main() -> None:
                 for h in history[-6:]:
                     role = h.get("role")
                     content = (h.get("content") or "").strip()
-                    if role in ("user", "assistant") and content:
+                    if role in ("user", "assistant") and content and not _has_unexpected_cjk(content):
                         conversation.append({"role": role, "content": [{"type": "text", "text": content}]})
 
                 user_content: List[Dict[str, Any]] = []
@@ -290,7 +293,9 @@ def main() -> None:
                         user_content.append({"type": "audio", "audio": audio_wav_path})
                         audio_inputs = [audio_np]
                 if user_text:
-                    user_content.append({"type": "text", "text": user_text})
+                    user_content.append({"type": "text", "text": f"{user_text}\n{user_lang_lock}"})
+                elif audio_inputs is not None:
+                    user_content.append({"type": "text", "text": user_lang_lock})
 
                 if not user_content:
                     _emit({"id": req_id, "error": "Nessun input audio o testo ricevuto."})
@@ -300,55 +305,69 @@ def main() -> None:
 
                 import torch
 
-                prompt_text = processor.apply_chat_template(
-                    conversation,
-                    add_generation_prompt=True,
-                    tokenize=False,
-                )
-                proc_kwargs: Dict[str, Any] = {
-                    "text": [prompt_text],
-                    "return_tensors": "pt",
-                    "padding": True,
-                }
-                if audio_inputs is not None:
-                    proc_kwargs["audio"] = audio_inputs
-                    proc_kwargs["sampling_rate"] = 16000
-
-                inputs = processor(**proc_kwargs)
-                target_device = model.device if hasattr(model, "device") else torch.device("cuda" if torch.cuda.is_available() else "cpu")
-                target_dtype = model.dtype if hasattr(model, "dtype") else torch.float16
-
-                moved_inputs: Dict[str, Any] = {}
-                for k, v in inputs.items():
-                    if isinstance(v, torch.Tensor):
-                        if v.is_floating_point():
-                            moved_inputs[k] = v.to(device=target_device, dtype=target_dtype)
-                        else:
-                            moved_inputs[k] = v.to(device=target_device)
-                    else:
-                        moved_inputs[k] = v
-
-                with torch.inference_mode():
-                    gen_out = model.generate(
-                        **moved_inputs,
-                        speaker=speaker,
-                        generation_mode="audio" if generate_audio else "text",
-                        use_audio_in_video=False,
-                        thinker_max_new_tokens=max_new_tokens,
+                def _run_once(conv_msgs: List[Dict[str, Any]], greedy: bool = False):
+                    prompt_text = processor.apply_chat_template(
+                        conv_msgs,
+                        add_generation_prompt=True,
+                        tokenize=False,
                     )
+                    proc_kwargs: Dict[str, Any] = {
+                        "text": [prompt_text],
+                        "return_tensors": "pt",
+                        "padding": True,
+                    }
+                    if audio_inputs is not None:
+                        proc_kwargs["audio"] = audio_inputs
+                        proc_kwargs["sampling_rate"] = 16000
 
-                if isinstance(gen_out, tuple) and len(gen_out) == 2:
-                    text_ids, wav_out = gen_out
-                else:
-                    text_ids, wav_out = gen_out, None
+                    inputs = processor(**proc_kwargs)
+                    target_device = model.device if hasattr(model, "device") else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+                    target_dtype = model.dtype if hasattr(model, "dtype") else torch.float16
 
-                prompt_len = int(moved_inputs["input_ids"].shape[1]) if "input_ids" in moved_inputs else 0
-                gen_tokens = text_ids[:, prompt_len:] if prompt_len > 0 else text_ids
-                reply_text = processor.batch_decode(
-                    gen_tokens,
-                    skip_special_tokens=True,
-                    clean_up_tokenization_spaces=False,
-                )[0].strip()
+                    moved_inputs: Dict[str, Any] = {}
+                    for k, v in inputs.items():
+                        if isinstance(v, torch.Tensor):
+                            if v.is_floating_point():
+                                moved_inputs[k] = v.to(device=target_device, dtype=target_dtype)
+                            else:
+                                moved_inputs[k] = v.to(device=target_device)
+                        else:
+                            moved_inputs[k] = v
+
+                    gen_kw: Dict[str, Any] = {
+                        **moved_inputs,
+                        "speaker": speaker,
+                        "generation_mode": "audio" if generate_audio else "text",
+                        "use_audio_in_video": False,
+                        "thinker_max_new_tokens": max_new_tokens,
+                    }
+                    if greedy:
+                        gen_kw["thinker_do_sample"] = False
+
+                    with torch.inference_mode():
+                        gen_out = model.generate(**gen_kw)
+
+                    if isinstance(gen_out, tuple) and len(gen_out) == 2:
+                        text_ids, wav_out = gen_out
+                    else:
+                        text_ids, wav_out = gen_out, None
+
+                    prompt_len = int(moved_inputs["input_ids"].shape[1]) if "input_ids" in moved_inputs else 0
+                    gen_tokens = text_ids[:, prompt_len:] if prompt_len > 0 else text_ids
+                    dec_txt = processor.batch_decode(
+                        gen_tokens,
+                        skip_special_tokens=True,
+                        clean_up_tokenization_spaces=False,
+                    )[0].strip()
+                    return dec_txt, wav_out
+
+                reply_text, wav_out = _run_once(conversation, greedy=False)
+                if _has_unexpected_cjk(reply_text):
+                    strict_conv = [
+                        {"role": "system", "content": [{"type": "text", "text": f"{sys_text}\nMANDATORY: DO NOT OUTPUT ANY CHINESE CHARACTERS. WRITE ONLY IN {language.upper()}."}]},
+                        conversation[-1],
+                    ]
+                    reply_text, wav_out = _run_once(strict_conv, greedy=True)
 
                 wav_b64 = _encode_wav_24k_b64(wav_out, sample_rate=24000) if wav_out is not None else ""
                 dur_ms = round((time.perf_counter() - t0) * 1000)
