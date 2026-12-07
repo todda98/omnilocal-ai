@@ -189,23 +189,40 @@ def main() -> None:
                 _emit({
                     "event": "progress",
                     "req_id": req_id,
-                    "progress_pct": 65,
-                    "message": f"Caricamento {target_id} (FP16 + Token2Wav) su Tesla V100...",
+                    "progress_pct": 70,
+                    "message": f"Caricamento processor e tokenizer {target_id}...",
                 })
 
                 import torch
                 from transformers import Qwen2_5OmniForConditionalGeneration, Qwen2_5OmniProcessor
 
                 processor = Qwen2_5OmniProcessor.from_pretrained(local_snap, local_files_only=True)
-                # Tesla V100 (Volta SM 7.0): usa FP16 nativo e SDPA (no BF16 / FlashAttn2)
-                load_dtype = torch.float16 if torch.cuda.is_available() else torch.float32
+
+                _emit({
+                    "event": "progress",
+                    "req_id": req_id,
+                    "progress_pct": 82,
+                    "message": f"Caricamento pesi Thinker-Talker {target_id} su Tesla V100...",
+                })
+
+                # Tesla V100 (Volta SM 7.0): usa FP16 nativo e SDPA direttamente su GPU 0 (no BF16 / FlashAttn2 / pipe tqdm)
+                has_cuda = torch.cuda.is_available()
+                load_dtype = torch.float16 if has_cuda else torch.float32
                 model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
                     local_snap,
                     dtype=load_dtype,
-                    device_map="auto" if torch.cuda.is_available() else None,
+                    device_map={"": "cuda:0"} if has_cuda else None,
+                    low_cpu_mem_usage=True,
                     attn_implementation="sdpa",
                     local_files_only=True,
                 )
+
+                _emit({
+                    "event": "progress",
+                    "req_id": req_id,
+                    "progress_pct": 95,
+                    "message": f"Inizializzazione vocoder Token2Wav {target_id}...",
+                })
                 model.eval()
                 loaded_model_id = target_id
 
@@ -304,7 +321,6 @@ def main() -> None:
                         **moved_inputs,
                         speaker=speaker,
                         use_audio_in_video=False,
-                        return_audio=True,
                         thinker_max_new_tokens=max_new_tokens,
                     )
 

@@ -4,6 +4,7 @@ Gestisce il sottoprocesso dedicato `qwen_omni_worker.py` in `engines/media_venv`
 il coordinamento VRAM con `llama_manager` su Tesla V100 e la decodifica audio 16kHz via PyAV.
 """
 
+from collections import deque
 import json
 import logging
 import os
@@ -124,6 +125,7 @@ class QwenOmniManager:
         self._message: str = "Qwen-Omni non caricato"
         self._error: Optional[str] = None
         self._active_model: Optional[str] = None
+        self._stderr_tail: deque = deque(maxlen=60)
 
     def _cleanup_proc_unlocked(self) -> None:
         if self._proc is not None:
@@ -149,9 +151,11 @@ class QwenOmniManager:
 
             env = os.environ.copy()
             env["PYTHONUNBUFFERED"] = "1"
+            env.setdefault("TQDM_DISABLE", "1")
             if not env.get("HF_HOME") and os.path.isdir(r"D:\huggingface\hub"):
                 env["HF_HOME"] = r"D:\huggingface"
 
+            self._stderr_tail.clear()
             proc = subprocess.Popen(
                 [py_bin, str(WORKER_SCRIPT)],
                 stdin=subprocess.PIPE,
@@ -164,11 +168,24 @@ class QwenOmniManager:
                 env=env,
             )
 
+            def _drain_stderr(pipe) -> None:
+                try:
+                    for err_line in iter(pipe.readline, ""):
+                        clean_l = err_line.rstrip()
+                        if clean_l:
+                            self._stderr_tail.append(clean_l)
+                            logger.info(f"[qwen_omni_worker] {clean_l}")
+                except Exception:
+                    pass
+
+            if proc.stderr is not None:
+                threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True).start()
+
             ready_line = proc.stdout.readline() if proc.stdout else ""
             if not ready_line:
-                err_tail = proc.stderr.read() if proc.stderr else ""
+                err_tail = "\n".join(self._stderr_tail)
                 proc.kill()
-                raise RuntimeError(f"Worker Qwen-Omni terminato all'avvio: {err_tail[:300]}")
+                raise RuntimeError(f"Worker Qwen-Omni terminato all'avvio: {err_tail[-300:]}")
 
             data = json.loads(ready_line.strip())
             if not data.get("ready"):
@@ -194,12 +211,7 @@ class QwenOmniManager:
             while True:
                 line = proc.stdout.readline()
                 if not line:
-                    err_tail = ""
-                    try:
-                        if proc.stderr:
-                            err_tail = proc.stderr.read()[-400:]
-                    except Exception:
-                        pass
+                    err_tail = "\n".join(self._stderr_tail)[-400:]
                     with self._lock:
                         self._proc = None
                         self._active_model = None
