@@ -12,6 +12,10 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+# Protegge il canale JSON-RPC su stdout da print() di librerie (es. qwen_tts flash-attn banner)
+_PROTO_OUT = sys.stdout
+sys.stdout = sys.stderr
+
 if not os.environ.get("HF_HOME") and os.path.isdir(r"D:\huggingface\hub"):
     os.environ["HF_HOME"] = r"D:\huggingface"
 
@@ -35,8 +39,8 @@ DEFAULT_QWEN3_REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 
 
 def _emit(payload: Dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    _PROTO_OUT.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    _PROTO_OUT.flush()
 
 
 def _resolve_cached_snapshot(repo_id: str) -> Optional[str]:
