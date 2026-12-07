@@ -34,6 +34,18 @@ interface VoiceOption {
   downloaded?: boolean;
 }
 
+interface OmniStatusInfo {
+  media_venv_ready?: boolean;
+  state?: 'idle' | 'downloading' | 'loading' | 'ready' | 'error';
+  loaded?: boolean;
+  active_model?: string | null;
+  progress_pct?: number;
+  message?: string;
+  error?: string | null;
+  models?: Array<{ id: string; name: string; size_gb: number; vram_gb: number; downloaded?: boolean }>;
+  speakers?: Array<{ id: string; name: string; gender: string; label: string }>;
+}
+
 interface VoiceLiveModalProps {
   open: boolean;
   onClose: () => void;
@@ -47,8 +59,23 @@ interface VoiceLiveModalProps {
   reasoningEffort: string;
   ttsVoice: string;
   onChangeTtsVoice: (voiceId: string) => void;
+  voiceEngine: 'pipeline' | 'qwen_omni';
+  omniModel: string;
+  omniSpeaker: string;
+  onChangeVoiceEngine: (engine: 'pipeline' | 'qwen_omni') => void;
+  onChangeOmniModel: (modelId: string) => void;
+  onChangeOmniSpeaker: (speaker: string) => void;
   tailscaleDns?: string | null;
   onTurnComplete: (convId: string, result: VoiceLiveTurnResult) => void;
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
 }
 
 type LivePhase = 'connecting' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'muted' | 'blocked' | 'error';
@@ -66,6 +93,12 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   reasoningEffort,
   ttsVoice,
   onChangeTtsVoice,
+  voiceEngine,
+  omniModel,
+  omniSpeaker,
+  onChangeVoiceEngine,
+  onChangeOmniModel,
+  onChangeOmniSpeaker,
   tailscaleDns,
   onTurnComplete,
 }) => {
@@ -91,11 +124,17 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     tailscale_https_url?: string | null;
   } | null>(null);
 
+  const [omniStatus, setOmniStatus] = useState<OmniStatusInfo | null>(null);
+
   const phaseRef = useRef<LivePhase>('connecting');
   const mutedRef = useRef(false);
   const ttsMutedRef = useRef(false);
   const ttsRateRef = useRef(1.05);
   const ttsVoiceRef = useRef(ttsVoice || 'it_IT-paola-medium');
+  const voiceEngineRef = useRef<'pipeline' | 'qwen_omni'>(voiceEngine || 'pipeline');
+  const omniModelRef = useRef(omniModel || 'Qwen/Qwen2.5-Omni-3B');
+  const omniSpeakerRef = useRef(omniSpeaker || 'Chelsie');
+  const omniStatusRef = useRef<OmniStatusInfo | null>(null);
   const closedRef = useRef(false);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -137,6 +176,48 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   useEffect(() => {
     ttsVoiceRef.current = ttsVoice || 'it_IT-paola-medium';
   }, [ttsVoice]);
+
+  useEffect(() => {
+    voiceEngineRef.current = voiceEngine || 'pipeline';
+  }, [voiceEngine]);
+
+  useEffect(() => {
+    omniModelRef.current = omniModel || 'Qwen/Qwen2.5-Omni-3B';
+  }, [omniModel]);
+
+  useEffect(() => {
+    omniSpeakerRef.current = omniSpeaker || 'Chelsie';
+  }, [omniSpeaker]);
+
+  useEffect(() => {
+    omniStatusRef.current = omniStatus;
+  }, [omniStatus]);
+
+  useEffect(() => {
+    if (!open || voiceEngine !== 'qwen_omni') return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await fetch(apiBase('/api/voice/omni/status'));
+        if (!res.ok || !alive) return;
+        const d: OmniStatusInfo = await res.json();
+        setOmniStatus(d);
+        if ((d.state === 'downloading' || d.state === 'loading') && d.message) {
+          setStatusNote(d.message);
+        } else if (d.state === 'ready' && phaseRef.current === 'listening') {
+          setStatusNote('Qwen2.5-Omni attivo sulla V100 — parla pure...');
+        } else if (d.state === 'error' && d.error) {
+          setStatusNote(`Qwen-Omni: ${d.error}`);
+        }
+      } catch {}
+    };
+    poll();
+    const timer = window.setInterval(poll, 1800);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, voiceEngine]);
 
   const releaseMicHardware = () => {
     if (vadTimerRef.current !== null) {
@@ -334,6 +415,102 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
   const processRecordedTurn = async (audioBlob: Blob, mime: string) => {
     if (closedRef.current) return;
+
+    // MODALITÀ NATIVA QWEN2.5-OMNI (Audio-in -> Thinker+Talker -> Audio-out 24kHz)
+    if (voiceEngineRef.current === 'qwen_omni') {
+      if (!omniStatusRef.current?.loaded) {
+        const chosenOmni = omniModelRef.current || 'Qwen/Qwen2.5-Omni-3B';
+        if (omniStatusRef.current?.state !== 'downloading' && omniStatusRef.current?.state !== 'loading') {
+          fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(chosenOmni)}`), { method: 'POST' })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => d && setOmniStatus(d))
+            .catch(() => {});
+        }
+        setStatusNote(
+          omniStatusRef.current?.message ||
+            `Caricamento ${chosenOmni} sulla Tesla V100 in corso (${omniStatusRef.current?.progress_pct || 0}%)...`
+        );
+        if (!closedRef.current) {
+          if (mutedRef.current) updatePhase('muted');
+          else openMicAndListen();
+        }
+        return;
+      }
+
+      updatePhase('thinking');
+      setStatusNote(`Qwen-Omni (${omniSpeakerRef.current}) sta ascoltando e generando voce...`);
+      try {
+        const cid = conversationId || (await ensureConversationId());
+        if (!cid || closedRef.current) throw new Error('Impossibile creare la conversazione');
+
+        const controller = new AbortController();
+        chatAbortRef.current = controller;
+        streamFinishedRef.current = false;
+
+        const arrayBuf = await audioBlob.arrayBuffer();
+        const url = apiBase(
+          `/api/voice/omni/chat?conversation_id=${encodeURIComponent(cid)}&speaker=${encodeURIComponent(
+            omniSpeakerRef.current
+          )}&model_id=${encodeURIComponent(omniModelRef.current)}&mime=${encodeURIComponent(mime)}`
+        );
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': mime || 'audio/webm' },
+          body: arrayBuf,
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.detail || `Errore Qwen-Omni HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (data.empty_audio) {
+          if (!closedRef.current) {
+            if (mutedRef.current) updatePhase('muted');
+            else openMicAndListen();
+          }
+          return;
+        }
+
+        const uText = data.user_text || '🎙️ Messaggio vocale (Qwen-Omni)';
+        const aText = data.assistant_text || '';
+        setUserTranscript(uText);
+        setAssistantTranscript(aText);
+        streamFinishedRef.current = true;
+
+        if (data.wav_b64 && !ttsMutedRef.current) {
+          ttsQueueRef.current?.enqueueWavBytes(base64ToArrayBuffer(data.wav_b64), aText);
+        }
+
+        onTurnComplete(cid, {
+          userText: uText,
+          assistantText: aText,
+          telemetry: {
+            voice_engine: 'qwen_omni',
+            speaker: data.speaker || omniSpeakerRef.current,
+            duration_ms: data.duration_ms || 0,
+            model_id: data.model_id || omniModelRef.current,
+          },
+        });
+
+        if (ttsMutedRef.current || !ttsQueueRef.current?.isBusy()) {
+          resumeListeningIfDone();
+        } else {
+          setStatusNote(`Qwen-Omni (${data.speaker || omniSpeakerRef.current}) sta parlando...`);
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || closedRef.current) return;
+        setStatusNote(`Errore Qwen-Omni: ${err?.message || err}`);
+        if (!closedRef.current) {
+          if (mutedRef.current) updatePhase('muted');
+          else openMicAndListen();
+        }
+      } finally {
+        chatAbortRef.current = null;
+      }
+      return;
+    }
+
     updatePhase('transcribing');
     setStatusNote('Trascrizione vocale con Whisper...');
 
@@ -515,9 +692,20 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       () => ttsVoiceRef.current
     );
 
-    fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(ttsVoiceRef.current)}`), { method: 'POST' })
+    if (voiceEngineRef.current === 'qwen_omni') {
+      fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(omniModelRef.current)}`), { method: 'POST' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => d && setOmniStatus(d))
+        .catch(() => {});
+    } else {
+      fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(ttsVoiceRef.current)}`), { method: 'POST' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => d && setSttInfo(d))
+        .catch(() => {});
+    }
+    fetch(apiBase('/api/voice/omni/status'))
       .then(r => (r.ok ? r.json() : null))
-      .then(d => d && setSttInfo(d))
+      .then(d => d && setOmniStatus(d))
       .catch(() => {});
     fetch(apiBase('/api/voice/voices'))
       .then(r => (r.ok ? r.json() : null))
@@ -601,29 +789,133 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[#e3e3e3] flex items-center gap-2 flex-wrap">
               <span>OmniLocal Live</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">
-                {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'base'}` : 'Whisper...'}
-              </span>
-              <select
-                value={ttsVoice || 'it_IT-paola-medium'}
-                onChange={e => {
-                  const vid = e.target.value;
-                  unlockSharedAudioSync();
-                  ttsVoiceRef.current = vid;
-                  onChangeTtsVoice(vid);
-                  fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
-                }}
-                className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
-                title="Cambia voce AI"
-              >
-                {voicesList.map(v => (
-                  <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
-                    {v.name} ({v.gender === 'M' ? 'M' : 'F'})
-                  </option>
-                ))}
-              </select>
+              <div className="inline-flex rounded-full bg-[#1e1f20] border border-white/10 p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockSharedAudioSync();
+                    onChangeVoiceEngine('pipeline');
+                    fetch(apiBase('/api/voice/omni/unload?restore_llm=true'), { method: 'POST' }).catch(() => {});
+                    fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(ttsVoiceRef.current)}`), { method: 'POST' }).catch(() => {});
+                    setStatusNote('Modalità Whisper + Piper attiva');
+                  }}
+                  className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                    voiceEngine === 'pipeline' ? 'bg-blue-500/25 text-blue-200 font-semibold' : 'text-[#8e918f] hover:text-white'
+                  }`}
+                >
+                  Piper + LLM
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockSharedAudioSync();
+                    onChangeVoiceEngine('qwen_omni');
+                    fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(omniModelRef.current)}`), { method: 'POST' })
+                      .then(r => (r.ok ? r.json() : null))
+                      .then(d => {
+                        if (d) {
+                          setOmniStatus(d);
+                          if (d.message) setStatusNote(d.message);
+                        }
+                      })
+                      .catch(() => {});
+                  }}
+                  className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                    voiceEngine === 'qwen_omni' ? 'bg-emerald-500/25 text-emerald-200 font-semibold' : 'text-[#8e918f] hover:text-white'
+                  }`}
+                >
+                  Qwen-Omni
+                </button>
+              </div>
+
+              {voiceEngine === 'qwen_omni' ? (
+                <>
+                  <select
+                    value={omniModel || 'Qwen/Qwen2.5-Omni-3B'}
+                    onChange={e => {
+                      const mid = e.target.value;
+                      unlockSharedAudioSync();
+                      onChangeOmniModel(mid);
+                      fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(mid)}`), { method: 'POST' })
+                        .then(r => (r.ok ? r.json() : null))
+                        .then(d => d && setOmniStatus(d))
+                        .catch(() => {});
+                    }}
+                    className="text-[11px] bg-[#1e1f20] border border-emerald-500/30 rounded-full px-2.5 py-0.5 text-emerald-200 focus:outline-none cursor-pointer"
+                    title="Modello Qwen-Omni"
+                  >
+                    <option value="Qwen/Qwen2.5-Omni-3B" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Qwen2.5-Omni 3B (Veloce)
+                    </option>
+                    <option value="Qwen/Qwen2.5-Omni-7B" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Qwen2.5-Omni 7B (Pro)
+                    </option>
+                  </select>
+                  <select
+                    value={omniSpeaker || 'Chelsie'}
+                    onChange={e => {
+                      unlockSharedAudioSync();
+                      onChangeOmniSpeaker(e.target.value);
+                    }}
+                    className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
+                    title="Voce nativa Qwen-Omni"
+                  >
+                    <option value="Chelsie" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Chelsie (F)
+                    </option>
+                    <option value="Ethan" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Ethan (M)
+                    </option>
+                  </select>
+                  <span
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                      omniStatus?.loaded
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : omniStatus?.state === 'error'
+                        ? 'bg-red-500/20 text-red-300'
+                        : 'bg-amber-500/20 text-amber-200'
+                    }`}
+                  >
+                    {omniStatus?.loaded
+                      ? 'V100 Pronto'
+                      : omniStatus?.state === 'downloading'
+                      ? `Download ${omniStatus.progress_pct || 0}%`
+                      : omniStatus?.state === 'loading'
+                      ? `Caricamento ${omniStatus.progress_pct || 0}%`
+                      : omniStatus?.state === 'error'
+                      ? 'Errore'
+                      : 'In avvio...'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">
+                    {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'base'}` : 'Whisper...'}
+                  </span>
+                  <select
+                    value={ttsVoice || 'it_IT-paola-medium'}
+                    onChange={e => {
+                      const vid = e.target.value;
+                      unlockSharedAudioSync();
+                      ttsVoiceRef.current = vid;
+                      onChangeTtsVoice(vid);
+                      fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
+                    }}
+                    className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
+                    title="Cambia voce AI"
+                  >
+                    {voicesList.map(v => (
+                      <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
+                        {v.name} ({v.gender === 'M' ? 'M' : 'F'})
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
             </div>
-            <div className="text-[11px] text-[#8e918f] truncate">{selectedModel}</div>
+            <div className="text-[11px] text-[#8e918f] truncate">
+              {voiceEngine === 'qwen_omni' ? `${omniModel} · End-to-End GPU` : selectedModel}
+            </div>
           </div>
         </div>
 

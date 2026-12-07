@@ -82,22 +82,22 @@ def main():
     tts_voices = {}
     tts_default_voice = os.environ.get("OMNILOCAL_PIPER_VOICE", "it_IT-paola-medium").strip() or "it_IT-paola-medium"
 
-    try:
-        if bge_dir:
+    def _ensure_embed():
+        nonlocal embed_model, embed_dim
+        if embed_model is None and bge_dir:
             from sentence_transformers import SentenceTransformer
 
             embed_model = SentenceTransformer(bge_dir, device="cpu", local_files_only=True)
             embed_dim = int(embed_model.get_sentence_embedding_dimension() or 384)
-    except Exception as e:
-        sys.stderr.write(f"Embed load warn: {e}\n")
+        return embed_model
 
     sys.stdout.write(
         json.dumps(
             {
                 "ready": True,
-                "embed_ready": embed_model is not None,
+                "embed_ready": bool(bge_dir),
                 "dim": embed_dim,
-                "embed_model": "bge-small-en-v1.5" if embed_model is not None else None,
+                "embed_model": "bge-small-en-v1.5" if bge_dir else None,
                 "whisper_model": whisper_name,
             }
         )
@@ -156,12 +156,13 @@ def main():
 
             if op == "embed":
                 texts = req.get("texts") or []
-                if embed_model is None:
+                em = _ensure_embed()
+                if em is None:
                     out = {"id": req_id, "error": "Embedder non disponibile"}
                 elif not texts:
                     out = {"id": req_id, "vectors": []}
                 else:
-                    vecs = embed_model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+                    vecs = em.encode(texts, normalize_embeddings=True, show_progress_bar=False)
                     out = {"id": req_id, "vectors": [v.tolist() for v in vecs]}
                 sys.stdout.write(json.dumps(out) + "\n")
                 sys.stdout.flush()

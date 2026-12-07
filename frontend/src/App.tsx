@@ -205,6 +205,9 @@ interface GlobalSettings {
   agent_access_level: 'standard' | 'full';
   memory_enabled?: 'on' | 'off';
   tts_voice?: string;
+  voice_engine?: 'pipeline' | 'qwen_omni';
+  omni_model?: string;
+  omni_speaker?: string;
   restriction_level: 'uncensored' | 'helpful' | 'coder';
   default_chat_model?: string;
   default_image_model?: string;
@@ -391,6 +394,9 @@ export default function App() {
     agent_access_level: 'full',
     memory_enabled: 'on',
     tts_voice: 'it_IT-paola-medium',
+    voice_engine: 'pipeline',
+    omni_model: 'Qwen/Qwen2.5-Omni-3B',
+    omni_speaker: 'Chelsie',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -668,6 +674,9 @@ export default function App() {
           agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
           memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
           tts_voice: data.tts_voice || 'it_IT-paola-medium',
+          voice_engine: data.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline',
+          omni_model: data.omni_model || 'Qwen/Qwen2.5-Omni-3B',
+          omni_speaker: data.omni_speaker || 'Chelsie',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -6355,6 +6364,12 @@ export default function App() {
         reasoningEffort={settings.reasoning_effort || 'medium'}
         ttsVoice={settings.tts_voice || 'it_IT-paola-medium'}
         onChangeTtsVoice={vid => quickToggleSetting({ tts_voice: vid })}
+        voiceEngine={settings.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline'}
+        omniModel={settings.omni_model || 'Qwen/Qwen2.5-Omni-3B'}
+        omniSpeaker={settings.omni_speaker || 'Chelsie'}
+        onChangeVoiceEngine={eng => quickToggleSetting({ voice_engine: eng })}
+        onChangeOmniModel={mid => quickToggleSetting({ omni_model: mid })}
+        onChangeOmniSpeaker={spk => quickToggleSetting({ omni_speaker: spk })}
         tailscaleDns={status?.tailscale_dns}
         onTurnComplete={handleVoiceTurnComplete}
       />

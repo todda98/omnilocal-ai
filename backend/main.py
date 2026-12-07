@@ -42,6 +42,7 @@ from search import search_web, should_search_web, clean_search_query, build_cont
 import pc_agent
 import memory_manager
 import voice_engine
+from qwen_omni_engine import qwen_omni_manager
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -177,6 +178,7 @@ async def api_get_gpu_telemetry():
 @app.post("/api/models/load")
 async def api_load_model(req: LoadModelRequest):
     """Carica o commuta dinamicamente un modello nella VRAM della GPU."""
+    qwen_omni_manager.unload_if_active()
     evict_media_for_chat()
     
     target_path = None
@@ -246,6 +248,9 @@ class SettingsUpdateRequest(BaseModel):
     agent_access_level: str = "full"     # "full", "standard"
     memory_enabled: str = "on"       # "on", "off"
     tts_voice: str = "it_IT-paola-medium"
+    voice_engine: str = "pipeline"   # "pipeline" | "qwen_omni"
+    omni_model: str = "Qwen/Qwen2.5-Omni-3B"
+    omni_speaker: str = "Chelsie"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -560,6 +565,127 @@ async def api_voice_stt(request: Request, language: str = "it", mime: str = ""):
         return res
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Errore trascrizione locale Whisper: {e}")
+
+
+# --- QWEN2.5-OMNI END-TO-END VOICE CHAT ---
+
+
+@app.get("/api/voice/omni/status")
+def api_qwen_omni_status():
+    return qwen_omni_manager.get_status()
+
+
+@app.post("/api/voice/omni/warmup")
+async def api_qwen_omni_warmup(model: Optional[str] = None):
+    chosen_model = (model or get_settings().get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+    return await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
+
+
+@app.post("/api/voice/omni/unload")
+async def api_qwen_omni_unload(restore_llm: bool = False):
+    st = await asyncio.to_thread(qwen_omni_manager.unload)
+    if restore_llm:
+        asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+    return st
+
+
+@app.post("/api/voice/omni/chat")
+async def api_qwen_omni_chat(
+    request: Request,
+    conversation_id: Optional[str] = None,
+    speaker: Optional[str] = None,
+    model_id: Optional[str] = None,
+    text: str = "",
+    mime: str = "",
+):
+    raw_bytes = await request.body()
+    ctype = (request.headers.get("content-type") or "").lower()
+    audio_mime = mime or ctype or "audio/webm"
+    user_text_input = (text or "").strip()
+
+    if "application/json" in ctype and raw_bytes:
+        try:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+            b64 = str(payload.get("audio_b64") or "").strip()
+            if "," in b64 and b64.startswith("data:"):
+                hdr, b64 = b64.split(",", 1)
+                audio_mime = hdr.split(";")[0].replace("data:", "") or audio_mime
+            if payload.get("mime"):
+                audio_mime = str(payload["mime"])
+            if payload.get("speaker") and not speaker:
+                speaker = str(payload["speaker"])
+            if payload.get("conversation_id") and not conversation_id:
+                conversation_id = str(payload["conversation_id"])
+            if payload.get("text") and not user_text_input:
+                user_text_input = str(payload["text"]).strip()
+            raw_bytes = base64.b64decode(b64) if b64 else b""
+        except Exception:
+            raise HTTPException(status_code=400, detail="Payload JSON audio Qwen-Omni non valido")
+
+    settings_dict = get_settings()
+    chosen_speaker = (speaker or settings_dict.get("omni_speaker") or "Chelsie").strip()
+    st = qwen_omni_manager.get_status()
+    if not st["loaded"]:
+        chosen_model = (model_id or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+        if st["state"] not in ("downloading", "loading"):
+            await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
+        raise HTTPException(status_code=503, detail=st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso...")
+
+    history: List[Dict[str, Any]] = []
+    cid = (conversation_id or "").strip() or None
+    if cid:
+        conv = get_conversation(cid)
+        if conv:
+            history = get_messages(cid)[-8:]
+        else:
+            cid = None
+
+    try:
+        res = await asyncio.to_thread(
+            qwen_omni_manager.chat_audio_turn,
+            raw_bytes,
+            audio_mime,
+            user_text_input,
+            history,
+            chosen_speaker,
+            "",
+            320,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Errore Qwen-Omni: {e}")
+
+    if res.get("empty_audio"):
+        return {"empty_audio": True, "user_text": "", "assistant_text": "", "wav_b64": ""}
+
+    reply_text = (res.get("text") or "").strip()
+    logged_user_text = user_text_input or "🎙️ Messaggio vocale (Qwen-Omni)"
+    active_omni_model = res.get("model_id") or st.get("active_model") or "Qwen/Qwen2.5-Omni-3B"
+
+    if cid and reply_text:
+        add_message(cid, "user", logged_user_text)
+        add_message(
+            cid,
+            "assistant",
+            reply_text,
+            model=active_omni_model,
+            telemetry={
+                "voice_engine": "qwen_omni",
+                "speaker": chosen_speaker,
+                "duration_ms": res.get("duration_ms"),
+            },
+        )
+        touch_conversation(cid)
+
+    return {
+        "conversation_id": cid,
+        "user_text": logged_user_text,
+        "assistant_text": reply_text,
+        "wav_b64": res.get("wav_b64") or "",
+        "sample_rate": res.get("sample_rate") or 24000,
+        "duration_ms": res.get("duration_ms") or 0,
+        "model_id": active_omni_model,
+        "speaker": chosen_speaker,
+    }
 
 
 @app.delete("/api/memories/{memory_id}")

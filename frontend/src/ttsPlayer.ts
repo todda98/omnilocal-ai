@@ -47,6 +47,7 @@ export function stripMarkdownForSpeech(raw: string): string {
 
 export interface StreamingTtsQueue {
   enqueue: (rawText: string) => void;
+  enqueueWavBytes: (wavBytes: ArrayBuffer, fallbackText?: string) => void;
   stop: () => void;
   isBusy: () => boolean;
 }
@@ -237,6 +238,16 @@ export function createStreamingTtsQueue(
     drain();
   };
 
+  const enqueueWavBytes = (wavBytes: ArrayBuffer, fallbackText = '') => {
+    if (!wavBytes || wavBytes.byteLength <= 44) return;
+    aborted = false;
+    queue.push({
+      text: stripMarkdownForSpeech(fallbackText),
+      audioPromise: Promise.resolve(wavBytes),
+    });
+    drain();
+  };
+
   const stop = () => {
     aborted = true;
     queue.length = 0;
@@ -266,6 +277,7 @@ export function createStreamingTtsQueue(
 
   return {
     enqueue,
+    enqueueWavBytes,
     stop,
     isBusy: () => running || queue.length > 0,
   };

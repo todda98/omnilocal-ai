@@ -264,8 +264,7 @@ def index_all_projects_to_memory(force_scan: bool = False) -> Dict[str, Any]:
 
 
 def startup_memory_services():
-    """Avvia in background CPU embedder + indicizzazione cross-progetto senza bloccare FastAPI."""
-    _EMBEDDER.start_background()
+    """Avvia indicizzazione cross-progetto senza bloccare FastAPI o caricare PyTorch all'avvio."""
 
     def _init_projects():
         time.sleep(1.5)
