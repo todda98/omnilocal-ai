@@ -133,7 +133,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const ttsVoiceRef = useRef(ttsVoice || 'it_IT-paola-medium');
   const voiceEngineRef = useRef<'pipeline' | 'qwen_omni'>(voiceEngine || 'pipeline');
   const omniModelRef = useRef(omniModel || 'Qwen/Qwen2.5-Omni-3B');
-  const omniSpeakerRef = useRef(omniSpeaker || 'Chelsie');
+  const omniSpeakerRef = useRef(omniSpeaker || 'piper:it_IT-serena-high');
   const omniStatusRef = useRef<OmniStatusInfo | null>(null);
   const closedRef = useRef(false);
 
@@ -186,7 +186,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   }, [omniModel]);
 
   useEffect(() => {
-    omniSpeakerRef.current = omniSpeaker || 'Chelsie';
+    omniSpeakerRef.current = omniSpeaker || 'piper:it_IT-serena-high';
   }, [omniSpeaker]);
 
   useEffect(() => {
@@ -204,8 +204,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         setOmniStatus(d);
         if ((d.state === 'downloading' || d.state === 'loading') && d.message) {
           setStatusNote(d.message);
-        } else if (d.state === 'ready' && phaseRef.current === 'listening') {
-          setStatusNote('Qwen2.5-Omni attivo sulla V100 — parla pure...');
+        } else if (d.state === 'ready' && phaseRef.current === 'listening' && !speechStartedRef.current) {
+          setStatusNote('Qwen2.5-Omni pronto — parla pure...');
         } else if (d.state === 'error' && d.error) {
           setStatusNote(`Qwen-Omni: ${d.error}`);
         }
@@ -293,7 +293,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         }
 
         const audioBlob = new Blob(blobParts, { type: recMime });
-        if (audioBlob.size < 1200) {
+        if (audioBlob.size < 350) {
           if (!closedRef.current && !mutedRef.current && phaseRef.current === 'listening') {
             startFreshRecorder();
           }
@@ -343,6 +343,9 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
@@ -370,7 +373,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         if (phaseRef.current !== 'listening' || mutedRef.current) return;
         const now = Date.now();
 
-        if (rms > 0.022) {
+        if (rms > 0.009) {
           if (!speechStartedRef.current) {
             speechStartedRef.current = true;
             speechStartTsRef.current = now;
@@ -380,7 +383,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         } else if (speechStartedRef.current) {
           const silenceMs = now - lastVoiceTsRef.current;
           const spokenMs = now - speechStartTsRef.current;
-          if (silenceMs >= 1150 && spokenMs >= 380) {
+          if (silenceMs >= 950 && spokenMs >= 240) {
             if (recorderRef.current && recorderRef.current.state === 'recording') {
               discardOnStopRef.current = false;
               recorderRef.current.stop();
@@ -734,6 +737,9 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
   const handleOrbTap = () => {
     unlockSharedAudioSync();
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
     if (phase === 'speaking' || phase === 'thinking') {
       stopSpeechAndLlm();
       if (muted) {
@@ -852,19 +858,28 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                     </option>
                   </select>
                   <select
-                    value={omniSpeaker || 'Chelsie'}
+                    value={omniSpeaker || 'piper:it_IT-serena-high'}
                     onChange={e => {
                       unlockSharedAudioSync();
                       onChangeOmniSpeaker(e.target.value);
                     }}
                     className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
-                    title="Voce nativa Qwen-Omni"
+                    title="Voce output Qwen-Omni"
                   >
+                    <option value="piper:it_IT-serena-high" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Serena HD (IT 🇮🇹)
+                    </option>
+                    <option value="piper:it_IT-paola-medium" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Paola (IT 🇮🇹)
+                    </option>
+                    <option value="piper:it_IT-riccardo-x_low" className="bg-[#1e1f20] text-[#e3e3e3]">
+                      Riccardo (IT 🇮🇹)
+                    </option>
                     <option value="Chelsie" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Chelsie (F)
+                      Chelsie (EN Nativa)
                     </option>
                     <option value="Ethan" className="bg-[#1e1f20] text-[#e3e3e3]">
-                      Ethan (M)
+                      Ethan (EN Nativo)
                     </option>
                   </select>
                   <span

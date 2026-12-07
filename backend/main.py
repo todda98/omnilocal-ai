@@ -261,7 +261,7 @@ class SettingsUpdateRequest(BaseModel):
     tts_voice: str = "it_IT-paola-medium"
     voice_engine: str = "pipeline"   # "pipeline" | "qwen_omni"
     omni_model: str = "Qwen/Qwen2.5-Omni-3B"
-    omni_speaker: str = "Chelsie"
+    omni_speaker: str = "piper:it_IT-serena-high"
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -636,7 +636,10 @@ async def api_qwen_omni_chat(
             raise HTTPException(status_code=400, detail="Payload JSON audio Qwen-Omni non valido")
 
     settings_dict = get_settings()
-    chosen_speaker = (speaker or settings_dict.get("omni_speaker") or "Chelsie").strip()
+    chosen_speaker = (speaker or settings_dict.get("omni_speaker") or "piper:it_IT-serena-high").strip()
+    if chosen_speaker in ("Chelsie", "Ethan") and not speaker:
+        # Se era salvata una vecchia impostazione generica, mantienila solo se scelta esplicitamente
+        pass
     st = qwen_omni_manager.get_status()
     if not st["loaded"]:
         chosen_model = (model_id or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
@@ -671,6 +674,20 @@ async def api_qwen_omni_chat(
         return {"empty_audio": True, "user_text": "", "assistant_text": "", "wav_b64": ""}
 
     reply_text = (res.get("text") or "").strip()
+    wav_b64 = res.get("wav_b64") or ""
+    sample_rate = res.get("sample_rate") or 24000
+
+    # Voce Piper Italiana HD abbinata al cervello audio Qwen-Omni (zero accento inglese!)
+    if reply_text and chosen_speaker.startswith("piper:"):
+        piper_vid = chosen_speaker.split(":", 1)[1].strip() or "it_IT-serena-high"
+        try:
+            wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, piper_vid)
+            if wav_bytes:
+                wav_b64 = base64.b64encode(wav_bytes).decode("ascii")
+                sample_rate = 22050
+        except Exception as e:
+            logger.warning(f"Errore sintesi Piper IT su Qwen-Omni ({piper_vid}): {e}")
+
     logged_user_text = user_text_input or "🎙️ Messaggio vocale (Qwen-Omni)"
     active_omni_model = res.get("model_id") or st.get("active_model") or "Qwen/Qwen2.5-Omni-3B"
 
@@ -693,8 +710,8 @@ async def api_qwen_omni_chat(
         "conversation_id": cid,
         "user_text": logged_user_text,
         "assistant_text": reply_text,
-        "wav_b64": res.get("wav_b64") or "",
-        "sample_rate": res.get("sample_rate") or 24000,
+        "wav_b64": wav_b64,
+        "sample_rate": sample_rate,
         "duration_ms": res.get("duration_ms") or 0,
         "model_id": active_omni_model,
         "speaker": chosen_speaker,

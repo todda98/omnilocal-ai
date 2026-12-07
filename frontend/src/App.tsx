@@ -396,7 +396,7 @@ export default function App() {
     tts_voice: 'it_IT-paola-medium',
     voice_engine: 'pipeline',
     omni_model: 'Qwen/Qwen2.5-Omni-3B',
-    omni_speaker: 'Chelsie',
+    omni_speaker: 'piper:it_IT-serena-high',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -676,7 +676,7 @@ export default function App() {
           tts_voice: data.tts_voice || 'it_IT-paola-medium',
           voice_engine: data.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline',
           omni_model: data.omni_model || 'Qwen/Qwen2.5-Omni-3B',
-          omni_speaker: data.omni_speaker || 'Chelsie',
+          omni_speaker: data.omni_speaker || 'piper:it_IT-serena-high',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -6366,7 +6366,7 @@ export default function App() {
         onChangeTtsVoice={vid => quickToggleSetting({ tts_voice: vid })}
         voiceEngine={settings.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline'}
         omniModel={settings.omni_model || 'Qwen/Qwen2.5-Omni-3B'}
-        omniSpeaker={settings.omni_speaker || 'Chelsie'}
+        omniSpeaker={settings.omni_speaker || 'piper:it_IT-serena-high'}
         onChangeVoiceEngine={eng => quickToggleSetting({ voice_engine: eng })}
         onChangeOmniModel={mid => quickToggleSetting({ omni_model: mid })}
         onChangeOmniSpeaker={spk => quickToggleSetting({ omni_speaker: spk })}

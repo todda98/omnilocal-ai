@@ -43,8 +43,11 @@ QWEN_OMNI_CATALOG: List[Dict[str, Any]] = [
 ]
 
 QWEN_OMNI_SPEAKERS: List[Dict[str, str]] = [
-    {"id": "Chelsie", "name": "Chelsie", "gender": "F", "label": "Chelsie (Femminile · Calda)"},
-    {"id": "Ethan", "name": "Ethan", "gender": "M", "label": "Ethan (Maschile · Brillante)"},
+    {"id": "piper:it_IT-serena-high", "name": "Serena HD (IT)", "gender": "F", "label": "Serena HD (Italiano Naturale · Consigliata)"},
+    {"id": "piper:it_IT-paola-medium", "name": "Paola (IT)", "gender": "F", "label": "Paola (Italiano Naturale)"},
+    {"id": "piper:it_IT-riccardo-x_low", "name": "Riccardo (IT)", "gender": "M", "label": "Riccardo (Italiano Maschile)"},
+    {"id": "Chelsie", "name": "Chelsie (EN Nativa)", "gender": "F", "label": "Chelsie (Voce Qwen Nativa · Accento EN)"},
+    {"id": "Ethan", "name": "Ethan (EN Nativo)", "gender": "M", "label": "Ethan (Voce Qwen Nativa · Accento EN)"},
 ]
 
 
@@ -352,12 +355,14 @@ class QwenOmniManager:
             if not has_audio and not user_text.strip():
                 return {"text": "", "wav_b64": "", "empty_audio": True}
 
+            generate_audio = not str(speaker or "").startswith("piper:")
             res = self._send_request({
                 "op": "chat",
                 "audio_wav_path": wav_in_path if has_audio else "",
                 "text": user_text.strip(),
                 "history": history or [],
-                "speaker": speaker or "Chelsie",
+                "speaker": speaker if generate_audio else "Chelsie",
+                "generate_audio": generate_audio,
                 "system_prompt": system_prompt,
                 "max_new_tokens": int(max_new_tokens or 320),
             })

@@ -243,6 +243,7 @@ def main() -> None:
                 t0 = time.perf_counter()
                 audio_wav_path = str(req.get("audio_wav_path") or "").strip()
                 user_text = str(req.get("text") or "").strip()
+                generate_audio = bool(req.get("generate_audio", True))
                 speaker = str(req.get("speaker") or "Chelsie").strip()
                 if speaker not in ("Chelsie", "Ethan"):
                     speaker = "Chelsie"
@@ -320,6 +321,7 @@ def main() -> None:
                     gen_out = model.generate(
                         **moved_inputs,
                         speaker=speaker,
+                        generation_mode="audio" if generate_audio else "text",
                         use_audio_in_video=False,
                         thinker_max_new_tokens=max_new_tokens,
                     )

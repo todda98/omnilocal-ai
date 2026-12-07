@@ -134,7 +134,7 @@ def init_db():
             "tts_voice": "it_IT-paola-medium",
             "voice_engine": "pipeline",
             "omni_model": "Qwen/Qwen2.5-Omni-3B",
-            "omni_speaker": "Chelsie",
+            "omni_speaker": "piper:it_IT-serena-high",
             "restriction_level": "uncensored",
             "default_chat_model": "Qwen3.8-27B-ABLITERATED-GGUF",
             "default_image_model": "unsloth/Qwen-Image-2.1",
