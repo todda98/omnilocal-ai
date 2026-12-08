@@ -194,7 +194,7 @@ def _tool_read_file(path: str, start_line: int = 1, end_line: int = 200) -> str:
         with open(target, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
     except Exception as exc:
-        return f"ERROR reading {target}: {exc}"
+        return f"ERROR: reading {target}: {exc}"
 
     total = len(lines)
     if total == 0:
@@ -269,7 +269,7 @@ def _tool_write_file(path: str, content: str, access_level: str = "standard") ->
         action = "Overwrote" if existed else "Created"
         return f"{action} {target} ({len(content)} chars, {content.count(chr(10)) + 1} lines)."
     except Exception as exc:
-        return f"ERROR writing {target}: {exc}"
+        return f"ERROR: writing {target}: {exc}"
 
 
 def _tool_edit_file(path: str, target_text: str, replacement: str, access_level: str = "standard") -> str:
@@ -281,7 +281,7 @@ def _tool_edit_file(path: str, target_text: str, replacement: str, access_level:
     try:
         original = target.read_text(encoding="utf-8", errors="replace")
     except Exception as exc:
-        return f"ERROR reading {target}: {exc}"
+        return f"ERROR: reading {target}: {exc}"
 
     count = original.count(target_text)
     if count == 0:
@@ -1556,15 +1556,18 @@ async def stream_agent_chat(
                     raw = tool_chunks[idx]
                     fn_name = raw["name"].strip()
                     raw_args = raw["arguments"].strip() or "{}"
+                    parse_err = None
                     try:
                         args_obj = json.loads(raw_args)
-                    except json.JSONDecodeError:
+                    except json.JSONDecodeError as je:
                         args_obj = {}
+                        parse_err = f"ERROR: JSON tool_call non valido/troncato per `{fn_name}` ({je}). Se stavi scrivendo un file lungo, dividi in blocchi più piccoli (es. write_file base + edit_file / PowerShell here-string)."
                     parsed_calls.append({
                         "id": raw["id"] or f"call_{step}_{idx}",
                         "name": fn_name,
-                        "arguments_raw": raw_args,
+                        "arguments_raw": raw_args if not parse_err else "{}",
                         "arguments": args_obj if isinstance(args_obj, dict) else {},
+                        "parse_error": parse_err,
                     })
             elif "<tool_call>" in step_text:
                 xml_calls, cleaned_text = _parse_xml_tool_calls(step_text)
@@ -1605,6 +1608,8 @@ async def stream_agent_chat(
 
             async def _run_one_call(tc_item: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
                 t0 = time.perf_counter()
+                if tc_item.get("parse_error"):
+                    return tc_item, str(tc_item["parse_error"]), 1
                 sig = f"{tc_item['name']}:{json.dumps(tc_item.get('arguments') or {}, sort_keys=True, ensure_ascii=False)}"
                 if sig in seen_calls and tc_item["name"] not in ("write_file", "edit_file", "delete_path"):
                     return tc_item, (
