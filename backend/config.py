@@ -18,6 +18,28 @@ BASE_DIR = Path(__file__).parent.resolve()
 PROJECT_ROOT = BASE_DIR.parent.resolve()
 CONFIG_FILE = BASE_DIR / "config.json"
 
+def _extra_drive_model_dirs() -> List[Path]:
+    """Scansiona lettere disco locali extra (es. SSD dedicato ai modelli E:\\, F:\\) su Windows."""
+    found: List[Path] = []
+    if sys.platform != "win32":
+        return found
+    for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
+        root = Path(f"{letter}:\\")
+        try:
+            if not root.exists():
+                continue
+        except OSError:
+            continue
+        for sub in ("huggingface\\hub", "Modelli", "models"):
+            cand = root / sub
+            try:
+                if cand.is_dir():
+                    found.append(cand)
+            except OSError:
+                continue
+    return found
+
+
 def _detect_default_models_dirs() -> List[Path]:
     """Rileva automaticamente le cartelle dei modelli presenti su qualsiasi macchina."""
     candidates = []
@@ -32,7 +54,7 @@ def _detect_default_models_dirs() -> List[Path]:
     if env_models and Path(env_models).is_dir():
         candidates.append(Path(env_models))
 
-    # 3. HuggingFace cache (HF_HOME, ~/.cache/huggingface/hub, D:\huggingface\hub)
+    # 3. HuggingFace cache (HF_HOME, ~/.cache/huggingface/hub, dischi locali / SSD extra)
     hf_home = os.environ.get("HF_HOME")
     if hf_home:
         hf_hub = Path(hf_home) / "hub"
@@ -40,7 +62,9 @@ def _detect_default_models_dirs() -> List[Path]:
             candidates.append(hf_hub)
 
     home = Path.home()
-    for p in [home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\Modelli")]:
+    fixed_cands = [home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\Modelli")]
+    fixed_cands.extend(_extra_drive_model_dirs())
+    for p in fixed_cands:
         if p.is_dir() and p not in candidates:
             candidates.append(p)
 
@@ -161,6 +185,7 @@ def get_all_models_dirs() -> List[Path]:
 
     hf_home = os.environ.get("HF_HOME")
     extra_cands = [Path(r"D:\Modelli"), Path(r"D:\huggingface\hub"), Path.home() / ".cache" / "huggingface" / "hub"]
+    extra_cands.extend(_extra_drive_model_dirs())
     if hf_home:
         extra_cands.insert(0, Path(hf_home) / "hub")
 
@@ -238,7 +263,7 @@ def scan_discovered_models() -> Dict[str, Any]:
                         "is_flux": "flux" in fn_l,
                     })
                     continue
-                if any(k in fn_l for k in ("dflash", "dspark")):
+                if any(k in fn_l for k in ("dflash", "dspark")) or "engram" in fn_l or "engram" in parts_l:
                     continue
 
                 llm_models.append({

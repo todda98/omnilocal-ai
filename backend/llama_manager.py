@@ -45,6 +45,7 @@ class LlamaServerManager:
         self.server_url: str = "http://127.0.0.1:8080"
         self.active_log: List[str] = []
         self._monitor_thread: Optional[threading.Thread] = None
+        self._flags_cache: Dict[str, set] = {}
         self._ensure_cuda_dlls_configured()
 
     def _ensure_cuda_dlls_configured(self):
@@ -236,6 +237,98 @@ class LlamaServerManager:
 
         return main_model, mmproj
 
+    @staticmethod
+    def _estimate_model_bundle_mb(model_path: str) -> int:
+        """Stima la dimensione totale su disco del GGUF (inclusi split shard ed eventuali tabelle engram)."""
+        p = Path(model_path)
+        total_bytes = 0
+        try:
+            total_bytes = p.stat().st_size
+            parent = p.parent
+            # Modelli split GGUF (es. *-00001-of-00002.gguf) nella stessa cartella
+            stem_lower = p.name.lower()
+            if "-00001-of-" in stem_lower:
+                prefix = p.name.split("-00001-of-")[0]
+                siblings = list(parent.glob(f"{prefix}-*-of-*.gguf"))
+                if siblings:
+                    total_bytes = sum(s.stat().st_size for s in siblings if s.is_file())
+            # Eventuali tabelle Engram affiancate (es. snapshot/engram/*.gguf)
+            engram_dir = parent / "engram"
+            if engram_dir.is_dir():
+                total_bytes += sum(e.stat().st_size for e in engram_dir.glob("*.gguf") if e.is_file())
+        except OSError:
+            pass
+        return int(total_bytes // (1024 * 1024))
+
+    def _get_supported_flags(self, llama_bin: Optional[str]) -> set:
+        """Cache dei flag CLI supportati dal binario llama-server (compatibilita' build Unsloth/upstream)."""
+        if not llama_bin:
+            return set()
+        if llama_bin in self._flags_cache:
+            return self._flags_cache[llama_bin]
+        supported: set = set()
+        try:
+            res = subprocess.run([llama_bin, "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=8)
+            txt = res.stdout or ""
+            for flag in ("--fit", "-fitc", "--moe-cache-mib", "--load-mode", "--lazy-mode", "--cache-ram"):
+                if flag in txt:
+                    supported.add(flag)
+        except Exception:
+            pass
+        self._flags_cache[llama_bin] = supported
+        return supported
+
+    @staticmethod
+    def _build_memory_offload_args(
+        model_path: str,
+        model_size_mb: int,
+        vram_free_mb: int,
+        ctx_size: int,
+        requested_ngl: int,
+        supported_flags: Optional[set] = None,
+    ) -> List[str]:
+        """Calcola i flag llama-server per SSD mmap + lazy-mode (Engram) e fit dinamico su VRAM/RAM."""
+        flags = supported_flags if supported_flags is not None else {
+            "--fit", "-fitc", "--moe-cache-mib", "--load-mode", "--lazy-mode", "--cache-ram"
+        }
+        # Margine prudenziale di 2 GB in VRAM per KV cache e overhead CUDA
+        needs_offload = model_size_mb > max(4096, vram_free_mb - 2048)
+
+        if needs_offload:
+            fit_ctx = min(ctx_size, 8192)
+            args = ["-ngl", "auto" if "--fit" in flags else str(requested_ngl)]
+            if "--fit" in flags:
+                args.extend(["--fit", "on"])
+            if "-fitc" in flags:
+                args.extend(["-fitc", str(fit_ctx)])
+            if "--moe-cache-mib" in flags:
+                args.extend(["--moe-cache-mib", "auto"])
+            if "--load-mode" in flags:
+                args.extend(["--load-mode", "mmap"])
+            if "--lazy-mode" in flags:
+                args.extend(["--lazy-mode", "on"])
+            if "--cache-ram" in flags:
+                args.extend(["--cache-ram", "auto"])
+        else:
+            effective_ngl = requested_ngl
+            if effective_ngl >= 50 and vram_free_mb < 24000:
+                effective_ngl = 35
+                logger.info(
+                    f"VRAM libera ({vram_free_mb} MB) < 24GB: calibrazione n_gpu_layers impostata a {effective_ngl}."
+                )
+            args = ["-ngl", str(effective_ngl)]
+            if "--load-mode" in flags:
+                args.extend(["--load-mode", "mmap"])
+            if "--lazy-mode" in flags:
+                args.extend(["--lazy-mode", "auto"])
+            if "--cache-ram" in flags:
+                args.extend(["--cache-ram", "auto"])
+
+        logger.info(
+            f"Strategia memoria llama-server (model={model_size_mb}MB, vram_free={vram_free_mb}MB, offload={needs_offload}): {' '.join(args)}"
+        )
+        return args
+
     def _find_available_port(self, preferred: int = 8080) -> int:
         """Restituisce una porta libera partendo da preferred (es. 8080 -> 8081...), evitando collisioni su 0.0.0.0."""
         for port in range(preferred, preferred + 20):
@@ -379,13 +472,18 @@ class LlamaServerManager:
         if self.port != 8080:
             logger.info(f"Porta 8080 occupata da altro servizio: llama-server verrà avviato su porta {self.port}.")
 
-        # Rilevamento dinamico strati GPU in base alla memoria VRAM libera sulla Tesla V100
+        # Rilevamento dinamico strati GPU + SSD mmap / lazy-mode (Engram) in base a VRAM libera e peso modello
         telemetry = self.get_gpu_telemetry()
-        free_mb = telemetry.get("vram_free_mb", 32768)
-        effective_ngl = n_gpu_layers
-        if effective_ngl >= 50 and free_mb < 24000:
-            effective_ngl = 35
-            logger.info(f"VRAM libera ({free_mb} MB) < 24GB: calibrazione n_gpu_layers impostata a {effective_ngl} per prevenire CUDA OOM.")
+        free_mb = int(telemetry.get("vram_free_mb") or 32768)
+        model_size_mb = self._estimate_model_bundle_mb(str(model_path))
+        mem_args = self._build_memory_offload_args(
+            str(model_path),
+            model_size_mb=model_size_mb,
+            vram_free_mb=free_mb,
+            ctx_size=ctx_size,
+            requested_ngl=n_gpu_layers,
+            supported_flags=self._get_supported_flags(llama_bin),
+        )
 
         # Preparazione ambiente PATH per garantire il caricamento di ggml-cuda.dll
         env = os.environ.copy()
@@ -399,7 +497,7 @@ class LlamaServerManager:
         cmd = [
             llama_bin,
             "-m", str(model_path),
-            "-ngl", str(effective_ngl),
+            *mem_args,
             "-c", str(ctx_size),
             "--host", "127.0.0.1",
             "--port", str(self.port),
