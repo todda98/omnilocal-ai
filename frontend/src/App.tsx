@@ -61,35 +61,28 @@ import { ModelDiscoverBar } from './ModelDiscoverBar';
 import { MeshPanel } from './MeshPanel';
 import { VoiceLiveModal, type VoiceLiveTurnResult } from './VoiceLiveModal';
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from './ttsPlayer';
+import {
+  type Conversation,
+  type ToolEvent,
+  type SlashCommandSpec,
+  type MessageTelemetry,
+  type Message,
+  type ServerStatus,
+  type ModelItem,
+  type GlobalSettings,
+  type MemoryItem,
+  type ConversationSummaryItem,
+  type ImageModel,
+  type GalleryItem,
+  type MediaJobStatus,
+  type ProjectItem,
+  type NetworkDeviceInfo,
+  type FileTreeItem,
+} from './types';
+import { getServerBaseUrl, makeGetApi } from './lib/server';
+import { copyTextUniversal } from './lib/clipboard';
 
-interface Conversation {
-  id: string;
-  title: string;
-  model: string;
-  created_at: string;
-  updated_at: string;
-}
-
-interface ToolEvent {
-  id: string;
-  step?: number;
-  name: string;
-  arguments?: Record<string, any>;
-  result_preview?: string;
-  duration_ms?: number;
-  ok?: boolean;
-  status?: 'running' | 'done' | 'error';
-}
-
-interface SlashCommandSpec {
-  command: string;
-  title: string;
-  badge: string;
-  description: string;
-  placeholder: string;
-}
-
-const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
+export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
   { command: 'audit', title: 'Security & Network Auditor', badge: 'Sicurezza', description: 'Analizza porte aperte, firewall OS, Tailscale e sicurezza rete.', placeholder: 'ambito da verificare (opzionale)...' },
   { command: 'coder', title: 'Full-Stack Code Agent', badge: 'Codice', description: 'Scrive, modifica codice ed esegue build e test reali.', placeholder: 'modifica o feature da implementare...' },
@@ -99,26 +92,6 @@ const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'research', title: 'Deep Web Researcher', badge: 'Web Search', description: 'Cerca fonti e documentazione online aggiornata con URL reali.', placeholder: 'argomento o docs da cercare...' },
   { command: 'terminal', title: 'Direct Shell Executor', badge: 'Shell', description: 'Esegue comandi reali PowerShell/Bash e spiega l’output.', placeholder: 'comando da eseguire...' },
 ];
-
-interface MessageTelemetry {
-  duration_s: number;
-  ttft_s?: number | null;
-  completion_tokens: number;
-  prompt_tokens?: number;
-  tokens_per_sec: number;
-}
-
-interface Message {
-  id: string;
-  conversation_id: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  reasoning_content?: string | null;
-  tool_events?: ToolEvent[];
-  telemetry?: MessageTelemetry | null;
-  model?: string;
-  created_at: string;
-}
 
 function GeminiSparkle({ spinning = false, size = 'md' }: { spinning?: boolean; size?: 'sm' | 'md' | 'lg' }) {
   const dim = size === 'lg' ? 'w-9 h-9' : size === 'sm' ? 'w-4 h-4' : 'w-6 h-6';
@@ -143,243 +116,6 @@ function GeminiSparkle({ spinning = false, size = 'md' }: { spinning?: boolean; 
     </svg>
   );
 }
-
-interface GpuStatus {
-  available: boolean;
-  name: string;
-  memory_total_mb: number;
-  memory_used_mb: number;
-  memory_free_mb: number;
-  temp_c: number;
-  utilization_pct: number;
-}
-
-interface ServerStatus {
-  status: string;
-  engine_online: boolean;
-  active_model: string;
-  context_size: number;
-  gpu: GpuStatus;
-  llm_provider?: 'local' | 'strata' | 'api';
-  provider_label?: string;
-  autoload_on_startup?: 'on' | 'off';
-  strata_instances?: Array<{
-    api_url: string;
-    v1_url: string;
-    port: number;
-    pid: number;
-    model_id: string;
-    title: string;
-    api_state: string;
-    model_state: string;
-    max_ctx: number;
-    alive: boolean;
-  }>;
-  tailscale_ip: string | null;
-  tailscale_dns?: string | null;
-  https_configured?: boolean;
-  lan_ip: string;
-  auth_required?: boolean;
-  llama_engine?: {
-    installed: boolean;
-    status: string;
-    progress_pct: number;
-    message?: string;
-    release_tag?: string | null;
-    binary_path?: string | null;
-    error?: string | null;
-  };
-  media_engine?: {
-    installed: boolean;
-    status: string;
-    progress_pct: number;
-    message?: string;
-    cuda_tag?: string | null;
-    python_path?: string | null;
-    error?: string | null;
-  };
-}
-
-interface ModelItem {
-  id: string;
-  name: string;
-  type: string;
-  active: boolean;
-  vram_mb: number;
-  context_tokens: number;
-  recommended?: boolean;
-}
-
-interface GlobalSettings {
-  temperature: number;
-  max_tokens: number;
-  context_window: number;
-  reasoning_effort: 'off' | 'low' | 'medium' | 'high';
-  web_search: 'on' | 'off';
-  agent_mode: 'on' | 'off';
-  agent_access_level: 'standard' | 'full';
-  memory_enabled?: 'on' | 'off';
-  tts_voice?: string;
-  voice_language?: string;
-  voice_engine?: 'pipeline' | 'qwen_omni';
-  omni_model?: string;
-  omni_speaker?: string;
-  autoload_on_startup?: 'on' | 'off';
-  llm_provider?: 'local' | 'strata' | 'api';
-  api_provider_preset?: string;
-  api_base_url?: string;
-  api_key?: string;
-  api_model?: string;
-  strata_url?: string;
-  strata_api_key?: string;
-  strata_model?: string;
-  has_api_key?: string;
-  api_key_masked?: string;
-  restriction_level: 'uncensored' | 'helpful' | 'coder';
-  default_chat_model?: string;
-  default_image_model?: string;
-  default_device_target?: 'server' | 'device' | 'hybrid';
-}
-
-interface MemoryItem {
-  id: string;
-  scope: string;
-  project_id?: string | null;
-  project_name?: string | null;
-  category: string;
-  content: string;
-  importance: number;
-  updated_at: string;
-}
-
-interface ConversationSummaryItem {
-  conversation_id: string;
-  project_id?: string | null;
-  project_name?: string;
-  title: string;
-  summary: string;
-  updated_at: string;
-}
-
-interface ImageModel {
-  id: string;
-  name: string;
-  badge: string;
-  family: string;
-  description: string;
-  vram_mb: number;
-  default_steps: number;
-  default_guidance: number;
-  recommended: boolean;
-  tags: string[];
-  is_cached?: boolean;
-  cached_gb?: number;
-  total_gb?: number;
-  cache_pct?: number;
-}
-
-interface GalleryItem {
-  id: string;
-  prompt: string;
-  model_id: string;
-  model_name: string;
-  filename: string;
-  url: string;
-  width: number;
-  height: number;
-  steps: number;
-  guidance: number;
-  seed: number;
-  created_at: string;
-}
-
-interface MediaJobStatus {
-  status: 'idle' | 'swapping_vram' | 'downloading' | 'loading_model' | 'generating' | 'done' | 'error';
-  progress_pct: number;
-  message: string;
-  model_id?: string;
-  model_name?: string;
-  prompt?: string;
-  result?: GalleryItem;
-  error?: string;
-  logs?: string[];
-  download_info?: {
-    downloaded_gb: number;
-    total_gb: number;
-    pct: number;
-  };
-  step_info?: {
-    current_step: number;
-    total_steps: number;
-    eta_seconds?: number;
-  };
-}
-
-interface GitInfo {
-  branch: string;
-  modified_count: number;
-  is_clean: boolean;
-  last_commit: string;
-  remote_url?: string;
-}
-
-interface ProjectItem {
-  id: string;
-  name: string;
-  path: string;
-  type: string;
-  device_origin: string;
-  description: string;
-  tech_stack: string[];
-  git_url?: string;
-  git_branch?: string;
-  git_info?: GitInfo;
-  file_count?: number;
-  is_favorite: number;
-  exists?: boolean;
-}
-
-interface NetworkDeviceInfo {
-  host_name: string;
-  server_role: string;
-  lan_url: string;
-  tailscale_url: string;
-  localhost_url: string;
-  tailscale_active: boolean;
-  connected_devices: Array<{
-    id: string;
-    name: string;
-    type: string;
-    ip?: string;
-    status: string;
-    hint?: string;
-    is_current_host?: boolean;
-  }>;
-}
-
-interface FileTreeItem {
-  name: string;
-  path: string;
-  type: 'file' | 'directory';
-  size?: number;
-  extension?: string;
-  children?: FileTreeItem[];
-}
-
-const getServerBaseUrl = () => {
-  if (typeof window !== 'undefined') {
-    if (
-      window.location.protocol.startsWith('http') &&
-      window.location.port !== '5173' &&
-      window.location.port !== '4173'
-    ) {
-      return window.location.origin;
-    }
-    const saved = localStorage.getItem('omnilocal_server_url') || localStorage.getItem('unsloth_server_url');
-    if (saved) return saved.replace(/\/+$/, '');
-  }
-  return 'http://127.0.0.1:8000';
-};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'settings'>('chat');
@@ -712,17 +448,7 @@ export default function App() {
     }
   };
 
-  const getApi = (path: string) => {
-    if (
-      typeof window !== 'undefined' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1' &&
-      (window.location.port === '8000' || window.location.port === '')
-    ) {
-      return path;
-    }
-    return `${serverUrl.replace(/\/+$/, '')}${path}`;
-  };
+  const getApi = makeGetApi(serverUrl);
 
   // Carica impostazioni globali
   const fetchSettings = async () => {
@@ -1963,45 +1689,6 @@ export default function App() {
     }
   };
 
-  const copyTextUniversal = async (text: string): Promise<boolean> => {
-    try {
-      const nativeBridge = (window as any)?.OmniLocalDevice;
-      if (nativeBridge && typeof nativeBridge.copyText === 'function') {
-        if (nativeBridge.copyText(text)) return true;
-      }
-    } catch {
-      // fallback browser
-    }
-
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch {
-      // fallback textarea
-    }
-
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.top = '-9999px';
-      ta.style.left = '-9999px';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      ta.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  };
-
   const copyToClipboard = async (text: string, id: string) => {
     const ok = await copyTextUniversal(text);
     if (ok) {
@@ -2104,7 +1791,7 @@ export default function App() {
     }
   };
 
-  const useImageAsReference = (item: GalleryItem) => {
+  const applyImageAsReference = (item: GalleryItem) => {
     setInputImage(getApi(item.url));
     setInputImageName(item.filename);
     setSelectedGalleryItem(null);
@@ -4674,7 +4361,7 @@ export default function App() {
                           <button
                             onClick={e => {
                               e.stopPropagation();
-                              useImageAsReference(item);
+                              applyImageAsReference(item);
                             }}
                             className="text-[10px] text-zinc-100 bg-purple-600/90 hover:bg-purple-500 px-2.5 py-1 rounded-lg backdrop-blur-xs flex items-center gap-1 transition-colors shadow-md"
                             title="Usa come foto di partenza per modificarla"
@@ -4783,7 +4470,7 @@ export default function App() {
 
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => useImageAsReference(selectedGalleryItem)}
+                          onClick={() => applyImageAsReference(selectedGalleryItem)}
                           className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-medium flex items-center gap-1.5 transition-colors shadow-md"
                           title="Usa questa foto come base per modificarla"
                         >

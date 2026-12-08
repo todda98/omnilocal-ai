@@ -1,0 +1,275 @@
+/**
+ * Tipi condivisi del client OmniLocal AI.
+ * Estratti da App.tsx (Fase 1 refactor) — nessuna logica, solo tipi.
+ */
+
+export interface Conversation {
+  id: string;
+  title: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolEvent {
+  id: string;
+  step?: number;
+  name: string;
+  arguments?: Record<string, any>;
+  result_preview?: string;
+  duration_ms?: number;
+  ok?: boolean;
+  status?: 'running' | 'done' | 'error';
+}
+
+export interface SlashCommandSpec {
+  command: string;
+  title: string;
+  badge: string;
+  description: string;
+  placeholder: string;
+}
+
+export interface MessageTelemetry {
+  duration_s: number;
+  ttft_s?: number | null;
+  completion_tokens: number;
+  prompt_tokens?: number;
+  tokens_per_sec: number;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  reasoning_content?: string | null;
+  tool_events?: ToolEvent[];
+  telemetry?: MessageTelemetry | null;
+  model?: string;
+  created_at: string;
+}
+
+export interface GpuStatus {
+  available: boolean;
+  name: string;
+  memory_total_mb: number;
+  memory_used_mb: number;
+  memory_free_mb: number;
+  temp_c: number;
+  utilization_pct: number;
+}
+
+export interface StrataInstance {
+  api_url: string;
+  v1_url: string;
+  port: number;
+  pid: number;
+  model_id: string;
+  title: string;
+  api_state: string;
+  model_state: string;
+  max_ctx: number;
+  alive: boolean;
+}
+
+export interface ServerStatus {
+  status: string;
+  engine_online: boolean;
+  active_model: string;
+  context_size: number;
+  gpu: GpuStatus;
+  llm_provider?: 'local' | 'strata' | 'api';
+  provider_label?: string;
+  autoload_on_startup?: 'on' | 'off';
+  strata_instances?: StrataInstance[];
+  tailscale_ip: string | null;
+  tailscale_dns?: string | null;
+  https_configured?: boolean;
+  lan_ip: string;
+  auth_required?: boolean;
+  llama_engine?: {
+    installed: boolean;
+    status: string;
+    progress_pct: number;
+    message?: string;
+    release_tag?: string | null;
+    binary_path?: string | null;
+    error?: string | null;
+  };
+  media_engine?: {
+    installed: boolean;
+    status: string;
+    progress_pct: number;
+    message?: string;
+    cuda_tag?: string | null;
+    python_path?: string | null;
+    error?: string | null;
+  };
+}
+
+export interface ModelItem {
+  id: string;
+  name: string;
+  type: string;
+  active: boolean;
+  vram_mb: number;
+  context_tokens: number;
+  recommended?: boolean;
+}
+
+export interface GlobalSettings {
+  temperature: number;
+  max_tokens: number;
+  context_window: number;
+  reasoning_effort: 'off' | 'low' | 'medium' | 'high';
+  web_search: 'on' | 'off';
+  agent_mode: 'on' | 'off';
+  agent_access_level: 'standard' | 'full';
+  memory_enabled?: 'on' | 'off';
+  tts_voice?: string;
+  voice_language?: string;
+  voice_engine?: 'pipeline' | 'qwen_omni';
+  omni_model?: string;
+  omni_speaker?: string;
+  autoload_on_startup?: 'on' | 'off';
+  llm_provider?: 'local' | 'strata' | 'api';
+  api_provider_preset?: string;
+  api_base_url?: string;
+  api_key?: string;
+  api_model?: string;
+  strata_url?: string;
+  strata_api_key?: string;
+  strata_model?: string;
+  has_api_key?: string;
+  api_key_masked?: string;
+  restriction_level: 'uncensored' | 'helpful' | 'coder';
+  default_chat_model?: string;
+  default_image_model?: string;
+  default_device_target?: 'server' | 'device' | 'hybrid';
+}
+
+export interface MemoryItem {
+  id: string;
+  scope: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  category: string;
+  content: string;
+  importance: number;
+  updated_at: string;
+}
+
+export interface ConversationSummaryItem {
+  conversation_id: string;
+  project_id?: string | null;
+  project_name?: string;
+  title: string;
+  summary: string;
+  updated_at: string;
+}
+
+export interface ImageModel {
+  id: string;
+  name: string;
+  badge: string;
+  family: string;
+  description: string;
+  vram_mb: number;
+  default_steps: number;
+  default_guidance: number;
+  recommended: boolean;
+  tags: string[];
+  is_cached?: boolean;
+  cached_gb?: number;
+  total_gb?: number;
+  cache_pct?: number;
+}
+
+export interface GalleryItem {
+  id: string;
+  prompt: string;
+  model_id: string;
+  model_name: string;
+  filename: string;
+  url: string;
+  width: number;
+  height: number;
+  steps: number;
+  guidance: number;
+  seed: number;
+  created_at: string;
+}
+
+export interface MediaJobStatus {
+  status: 'idle' | 'swapping_vram' | 'downloading' | 'loading_model' | 'generating' | 'done' | 'error';
+  progress_pct: number;
+  message: string;
+  model_id?: string;
+  model_name?: string;
+  prompt?: string;
+  result?: GalleryItem;
+  error?: string;
+  logs?: string[];
+  download_info?: {
+    downloaded_gb: number;
+    total_gb: number;
+    pct: number;
+  };
+  step_info?: {
+    current_step: number;
+    total_steps: number;
+    eta_seconds?: number;
+  };
+}
+
+export interface GitInfo {
+  branch: string;
+  modified_count: number;
+  is_clean: boolean;
+  last_commit: string;
+  remote_url?: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  path: string;
+  type: string;
+  device_origin: string;
+  description: string;
+  tech_stack: string[];
+  git_url?: string;
+  git_branch?: string;
+  git_info?: GitInfo;
+  file_count?: number;
+  is_favorite: number;
+  exists?: boolean;
+}
+
+export interface NetworkDeviceInfo {
+  host_name: string;
+  server_role: string;
+  lan_url: string;
+  tailscale_url: string;
+  localhost_url: string;
+  tailscale_active: boolean;
+  connected_devices: Array<{
+    id: string;
+    name: string;
+    type: string;
+    ip?: string;
+    status: string;
+    hint?: string;
+    is_current_host?: boolean;
+  }>;
+}
+
+export interface FileTreeItem {
+  name: string;
+  path: string;
+  type: 'file' | 'directory';
+  size?: number;
+  extension?: string;
+  children?: FileTreeItem[];
+}
