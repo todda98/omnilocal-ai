@@ -1339,12 +1339,32 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None, 'model': model_id})}\n\n"
             return
 
+        def _is_pc_workspace_msg(msg_item: Dict[str, Any]) -> bool:
+            tev = msg_item.get("tool_events") or []
+            if any((ev.get("name") or ev.get("tool")) not in ("web_search", "fetch_url") for ev in tev if isinstance(ev, dict)):
+                return True
+            txt_l = (msg_item.get("content") or "").lower()
+            return bool(re.search(
+                r"(revers engineer app|omnilocal\.ai|network_security_audit|list_dir|read_file|get_system_info|run_command|freecupcut|feedback sul progetto|\b(cartella|directory)\s+(backend|frontend|progetto)\b|[a-z]:\\|loop_state\.md|scratch/)",
+                txt_l,
+            ))
+
+        recent_had_workspace_tools = any(_is_pc_workspace_msg(m) for m in history_to_include[-4:])
         intent_mode = pc_agent.classify_intent(
             req.message,
             agent_mode_enabled=agent_enabled,
             web_search_enabled=web_search_enabled,
             has_project=bool(proj_id),
         )
+        if (
+            intent_mode == "chat_direct"
+            and agent_enabled
+            and recent_had_workspace_tools
+            and not pc_agent.web_search_mod._SMALLTALK_RE.match(effective_prompt.strip().lower())
+            and not pc_agent.is_external_web_query(effective_prompt)
+        ):
+            intent_mode = "pc_agent"
+
         if slash_meta and slash_meta.get("command") == "research":
             is_web_focus = True
         else:
@@ -1405,19 +1425,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         llm_messages = [{"role": "system", "content": final_system_prompt}]
         is_correction_affirmative = bool(re.match(r"^(no[\s,]+(voglio|vorrei|dico|parlami|dimmi|dammi|cerca)|non ho chiesto|non c[\'’]entra)\b", effective_prompt.strip().lower()))
 
-        def _is_pc_workspace_msg(msg_item: Dict[str, Any]) -> bool:
-            tev = msg_item.get("tool_events") or []
-            if any((ev.get("tool") not in ("web_search", "fetch_url")) for ev in tev if isinstance(ev, dict)):
-                return True
-            txt_l = (msg_item.get("content") or "").lower()
-            return bool(re.search(
-                r"(revers engineer app|omnilocal\.ai|network_security_audit|list_dir|read_file|get_system_info|run_command|freecupcut|feedback sul progetto|\b(cartella|directory)\s+(backend|frontend|progetto)\b|[a-z]:\\)",
-                txt_l,
-            ))
-
-        # Isola topic esterni/correzioni: rimuove turni PC/workspace (coppie user+assistant) e, in caso di correzione esplicita su web_live, azzera la coda contaminata
+        # Isola topic esterni/correzioni SOLO per ricerche web esterne (is_web_focus); nelle chat/follow-up conserva tutta la cronologia!
         filtered_history: List[Dict[str, Any]] = []
-        if (is_web_focus or intent_mode == "chat_direct") and not proj_id:
+        if is_web_focus and not proj_id:
             if not (is_correction_affirmative and is_web_focus):
                 idx = 0
                 while idx < len(history_to_include):
@@ -1436,7 +1446,21 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             filtered_history = list(history_to_include)
 
         for msg in filtered_history:
-            llm_messages.append({"role": msg["role"], "content": msg["content"]})
+            msg_content = str(msg.get("content") or "")
+            tev = msg.get("tool_events") or []
+            if msg.get("role") == "assistant" and tev:
+                touched_items: List[str] = []
+                for ev in tev[-8:]:
+                    if not isinstance(ev, dict):
+                        continue
+                    tname = ev.get("name") or ev.get("tool") or ""
+                    args = ev.get("arguments") or {}
+                    target_val = args.get("path") or args.get("target") or args.get("command") or ""
+                    if tname:
+                        touched_items.append(f"{tname}({str(target_val)[:90]})" if target_val else str(tname))
+                if touched_items:
+                    msg_content = f"{msg_content}\n[Tool/file usati nel turno: {', '.join(touched_items)}]"
+            llm_messages.append({"role": msg["role"], "content": msg_content})
 
         correction_hint = (
             f"\n[NOTA: Con '{effective_prompt.strip()}', l'utente sta correggendo il turno precedente per CHIEDERE QUESTO argomento (non sta rifiutando l'argomento). Fornisci direttamente le informazioni aggiornate al {now_dt.year}.]"
