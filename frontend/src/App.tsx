@@ -56,11 +56,11 @@ import {
   runWebLlmStream,
   WEBLLM_DEVICE_MODELS,
   type ClientHardwareInfo,
-} from './webllm';
+} from './lib/webllm';
 import { ModelDiscoverBar } from './ModelDiscoverBar';
 import { MeshPanel } from './MeshPanel';
 import { VoiceLiveModal, type VoiceLiveTurnResult } from './VoiceLiveModal';
-import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from './ttsPlayer';
+import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from './lib/ttsPlayer';
 import {
   type Conversation,
   type ToolEvent,
@@ -81,6 +81,8 @@ import {
 } from './types';
 import { getServerBaseUrl, makeGetApi } from './lib/server';
 import { copyTextUniversal } from './lib/clipboard';
+import { consumeSseJsonStream, type ChatSseEvent } from './lib/sse';
+import { createConversationApi, openChatStreamApi } from './lib/api';
 
 export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
@@ -1463,47 +1465,40 @@ export default function App() {
     }
 
     const openChatStream = (cid: string) =>
-      fetch(getApi(`/api/conversations/${cid}/chat`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      openChatStreamApi(
+        getApi,
+        cid,
+        {
           message: text,
           model: effectiveChatModel,
           web_search: settings.web_search === 'on',
           agent_mode: settings.agent_mode !== 'off',
           agent_access_level: settings.agent_access_level || 'full',
           reasoning_effort: settings.reasoning_effort,
-          voice_mode: autoVoiceReply
-        }),
-        signal: controller.signal
-      });
+          voice_mode: autoVoiceReply,
+        },
+        controller.signal,
+      );
 
     try {
       let response = await openChatStream(targetConvId!);
 
       // Recupero automatico se la conversazione attiva era obsoleta o eliminata (HTTP 404)
       if (response.status === 404) {
-        const recreateRes = await fetch(getApi('/api/conversations'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: 'Nuova Chat', model: effectiveChatModel })
-        });
-        if (recreateRes.ok) {
-          const newConv = await recreateRes.json();
+        try {
+          const newConv = await createConversationApi(getApi, effectiveChatModel);
           targetConvId = newConv.id;
           setActiveConvId(newConv.id);
           fetchConversations();
           response = await openChatStream(newConv.id);
+        } catch {
+          // gestito sotto dal controllo response.ok
         }
       }
 
       if (!response.ok || !response.body) {
         throw new Error(`Errore HTTP ${response.status}`);
       }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
 
       let finalContent = '';
       let finalReasoning = '';
@@ -1540,122 +1535,104 @@ export default function App() {
         );
       }
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const jsonStr = line.slice(6).trim();
-            if (!jsonStr) continue;
-            try {
-              const data = JSON.parse(jsonStr);
-              if (data.type === 'status') {
-                setWebSearchProgress(data.message || '');
-              } else if (data.type === 'tool_call') {
-                setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
-                finalTools = [
-                  ...finalTools,
-                  {
-                    id: data.id,
-                    step: data.step,
-                    name: data.name,
-                    arguments: data.arguments || {},
-                    status: 'running'
-                  }
-                ];
-                setStreamingTools([...finalTools]);
-                refreshLiveStats();
-              } else if (data.type === 'tool_result') {
-                const idx = finalTools.findIndex(t => t.id === data.id);
-                const updated: ToolEvent = {
-                  ...(idx >= 0 ? finalTools[idx] : { id: data.id, name: data.name }),
-                  result_preview: data.result,
-                  duration_ms: data.duration_ms,
-                  ok: data.ok,
-                  status: data.ok ? 'done' : 'error'
-                };
-                if (idx >= 0) {
-                  finalTools[idx] = updated;
-                } else {
-                  finalTools.push(updated);
-                }
-                finalTools = [...finalTools];
-                setStreamingTools(finalTools);
-                refreshLiveStats();
-              } else if (data.type === 'reasoning') {
-                if (settings.reasoning_effort !== 'off') {
-                  finalReasoning += data.delta;
-                  chunkUnits += 1;
-                  setStreamingReasoning(finalReasoning);
-                  refreshLiveStats();
-                }
-              } else if (data.type === 'content') {
-                if (webSearchProgress) setWebSearchProgress('');
-                finalContent += data.delta;
-                chunkUnits += 1;
-                setStreamingContent(finalContent);
-                refreshLiveStats();
-                if (autoVoiceReply && chatTtsRef.current) {
-                  ttsSentenceBuf += data.delta;
-                  while (true) {
-                    const match = ttsSentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
-                    if (!match) break;
-                    const sentenceChunk = match[1];
-                    ttsSentenceBuf = ttsSentenceBuf.slice(sentenceChunk.length);
-                    chatTtsRef.current.enqueue(sentenceChunk);
-                  }
-                }
-              } else if (data.type === 'error') {
-                setWebSearchProgress('');
-                finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
-                setStreamingContent(finalContent);
-              } else if (data.type === 'done') {
-                const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
-                const estTokensFallback = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
-                const resolvedTelemetry: MessageTelemetry = data.telemetry || {
-                  duration_s: elapsedFallback,
-                  completion_tokens: estTokensFallback,
-                  tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
-                };
-                const assistantMsg: Message = {
-                  id: streamMsgId,
-                  conversation_id: targetConvId!,
-                  role: 'assistant',
-                  content: data.content || finalContent,
-                  reasoning_content: settings.reasoning_effort !== 'off' ? (data.reasoning || finalReasoning) : undefined,
-                  tool_events: (data.tool_events && data.tool_events.length > 0) ? data.tool_events : finalTools,
-                  telemetry: resolvedTelemetry,
-                  model: data.model || effectiveChatModel,
-                  created_at: new Date().toISOString()
-                };
-                setMessages(prev => [...prev, assistantMsg]);
-                setStreamingContent('');
-                setStreamingReasoning('');
-                setStreamingTools([]);
-                setStreamingStats(null);
-                setWebSearchProgress('');
-                fetchConversations();
-                if (autoVoiceReply && chatTtsRef.current) {
-                  const tail = ttsSentenceBuf.trim();
-                  ttsSentenceBuf = '';
-                  if (tail) {
-                    chatTtsRef.current.enqueue(tail);
-                  } else if (!finalContent.trim() && data.content) {
-                    chatTtsRef.current.enqueue(data.content);
-                  }
-                }
-              }
-            } catch (err) {
-              console.error('Errore parsing chunk:', err);
+      await consumeSseJsonStream<ChatSseEvent>(response, data => {
+        if (data.type === 'status') {
+          setWebSearchProgress(data.message || '');
+        } else if (data.type === 'tool_call') {
+          setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
+          finalTools = [
+            ...finalTools,
+            {
+              id: data.id,
+              step: data.step,
+              name: data.name,
+              arguments: data.arguments || {},
+              status: 'running',
+            },
+          ];
+          setStreamingTools([...finalTools]);
+          refreshLiveStats();
+        } else if (data.type === 'tool_result') {
+          const idx = finalTools.findIndex(t => t.id === data.id);
+          const updated: ToolEvent = {
+            ...(idx >= 0 ? finalTools[idx] : { id: data.id, name: data.name || '' }),
+            result_preview: data.result,
+            duration_ms: data.duration_ms,
+            ok: data.ok,
+            status: data.ok ? 'done' : 'error',
+          };
+          if (idx >= 0) {
+            finalTools[idx] = updated;
+          } else {
+            finalTools.push(updated);
+          }
+          finalTools = [...finalTools];
+          setStreamingTools(finalTools);
+          refreshLiveStats();
+        } else if (data.type === 'reasoning') {
+          if (settings.reasoning_effort !== 'off') {
+            finalReasoning += data.delta;
+            chunkUnits += 1;
+            setStreamingReasoning(finalReasoning);
+            refreshLiveStats();
+          }
+        } else if (data.type === 'content') {
+          setWebSearchProgress('');
+          finalContent += data.delta;
+          chunkUnits += 1;
+          setStreamingContent(finalContent);
+          refreshLiveStats();
+          if (autoVoiceReply && chatTtsRef.current) {
+            ttsSentenceBuf += data.delta;
+            while (true) {
+              const match = ttsSentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
+              if (!match) break;
+              const sentenceChunk = match[1];
+              ttsSentenceBuf = ttsSentenceBuf.slice(sentenceChunk.length);
+              chatTtsRef.current.enqueue(sentenceChunk);
+            }
+          }
+        } else if (data.type === 'error') {
+          setWebSearchProgress('');
+          finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
+          setStreamingContent(finalContent);
+        } else if (data.type === 'done') {
+          const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
+          const estTokensFallback = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
+          const resolvedTelemetry: MessageTelemetry = data.telemetry || {
+            duration_s: elapsedFallback,
+            completion_tokens: estTokensFallback,
+            tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
+          };
+          const assistantMsg: Message = {
+            id: streamMsgId,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: data.content || finalContent,
+            reasoning_content: settings.reasoning_effort !== 'off' ? (data.reasoning || finalReasoning) : undefined,
+            tool_events: (data.tool_events && data.tool_events.length > 0) ? data.tool_events : finalTools,
+            telemetry: resolvedTelemetry,
+            model: data.model || effectiveChatModel,
+            created_at: new Date().toISOString(),
+          };
+          setMessages(prev => [...prev, assistantMsg]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setStreamingTools([]);
+          setStreamingStats(null);
+          setWebSearchProgress('');
+          fetchConversations();
+          if (autoVoiceReply && chatTtsRef.current) {
+            const tail = ttsSentenceBuf.trim();
+            ttsSentenceBuf = '';
+            if (tail) {
+              chatTtsRef.current.enqueue(tail);
+            } else if (!finalContent.trim() && data.content) {
+              chatTtsRef.current.enqueue(data.content);
             }
           }
         }
-      }
+      });
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         console.error('Errore streaming:', err);

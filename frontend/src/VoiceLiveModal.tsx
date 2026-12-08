@@ -15,7 +15,7 @@ import {
   createStreamingTtsQueue,
   type StreamingTtsQueue,
   unlockSharedAudioSync,
-} from './ttsPlayer';
+} from './lib/ttsPlayer';
 
 export interface VoiceLiveTurnResult {
   userText: string;

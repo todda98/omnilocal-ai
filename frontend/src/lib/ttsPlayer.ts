@@ -37,7 +37,7 @@ export function stripMarkdownForSpeech(raw: string): string {
   return (raw || '')
     .replace(/```[\s\S]*?```/g, ' Blocco di codice omesso. ')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/https?:\/\/\S+/g, ' link ')
     .replace(/[*_~>#]+/g, ' ')
     .replace(/\|/g, ', ')
