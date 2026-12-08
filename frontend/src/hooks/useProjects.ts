@@ -1,0 +1,214 @@
+import React, { useState } from 'react';
+import type { FileTreeItem, NetworkDeviceInfo, ProjectItem } from '../types';
+
+export function useProjects(
+  serverUrl: string,
+  callbacks: {
+    fetchConversations: () => Promise<void>;
+    loadConversation: (id: string) => Promise<void>;
+    setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'settings') => void;
+    setInputText: (text: string) => void;
+  },
+) {
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectSearch, setProjectSearch] = useState('');
+  const [projectFilter, setProjectFilter] = useState<'all' | 'fav' | 'git' | 'local'>('all');
+  const [networkInfo, setNetworkInfo] = useState<NetworkDeviceInfo | null>(null);
+
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const [newProjectPath, setNewProjectPath] = useState('');
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectDevice, setNewProjectDevice] = useState('Workstation V100');
+  const [connectingProject, setConnectingProject] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+
+  const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
+  const [fileTree, setFileTree] = useState<FileTreeItem[]>([]);
+  const [loadingTree, setLoadingTree] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<{
+    name: string;
+    path: string;
+    content: string;
+    is_binary: boolean;
+    size: number;
+    truncated?: boolean;
+    extension?: string;
+  } | null>(null);
+  const [loadingFile, setLoadingFile] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+
+  const toggleFolder = (folderPath: string) => {
+    setExpandedFolders(prev => ({ ...prev, [folderPath]: !prev[folderPath] }));
+  };
+
+  const fetchProjects = async (rescan = false) => {
+    setProjectsLoading(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects?rescan=${rescan ? 'true' : 'false'}`);
+      if (res.ok) {
+        const data = await res.json();
+        setProjects(data.projects || []);
+        if (data.network) {
+          setNetworkInfo(data.network);
+        }
+      }
+    } catch (e) {
+      console.error('Errore caricamento progetti:', e);
+    } finally {
+      setProjectsLoading(false);
+    }
+  };
+
+  const handleToggleFavorite = async (pId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${pId}/favorite`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setProjects(prev => prev.map(p => (p.id === pId ? { ...p, is_favorite: data.is_favorite ? 1 : 0 } : p)));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteProject = async (pId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm('Vuoi rimuovere questo progetto dal workspace?')) return;
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${pId}`, { method: 'DELETE' });
+      if (res.ok) {
+        setProjects(prev => prev.filter(p => p.id !== pId));
+        if (selectedProject?.id === pId) {
+          setSelectedProject(null);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleConnectProjectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProjectPath.trim()) return;
+    setConnectingProject(true);
+    setConnectError(null);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path_or_url: newProjectPath.trim(),
+          name: newProjectName.trim() || undefined,
+          device_origin: newProjectDevice.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.detail || 'Impossibile connettere il progetto');
+      }
+      setConnectModalOpen(false);
+      setNewProjectPath('');
+      setNewProjectName('');
+      fetchProjects(false);
+    } catch (err: any) {
+      setConnectError(err.message || 'Errore di connessione al progetto');
+    } finally {
+      setConnectingProject(false);
+    }
+  };
+
+  const handleOpenProjectExplorer = async (proj: ProjectItem) => {
+    setSelectedProject(proj);
+    setSelectedFile(null);
+    setLoadingTree(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/tree`);
+      if (res.ok) {
+        const data = await res.json();
+        setFileTree(data.tree || []);
+      }
+    } catch (err) {
+      console.error('Errore caricamento albero file:', err);
+    } finally {
+      setLoadingTree(false);
+    }
+  };
+
+  const handleSelectFile = async (relPath: string) => {
+    if (!selectedProject) return;
+    setLoadingFile(true);
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${selectedProject.id}/file?path=${encodeURIComponent(relPath)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setSelectedFile(data);
+      }
+    } catch (err) {
+      console.error('Errore lettura file:', err);
+    } finally {
+      setLoadingFile(false);
+    }
+  };
+
+  const handleStartProjectChat = async (proj: ProjectItem) => {
+    try {
+      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/chat`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        await callbacks.fetchConversations();
+        callbacks.loadConversation(data.conversation_id);
+        callbacks.setActiveTab('chat');
+        setSelectedProject(null);
+      }
+    } catch (err) {
+      console.error('Errore avvio chat con contesto progetto:', err);
+    }
+  };
+
+  const handleDiscussFileWithAI = (proj: ProjectItem, file: { name: string; path: string }) => {
+    handleStartProjectChat(proj);
+    callbacks.setInputText(
+      `Analizziamo il file \`${file.path}\` di questo progetto. Puoi spiegarmi come funziona e se ci sono punti di miglioramento o bug?`,
+    );
+  };
+
+  return {
+    projects,
+    projectsLoading,
+    projectSearch,
+    setProjectSearch,
+    projectFilter,
+    setProjectFilter,
+    networkInfo,
+    connectModalOpen,
+    setConnectModalOpen,
+    newProjectPath,
+    setNewProjectPath,
+    newProjectName,
+    setNewProjectName,
+    newProjectDevice,
+    setNewProjectDevice,
+    connectingProject,
+    connectError,
+    setConnectError,
+    selectedProject,
+    setSelectedProject,
+    fileTree,
+    loadingTree,
+    selectedFile,
+    setSelectedFile,
+    loadingFile,
+    expandedFolders,
+    toggleFolder,
+    fetchProjects,
+    handleToggleFavorite,
+    handleDeleteProject,
+    handleConnectProjectSubmit,
+    handleOpenProjectExplorer,
+    handleSelectFile,
+    handleStartProjectChat,
+    handleDiscussFileWithAI,
+  };
+}

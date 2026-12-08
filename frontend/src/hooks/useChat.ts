@@ -1,0 +1,585 @@
+import React, { useRef, useState } from 'react';
+import type {
+  Conversation,
+  GlobalSettings,
+  Message,
+  MessageTelemetry,
+  ServerStatus,
+  ToolEvent,
+} from '../types';
+import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
+import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
+import { createConversationApi, openChatStreamApi, type ApiUrlResolver } from '../lib/api';
+import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
+import type { VoiceLiveTurnResult } from '../VoiceLiveModal';
+
+export function useChat(deps: {
+  getApi: ApiUrlResolver;
+  settings: GlobalSettings;
+  selectedModel: string;
+  setSelectedModel: (m: string) => void;
+  getEffectiveChatModel: () => string;
+  deviceTarget: 'server' | 'device' | 'hybrid';
+  clientDevice: ClientHardwareInfo;
+  status: ServerStatus | null;
+  serverGpuName: string;
+  setSidebarOpen: (open: boolean) => void;
+  voiceBridgeRef: React.MutableRefObject<{
+    autoVoiceReply: boolean;
+    chatTtsRef: React.MutableRefObject<StreamingTtsQueue | null>;
+    setSpeakingMsgId: React.Dispatch<React.SetStateAction<string | null>>;
+  }>;
+  fetchStatus: () => void;
+}) {
+  const {
+    getApi,
+    settings,
+    selectedModel,
+    setSelectedModel,
+    getEffectiveChatModel,
+    deviceTarget,
+    clientDevice,
+    status,
+    serverGpuName,
+    setSidebarOpen,
+    voiceBridgeRef,
+    fetchStatus,
+  } = deps;
+
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingContent, setStreamingContent] = useState('');
+  const [streamingReasoning, setStreamingReasoning] = useState('');
+  const [streamingTools, setStreamingTools] = useState<ToolEvent[]>([]);
+  const [streamingStats, setStreamingStats] = useState<{ elapsedS: number; estTokens: number; tps: number } | null>(null);
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const [webSearchProgress, setWebSearchProgress] = useState<string>('');
+  const [showThinking, setShowThinking] = useState(true);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [editTitleValue, setEditTitleValue] = useState('');
+  const [slashManualOpen, setSlashManualOpen] = useState(false);
+  const [slashActiveIdx, setSlashActiveIdx] = useState(0);
+
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const fetchConversations = async () => {
+    try {
+      const res = await fetch(getApi('/api/conversations'));
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(data);
+        if (data.length > 0 && !activeConvId) {
+          loadConversation(data[0].id);
+        }
+      }
+    } catch (e) {
+      console.error('Errore fetch conversazioni:', e);
+    }
+  };
+
+  const loadConversation = async (id: string) => {
+    try {
+      const res = await fetch(getApi(`/api/conversations/${id}`));
+      if (res.ok) {
+        const data = await res.json();
+        setActiveConvId(id);
+        setMessages(data.messages || []);
+        if (data.model && (settings.llm_provider || 'local') === 'local') {
+          setSelectedModel(data.model);
+        }
+        setSidebarOpen(false);
+      }
+    } catch (e) {
+      console.error('Errore load conversazione:', e);
+    }
+  };
+
+  const handleNewChat = async () => {
+    try {
+      const newConv = await createConversationApi(getApi, getEffectiveChatModel());
+      setConversations(prev => [newConv, ...prev]);
+      setActiveConvId(newConv.id);
+      setMessages([]);
+      setSidebarOpen(false);
+    } catch (e) {
+      console.error('Errore creazione chat:', e);
+    }
+  };
+
+  const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch(getApi(`/api/conversations/${id}`), { method: 'DELETE' });
+      if (res.ok) {
+        const remaining = conversations.filter(c => c.id !== id);
+        setConversations(remaining);
+        if (activeConvId === id) {
+          if (remaining.length > 0) {
+            loadConversation(remaining[0].id);
+          } else {
+            setActiveConvId(null);
+            setMessages([]);
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Errore eliminazione:', e);
+    }
+  };
+
+  const handleSaveTitle = async (id: string) => {
+    if (!editTitleValue.trim()) return;
+    try {
+      await fetch(getApi(`/api/conversations/${id}`), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: editTitleValue.trim() }),
+      });
+      setConversations(prev => prev.map(c => (c.id === id ? { ...c, title: editTitleValue.trim() } : c)));
+      setEditingTitleId(null);
+    } catch (e) {
+      console.error('Errore rinomina:', e);
+    }
+  };
+
+  const fetchLiveWebContext = async (query: string): Promise<string> => {
+    try {
+      const res = await fetch(getApi(`/api/search?q=${encodeURIComponent(query)}`));
+      if (res.ok) {
+        const data = await res.json();
+        if (data.results && data.results.trim()) {
+          return data.results.trim();
+        }
+      }
+    } catch {}
+
+    try {
+      const wikiRes = await fetch(
+        `https://it.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=3&namespace=0&format=json&origin=*`,
+      );
+      if (wikiRes.ok) {
+        const data = await wikiRes.json();
+        if (data && data[2] && data[2].length > 0) {
+          const snippets = (data[2] as string[]).filter(d => d && d.length > 15);
+          if (snippets.length > 0) {
+            return snippets.map((s, idx) => `- ${data[1][idx] || 'Fonte'}: ${s}`).join('\n');
+          }
+        }
+      }
+    } catch {}
+    return '';
+  };
+
+  const ensureActiveConversation = async (): Promise<string | null> => {
+    if (activeConvId) return activeConvId;
+    try {
+      const newConv = await createConversationApi(getApi, getEffectiveChatModel());
+      setActiveConvId(newConv.id);
+      setConversations(prev => [newConv, ...prev]);
+      return newConv.id;
+    } catch (err) {
+      console.error(err);
+    }
+    return null;
+  };
+
+  const handleVoiceTurnComplete = (convId: string, result: VoiceLiveTurnResult) => {
+    const nowIso = new Date().toISOString();
+    setActiveConvId(convId);
+    setMessages(prev => [
+      ...prev,
+      {
+        id: `voice-u-${Date.now()}`,
+        conversation_id: convId,
+        role: 'user',
+        content: result.userText,
+        created_at: nowIso,
+      },
+      {
+        id: `voice-a-${Date.now() + 1}`,
+        conversation_id: convId,
+        role: 'assistant',
+        content: result.assistantText,
+        reasoning_content: result.reasoningText || null,
+        tool_events: result.toolEvents,
+        telemetry: result.telemetry || null,
+        model: getEffectiveChatModel(),
+        created_at: nowIso,
+      },
+    ]);
+    fetchConversations();
+  };
+
+  const handleSendMessage = async (textToSend?: string) => {
+    const text = (textToSend || inputText).trim();
+    if (!text || isStreaming) return;
+    const { autoVoiceReply: liveAutoVoice, chatTtsRef: liveChatTtsRef, setSpeakingMsgId: liveSetSpeakingMsgId } = voiceBridgeRef.current;
+    if (liveAutoVoice) {
+      unlockSharedAudioSync();
+      liveChatTtsRef.current?.stop();
+      liveSetSpeakingMsgId(null);
+    }
+
+    const effectiveChatModel = getEffectiveChatModel();
+
+    let targetConvId = activeConvId;
+    if (!targetConvId) {
+      try {
+        const newConv = await createConversationApi(getApi, effectiveChatModel);
+        targetConvId = newConv.id;
+        setActiveConvId(newConv.id);
+        setConversations(prev => [newConv, ...prev]);
+      } catch (err) {
+        console.error(err);
+        return;
+      }
+    }
+
+    setInputText('');
+
+    const tempUserMsg: Message = {
+      id: `temp-${Date.now()}`,
+      conversation_id: targetConvId!,
+      role: 'user',
+      content: text,
+      created_at: new Date().toISOString(),
+    };
+    setMessages(prev => [...prev, tempUserMsg]);
+
+    setIsStreaming(true);
+    setStreamingContent('');
+    setStreamingReasoning('');
+    setWebSearchProgress('');
+
+    let liveWebContext = '';
+    if (deviceTarget === 'device' && settings.web_search === 'on') {
+      liveWebContext = await fetchLiveWebContext(text);
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const shouldTryLocalWebGpu =
+      deviceTarget === 'device' ||
+      (deviceTarget === 'hybrid' &&
+        (!status?.engine_online || (clientDevice.webgpuSupported && settings.web_search !== 'on' && text.length < 180)));
+
+    if (shouldTryLocalWebGpu) {
+      try {
+        const localHistory = messages.slice(-8).map(m => ({
+          role: m.role,
+          content: m.content,
+        }));
+        const sysPrompt = liveWebContext
+          ? `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Usa questi dati web solo se pertinenti:\n${liveWebContext}`
+          : `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Rispondi in italiano con chiarezza.`;
+        let streamedLocal = '';
+        const finalLocal = await runWebLlmStream({
+          selectedModelId: selectedModel,
+          messages: [
+            { role: 'system', content: sysPrompt },
+            ...localHistory,
+            { role: 'user', content: text },
+          ],
+          temperature: settings.temperature,
+          maxTokens: Math.min(2048, settings.max_tokens || 1024),
+          signal: controller.signal,
+          onProgress: msg => setWebSearchProgress(msg),
+          onDelta: delta => {
+            streamedLocal += delta;
+            setStreamingContent(streamedLocal);
+          },
+        });
+        const localAssistantMsg: Message = {
+          id: `asst-local-${Date.now()}`,
+          conversation_id: targetConvId!,
+          role: 'assistant',
+          content: finalLocal || streamedLocal || '⚠️ Nessun token generato on-device.',
+          reasoning_content:
+            settings.reasoning_effort !== 'off'
+              ? `${clientDevice.name} • WebGPU Reale (${clientDevice.gpuRenderer || clientDevice.type})`
+              : undefined,
+          model: selectedModel,
+          created_at: new Date().toISOString(),
+        };
+        setMessages(prev => [...prev, localAssistantMsg]);
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setWebSearchProgress('');
+        setIsStreaming(false);
+        abortControllerRef.current = null;
+        return;
+      } catch (localErr: any) {
+        if (deviceTarget === 'device') {
+          const msg = localErr?.message || 'Errore esecuzione WebGPU locale.';
+          const httpsHint =
+            !window.isSecureContext && status?.tailscale_dns
+              ? `\n\n💡 Apri \`https://${status.tailscale_dns}\` (con certificato Tailscale) per abilitare WebGPU e il riconoscimento modello hardware sul telefono.`
+              : '';
+          setMessages(prev => [
+            ...prev,
+            {
+              id: `err-local-${Date.now()}`,
+              conversation_id: targetConvId!,
+              role: 'assistant',
+              content: `⚠️ **Impossibile eseguire il modello su ${clientDevice.name}:** ${msg}${httpsHint}`,
+              model: selectedModel,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setWebSearchProgress('');
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          return;
+        }
+        setWebSearchProgress(`Fallback automatico su ${serverGpuName}...`);
+      }
+    }
+
+    const openChatStream = (cid: string) =>
+      openChatStreamApi(
+        getApi,
+        cid,
+        {
+          message: text,
+          model: effectiveChatModel,
+          web_search: settings.web_search === 'on',
+          agent_mode: settings.agent_mode !== 'off',
+          agent_access_level: settings.agent_access_level || 'full',
+          reasoning_effort: settings.reasoning_effort,
+          voice_mode: liveAutoVoice,
+        },
+        controller.signal,
+      );
+
+    try {
+      let response = await openChatStream(targetConvId!);
+
+      if (response.status === 404) {
+        try {
+          const newConv = await createConversationApi(getApi, effectiveChatModel);
+          targetConvId = newConv.id;
+          setActiveConvId(newConv.id);
+          fetchConversations();
+          response = await openChatStream(newConv.id);
+        } catch {}
+      }
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Errore HTTP ${response.status}`);
+      }
+
+      let finalContent = '';
+      let finalReasoning = '';
+      let finalTools: ToolEvent[] = [];
+      const streamStartMs = performance.now();
+      let chunkUnits = 0;
+
+      const refreshLiveStats = () => {
+        const elapsedS = Math.max(0.1, (performance.now() - streamStartMs) / 1000);
+        const estTokens = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
+        setStreamingStats({
+          elapsedS: Number(elapsedS.toFixed(1)),
+          estTokens,
+          tps: Number((estTokens / elapsedS).toFixed(1)),
+        });
+      };
+
+      let ttsSentenceBuf = '';
+      const streamMsgId = `asst-${Date.now()}`;
+      if (liveAutoVoice) {
+        liveSetSpeakingMsgId(streamMsgId);
+        liveChatTtsRef.current = createStreamingTtsQueue(
+          getApi,
+          () => 1.05,
+          speaking => {
+            if (!speaking) {
+              liveSetSpeakingMsgId(prev => (prev === streamMsgId ? null : prev));
+            }
+          },
+          () => liveSetSpeakingMsgId(prev => (prev === streamMsgId ? null : prev)),
+          errMsg => setWebSearchProgress(errMsg),
+          () => settings.tts_voice || 'edge:it-IT-IsabellaNeural',
+          () => settings.voice_language || 'it',
+        );
+      }
+
+      await consumeSseJsonStream<ChatSseEvent>(response, data => {
+        if (data.type === 'status') {
+          setWebSearchProgress(data.message || '');
+        } else if (data.type === 'tool_call') {
+          setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
+          finalTools = [
+            ...finalTools,
+            {
+              id: data.id,
+              step: data.step,
+              name: data.name,
+              arguments: data.arguments || {},
+              status: 'running',
+            },
+          ];
+          setStreamingTools([...finalTools]);
+          refreshLiveStats();
+        } else if (data.type === 'tool_result') {
+          const idx = finalTools.findIndex(t => t.id === data.id);
+          const updated: ToolEvent = {
+            ...(idx >= 0 ? finalTools[idx] : { id: data.id, name: data.name || '' }),
+            result_preview: data.result,
+            duration_ms: data.duration_ms,
+            ok: data.ok,
+            status: data.ok ? 'done' : 'error',
+          };
+          if (idx >= 0) {
+            finalTools[idx] = updated;
+          } else {
+            finalTools.push(updated);
+          }
+          finalTools = [...finalTools];
+          setStreamingTools(finalTools);
+          refreshLiveStats();
+        } else if (data.type === 'reasoning') {
+          if (settings.reasoning_effort !== 'off') {
+            finalReasoning += data.delta;
+            chunkUnits += 1;
+            setStreamingReasoning(finalReasoning);
+            refreshLiveStats();
+          }
+        } else if (data.type === 'content') {
+          setWebSearchProgress('');
+          finalContent += data.delta;
+          chunkUnits += 1;
+          setStreamingContent(finalContent);
+          refreshLiveStats();
+          if (liveAutoVoice && liveChatTtsRef.current) {
+            ttsSentenceBuf += data.delta;
+            while (true) {
+              const match = ttsSentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
+              if (!match) break;
+              const sentenceChunk = match[1];
+              ttsSentenceBuf = ttsSentenceBuf.slice(sentenceChunk.length);
+              liveChatTtsRef.current.enqueue(sentenceChunk);
+            }
+          }
+        } else if (data.type === 'error') {
+          setWebSearchProgress('');
+          finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
+          setStreamingContent(finalContent);
+        } else if (data.type === 'done') {
+          const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
+          const estTokensFallback = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
+          const resolvedTelemetry: MessageTelemetry = data.telemetry || {
+            duration_s: elapsedFallback,
+            completion_tokens: estTokensFallback,
+            tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
+          };
+          const assistantMsg: Message = {
+            id: streamMsgId,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: data.content || finalContent,
+            reasoning_content: settings.reasoning_effort !== 'off' ? data.reasoning || finalReasoning : undefined,
+            tool_events: data.tool_events && data.tool_events.length > 0 ? data.tool_events : finalTools,
+            telemetry: resolvedTelemetry,
+            model: data.model || effectiveChatModel,
+            created_at: new Date().toISOString(),
+          };
+          setMessages(prev => [...prev, assistantMsg]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setStreamingTools([]);
+          setStreamingStats(null);
+          setWebSearchProgress('');
+          fetchConversations();
+          if (liveAutoVoice && liveChatTtsRef.current) {
+            const tail = ttsSentenceBuf.trim();
+            ttsSentenceBuf = '';
+            if (tail) {
+              liveChatTtsRef.current.enqueue(tail);
+            } else if (!finalContent.trim() && data.content) {
+              liveChatTtsRef.current.enqueue(data.content);
+            }
+          }
+        }
+      });
+    } catch (err: any) {
+      if (err.name !== 'AbortError') {
+        console.error('Errore streaming:', err);
+        const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
+            model: effectiveChatModel,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setStreamingTools([]);
+        setStreamingStats(null);
+        setWebSearchProgress('');
+      }
+    } finally {
+      setIsStreaming(false);
+      setWebSearchProgress('');
+      abortControllerRef.current = null;
+      fetchStatus();
+    }
+  };
+
+  const handleStopStreaming = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setIsStreaming(false);
+    }
+  };
+
+  return {
+    conversations,
+    activeConvId,
+    messages,
+    inputText,
+    setInputText,
+    isStreaming,
+    streamingContent,
+    streamingReasoning,
+    streamingTools,
+    streamingStats,
+    expandedTools,
+    setExpandedTools,
+    webSearchProgress,
+    setWebSearchProgress,
+    showThinking,
+    setShowThinking,
+    editingTitleId,
+    setEditingTitleId,
+    editTitleValue,
+    setEditTitleValue,
+    slashManualOpen,
+    setSlashManualOpen,
+    slashActiveIdx,
+    setSlashActiveIdx,
+    chatInputRef,
+    messagesEndRef,
+    fetchConversations,
+    loadConversation,
+    handleNewChat,
+    handleDeleteConversation,
+    handleSaveTitle,
+    ensureActiveConversation,
+    handleVoiceTurnComplete,
+    handleSendMessage,
+    handleStopStreaming,
+  };
+}

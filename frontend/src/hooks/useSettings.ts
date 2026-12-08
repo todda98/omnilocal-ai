@@ -1,0 +1,219 @@
+import { useState } from 'react';
+import type { GlobalSettings } from '../types';
+import { getServerBaseUrl, makeGetApi } from '../lib/server';
+
+const DEFAULT_SETTINGS: GlobalSettings = {
+  temperature: 0.7,
+  max_tokens: 4096,
+  context_window: 51200,
+  reasoning_effort: 'medium',
+  web_search: 'off',
+  agent_mode: 'on',
+  agent_access_level: 'full',
+  memory_enabled: 'on',
+  tts_voice: 'edge:it-IT-IsabellaNeural',
+  voice_language: 'it',
+  voice_engine: 'pipeline',
+  omni_model: 'Qwen/Qwen2.5-Omni-3B',
+  omni_speaker: 'edge:it-IT-IsabellaNeural',
+  autoload_on_startup: 'off',
+  llm_provider: 'local',
+  api_provider_preset: 'openrouter',
+  api_base_url: 'https://openrouter.ai/api/v1',
+  api_key: '',
+  api_model: '',
+  strata_url: '',
+  strata_api_key: '',
+  strata_model: '',
+  restriction_level: 'uncensored',
+  default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
+  default_image_model: 'FLUX.2-klein-9B',
+  default_device_target: 'server',
+};
+
+export function useSettings() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [serverUrl, setServerUrl] = useState<string>(getServerBaseUrl());
+  const [settings, setSettings] = useState<GlobalSettings>(DEFAULT_SETTINGS);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [phoneFullAccess, setPhoneFullAccess] = useState<boolean>(() => {
+    try {
+      return Boolean((window as any).OmniLocalDevice?.hasFullStorageAccess?.());
+    } catch {
+      return false;
+    }
+  });
+
+  const getApi = makeGetApi(serverUrl);
+
+  const refreshPhoneAccess = () => {
+    try {
+      if ((window as any).OmniLocalDevice?.hasFullStorageAccess) {
+        setPhoneFullAccess(Boolean((window as any).OmniLocalDevice.hasFullStorageAccess()));
+      }
+    } catch {
+      // ignore webview check
+    }
+  };
+
+  const fetchSettings = async (onLoadedDefaults?: {
+    setSelectedModel?: (m: string) => void;
+    setSelectedImageModel?: (m: string) => void;
+    setDeviceTarget?: (t: 'server' | 'device' | 'hybrid') => void;
+  }) => {
+    try {
+      const res = await fetch(getApi('/api/settings'));
+      if (res.ok) {
+        const data = await res.json();
+        const loadedSettings: GlobalSettings = {
+          temperature: parseFloat(data.temperature) || 0.7,
+          max_tokens: parseInt(data.max_tokens) || 4096,
+          context_window: parseInt(data.context_window) || 51200,
+          reasoning_effort: data.reasoning_effort || 'medium',
+          web_search: data.web_search || 'off',
+          agent_mode: data.agent_mode || 'on',
+          agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
+          memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
+          tts_voice: data.tts_voice || 'edge:it-IT-IsabellaNeural',
+          voice_language: data.voice_language || 'it',
+          voice_engine: data.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline',
+          omni_model: data.omni_model || 'Qwen/Qwen2.5-Omni-3B',
+          omni_speaker: data.omni_speaker || 'edge:it-IT-IsabellaNeural',
+          autoload_on_startup: data.autoload_on_startup === 'on' ? 'on' : 'off',
+          llm_provider: (data.llm_provider as any) || 'local',
+          api_provider_preset: data.api_provider_preset || 'openrouter',
+          api_base_url: data.api_base_url || 'https://openrouter.ai/api/v1',
+          api_key: data.has_api_key === 'true' ? '__KEEP__' : '',
+          api_model: data.api_model || '',
+          strata_url: data.strata_url || '',
+          strata_api_key: data.has_strata_api_key === 'true' ? '__KEEP__' : '',
+          strata_model: data.strata_model || '',
+          has_api_key: data.has_api_key || 'false',
+          api_key_masked: data.api_key_masked || '',
+          restriction_level: data.restriction_level || 'uncensored',
+          default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
+          default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
+          default_device_target: (data.default_device_target as any) || 'server',
+        };
+        setSettings(loadedSettings);
+
+        if (data.default_chat_model && onLoadedDefaults?.setSelectedModel) {
+          onLoadedDefaults.setSelectedModel(data.default_chat_model);
+        }
+        if (data.default_image_model && onLoadedDefaults?.setSelectedImageModel) {
+          onLoadedDefaults.setSelectedImageModel(data.default_image_model);
+        }
+        if (data.default_device_target && onLoadedDefaults?.setDeviceTarget) {
+          onLoadedDefaults.setDeviceTarget(data.default_device_target as any);
+        }
+      }
+    } catch (e) {
+      console.error('Errore fetch settings:', e);
+    }
+  };
+
+  const saveGlobalSettings = async (
+    newSettings: GlobalSettings,
+    ctx: {
+      selectedModel: string;
+      selectedImageModel: string;
+      deviceTarget: 'server' | 'device' | 'hybrid';
+      setSelectedModel: (m: string) => void;
+      setSelectedImageModel: (m: string) => void;
+      setDeviceTarget: (t: 'server' | 'device' | 'hybrid') => void;
+      onAfterSave?: () => void;
+    },
+  ) => {
+    setSavingSettings(true);
+    localStorage.setItem('omnilocal_server_url', serverUrl);
+    if (newSettings.default_chat_model) {
+      localStorage.setItem('omnilocal_default_chat_model', newSettings.default_chat_model);
+      ctx.setSelectedModel(newSettings.default_chat_model);
+    }
+    if (newSettings.default_image_model) {
+      localStorage.setItem('omnilocal_default_image_model', newSettings.default_image_model);
+      ctx.setSelectedImageModel(newSettings.default_image_model);
+    }
+    if (newSettings.default_device_target) {
+      localStorage.setItem('omnilocal_default_device_target', newSettings.default_device_target);
+      ctx.setDeviceTarget(newSettings.default_device_target);
+    }
+
+    try {
+      const res = await fetch(getApi('/api/settings'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...newSettings,
+          default_chat_model: newSettings.default_chat_model || ctx.selectedModel,
+          default_image_model: newSettings.default_image_model || ctx.selectedImageModel,
+          default_device_target: newSettings.default_device_target || ctx.deviceTarget,
+        }),
+      });
+      if (res.ok) {
+        const resJson = await res.json().catch(() => null);
+        const saved = resJson?.settings;
+        setSettings(
+          saved
+            ? {
+                ...newSettings,
+                api_key: saved.has_api_key === 'true' ? '__KEEP__' : '',
+                has_api_key: saved.has_api_key || 'false',
+                api_key_masked: saved.api_key_masked || '',
+                strata_api_key: saved.has_strata_api_key === 'true' ? '__KEEP__' : '',
+              }
+            : newSettings,
+        );
+        setSettingsOpen(false);
+        ctx.onAfterSave?.();
+      }
+    } catch (e) {
+      console.error('Errore salvataggio settings:', e);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const quickToggleSetting = async (
+    patch: Partial<GlobalSettings>,
+    ctx: {
+      selectedModel: string;
+      selectedImageModel: string;
+      deviceTarget: 'server' | 'device' | 'hybrid';
+    },
+  ) => {
+    const updated: GlobalSettings = { ...settings, ...patch };
+    setSettings(updated);
+    try {
+      await fetch(getApi('/api/settings'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...updated,
+          default_chat_model: updated.default_chat_model || ctx.selectedModel,
+          default_image_model: updated.default_image_model || ctx.selectedImageModel,
+          default_device_target: updated.default_device_target || ctx.deviceTarget,
+        }),
+      });
+    } catch {
+      // ignore quick save error
+    }
+  };
+
+  return {
+    settingsOpen,
+    setSettingsOpen,
+    serverUrl,
+    setServerUrl,
+    getApi,
+    settings,
+    setSettings,
+    savingSettings,
+    phoneFullAccess,
+    setPhoneFullAccess,
+    refreshPhoneAccess,
+    fetchSettings,
+    saveGlobalSettings,
+    quickToggleSetting,
+  };
+}

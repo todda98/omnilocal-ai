@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   MessageSquare,
   Image as ImageIcon,
@@ -51,49 +51,27 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {
-  detectClientHardware,
-  runWebLlmStream,
-  WEBLLM_DEVICE_MODELS,
-  type ClientHardwareInfo,
-} from './lib/webllm';
+import { detectClientHardware } from './lib/webllm';
 import { ModelDiscoverBar } from './ModelDiscoverBar';
 import { MeshPanel } from './MeshPanel';
-import { VoiceLiveModal, type VoiceLiveTurnResult } from './VoiceLiveModal';
-import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from './lib/ttsPlayer';
-import {
-  type Conversation,
-  type ToolEvent,
-  type SlashCommandSpec,
-  type MessageTelemetry,
-  type Message,
-  type ServerStatus,
-  type ModelItem,
-  type GlobalSettings,
-  type MemoryItem,
-  type ConversationSummaryItem,
-  type ImageModel,
-  type GalleryItem,
-  type MediaJobStatus,
-  type ProjectItem,
-  type NetworkDeviceInfo,
-  type FileTreeItem,
+import { VoiceLiveModal } from './VoiceLiveModal';
+import { unlockSharedAudioSync, type StreamingTtsQueue } from './lib/ttsPlayer';
+import { getServerBaseUrl } from './lib/server';
+import type {
+  ToolEvent,
+  GlobalSettings,
+  FileTreeItem,
 } from './types';
-import { getServerBaseUrl, makeGetApi } from './lib/server';
 import { copyTextUniversal } from './lib/clipboard';
-import { consumeSseJsonStream, type ChatSseEvent } from './lib/sse';
-import { createConversationApi, openChatStreamApi } from './lib/api';
+import { useSettings } from './hooks/useSettings';
+import { useMemories } from './hooks/useMemories';
+import { useModels, DEFAULT_SLASH_COMMANDS } from './hooks/useModels';
+import { useMediaStudio } from './hooks/useMediaStudio';
+import { useVoice } from './hooks/useVoice';
+import { useChat } from './hooks/useChat';
+import { useProjects } from './hooks/useProjects';
 
-export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
-  { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
-  { command: 'audit', title: 'Security & Network Auditor', badge: 'Sicurezza', description: 'Analizza porte aperte, firewall OS, Tailscale e sicurezza rete.', placeholder: 'ambito da verificare (opzionale)...' },
-  { command: 'coder', title: 'Full-Stack Code Agent', badge: 'Codice', description: 'Scrive, modifica codice ed esegue build e test reali.', placeholder: 'modifica o feature da implementare...' },
-  { command: 'team', title: 'Multi-Agent Swarm', badge: 'Sub-Agenti', description: 'Coordina sotto-agenti specializzati (Analyst, Coder, Verifier).', placeholder: 'task complesso multi-agente...' },
-  { command: 'sys', title: 'SysAdmin & Hardware', badge: 'Sistema', description: 'Diagnostica OS, dischi, GPU/processi e dispositivi ADB.', placeholder: 'controllo hardware/processi (opzionale)...' },
-  { command: 'fix', title: 'Bug Hunter & Auto-Fix', badge: 'Debug', description: 'Trova errori nei file/log, applica la patch e verifica.', placeholder: 'errore o bug da risolvere...' },
-  { command: 'research', title: 'Deep Web Researcher', badge: 'Web Search', description: 'Cerca fonti e documentazione online aggiornata con URL reali.', placeholder: 'argomento o docs da cercare...' },
-  { command: 'terminal', title: 'Direct Shell Executor', badge: 'Shell', description: 'Esegue comandi reali PowerShell/Bash e spiega l’output.', placeholder: 'comando da eseguire...' },
-];
+export { DEFAULT_SLASH_COMMANDS };
 
 function GeminiSparkle({ spinning = false, size = 'md' }: { spinning?: boolean; size?: 'sm' | 'md' | 'lg' }) {
   const dim = size === 'lg' ? 'w-9 h-9' : size === 'sm' ? 'w-4 h-4' : 'w-6 h-6';
@@ -121,903 +99,325 @@ function GeminiSparkle({ spinning = false, size = 'md' }: { spinning?: boolean; 
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'settings'>('chat');
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [inputText, setInputText] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [streamingContent, setStreamingContent] = useState('');
-  const [streamingReasoning, setStreamingReasoning] = useState('');
-  const [streamingTools, setStreamingTools] = useState<ToolEvent[]>([]);
-  const [streamingStats, setStreamingStats] = useState<{ elapsedS: number; estTokens: number; tps: number } | null>(null);
-  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
-  const [webSearchProgress, setWebSearchProgress] = useState<string>('');
-  const [status, setStatus] = useState<ServerStatus | null>(null);
-  const [serverOnline, setServerOnline] = useState<boolean>(true);
-  const [models, setModels] = useState<ModelItem[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('LFM2.5-24B-A2B-UD-Q4_K_XL.gguf');
-  const [gpuTelemetry, setGpuTelemetry] = useState<any>(null);
-  const [activeModelInfo, setActiveModelInfo] = useState<any>(null);
-  const [isLoadingModel, setIsLoadingModel] = useState<boolean>(false);
-  const [modelLoadingMessage, setModelLoadingMessage] = useState<string>('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [showThinking, setShowThinking] = useState(true);
-  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
-  const [editTitleValue, setEditTitleValue] = useState('');
 
-  // Modale Impostazioni Globali Modello
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [serverUrl, setServerUrl] = useState<string>(getServerBaseUrl());
-  const [settings, setSettings] = useState<GlobalSettings>({
-    temperature: 0.7,
-    max_tokens: 4096,
-    context_window: 51200,
-    reasoning_effort: 'medium',
-    web_search: 'off',
-    agent_mode: 'on',
-    agent_access_level: 'full',
-    memory_enabled: 'on',
-    tts_voice: 'edge:it-IT-IsabellaNeural',
-    voice_language: 'it',
-    voice_engine: 'pipeline',
-    omni_model: 'Qwen/Qwen2.5-Omni-3B',
-    omni_speaker: 'edge:it-IT-IsabellaNeural',
-    autoload_on_startup: 'off',
-    llm_provider: 'local',
-    api_provider_preset: 'openrouter',
-    api_base_url: 'https://openrouter.ai/api/v1',
-    api_key: '',
-    api_model: '',
-    strata_url: '',
-    strata_api_key: '',
-    strata_model: '',
-    restriction_level: 'uncensored',
-    default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
-    default_image_model: 'FLUX.2-klein-9B',
-    default_device_target: 'server'
+  const settingsState = useSettings();
+  const {
+    settingsOpen,
+    setSettingsOpen,
+    serverUrl,
+    setServerUrl,
+    getApi,
+    settings,
+    setSettings,
+    savingSettings,
+    phoneFullAccess,
+    setPhoneFullAccess,
+    refreshPhoneAccess,
+  } = settingsState;
+
+  const diffusionScanRef = useRef<(list: any[]) => void>(() => {});
+  const modelState = useModels({
+    getApi,
+    serverUrl,
+    setServerUrl: settingsState.setServerUrl,
+    settings,
+    setSettings,
+    refreshPhoneAccess,
+    onDiffusionModelsScanned: list => diffusionScanRef.current(list),
   });
-  const [memories, setMemories] = useState<MemoryItem[]>([]);
-  const [memorySummaries, setMemorySummaries] = useState<ConversationSummaryItem[]>([]);
-  const [memoryFilter, setMemoryFilter] = useState('');
-  const [newMemoryText, setNewMemoryText] = useState('');
-  const [loadingMemories, setLoadingMemories] = useState(false);
-  const [vectorStatus, setVectorStatus] = useState<{ neural_ready: boolean; neural_model: string; dim: number } | null>(null);
-  const [reindexingProjects, setReindexingProjects] = useState(false);
-  const [hostCaps, setHostCaps] = useState<{
-    os: string;
-    arch: string;
-    shell: string;
-    workspace_root: string;
-    worker_blocked: boolean;
-    commands?: SlashCommandSpec[];
-  } | null>(null);
-  const [slashCommands, setSlashCommands] = useState<SlashCommandSpec[]>(DEFAULT_SLASH_COMMANDS);
-  const [slashManualOpen, setSlashManualOpen] = useState(false);
-  const [slashActiveIdx, setSlashActiveIdx] = useState(0);
-  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [phoneFullAccess, setPhoneFullAccess] = useState<boolean>(() => {
-    try {
-      return Boolean((window as any).OmniLocalDevice?.hasFullStorageAccess?.());
-    } catch {
-      return false;
-    }
-  });
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [voiceLiveOpen, setVoiceLiveOpen] = useState(false);
-  const [isDictating, setIsDictating] = useState(false);
-  const dictationRecRef = useRef<{ stop: () => void } | null>(null);
-  const [autoVoiceReply, setAutoVoiceReply] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('omnilocal_auto_voice') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const chatTtsRef = useRef<StreamingTtsQueue | null>(null);
-  const [availableVoices, setAvailableVoices] = useState<Array<{ id: string; name: string; label: string; gender?: string; lang?: string; engine?: string; quality?: string; downloaded?: boolean }>>([
-    { id: 'edge:it-IT-IsabellaNeural', name: 'Isabella', label: 'Isabella · Neural (IT)', gender: 'F', lang: 'it', engine: 'edge', downloaded: true },
-    { id: 'edge:it-IT-GiuseppeMultilingualNeural', name: 'Giuseppe', label: 'Giuseppe · Neural (IT)', gender: 'M', lang: 'it', engine: 'edge', downloaded: true },
-    { id: 'qwen3:serena', name: 'Serena · Qwen3', label: 'Serena · Qwen3 1.7B (GPU)', gender: 'F', lang: 'all', engine: 'qwen3', downloaded: false },
-    { id: 'piper:it_IT-paola-medium', name: 'Paola · Piper', label: 'Paola · Piper Offline (CPU)', gender: 'F', lang: 'it', engine: 'piper', downloaded: true },
-  ]);
-  const [availableLanguages, setAvailableLanguages] = useState<Array<{ code: string; name: string; native: string; flag: string }>>([
-    { code: 'it', name: 'Italiano', native: 'Italiano', flag: '🇮🇹' },
-    { code: 'en', name: 'Inglese', native: 'English', flag: '🇺🇸' },
-    { code: 'es', name: 'Spagnolo', native: 'Español', flag: '🇪🇸' },
-    { code: 'fr', name: 'Francese', native: 'Français', flag: '🇫🇷' },
-    { code: 'de', name: 'Tedesco', native: 'Deutsch', flag: '🇩🇪' },
-    { code: 'pt', name: 'Portoghese', native: 'Português', flag: '🇵🇹' },
-    { code: 'zh', name: 'Cinese', native: '中文', flag: '🇨🇳' },
-    { code: 'ja', name: 'Giapponese', native: '日本語', flag: '🇯🇵' },
-    { code: 'ko', name: 'Coreano', native: '한국어', flag: '🇰🇷' },
-    { code: 'ru', name: 'Russo', native: 'Русский', flag: '🇷🇺' },
-  ]);
-  const [providerPresets, setProviderPresets] = useState<Array<{ id: string; name: string; base_url: string; sample_model: string }>>([
-    { id: 'openrouter', name: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', sample_model: 'qwen/qwen3-32b' },
-    { id: 'openai', name: 'OpenAI', base_url: 'https://api.openai.com/v1', sample_model: 'gpt-4o-mini' },
-    { id: 'groq', name: 'Groq', base_url: 'https://api.groq.com/openai/v1', sample_model: 'llama-3.3-70b-versatile' },
-    { id: 'deepseek', name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', sample_model: 'deepseek-chat' },
-    { id: 'together', name: 'Together AI', base_url: 'https://api.together.xyz/v1', sample_model: 'Qwen/Qwen2.5-72B-Instruct-Turbo' },
-    { id: 'ollama', name: 'Ollama Locale', base_url: 'http://127.0.0.1:11434/v1', sample_model: 'qwen2.5:14b' },
-    { id: 'lmstudio', name: 'LM Studio Locale', base_url: 'http://127.0.0.1:1234/v1', sample_model: 'local-model' },
-    { id: 'custom', name: 'Endpoint Custom (OpenAI API)', base_url: '', sample_model: '' },
-  ]);
-  const [strataInstances, setStrataInstances] = useState<NonNullable<ServerStatus['strata_instances']>>([]);
-  const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const [apiShowKey, setApiShowKey] = useState(false);
-  const [providerModelsList, setProviderModelsList] = useState<Array<{ id: string; name: string; context_length?: number }>>([]);
-  const [testingProvider, setTestingProvider] = useState(false);
-  const [providerTestMsg, setProviderTestMsg] = useState<string | null>(null);
+  const {
+    status,
+    serverOnline,
+    models,
+    selectedModel,
+    setSelectedModel,
+    gpuTelemetry,
+    activeModelInfo,
+    isLoadingModel,
+    modelLoadingMessage,
+    deviceTarget,
+    setDeviceTarget,
+    clientDevice,
+    setClientDevice,
+    deviceModels,
+    localModelFileInputRef,
+    handleSelectLocalModelFile,
+    phoneRam,
+    serverGpuName,
+    serverGpuVram,
+    scannedModels,
+    scanningModels,
+    scanSystemModels,
+    installingLlama,
+    setInstallingLlama,
+    installingMedia,
+    setInstallingMedia,
+    ggufCatalog,
+    ggufDownload,
+    setGgufDownload,
+    fetchGgufCatalog,
+    hostCaps,
+    slashCommands,
+    providerPresets,
+    strataInstances,
+    apiKeyDraft,
+    setApiKeyDraft,
+    apiShowKey,
+    setApiShowKey,
+    providerModelsList,
+    testingProvider,
+    providerTestMsg,
+    setProviderTestMsg,
+    fetchProvidersStatus,
+    handleTestProvider,
+    handleActivateProvider,
+    handleUnloadGpuAll,
+    fetchStatus,
+    fetchModels,
+    pickBestServerModelId,
+    handleLoadModelToGpu,
+    getEffectiveChatModel,
+  } = modelState;
 
-  // Stati Sezione Media & Immagini (Diffusers Standalone)
-  const [imageModels, setImageModels] = useState<ImageModel[]>([]);
-  const [selectedImageModel, setSelectedImageModel] = useState<string>('FLUX.2-klein-9B');
-  const [imagePrompt, setImagePrompt] = useState<string>('');
-  const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3' | '3:4'>('1:1');
-  const [mediaSteps, setMediaSteps] = useState<number>(20);
-  const [mediaGuidance, setMediaGuidance] = useState<number>(4.0);
-  const [mediaSeed, setMediaSeed] = useState<string>('');
-  const [mediaJob, setMediaJob] = useState<MediaJobStatus>({
-    status: 'idle',
-    progress_pct: 0,
-    message: ''
-  });
-  const [gallery, setGallery] = useState<GalleryItem[]>([]);
-  const [selectedGalleryItem, setSelectedGalleryItem] = useState<GalleryItem | null>(null);
-  const [showAdvancedMedia, setShowAdvancedMedia] = useState(false);
-  const [loadingGallery, setLoadingGallery] = useState(false);
+  const mediaState = useMediaStudio(getApi, serverGpuName, setActiveTab);
+  const {
+    imageModels,
+    selectedImageModel,
+    setSelectedImageModel,
+    imagePrompt,
+    setImagePrompt,
+    aspectRatio,
+    setAspectRatio,
+    mediaSteps,
+    setMediaSteps,
+    mediaGuidance,
+    setMediaGuidance,
+    mediaSeed,
+    setMediaSeed,
+    mediaJob,
+    setMediaJob,
+    gallery,
+    selectedGalleryItem,
+    setSelectedGalleryItem,
+    showAdvancedMedia,
+    setShowAdvancedMedia,
+    loadingGallery,
+    inputImage,
+    inputImageName,
+    inputImageDenoise,
+    setInputImageDenoise,
+    isEnhancingPrompt,
+    copiedError,
+    setCopiedError,
+    loras,
+    selectedLora,
+    setSelectedLora,
+    loraScale,
+    setLoraScale,
+    fileInputRef,
+    fetchImageModels,
+    fetchGallery,
+    pollMediaStatus,
+    handleImageUpload,
+    clearInputImage,
+    applyImageAsReference,
+    handleEnhancePrompt,
+    handleGenerateImage,
+    handleCancelMedia,
+    handleDeleteGalleryItem,
+  } = mediaState;
 
-  // Stati per Image-to-Image / Modifica foto
-  const [inputImage, setInputImage] = useState<string | null>(null);
-  const [inputImageName, setInputImageName] = useState<string | null>(null);
-  const [inputImageDenoise, setInputImageDenoise] = useState<number>(1.0);
-  const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
-  const [copiedError, setCopiedError] = useState(false);
-  const [deviceTarget, setDeviceTarget] = useState<'server' | 'device' | 'hybrid'>('server');
-  const [scannedModels, setScannedModels] = useState<any>(null);
-  const [scanningModels, setScanningModels] = useState(false);
-  const [installingLlama, setInstallingLlama] = useState(false);
-  const [installingMedia, setInstallingMedia] = useState(false);
-  const [loras, setLoras] = useState<Array<{ id: string; name: string; filename: string; size_mb: number }>>([]);
-  const [selectedLora, setSelectedLora] = useState<string>('');
-  const [loraScale, setLoraScale] = useState<number>(0.8);
-  const [ggufCatalog, setGgufCatalog] = useState<any[]>([]);
-  const [ggufDownload, setGgufDownload] = useState<any>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const localModelFileInputRef = useRef<HTMLInputElement | null>(null);
+  const memoryState = useMemories(getApi);
+  const {
+    memories,
+    memorySummaries,
+    memoryFilter,
+    setMemoryFilter,
+    newMemoryText,
+    setNewMemoryText,
+    loadingMemories,
+    vectorStatus,
+    reindexingProjects,
+    fetchMemories,
+    handleReindexProjectsMemory,
+    handleAddMemory,
+    handleDeleteMemory,
+    handleClearMemories,
+  } = memoryState;
 
-  // Rilevamento reale asincrono del dispositivo client (Android native / Client Hints / WebGPU / WebGL)
-  const [clientDevice, setClientDevice] = useState<ClientHardwareInfo>(() => ({
-    name: typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) ? 'Dispositivo Android' : 'Dispositivo Locale',
-    short: typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) ? 'Android' : 'On-Device',
-    type: 'WebGPU / NPU On-Device',
-    npu: 'Rilevamento GPU/NPU...',
-    tag: 'On-Device',
-    gpuRenderer: null,
-    ramGb: 12,
-    webgpuSupported: false,
-    hasFp16: false,
-    secureContext: typeof window !== 'undefined' ? Boolean(window.isSecureContext) : false,
-    detectionSource: 'user-agent',
-  }));
-
-  // Rilevamento dinamico nome e VRAM della GPU del Server
-  const serverGpuName = useMemo(() => {
-    if (status?.gpu?.name && status.gpu.name !== 'GPU Server') {
-      return status.gpu.name.replace(/-PCIE.*/i, '').trim();
-    }
-    if (gpuTelemetry?.name && gpuTelemetry.name !== 'GPU Server') {
-      return gpuTelemetry.name.replace(/-PCIE.*/i, '').trim();
-    }
-    return 'Server GPU';
-  }, [status?.gpu?.name, gpuTelemetry?.name]);
-
-  const serverGpuVram = useMemo(() => {
-    const mb = status?.gpu?.memory_total_mb || gpuTelemetry?.vram_total_mb;
-    if (mb && mb > 0) {
-      return `${Math.round(mb / 1024)}GB VRAM`;
-    }
-    return 'VRAM Dedicata';
-  }, [status?.gpu?.memory_total_mb, gpuTelemetry?.vram_total_mb]);
-
-  // Modelli Locali WebGPU eseguiti direttamente sul dispositivo utente
-  const [deviceModels, setDeviceModels] = useState<ModelItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('omnilocal_device_models');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return WEBLLM_DEVICE_MODELS.map((m, idx) => ({
-      id: m.id,
-      name: `${m.name} (${m.sizeGb} GB)`,
-      type: 'WebGPU On-Device',
-      active: idx === 0,
-      vram_mb: m.vramMb,
-      context_tokens: 8192,
-      recommended: idx === 0,
-    }));
+  const voiceBridgeRef = useRef<{
+    autoVoiceReply: boolean;
+    chatTtsRef: React.MutableRefObject<StreamingTtsQueue | null>;
+    setSpeakingMsgId: React.Dispatch<React.SetStateAction<string | null>>;
+  }>({
+    autoVoiceReply: false,
+    chatTtsRef: { current: null },
+    setSpeakingMsgId: () => {},
   });
 
-  const handleSelectLocalModelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const chatState = useChat({
+    getApi,
+    settings,
+    selectedModel,
+    setSelectedModel,
+    getEffectiveChatModel,
+    deviceTarget,
+    clientDevice,
+    status,
+    serverGpuName,
+    setSidebarOpen,
+    voiceBridgeRef,
+    fetchStatus,
+  });
+  const {
+    conversations,
+    activeConvId,
+    messages,
+    inputText,
+    setInputText,
+    isStreaming,
+    streamingContent,
+    streamingReasoning,
+    streamingTools,
+    streamingStats,
+    expandedTools,
+    setExpandedTools,
+    webSearchProgress,
+    setWebSearchProgress,
+    showThinking,
+    setShowThinking,
+    editingTitleId,
+    setEditingTitleId,
+    editTitleValue,
+    setEditTitleValue,
+    slashManualOpen,
+    setSlashManualOpen,
+    slashActiveIdx,
+    setSlashActiveIdx,
+    chatInputRef,
+    messagesEndRef,
+    fetchConversations,
+    loadConversation,
+    handleNewChat,
+    handleDeleteConversation,
+    handleSaveTitle,
+    ensureActiveConversation,
+    handleVoiceTurnComplete,
+    handleSendMessage,
+    handleStopStreaming,
+  } = chatState;
 
-    const sizeGb = (file.size / (1024 * 1024 * 1024)).toFixed(2);
-    const modelName = file.name.replace(/\.gguf$/i, '');
-    const newModel: ModelItem = {
-      id: `local_phone_${Date.now()}_${file.name}`,
-      name: `${modelName} (${sizeGb} GB)`,
-      type: 'Memoria Locale',
-      active: true,
-      vram_mb: Math.round(file.size / (1024 * 1024)),
-      context_tokens: 8192,
-      recommended: true
-    };
+  const voiceState = useVoice({
+    getApi,
+    settings,
+    setInputText,
+    chatInputRef,
+    setWebSearchProgress,
+  });
+  const {
+    voiceLiveOpen,
+    setVoiceLiveOpen,
+    isDictating,
+    autoVoiceReply,
+    speakingMsgId,
+    setSpeakingMsgId,
+    chatTtsRef,
+    availableVoices,
+    availableLanguages,
+    fetchVoicesCatalog,
+    handleToggleDictation,
+    handleSpeakText,
+    handleToggleAutoVoice,
+  } = voiceState;
 
-    setDeviceModels(prev => {
-      const updated = [newModel, ...prev.filter(m => m.name !== newModel.name)];
-      localStorage.setItem('omnilocal_device_models', JSON.stringify(updated));
-      return updated;
+  const projectState = useProjects(serverUrl, {
+    fetchConversations,
+    loadConversation,
+    setActiveTab,
+    setInputText,
+  });
+  const {
+    projects,
+    projectsLoading,
+    projectSearch,
+    setProjectSearch,
+    projectFilter,
+    setProjectFilter,
+    networkInfo,
+    connectModalOpen,
+    setConnectModalOpen,
+    newProjectPath,
+    setNewProjectPath,
+    newProjectName,
+    setNewProjectName,
+    newProjectDevice,
+    setNewProjectDevice,
+    connectingProject,
+    connectError,
+    setConnectError,
+    selectedProject,
+    setSelectedProject,
+    fileTree,
+    loadingTree,
+    selectedFile,
+    setSelectedFile,
+    loadingFile,
+    expandedFolders,
+    toggleFolder,
+    fetchProjects,
+    handleToggleFavorite,
+    handleDeleteProject,
+    handleConnectProjectSubmit,
+    handleOpenProjectExplorer,
+    handleSelectFile,
+    handleStartProjectChat,
+    handleDiscussFileWithAI,
+  } = projectState;
+
+  useEffect(() => {
+    diffusionScanRef.current = mediaState.mergeScannedDiffusionModels;
+  }, [mediaState.mergeScannedDiffusionModels]);
+
+  useEffect(() => {
+    voiceBridgeRef.current = { autoVoiceReply, chatTtsRef, setSpeakingMsgId };
+  }, [autoVoiceReply, chatTtsRef, setSpeakingMsgId]);
+
+  const fetchSettings = () =>
+    settingsState.fetchSettings({
+      setSelectedModel,
+      setSelectedImageModel,
+      setDeviceTarget,
     });
 
-    setSelectedModel(newModel.id);
-    setDeviceTarget('device');
-  };
-
-  const getSelectedDeviceModel = () => {
-    return deviceModels.find(m => m.id === selectedModel) || deviceModels[0];
-  };
-
-  const getPhoneRamStats = () => {
-    const curModel = getSelectedDeviceModel();
-    const modelMb = curModel?.vram_mb || 2400;
-    const modelGb = (modelMb / 1024).toFixed(1);
-    const systemBaseGb = 3.5;
-    const totalUsedGb = (parseFloat(modelGb) + systemBaseGb).toFixed(1);
-    const totalRamGb = clientDevice.ramGb >= 4 ? clientDevice.ramGb : 12.0;
-    const pct = Math.min(100, Math.round((parseFloat(totalUsedGb) / totalRamGb) * 100));
-    return {
-      modelName: curModel?.name.split('(')[0].trim() || 'Modello Locale',
-      modelGb,
-      totalUsedGb,
-      totalRamGb,
-      pct
-    };
-  };
-
-  const phoneRam = getPhoneRamStats();
-
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
-
-  const scanSystemModels = async () => {
-    setScanningModels(true);
-    try {
-      const res = await fetch(getApi('/api/system/models-scan'));
-      if (res.ok) {
-        const data = await res.json();
-        setScannedModels(data);
-
-        // Arricchisce i modelli immagine con i file safetensors trovati
-        if (data.diffusion_models && Array.isArray(data.diffusion_models)) {
-          setImageModels(prev => {
-            const existingIds = new Set(prev.map(p => p.id));
-            const newScanned = data.diffusion_models
-              .filter((m: any) => !existingIds.has(m.name) && !existingIds.has(m.path))
-              .map((m: any) => ({
-                id: m.path,
-                name: m.name.replace(/\.(safetensors|ckpt)$/i, ''),
-                badge: 'Locale',
-                family: 'Rilevato',
-                description: `Pesi rilevati sul disco (${m.size_gb} GB): ${m.path}`,
-                vram_mb: Math.round(m.size_gb * 1024),
-                default_steps: 20,
-                default_guidance: 4.0,
-                recommended: false,
-                tags: ['Locale', 'Auto-Scan'],
-                is_cached: true,
-                cached_gb: m.size_gb,
-                total_gb: m.size_gb,
-                cache_pct: 100
-              }));
-            return [...prev, ...newScanned];
-          });
-        }
-
-        // Arricchisce i modelli linguistici con i file GGUF trovati
-        if (data.llm_models && Array.isArray(data.llm_models)) {
-          setModels(prev => {
-            const existingIds = new Set(prev.map(p => p.id));
-            const newGguf = data.llm_models
-              .filter((m: any) => !existingIds.has(m.name) && !existingIds.has(m.path))
-              .map((m: any) => ({
-                id: m.path,
-                name: `${m.name.replace(/\.gguf$/i, '')} (${m.size_gb} GB)`,
-                type: 'GGUF Locale',
-                active: false,
-                vram_mb: Math.round(m.size_gb * 1024),
-                context_tokens: 8192
-              }));
-            return [...prev, ...newGguf];
-          });
-        }
-      }
-    } catch (e) {
-      console.error('Errore scansione modelli:', e);
-    } finally {
-      setScanningModels(false);
-    }
-  };
-
-  const getApi = makeGetApi(serverUrl);
-
-  // Carica impostazioni globali
-  const fetchSettings = async () => {
-    try {
-      const res = await fetch(getApi('/api/settings'));
-      if (res.ok) {
-        const data = await res.json();
-        const loadedSettings: GlobalSettings = {
-          temperature: parseFloat(data.temperature) || 0.7,
-          max_tokens: parseInt(data.max_tokens) || 4096,
-          context_window: parseInt(data.context_window) || 51200,
-          reasoning_effort: data.reasoning_effort || 'medium',
-          web_search: data.web_search || 'off',
-          agent_mode: data.agent_mode || 'on',
-          agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
-          memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
-          tts_voice: data.tts_voice || 'edge:it-IT-IsabellaNeural',
-          voice_language: data.voice_language || 'it',
-          voice_engine: data.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline',
-          omni_model: data.omni_model || 'Qwen/Qwen2.5-Omni-3B',
-          omni_speaker: data.omni_speaker || 'edge:it-IT-IsabellaNeural',
-          autoload_on_startup: data.autoload_on_startup === 'on' ? 'on' : 'off',
-          llm_provider: (data.llm_provider as any) || 'local',
-          api_provider_preset: data.api_provider_preset || 'openrouter',
-          api_base_url: data.api_base_url || 'https://openrouter.ai/api/v1',
-          api_key: data.has_api_key === 'true' ? '__KEEP__' : '',
-          api_model: data.api_model || '',
-          strata_url: data.strata_url || '',
-          strata_api_key: data.has_strata_api_key === 'true' ? '__KEEP__' : '',
-          strata_model: data.strata_model || '',
-          has_api_key: data.has_api_key || 'false',
-          api_key_masked: data.api_key_masked || '',
-          restriction_level: data.restriction_level || 'uncensored',
-          default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
-          default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
-          default_device_target: (data.default_device_target as any) || 'server'
-        };
-        setSettings(loadedSettings);
-
-        if (data.default_chat_model) {
-          setSelectedModel(data.default_chat_model);
-        }
-        if (data.default_image_model) {
-          setSelectedImageModel(data.default_image_model);
-        }
-        if (data.default_device_target) {
-          setDeviceTarget(data.default_device_target as any);
-        }
-      }
-    } catch (e) {
-      console.error('Errore fetch settings:', e);
-    }
-  };
-
-  const saveGlobalSettings = async (newSettings: GlobalSettings) => {
-    setSavingSettings(true);
-    localStorage.setItem('omnilocal_server_url', serverUrl);
-    if (newSettings.default_chat_model) {
-      localStorage.setItem('omnilocal_default_chat_model', newSettings.default_chat_model);
-      setSelectedModel(newSettings.default_chat_model);
-    }
-    if (newSettings.default_image_model) {
-      localStorage.setItem('omnilocal_default_image_model', newSettings.default_image_model);
-      setSelectedImageModel(newSettings.default_image_model);
-    }
-    if (newSettings.default_device_target) {
-      localStorage.setItem('omnilocal_default_device_target', newSettings.default_device_target);
-      setDeviceTarget(newSettings.default_device_target);
-    }
-
-    try {
-      const res = await fetch(getApi('/api/settings'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...newSettings,
-          default_chat_model: newSettings.default_chat_model || selectedModel,
-          default_image_model: newSettings.default_image_model || selectedImageModel,
-          default_device_target: newSettings.default_device_target || deviceTarget
-        })
-      });
-      if (res.ok) {
-        const resJson = await res.json().catch(() => null);
-        const saved = resJson?.settings;
-        setSettings(saved ? {
-          ...newSettings,
-          api_key: saved.has_api_key === 'true' ? '__KEEP__' : '',
-          has_api_key: saved.has_api_key || 'false',
-          api_key_masked: saved.api_key_masked || '',
-          strata_api_key: saved.has_strata_api_key === 'true' ? '__KEEP__' : '',
-        } : newSettings);
-        setApiKeyDraft('');
-        setSettingsOpen(false);
-        fetchStatus();
-      }
-    } catch (e) {
-      console.error('Errore salvataggio settings:', e);
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  // Carica stato del server e modelli
-  const fetchStatus = async () => {
-    try {
-      const res = await fetch(getApi('/api/status'));
-      if (res.ok) {
-        const data = await res.json();
-        setStatus(data);
-        if (Array.isArray(data.strata_instances)) {
-          setStrataInstances(data.strata_instances);
-        }
-        setServerOnline(true);
-        try {
-          const capRes = await fetch(getApi('/api/agent/capabilities'));
-          if (capRes.ok) {
-            const capData = await capRes.json();
-            setHostCaps(capData);
-            if (Array.isArray(capData.commands) && capData.commands.length > 0) {
-              setSlashCommands(capData.commands);
-            }
-          }
-        } catch {
-          // optional endpoint
-        }
-        try {
-          if ((window as any).OmniLocalDevice?.hasFullStorageAccess) {
-            setPhoneFullAccess(Boolean((window as any).OmniLocalDevice.hasFullStorageAccess()));
-          }
-        } catch {
-          // ignore webview check
-        }
-      } else {
-        setServerOnline(false);
-      }
-    } catch (e) {
-      setServerOnline(false);
-    }
-  };
-
-  const autoDetectServer = async (manualTarget?: string) => {
-    if (manualTarget) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 2500);
-        const res = await fetch(`${manualTarget.replace(/\/+$/, '')}/api/status`, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (res.ok) {
-          const data = await res.json();
-          setServerUrl(manualTarget);
-          localStorage.setItem('omnilocal_server_url', manualTarget);
-          setStatus(data);
-          setServerOnline(true);
-          fetchModels();
-          fetchSettings();
-          fetchImageModels();
-          return manualTarget;
-        }
-      } catch (e) {
-        console.warn('Target manuale non raggiungibile:', manualTarget);
-      }
-    }
-
-    const currentOrigin =
-      typeof window !== 'undefined' &&
-      window.location.protocol.startsWith('http') &&
-      window.location.port !== '5173' &&
-      window.location.port !== '4173'
-        ? window.location.origin
-        : '';
-
-    const tailscaleCandidate = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : '';
-    const lanCandidate = status?.lan_ip ? `http://${status.lan_ip}:8000` : '';
-
-    // Lista candidati dinamica
-    const candidates = Array.from(new Set([
-      currentOrigin,
-      serverUrl,
-      tailscaleCandidate,
-      lanCandidate,
-      'http://127.0.0.1:8000',
-      'http://10.0.2.2:8000'
-    ])).filter(Boolean);
-
-    // Eseguiamo il probe in PARALLELO: il primo che risponde vince istantaneamente senza attendere timeout
-    const probe = async (url: string): Promise<string> => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 1800);
-      try {
-        const res = await fetch(`${url.replace(/\/+$/, '')}/api/status`, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (res.ok) {
-          const data = await res.json();
-          setStatus(data);
-          return url;
-        }
-      } catch {}
-      clearTimeout(timeout);
-      throw new Error(`Unreachable: ${url}`);
-    };
-
-    try {
-      const winner = await Promise.any(candidates.map(url => probe(url)));
-      if (winner) {
-        setServerUrl(winner);
-        localStorage.setItem('omnilocal_server_url', winner);
-        setServerOnline(true);
-        fetchModels();
-        fetchSettings();
-        fetchImageModels();
-        fetchGallery();
-        scanSystemModels();
-        return winner;
-      }
-    } catch {
-      setServerOnline(false);
-    }
-    return null;
-  };
-
-  const pickBestServerModelId = (list: ModelItem[]) => {
-    const serverOnly = list.filter(m => m.type !== 'llm_mobile');
-    const pool = serverOnly.length > 0 ? serverOnly : list;
-    return (
-      pool.find(m => m.active)?.id ||
-      pool.find(m => m.id === settings.default_chat_model || m.id.endsWith(`/${settings.default_chat_model}`) || m.id.endsWith(`\\${settings.default_chat_model}`))?.id ||
-      pool.find(m => m.recommended)?.id ||
-      pool[0]?.id ||
-      ''
-    );
-  };
-
-  const fetchModels = async () => {
-    try {
-      const res = await fetch(getApi('/api/models'));
-      if (res.ok) {
-        const data = await res.json();
-        const list: ModelItem[] = data.models || [];
-        setModels(list);
-        if (data.gpu) setGpuTelemetry(data.gpu);
-        if (data.active_model) {
-          setActiveModelInfo(data.active_model);
-        }
-        if (deviceTarget !== 'device' && list.length > 0) {
-          const curMatch = list.find(
-            m => m.id === selectedModel || m.id.endsWith(`/${selectedModel}`) || m.id.endsWith(`\\${selectedModel}`)
-          );
-          if (curMatch && curMatch.id !== selectedModel) {
-            setSelectedModel(curMatch.id);
-          } else if (!curMatch) {
-            const bestId = pickBestServerModelId(list);
-            if (bestId) setSelectedModel(bestId);
-          }
-        }
-      }
-    } catch (e) {
-      console.error('Errore fetch models:', e);
-    }
-  };
-
-  const handleLoadModelToGpu = async (modelId: string, modelPath?: string) => {
-    setIsLoadingModel(true);
-    const shortName = modelId.split(/[/\\]/).pop()?.replace('.gguf', '') || modelId;
-    setModelLoadingMessage(`Allocazione ${shortName} su ${serverGpuName}...`);
-    setSelectedModel(modelId);
-
-    try {
-      const res = await fetch(getApi('/api/models/load'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model_id: modelId, model_path: modelPath })
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setModelLoadingMessage(data.message || 'Inizializzazione VRAM in corso...');
-
-        let attempts = 0;
-        const interval = setInterval(async () => {
-          attempts++;
-          try {
-            const stRes = await fetch(getApi('/api/models/active'));
-            if (stRes.ok) {
-              const st = await stRes.json();
-              setActiveModelInfo(st);
-              if (st.gpu) setGpuTelemetry(st.gpu);
-
-              if (st.status === 'ready') {
-                clearInterval(interval);
-                setIsLoadingModel(false);
-                setModelLoadingMessage('');
-                fetchModels();
-              } else if (st.status === 'error') {
-                clearInterval(interval);
-                setIsLoadingModel(false);
-                setModelLoadingMessage(st.status_message || 'Errore');
-              } else {
-                setModelLoadingMessage(st.status_message || 'Caricamento pesi VRAM...');
-              }
-            }
-          } catch (e) {
-            console.error('Polling status error:', e);
-          }
-
-          if (attempts > 70) {
-            clearInterval(interval);
-            setIsLoadingModel(false);
-          }
-        }, 1500);
-      } else {
-        const err = await res.json();
-        alert(`Errore caricamento: ${err.detail || 'Impossibile caricare il modello'}`);
-        setIsLoadingModel(false);
-      }
-    } catch (e: any) {
-      alert(`Errore di connessione al server: ${e.message}`);
-      setIsLoadingModel(false);
-    }
-  };
-
-  // Carica conversazioni
-  const fetchConversations = async () => {
-    try {
-      const res = await fetch(getApi('/api/conversations'));
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data);
-        if (data.length > 0 && !activeConvId) {
-          loadConversation(data[0].id);
-        }
-      }
-    } catch (e) {
-      console.error('Errore fetch conversazioni:', e);
-    }
-  };
-
-  const getEffectiveChatModel = () => {
-    const prov = settings.llm_provider || 'local';
-    if (prov === 'strata') {
-      return strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced';
-    }
-    if (prov === 'api') {
-      return settings.api_model || selectedModel;
-    }
-    return selectedModel;
-  };
-
-  // Carica dettaglio conversazione
-  const loadConversation = async (id: string) => {
-    try {
-      const res = await fetch(getApi(`/api/conversations/${id}`));
-      if (res.ok) {
-        const data = await res.json();
-        setActiveConvId(id);
-        setMessages(data.messages || []);
-        if (data.model && (settings.llm_provider || 'local') === 'local') {
-          setSelectedModel(data.model);
-        }
-        setSidebarOpen(false);
-      }
-    } catch (e) {
-      console.error('Errore load conversazione:', e);
-    }
-  };
-
-  // Crea nuova conversazione
-  const handleNewChat = async () => {
-    try {
-      const res = await fetch(getApi('/api/conversations'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Nuova Chat', model: getEffectiveChatModel() })
-      });
-      if (res.ok) {
-        const newConv = await res.json();
-        setConversations(prev => [newConv, ...prev]);
-        setActiveConvId(newConv.id);
-        setMessages([]);
-        setSidebarOpen(false);
-      }
-    } catch (e) {
-      console.error('Errore creazione chat:', e);
-    }
-  };
-
-  // Elimina conversazione
-  const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      const res = await fetch(getApi(`/api/conversations/${id}`), { method: 'DELETE' });
-      if (res.ok) {
-        const remaining = conversations.filter(c => c.id !== id);
-        setConversations(remaining);
-        if (activeConvId === id) {
-          if (remaining.length > 0) {
-            loadConversation(remaining[0].id);
-          } else {
-            setActiveConvId(null);
-            setMessages([]);
-          }
-        }
-      }
-    } catch (e) {
-      console.error('Errore eliminazione:', e);
-    }
-  };
-
-  // Rinomina conversazione
-  const handleSaveTitle = async (id: string) => {
-    if (!editTitleValue.trim()) return;
-    try {
-      await fetch(getApi(`/api/conversations/${id}`), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: editTitleValue.trim() })
-      });
-      setConversations(prev =>
-        prev.map(c => (c.id === id ? { ...c, title: editTitleValue.trim() } : c))
-      );
-      setEditingTitleId(null);
-    } catch (e) {
-      console.error('Errore rinomina:', e);
-    }
-  };
-
-  // Ricerca Web in tempo reale (accessibile sia tramite server PC sia direttamente da smartphone via RAG locale)
-  const fetchLiveWebContext = async (query: string): Promise<string> => {
-    // 1. Prova prima tramite l'endpoint del server PC
-    try {
-      const res = await fetch(getApi(`/api/search?q=${encodeURIComponent(query)}`));
-      if (res.ok) {
-        const data = await res.json();
-        if (data.results && data.results.trim()) {
-          return data.results.trim();
-        }
-      }
-    } catch {
-      // Prova fallback diretto da client
-    }
-
-    // 2. Fallback diretto da smartphone tramite Wikipedia / Open Search API
-    try {
-      const wikiRes = await fetch(
-        `https://it.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
-          query
-        )}&limit=3&namespace=0&format=json&origin=*`
-      );
-      if (wikiRes.ok) {
-        const data = await wikiRes.json();
-        if (data && data[2] && data[2].length > 0) {
-          const snippets = (data[2] as string[]).filter(d => d && d.length > 15);
-          if (snippets.length > 0) {
-            return snippets.map((s, idx) => `- ${data[1][idx] || 'Fonte'}: ${s}`).join('\n');
-          }
-        }
-      }
-    } catch {
-      // Nessuna risposta
-    }
-    return '';
-  };
-
-  const fetchProvidersStatus = async () => {
-    try {
-      const r = await fetch(getApi('/api/providers/status'));
-      if (r.ok) {
-        const d = await r.json();
-        if (Array.isArray(d.presets) && d.presets.length) setProviderPresets(d.presets);
-        if (Array.isArray(d.strata_instances)) setStrataInstances(d.strata_instances);
-      }
-    } catch {}
-  };
-
-  const handleTestProvider = async (prov: 'strata' | 'api') => {
-    setTestingProvider(true);
-    setProviderTestMsg(null);
-    try {
-      const res = await fetch(getApi('/api/providers/test'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: prov,
-          base_url: prov === 'strata' ? (settings.strata_url || undefined) : settings.api_base_url,
-          api_key: prov === 'strata' ? (settings.strata_api_key || undefined) : (apiKeyDraft || settings.api_key || undefined),
-        }),
-      });
-      const d = await res.json();
-      if (d.online) {
-        setProviderModelsList(d.models || []);
-        setProviderTestMsg(`✅ Connesso (${(d.models || []).length} modelli trovati)`);
-      } else {
-        setProviderTestMsg(`⚠️ ${d.error || 'Provider non raggiungibile'}`);
-      }
-    } catch (e: any) {
-      setProviderTestMsg(`⚠️ ${e?.message || e}`);
-    } finally {
-      setTestingProvider(false);
-    }
-  };
-
-  const handleActivateProvider = async (
-    prov: 'local' | 'strata' | 'api',
-    opts?: { model_id?: string; unload_gpu?: boolean }
-  ) => {
-    try {
-      const res = await fetch(getApi('/api/providers/select'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          llm_provider: prov,
-          model_id: opts?.model_id,
-          api_provider_preset: settings.api_provider_preset,
-          api_base_url: settings.api_base_url,
-          api_key: apiKeyDraft || settings.api_key || undefined,
-          strata_url: settings.strata_url || undefined,
-          strata_api_key: settings.strata_api_key || undefined,
-          unload_gpu: Boolean(opts?.unload_gpu ?? prov !== 'local'),
-        }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        const s = d.settings || {};
-        setSettings(prev => ({
-          ...prev,
-          llm_provider: prov,
-          api_model: s.api_model ?? prev.api_model,
-          strata_model: s.strata_model ?? prev.strata_model,
-          has_api_key: s.has_api_key ?? prev.has_api_key,
-          api_key_masked: s.api_key_masked ?? prev.api_key_masked,
-          api_key: s.has_api_key === 'true' ? '__KEEP__' : prev.api_key,
-        }));
-        if (d.active_label) {
-          setProviderTestMsg(`✅ Attivo: ${d.active_label}`);
-        }
+  const saveGlobalSettings = (newSettings: GlobalSettings) =>
+    settingsState.saveGlobalSettings(newSettings, {
+      selectedModel,
+      selectedImageModel,
+      deviceTarget,
+      setSelectedModel,
+      setSelectedImageModel,
+      setDeviceTarget,
+      onAfterSave: () => {
         setApiKeyDraft('');
         fetchStatus();
-        fetchModels();
-      }
-    } catch {}
-  };
+      },
+    });
 
-  const handleUnloadGpuAll = async () => {
-    try {
-      await fetch(getApi('/api/models/unload'), { method: 'POST' });
-      fetchStatus();
-      fetchModels();
-    } catch {}
-  };
+  const quickToggleSetting = (patch: Partial<GlobalSettings>) =>
+    settingsState.quickToggleSetting(patch, {
+      selectedModel,
+      selectedImageModel,
+      deviceTarget,
+    });
 
-  const quickToggleSetting = async (patch: Partial<GlobalSettings>) => {
-    const updated: GlobalSettings = { ...settings, ...patch };
-    setSettings(updated);
-    try {
-      await fetch(getApi('/api/settings'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...updated,
-          default_chat_model: updated.default_chat_model || selectedModel,
-          default_image_model: updated.default_image_model || selectedImageModel,
-          default_device_target: updated.default_device_target || deviceTarget
-        })
-      });
-    } catch {
-      // ignore quick save error
-    }
-  };
+  const autoDetectServer = (manualTarget?: string) =>
+    modelState.autoDetectServer(manualTarget, () => {
+      fetchSettings();
+      fetchImageModels();
+      fetchGallery();
+    });
 
   const renderToolTrace = (events: ToolEvent[] | undefined, prefix: string) => {
     if (!events || events.length === 0) return null;
@@ -1190,482 +590,6 @@ export default function App() {
     );
   };
 
-  // Invia messaggio con streaming SSE
-  const ensureActiveConversation = async (): Promise<string | null> => {
-    if (activeConvId) return activeConvId;
-    try {
-      const res = await fetch(getApi('/api/conversations'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Nuova Chat', model: getEffectiveChatModel() })
-      });
-      if (res.ok) {
-        const newConv = await res.json();
-        setActiveConvId(newConv.id);
-        setConversations(prev => [newConv, ...prev]);
-        return newConv.id;
-      }
-    } catch (err) {
-      console.error(err);
-    }
-    return null;
-  };
-
-  const handleVoiceTurnComplete = (convId: string, result: VoiceLiveTurnResult) => {
-    const nowIso = new Date().toISOString();
-    setActiveConvId(convId);
-    setMessages(prev => [
-      ...prev,
-      {
-        id: `voice-u-${Date.now()}`,
-        conversation_id: convId,
-        role: 'user',
-        content: result.userText,
-        created_at: nowIso,
-      },
-      {
-        id: `voice-a-${Date.now() + 1}`,
-        conversation_id: convId,
-        role: 'assistant',
-        content: result.assistantText,
-        reasoning_content: result.reasoningText || null,
-        tool_events: result.toolEvents,
-        telemetry: result.telemetry || null,
-        model: getEffectiveChatModel(),
-        created_at: nowIso,
-      },
-    ]);
-    fetchConversations();
-  };
-
-  const handleToggleDictation = async () => {
-    if (isDictating && dictationRecRef.current) {
-      dictationRecRef.current.stop();
-      dictationRecRef.current = null;
-      setIsDictating(false);
-      return;
-    }
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setVoiceLiveOpen(true);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
-      const chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
-      const rec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
-      const chunks: Blob[] = [];
-      rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
-      rec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        setIsDictating(false);
-        const blob = new Blob(chunks, { type: rec.mimeType || chosenMime || 'audio/webm' });
-        if (blob.size < 800) return;
-        setWebSearchProgress('Trascrizione Whisper...');
-        try {
-          const buf = await blob.arrayBuffer();
-          const res = await fetch(getApi(`/api/voice/stt?language=it&mime=${encodeURIComponent(blob.type)}`), {
-            method: 'POST',
-            headers: { 'Content-Type': blob.type || 'audio/webm' },
-            body: buf,
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.text) {
-              setInputText(prev => (prev ? `${prev.trim()} ${data.text}` : data.text));
-              setTimeout(() => chatInputRef.current?.focus(), 30);
-            }
-          }
-        } finally {
-          setWebSearchProgress('');
-        }
-      };
-      dictationRecRef.current = rec;
-      rec.start(150);
-      setIsDictating(true);
-    } catch {
-      setIsDictating(false);
-      setVoiceLiveOpen(true);
-    }
-  };
-
-  const handleSpeakText = (msgId: string, text: string) => {
-    unlockSharedAudioSync();
-    if (speakingMsgId === msgId) {
-      chatTtsRef.current?.stop();
-      setSpeakingMsgId(null);
-      return;
-    }
-    chatTtsRef.current?.stop();
-    setSpeakingMsgId(msgId);
-    const q = createStreamingTtsQueue(
-      getApi,
-      () => 1.05,
-      speaking => {
-        if (!speaking) {
-          setSpeakingMsgId(prev => (prev === msgId ? null : prev));
-        }
-      },
-      () => setSpeakingMsgId(prev => (prev === msgId ? null : prev)),
-      errMsg => setWebSearchProgress(errMsg),
-      () => settings.tts_voice || 'edge:it-IT-IsabellaNeural',
-      () => settings.voice_language || 'it'
-    );
-    chatTtsRef.current = q;
-    const sentences = text.match(/[\s\S]{1,350}?(?:[.!?]+(?:\s+|$)|\n+|$)/g) || [text];
-    sentences.forEach(s => {
-      if (s.trim()) q.enqueue(s.trim());
-    });
-  };
-
-  const handleToggleAutoVoice = () => {
-    unlockSharedAudioSync();
-    const next = !autoVoiceReply;
-    setAutoVoiceReply(next);
-    try {
-      localStorage.setItem('omnilocal_auto_voice', next ? '1' : '0');
-    } catch {}
-    if (next) {
-      fetch(getApi('/api/voice/warmup'), { method: 'POST' }).catch(() => {});
-    } else {
-      chatTtsRef.current?.stop();
-      setSpeakingMsgId(null);
-    }
-  };
-
-  const handleSendMessage = async (textToSend?: string) => {
-    const text = (textToSend || inputText).trim();
-    if (!text || isStreaming) return;
-    if (autoVoiceReply) {
-      unlockSharedAudioSync();
-      chatTtsRef.current?.stop();
-      setSpeakingMsgId(null);
-    }
-
-    const effectiveChatModel = getEffectiveChatModel();
-
-    let targetConvId = activeConvId;
-    if (!targetConvId) {
-      try {
-        const res = await fetch(getApi('/api/conversations'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: 'Nuova Chat', model: effectiveChatModel })
-        });
-        if (res.ok) {
-          const newConv = await res.json();
-          targetConvId = newConv.id;
-          setActiveConvId(newConv.id);
-          setConversations(prev => [newConv, ...prev]);
-        }
-      } catch (err) {
-        console.error(err);
-        return;
-      }
-    }
-
-    setInputText('');
-
-    const tempUserMsg: Message = {
-      id: `temp-${Date.now()}`,
-      conversation_id: targetConvId!,
-      role: 'user',
-      content: text,
-      created_at: new Date().toISOString()
-    };
-    setMessages(prev => [...prev, tempUserMsg]);
-
-    setIsStreaming(true);
-    setStreamingContent('');
-    setStreamingReasoning('');
-    setWebSearchProgress('');
-
-    let liveWebContext = '';
-    if (deviceTarget === 'device' && settings.web_search === 'on') {
-      liveWebContext = await fetchLiveWebContext(text);
-    }
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    // Esecuzione reale on-device via WebGPU (WebLLM) in modalita Android/Device o Ibrido offline/leggero
-    const shouldTryLocalWebGpu =
-      deviceTarget === 'device' ||
-      (deviceTarget === 'hybrid' &&
-        (!status?.engine_online || (clientDevice.webgpuSupported && settings.web_search !== 'on' && text.length < 180)));
-
-    if (shouldTryLocalWebGpu) {
-      try {
-        const localHistory = messages.slice(-8).map(m => ({
-          role: m.role,
-          content: m.content,
-        }));
-        const sysPrompt = liveWebContext
-          ? `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Usa questi dati web solo se pertinenti:\n${liveWebContext}`
-          : `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Rispondi in italiano con chiarezza.`;
-        let streamedLocal = '';
-        const finalLocal = await runWebLlmStream({
-          selectedModelId: selectedModel,
-          messages: [
-            { role: 'system', content: sysPrompt },
-            ...localHistory,
-            { role: 'user', content: text },
-          ],
-          temperature: settings.temperature,
-          maxTokens: Math.min(2048, settings.max_tokens || 1024),
-          signal: controller.signal,
-          onProgress: msg => setWebSearchProgress(msg),
-          onDelta: delta => {
-            streamedLocal += delta;
-            setStreamingContent(streamedLocal);
-          },
-        });
-        const localAssistantMsg: Message = {
-          id: `asst-local-${Date.now()}`,
-          conversation_id: targetConvId!,
-          role: 'assistant',
-          content: finalLocal || streamedLocal || '⚠️ Nessun token generato on-device.',
-          reasoning_content: settings.reasoning_effort !== 'off'
-            ? `${clientDevice.name} • WebGPU Reale (${clientDevice.gpuRenderer || clientDevice.type})`
-            : undefined,
-          model: selectedModel,
-          created_at: new Date().toISOString(),
-        };
-        setMessages(prev => [...prev, localAssistantMsg]);
-        setStreamingContent('');
-        setStreamingReasoning('');
-        setWebSearchProgress('');
-        setIsStreaming(false);
-        abortControllerRef.current = null;
-        return;
-      } catch (localErr: any) {
-        if (deviceTarget === 'device') {
-          const msg = localErr?.message || 'Errore esecuzione WebGPU locale.';
-          const httpsHint = !window.isSecureContext && status?.tailscale_dns
-            ? `\n\n💡 Apri \`https://${status.tailscale_dns}\` (con certificato Tailscale) per abilitare WebGPU e il riconoscimento modello hardware sul telefono.`
-            : '';
-          setMessages(prev => [...prev, {
-            id: `err-local-${Date.now()}`,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content: `⚠️ **Impossibile eseguire il modello su ${clientDevice.name}:** ${msg}${httpsHint}`,
-            model: selectedModel,
-            created_at: new Date().toISOString(),
-          }]);
-          setStreamingContent('');
-          setStreamingReasoning('');
-          setWebSearchProgress('');
-          setIsStreaming(false);
-          abortControllerRef.current = null;
-          return;
-        }
-        // In modalita Ibrida fa fallback trasparente al server GPU
-        setWebSearchProgress(`Fallback automatico su ${serverGpuName}...`);
-      }
-    }
-
-    const openChatStream = (cid: string) =>
-      openChatStreamApi(
-        getApi,
-        cid,
-        {
-          message: text,
-          model: effectiveChatModel,
-          web_search: settings.web_search === 'on',
-          agent_mode: settings.agent_mode !== 'off',
-          agent_access_level: settings.agent_access_level || 'full',
-          reasoning_effort: settings.reasoning_effort,
-          voice_mode: autoVoiceReply,
-        },
-        controller.signal,
-      );
-
-    try {
-      let response = await openChatStream(targetConvId!);
-
-      // Recupero automatico se la conversazione attiva era obsoleta o eliminata (HTTP 404)
-      if (response.status === 404) {
-        try {
-          const newConv = await createConversationApi(getApi, effectiveChatModel);
-          targetConvId = newConv.id;
-          setActiveConvId(newConv.id);
-          fetchConversations();
-          response = await openChatStream(newConv.id);
-        } catch {
-          // gestito sotto dal controllo response.ok
-        }
-      }
-
-      if (!response.ok || !response.body) {
-        throw new Error(`Errore HTTP ${response.status}`);
-      }
-
-      let finalContent = '';
-      let finalReasoning = '';
-      let finalTools: ToolEvent[] = [];
-      const streamStartMs = performance.now();
-      let chunkUnits = 0;
-
-      const refreshLiveStats = () => {
-        const elapsedS = Math.max(0.1, (performance.now() - streamStartMs) / 1000);
-        const estTokens = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
-        setStreamingStats({
-          elapsedS: Number(elapsedS.toFixed(1)),
-          estTokens,
-          tps: Number((estTokens / elapsedS).toFixed(1)),
-        });
-      };
-
-      let ttsSentenceBuf = '';
-      const streamMsgId = `asst-${Date.now()}`;
-      if (autoVoiceReply) {
-        setSpeakingMsgId(streamMsgId);
-        chatTtsRef.current = createStreamingTtsQueue(
-          getApi,
-          () => 1.05,
-          speaking => {
-            if (!speaking) {
-              setSpeakingMsgId(prev => (prev === streamMsgId ? null : prev));
-            }
-          },
-          () => setSpeakingMsgId(prev => (prev === streamMsgId ? null : prev)),
-          errMsg => setWebSearchProgress(errMsg),
-          () => settings.tts_voice || 'edge:it-IT-IsabellaNeural',
-          () => settings.voice_language || 'it'
-        );
-      }
-
-      await consumeSseJsonStream<ChatSseEvent>(response, data => {
-        if (data.type === 'status') {
-          setWebSearchProgress(data.message || '');
-        } else if (data.type === 'tool_call') {
-          setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
-          finalTools = [
-            ...finalTools,
-            {
-              id: data.id,
-              step: data.step,
-              name: data.name,
-              arguments: data.arguments || {},
-              status: 'running',
-            },
-          ];
-          setStreamingTools([...finalTools]);
-          refreshLiveStats();
-        } else if (data.type === 'tool_result') {
-          const idx = finalTools.findIndex(t => t.id === data.id);
-          const updated: ToolEvent = {
-            ...(idx >= 0 ? finalTools[idx] : { id: data.id, name: data.name || '' }),
-            result_preview: data.result,
-            duration_ms: data.duration_ms,
-            ok: data.ok,
-            status: data.ok ? 'done' : 'error',
-          };
-          if (idx >= 0) {
-            finalTools[idx] = updated;
-          } else {
-            finalTools.push(updated);
-          }
-          finalTools = [...finalTools];
-          setStreamingTools(finalTools);
-          refreshLiveStats();
-        } else if (data.type === 'reasoning') {
-          if (settings.reasoning_effort !== 'off') {
-            finalReasoning += data.delta;
-            chunkUnits += 1;
-            setStreamingReasoning(finalReasoning);
-            refreshLiveStats();
-          }
-        } else if (data.type === 'content') {
-          setWebSearchProgress('');
-          finalContent += data.delta;
-          chunkUnits += 1;
-          setStreamingContent(finalContent);
-          refreshLiveStats();
-          if (autoVoiceReply && chatTtsRef.current) {
-            ttsSentenceBuf += data.delta;
-            while (true) {
-              const match = ttsSentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
-              if (!match) break;
-              const sentenceChunk = match[1];
-              ttsSentenceBuf = ttsSentenceBuf.slice(sentenceChunk.length);
-              chatTtsRef.current.enqueue(sentenceChunk);
-            }
-          }
-        } else if (data.type === 'error') {
-          setWebSearchProgress('');
-          finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
-          setStreamingContent(finalContent);
-        } else if (data.type === 'done') {
-          const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
-          const estTokensFallback = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
-          const resolvedTelemetry: MessageTelemetry = data.telemetry || {
-            duration_s: elapsedFallback,
-            completion_tokens: estTokensFallback,
-            tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
-          };
-          const assistantMsg: Message = {
-            id: streamMsgId,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content: data.content || finalContent,
-            reasoning_content: settings.reasoning_effort !== 'off' ? (data.reasoning || finalReasoning) : undefined,
-            tool_events: (data.tool_events && data.tool_events.length > 0) ? data.tool_events : finalTools,
-            telemetry: resolvedTelemetry,
-            model: data.model || effectiveChatModel,
-            created_at: new Date().toISOString(),
-          };
-          setMessages(prev => [...prev, assistantMsg]);
-          setStreamingContent('');
-          setStreamingReasoning('');
-          setStreamingTools([]);
-          setStreamingStats(null);
-          setWebSearchProgress('');
-          fetchConversations();
-          if (autoVoiceReply && chatTtsRef.current) {
-            const tail = ttsSentenceBuf.trim();
-            ttsSentenceBuf = '';
-            if (tail) {
-              chatTtsRef.current.enqueue(tail);
-            } else if (!finalContent.trim() && data.content) {
-              chatTtsRef.current.enqueue(data.content);
-            }
-          }
-        }
-      });
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        console.error('Errore streaming:', err);
-        const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
-        setMessages(prev => [...prev, {
-          id: `err-${Date.now()}`,
-          conversation_id: targetConvId!,
-          role: 'assistant',
-          content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
-          model: effectiveChatModel,
-          created_at: new Date().toISOString()
-        }]);
-        setStreamingContent('');
-        setStreamingReasoning('');
-        setStreamingTools([]);
-        setStreamingStats(null);
-        setWebSearchProgress('');
-      }
-    } finally {
-      setIsStreaming(false);
-      setWebSearchProgress('');
-      abortControllerRef.current = null;
-      fetchStatus();
-    }
-  };
-
-  const handleStopStreaming = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      setIsStreaming(false);
-    }
-  };
-
   const copyToClipboard = async (text: string, id: string) => {
     const ok = await copyTextUniversal(text);
     if (ok) {
@@ -1680,424 +604,6 @@ export default function App() {
       window.open(apkUrl, '_system');
     } catch {
       window.location.href = apkUrl;
-    }
-  };
-
-  // Funzioni Media & Generazione Immagini (Qwen-Image 2.1, FLUX, Z-Image, SDXL)
-  const fetchImageModels = async () => {
-    try {
-      const [mRes, lRes] = await Promise.all([
-        fetch(getApi('/api/media/models')),
-        fetch(getApi('/api/media/loras')).catch(() => null),
-      ]);
-      if (mRes.ok) {
-        const data = await mRes.json();
-        if (data.models && data.models.length > 0) {
-          setImageModels(data.models);
-        }
-      }
-      if (lRes && lRes.ok) {
-        const lData = await lRes.json();
-        setLoras(lData.loras || []);
-      }
-    } catch (e) {
-      console.error('Errore caricamento modelli immagine:', e);
-    }
-  };
-
-  const fetchGgufCatalog = async () => {
-    try {
-      const res = await fetch(getApi('/api/models/catalog'));
-      if (res.ok) {
-        const data = await res.json();
-        setGgufCatalog(data.catalog || []);
-        setGgufDownload(data.download || null);
-      }
-    } catch (e) {
-      console.error('Errore caricamento catalogo GGUF:', e);
-    }
-  };
-
-  const fetchGallery = async () => {
-    try {
-      setLoadingGallery(true);
-      const res = await fetch(getApi('/api/media/gallery'));
-      if (res.ok) {
-        const data = await res.json();
-        setGallery(data.images || []);
-      }
-    } catch (e) {
-      console.error('Errore caricamento galleria:', e);
-    } finally {
-      setLoadingGallery(false);
-    }
-  };
-
-  const pollMediaStatus = async () => {
-    try {
-      const res = await fetch(getApi('/api/media/status'));
-      if (res.ok) {
-        const data: MediaJobStatus = await res.json();
-        setMediaJob(data);
-        if (data.status === 'done') {
-          fetchGallery();
-        }
-      }
-    } catch (e) {
-      console.error('Errore polling media status:', e);
-    }
-  };
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setInputImage(reader.result as string);
-        setInputImageName(file.name);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const clearInputImage = () => {
-    setInputImage(null);
-    setInputImageName(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const applyImageAsReference = (item: GalleryItem) => {
-    setInputImage(getApi(item.url));
-    setInputImageName(item.filename);
-    setSelectedGalleryItem(null);
-    setActiveTab('media');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleEnhancePrompt = async () => {
-    if (!imagePrompt.trim() || isEnhancingPrompt) return;
-    try {
-      setIsEnhancingPrompt(true);
-      const res = await fetch(getApi('/api/media/enhance-prompt'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: imagePrompt.trim(), target_model: selectedImageModel })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.enhanced_prompt) {
-          setImagePrompt(data.enhanced_prompt);
-        }
-      } else {
-        const err = await res.json();
-        alert(err.detail || 'Impossibile migliorare il prompt in questo momento.');
-      }
-    } catch (e) {
-      console.error('Errore miglioramento prompt:', e);
-    } finally {
-      setIsEnhancingPrompt(false);
-    }
-  };
-
-  const handleGenerateImage = async () => {
-    if (!imagePrompt.trim()) return;
-    try {
-      const payload = {
-        prompt: imagePrompt.trim(),
-        model_id: selectedImageModel,
-        aspect_ratio: aspectRatio,
-        steps: mediaSteps,
-        guidance: mediaGuidance,
-        seed: mediaSeed.trim() ? parseInt(mediaSeed.trim()) : null,
-        input_image: inputImage,
-        denoise: inputImage ? inputImageDenoise : 1.0,
-        lora: selectedLora || null,
-        lora_scale: selectedLora ? loraScale : null,
-      };
-      setMediaJob({
-        status: 'swapping_vram',
-        progress_pct: 10,
-        message: inputImage
-          ? `Inizializzazione modifica immagine su ${serverGpuName}...`
-          : `Inizializzazione VRAM ${serverGpuName}...`
-      });
-      const res = await fetch(getApi('/api/media/generate'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        alert(err.detail || 'Errore durante la richiesta di generazione');
-      }
-    } catch (e) {
-      console.error('Errore generazione immagine:', e);
-    }
-  };
-
-  const handleCancelMedia = async () => {
-    try {
-      await fetch(getApi('/api/media/cancel'), { method: 'POST' });
-      setMediaJob({ status: 'idle', progress_pct: 0, message: 'Operazione annullata.' });
-    } catch (e) {
-      console.error('Errore annullamento operazione media:', e);
-    }
-  };
-
-  const handleDeleteGalleryItem = async (imgId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!confirm('Vuoi eliminare questa immagine dalla galleria?')) return;
-    try {
-      const res = await fetch(getApi(`/api/media/gallery/${imgId}`), {
-        method: 'DELETE'
-      });
-      if (res.ok) {
-        if (selectedGalleryItem?.id === imgId) {
-          setSelectedGalleryItem(null);
-        }
-        fetchGallery();
-      }
-    } catch (e) {
-      console.error('Errore eliminazione immagine:', e);
-    }
-  };
-
-  // --- GESTIONE PROGETTI & WORKSPACE MULTI-DISPOSITIVO ---
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [projectsLoading, setProjectsLoading] = useState(false);
-  const [projectSearch, setProjectSearch] = useState('');
-  const [projectFilter, setProjectFilter] = useState<'all' | 'fav' | 'git' | 'local'>('all');
-  const [networkInfo, setNetworkInfo] = useState<NetworkDeviceInfo | null>(null);
-
-  // Modale per collegare nuovi progetti
-  const [connectModalOpen, setConnectModalOpen] = useState(false);
-  const [newProjectPath, setNewProjectPath] = useState('');
-  const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectDevice, setNewProjectDevice] = useState('Workstation V100');
-  const [connectingProject, setConnectingProject] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
-
-  // File Tree Explorer & Code Viewer Drawer
-  const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
-  const [fileTree, setFileTree] = useState<FileTreeItem[]>([]);
-  const [loadingTree, setLoadingTree] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<{
-    name: string;
-    path: string;
-    content: string;
-    is_binary: boolean;
-    size: number;
-    truncated?: boolean;
-    extension?: string;
-  } | null>(null);
-  const [loadingFile, setLoadingFile] = useState(false);
-  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
-
-  const toggleFolder = (folderPath: string) => {
-    setExpandedFolders(prev => ({ ...prev, [folderPath]: !prev[folderPath] }));
-  };
-
-  const fetchProjects = async (rescan = false) => {
-    setProjectsLoading(true);
-    try {
-      const res = await fetch(`${serverUrl}/api/projects?rescan=${rescan ? 'true' : 'false'}`);
-      if (res.ok) {
-        const data = await res.json();
-        setProjects(data.projects || []);
-        if (data.network) {
-          setNetworkInfo(data.network);
-        }
-      }
-    } catch (e) {
-      console.error('Errore caricamento progetti:', e);
-    } finally {
-      setProjectsLoading(false);
-    }
-  };
-
-  const handleToggleFavorite = async (pId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      const res = await fetch(`${serverUrl}/api/projects/${pId}/favorite`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        setProjects(prev => prev.map(p => p.id === pId ? { ...p, is_favorite: data.is_favorite ? 1 : 0 } : p));
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleDeleteProject = async (pId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!confirm('Vuoi rimuovere questo progetto dal workspace?')) return;
-    try {
-      const res = await fetch(`${serverUrl}/api/projects/${pId}`, { method: 'DELETE' });
-      if (res.ok) {
-        setProjects(prev => prev.filter(p => p.id !== pId));
-        if (selectedProject?.id === pId) {
-          setSelectedProject(null);
-        }
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleConnectProjectSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProjectPath.trim()) return;
-    setConnectingProject(true);
-    setConnectError(null);
-    try {
-      const res = await fetch(`${serverUrl}/api/projects`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path_or_url: newProjectPath.trim(),
-          name: newProjectName.trim() || undefined,
-          device_origin: newProjectDevice.trim() || undefined
-        })
-      });
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || 'Impossibile connettere il progetto');
-      }
-      setConnectModalOpen(false);
-      setNewProjectPath('');
-      setNewProjectName('');
-      fetchProjects(false);
-    } catch (err: any) {
-      setConnectError(err.message || 'Errore di connessione al progetto');
-    } finally {
-      setConnectingProject(false);
-    }
-  };
-
-  const handleOpenProjectExplorer = async (proj: ProjectItem) => {
-    setSelectedProject(proj);
-    setSelectedFile(null);
-    setLoadingTree(true);
-    try {
-      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/tree`);
-      if (res.ok) {
-        const data = await res.json();
-        setFileTree(data.tree || []);
-      }
-    } catch (err) {
-      console.error('Errore caricamento albero file:', err);
-    } finally {
-      setLoadingTree(false);
-    }
-  };
-
-  const handleSelectFile = async (relPath: string) => {
-    if (!selectedProject) return;
-    setLoadingFile(true);
-    try {
-      const res = await fetch(`${serverUrl}/api/projects/${selectedProject.id}/file?path=${encodeURIComponent(relPath)}`);
-      if (res.ok) {
-        const data = await res.json();
-        setSelectedFile(data);
-      }
-    } catch (err) {
-      console.error('Errore lettura file:', err);
-    } finally {
-      setLoadingFile(false);
-    }
-  };
-
-  const handleStartProjectChat = async (proj: ProjectItem) => {
-    try {
-      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/chat`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        await fetchConversations();
-        loadConversation(data.conversation_id);
-        setActiveTab('chat');
-        setSelectedProject(null);
-      }
-    } catch (err) {
-      console.error('Errore avvio chat con contesto progetto:', err);
-    }
-  };
-
-  const handleDiscussFileWithAI = (proj: ProjectItem, file: { name: string; path: string }) => {
-    handleStartProjectChat(proj);
-    setInputText(`Analizziamo il file \`${file.path}\` di questo progetto. Puoi spiegarmi come funziona e se ci sono punti di miglioramento o bug?`);
-  };
-
-  const fetchMemories = async () => {
-    setLoadingMemories(true);
-    try {
-      const res = await fetch(getApi('/api/memories'));
-      if (res.ok) {
-        const data = await res.json();
-        setMemories(Array.isArray(data.memories) ? data.memories : []);
-        setMemorySummaries(Array.isArray(data.summaries) ? data.summaries : []);
-        if (data.vector_status) setVectorStatus(data.vector_status);
-      }
-    } catch (e) {
-      console.error('Errore fetch memories:', e);
-    } finally {
-      setLoadingMemories(false);
-    }
-  };
-
-  const handleReindexProjectsMemory = async () => {
-    setReindexingProjects(true);
-    try {
-      const res = await fetch(getApi('/api/memories/reindex-projects'), { method: 'POST' });
-      if (res.ok) {
-        await fetchMemories();
-      }
-    } catch (e) {
-      console.error('Errore reindex progetti memoria:', e);
-    } finally {
-      setReindexingProjects(false);
-    }
-  };
-
-  const handleAddMemory = async () => {
-    const clean = newMemoryText.trim();
-    if (!clean) return;
-    try {
-      const res = await fetch(getApi('/api/memories'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: clean, category: 'fact', scope: 'global', importance: 5 })
-      });
-      if (res.ok) {
-        setNewMemoryText('');
-        await fetchMemories();
-      }
-    } catch (e) {
-      console.error('Errore salvataggio memoria:', e);
-    }
-  };
-
-  const handleDeleteMemory = async (memoryId: string) => {
-    try {
-      const res = await fetch(getApi(`/api/memories/${memoryId}`), { method: 'DELETE' });
-      if (res.ok) {
-        setMemories(prev => prev.filter(m => m.id !== memoryId));
-      }
-    } catch (e) {
-      console.error('Errore eliminazione memoria:', e);
-    }
-  };
-
-  const handleClearMemories = async () => {
-    try {
-      const res = await fetch(getApi('/api/memories'), { method: 'DELETE' });
-      if (res.ok) {
-        setMemories([]);
-        setMemorySummaries([]);
-      }
-    } catch (e) {
-      console.error('Errore reset memoria:', e);
     }
   };
 
@@ -2119,10 +625,7 @@ export default function App() {
     fetchModels();
     fetchSettings();
     fetchMemories();
-    fetch(getApi('/api/voice/voices')).then(r => (r.ok ? r.json() : null)).then(d => {
-      if (d?.voices?.length) setAvailableVoices(d.voices);
-      if (d?.languages?.length) setAvailableLanguages(d.languages);
-    }).catch(() => {});
+    fetchVoicesCatalog();
     fetchProvidersStatus();
     fetchConversations();
     fetchImageModels();
