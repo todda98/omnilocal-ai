@@ -365,6 +365,8 @@ async def run_supervised_loop(
         round_tools: List[Dict[str, Any]] = []
         round_errors = 0
         hit_max_steps = False
+        stopped_on_error = False
+        error_halt_reason = ""
         raw_stream_chunks: List[str] = []
 
         async for ev in pc_agent.stream_agent_chat(
@@ -377,7 +379,8 @@ async def run_supervised_loop(
             allow_web_search=allow_web_search,
             access_level=access_level,
             context_window=context_window,
-            max_steps=20,
+            max_steps=45,
+            stop_on_consecutive_errors=2,
             allow_subagents=False,
             extra_headers=worker_target["headers"],
         ):
@@ -399,6 +402,8 @@ async def run_supervised_loop(
                 round_text = ev.get("full_text") or "".join(raw_stream_chunks)
                 round_tools = ev.get("tool_events") or []
                 hit_max_steps = bool(ev.get("hit_max_steps"))
+                stopped_on_error = bool(ev.get("stopped_on_error"))
+                error_halt_reason = str(ev.get("error_halt_reason") or "")
                 all_tool_events.extend(round_tools)
                 tel = ev.get("telemetry") or {}
                 total_worker_tokens += int(tel.get("completion_tokens") or 0)
@@ -417,15 +422,17 @@ async def run_supervised_loop(
             fail_names = [f"`{t['name']}` (ERR)" for t in round_tools if t.get("ok") is False]
             verified_progress.append(f"Round {round_idx}: " + ", ".join((ok_names + fail_names)[:6]))
 
-        is_final_review = (not help_body and round_errors < 2 and not hit_max_steps)
-        needs_help = bool(help_body) or round_errors >= 2 or hit_max_steps or (sup_mode == "inbox" and round_idx == 1)
+        is_final_review = (not help_body and not stopped_on_error and round_errors < 2 and not hit_max_steps)
+        needs_help = bool(help_body) or stopped_on_error or round_errors >= 2 or hit_max_steps or (sup_mode == "inbox" and round_idx == 1)
         if needs_help:
             help_counter += 1
             help_id = f"H{help_counter}"
             if help_body:
                 reason = help_body
+            elif stopped_on_error:
+                reason = error_halt_reason or f"Worker fermato su errori consecutivi (Round {round_idx})."
             elif hit_max_steps:
-                reason = f"Worker ha raggiunto il limite step (Round {round_idx}) senza completare le verifiche finali."
+                reason = f"Worker ha raggiunto il limite di sicurezza ({45} step, Round {round_idx})."
             elif round_errors >= 2:
                 reason = f"Rilevati {round_errors} errori tool nel Round {round_idx}."
             else:

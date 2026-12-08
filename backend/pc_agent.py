@@ -25,7 +25,7 @@ DEFAULT_CWD = PROJECT_ROOT
 HOST_OS = platform.system()  # "Windows", "Linux", "Darwin"
 IS_WINDOWS = HOST_OS == "Windows"
 
-MAX_AGENT_STEPS = 24
+MAX_AGENT_STEPS = 50
 MAX_OUTPUT_CHARS = 32000
 DEFAULT_CMD_TIMEOUT = 60
 MAX_CMD_TIMEOUT = 150
@@ -1573,6 +1573,7 @@ async def stream_agent_chat(
     max_steps: int = MAX_AGENT_STEPS,
     allow_subagents: bool = True,
     web_focus: bool = False,
+    stop_on_consecutive_errors: int = 2,
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
@@ -1605,6 +1606,9 @@ async def stream_agent_chat(
     total_llm_gen_s = 0.0
     reported_tps_samples: List[float] = []
     hit_max_steps = False
+    consecutive_errors = 0
+    consecutive_duplicates = 0
+    error_halt_reason: Optional[str] = None
 
     base_char_budget = max(18000, min(int(context_window * 2.4), 140000))
     if context_window >= 24576:
@@ -1875,8 +1879,18 @@ async def stream_agent_chat(
 
             executed = await asyncio.gather(*[_run_one_call(tc) for tc in parsed_calls])
 
+            any_mutated = False
+            step_had_error = False
+            step_all_dups = bool(executed)
             for tc, result_text, elapsed_ms in executed:
+                is_dup = result_text.startswith("[TOOL GIA ESEGUITO]:")
                 ok = not result_text.startswith("ERROR:")
+                if not is_dup:
+                    step_all_dups = False
+                if not ok:
+                    step_had_error = True
+                if ok and tc["name"] in ("write_file", "edit_file", "delete_path"):
+                    any_mutated = True
                 preview = _truncate(result_text, 2500)
 
                 tool_trace.append({
@@ -1902,17 +1916,33 @@ async def stream_agent_chat(
                     "content": result_text,
                 })
 
-            if step == max_steps:
-                hit_max_steps = True
-                # Garantisce una sintesi chiara dello stato reale raggiunto (distinguendo cosa manca se servono altri step)
+            if any_mutated:
+                # Dopo una modifica ai file, permetti al modello di rieseguire read_file / audit / browser_inspect
+                seen_calls.clear()
+
+            consecutive_errors = (consecutive_errors + 1) if step_had_error else 0
+            consecutive_duplicates = (consecutive_duplicates + 1) if step_all_dups else 0
+
+            if stop_on_consecutive_errors > 0 and consecutive_errors >= stop_on_consecutive_errors:
+                error_halt_reason = f"Rilevati {consecutive_errors} errori tool consecutivi allo step {step}."
+            elif consecutive_duplicates >= 3:
+                error_halt_reason = f"Loop ripetuto sullo stesso comando allo step {step}."
+
+            if error_halt_reason or step == max_steps:
+                hit_max_steps = (step == max_steps) and not error_halt_reason
+                halt_instruction = (
+                    f"Fermato subito perché: {error_halt_reason} "
+                    "NON eseguire altri tool: spiega esattamente qual è l'errore o il blocco incontrato, cosa hai già modificato finora e chiedi all'utente/supervisore come procedere."
+                    if error_halt_reason
+                    else (
+                        f"Hai raggiunto il tetto massimo di sicurezza di {max_steps} step. "
+                        "NON eseguire altri tool: elenca cosa è stato completato sui file reali e cosa resta eventuale da fare."
+                    )
+                )
                 synth_messages = _compact_working_messages(
                     working_messages + [{
                         "role": "user",
-                        "content": (
-                            f"Hai raggiunto il limite di {max_steps} step per questo turno. "
-                            "NON eseguire altri tool e NON promettere verifiche future non fatte: "
-                            "elenca con precisione quali modifiche reali sono già state completate su file e cosa resta eventualmente da completare."
-                        ),
+                        "content": halt_instruction,
                     }],
                     max_total_chars=16000,
                 )
@@ -1944,6 +1974,7 @@ async def stream_agent_chat(
                                     yield {"type": "content", "text": sch["content"]}
                             except Exception:
                                 continue
+                break
 
     total_duration_s = round(max(0.05, time.perf_counter() - t_overall_start), 2)
     if reported_tps_samples:
@@ -1957,6 +1988,8 @@ async def stream_agent_chat(
         "full_reasoning": accumulated_reasoning.strip(),
         "tool_events": tool_trace,
         "hit_max_steps": hit_max_steps,
+        "stopped_on_error": bool(error_halt_reason),
+        "error_halt_reason": error_halt_reason,
         "telemetry": {
             "duration_s": total_duration_s,
             "ttft_s": ttft_s,
