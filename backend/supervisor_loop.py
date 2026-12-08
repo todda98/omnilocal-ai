@@ -185,6 +185,7 @@ async def _wait_for_external_reply(
     inbox_dir: Path,
     help_id: str,
     timeout_s: int = 180,
+    min_mtime: float = 0.0,
 ) -> Optional[str]:
     dirs = [inbox_dir]
     if SHARED_INBOX_DIR.resolve() != inbox_dir.resolve():
@@ -201,6 +202,9 @@ async def _wait_for_external_reply(
         for cand in candidates:
             if cand.exists() and cand.is_file():
                 try:
+                    st = cand.stat()
+                    if min_mtime > 0 and st.st_mtime < (min_mtime - 0.1):
+                        continue
                     txt = cand.read_text(encoding="utf-8", errors="ignore").strip()
                     if txt:
                         # Sincronizza anche nella inbox locale del loop se arrivata su SHARED_INBOX_DIR
@@ -273,6 +277,13 @@ async def run_supervised_loop(
     loop_dir = RUNTIME_ROOT / loop_id
     inbox_dir = custom_inbox_dir or (loop_dir / "PI_HELP")
     inbox_dir.mkdir(parents=True, exist_ok=True)
+    if SHARED_INBOX_DIR.exists() and SHARED_INBOX_DIR.resolve() != inbox_dir.resolve():
+        for oldf in SHARED_INBOX_DIR.iterdir():
+            if oldf.is_file() and re.match(r"^([HR]\d+|REPLY_H\d+|H\d+_REPLY)\.md$", oldf.name, re.IGNORECASE):
+                try:
+                    oldf.unlink()
+                except OSError:
+                    pass
     state_path = loop_dir / "LOOP_STATE.md"
 
     worker_label = str(worker_target.get("label") or worker_target.get("model_id") or "Worker")
@@ -526,7 +537,8 @@ async def run_supervised_loop(
                     f"- Leggi richiesta: `{help_path}`\n"
                     f"- Scrivi risposta (`REPLY {help_id}...`) in: `{inbox_dir / ('R' + help_id[1:] + '.md')}` o dal pannello **Cord.md Loop** in chat (attesa fino a {inbox_wait_timeout_s}s)\n"
                 )
-                reply_text = await _wait_for_external_reply(inbox_dir, help_id, timeout_s=inbox_wait_timeout_s)
+                help_mtime = help_path.stat().st_mtime if help_path.exists() else time.time()
+                reply_text = await _wait_for_external_reply(inbox_dir, help_id, timeout_s=inbox_wait_timeout_s, min_mtime=help_mtime)
                 if not reply_text:
                     yield emit(f"\n⌛ Nessuna risposta esterna ricevuta entro {inbox_wait_timeout_s}s per `{help_id}`. Loop in pausa su `{state_path}`.\n")
                     break
