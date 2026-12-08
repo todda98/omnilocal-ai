@@ -1,14 +1,15 @@
-import React from 'react';
-import { RefreshCw, Server, Smartphone, Sparkles } from 'lucide-react';
+import React, { useState } from 'react';
+import { Eye, RefreshCw, Server, Smartphone, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { GlobalSettings, Message, ModelItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
+import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { GeminiSparkle } from '../components/GeminiSparkle';
 import { ToolTraceList } from '../components/ToolTraceList';
 import { MessageBubble } from '../components/MessageBubble';
 import { ChatComposer } from '../components/ChatComposer';
 import { CordLoopBanner } from '../components/CordLoopBanner';
+import { WorkspacePreviewDrawer } from '../components/WorkspacePreviewDrawer';
 
 interface ChatViewProps {
   getApi?: (path: string) => string;
@@ -54,6 +55,12 @@ interface ChatViewProps {
   onOpenVoiceLive: () => void;
   onSendMessage: (textToSend?: string) => void;
   onStopStreaming: () => void;
+  attachments?: ChatAttachmentItem[];
+  onAddFiles?: (files: FileList | File[]) => void;
+  onRemoveAttachment?: (id: string) => void;
+  extensionClip?: ExtensionClipItem | null;
+  onAttachExtensionClip?: () => void;
+  onDismissExtensionClip?: () => void;
 }
 
 export function ChatView(props: ChatViewProps) {
@@ -101,12 +108,26 @@ export function ChatView(props: ChatViewProps) {
     onOpenVoiceLive,
     onSendMessage,
     onStopStreaming,
+    attachments,
+    onAddFiles,
+    onRemoveAttachment,
+    extensionClip,
+    onAttachExtensionClip,
+    onDismissExtensionClip,
   } = props;
+
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+
+  const openPreview = (path: string) => {
+    setPreviewPath(path);
+    setPreviewOpen(true);
+  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#F7F5F0]">
       {/* ULTRA-SLIM HARDWARE EXECUTION TARGET BAR */}
-      <div className="px-3 sm:px-4 py-1.5 flex items-center justify-center shrink-0">
+      <div className="px-3 sm:px-4 py-1.5 flex items-center justify-center gap-2 shrink-0">
         <div className="inline-flex items-center p-0.5 bg-white border border-[#E2DDD4] shadow-2xs rounded-full gap-0.5 text-[11px]">
           <button
             type="button"
@@ -152,6 +173,20 @@ export function ChatView(props: ChatViewProps) {
             <span>Ibrido</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setPreviewOpen(v => !v)}
+          className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+            previewOpen
+              ? 'bg-zinc-900 text-white border-zinc-900'
+              : 'bg-white text-zinc-700 border-[#E2DDD4] hover:bg-[#EFECE6]'
+          }`}
+          title="Apri pannello Anteprima File, Immagini e Web HTML"
+        >
+          <Eye className="h-3 w-3 text-blue-600" />
+          <span className="hidden sm:inline">Anteprima</span>
+        </button>
       </div>
 
       <CordLoopBanner
@@ -217,6 +252,8 @@ export function ChatView(props: ChatViewProps) {
             onCopy={onCopy}
             speakingMsgId={speakingMsgId}
             onSpeakText={onSpeakText}
+            getApi={getApi}
+            onPreviewPath={openPreview}
           />
         ))}
 
@@ -238,6 +275,8 @@ export function ChatView(props: ChatViewProps) {
                 prefix="stream"
                 expandedTools={expandedTools}
                 setExpandedTools={setExpandedTools}
+                getApi={getApi}
+                onPreviewPath={openPreview}
               />
 
               {settings.reasoning_effort !== 'off' && streamingReasoning && (
@@ -297,6 +336,20 @@ export function ChatView(props: ChatViewProps) {
         isStreaming={isStreaming}
         onSendMessage={onSendMessage}
         onStopStreaming={onStopStreaming}
+        attachments={attachments}
+        onAddFiles={onAddFiles}
+        onRemoveAttachment={onRemoveAttachment}
+        extensionClip={extensionClip}
+        onAttachExtensionClip={onAttachExtensionClip}
+        onDismissExtensionClip={onDismissExtensionClip}
+      />
+
+      <WorkspacePreviewDrawer
+        open={previewOpen}
+        targetPath={previewPath}
+        getApi={getApi}
+        onSelectPath={p => setPreviewPath(p)}
+        onClose={() => setPreviewOpen(false)}
       />
     </div>
   );

@@ -86,8 +86,14 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   }, [fetchLatest, isStreaming, hasLoopInChat]);
 
   const statusUpper = (snapshot?.status || '').toUpperCase();
-  const isWaitingSupervisor = statusUpper.startsWith('WAITING_');
-  const isRunning = statusUpper === 'RUNNING';
+  const loopMessages = snapshot?.messages || [];
+  const pendingHelpId = snapshot?.pending_help_id || (loopMessages.find(m => m.role === 'worker_help')?.id ?? 'H1');
+  const expectedReplyId = pendingHelpId.replace(/^H/i, 'R');
+  const hasReplyForPending = loopMessages.some(
+    m => m.role === 'supervisor_reply' && m.id.toUpperCase() === expectedReplyId.toUpperCase(),
+  );
+  const isWaitingSupervisor = statusUpper.startsWith('WAITING_') && !hasReplyForPending;
+  const isRunning = statusUpper === 'RUNNING' || (statusUpper.startsWith('WAITING_') && hasReplyForPending);
   const isActive = isWaitingSupervisor || isRunning;
 
   useEffect(() => {
@@ -99,12 +105,9 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   }, [isStreaming, isActive, fetchLatest]);
 
   if (!snapshot?.has_loop) return null;
-  if (!hasLoopInChat && !isActive && (!snapshot.messages || snapshot.messages.length === 0)) {
+  if (!hasLoopInChat && !isActive && loopMessages.length === 0) {
     return null;
   }
-
-  const loopMessages = snapshot.messages || [];
-  const pendingHelpId = snapshot.pending_help_id || (loopMessages.find(m => m.role === 'worker_help')?.id ?? 'H1');
 
   const sendReply = async (overrideText?: string) => {
     const body = (overrideText ?? replyText).trim();

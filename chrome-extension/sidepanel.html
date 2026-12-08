@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniLocal Web Companion</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusDot"></span>
+      <div>
+        <div class="title">OmniLocal Companion</div>
+        <div class="subtitle" id="modelLabel">Connessione in corso...</div>
+      </div>
+    </div>
+    <button id="cfgBtn" type="button" class="icon-btn" title="Impostazioni server">⚙️</button>
+  </header>
+
+  <section id="cfgPanel" class="cfg-panel hidden">
+    <label>
+      URL Server OmniLocal
+      <input id="serverInput" type="text" placeholder="http://127.0.0.1:8000" />
+    </label>
+    <label>
+      Token API (opzionale)
+      <input id="tokenInput" type="password" placeholder="Solo se impostato OMNILOCAL_API_TOKEN" />
+    </label>
+    <div class="cfg-actions">
+      <button id="saveCfgBtn" type="button" class="btn-dark">Salva e riconnetti</button>
+      <button id="openUiBtn" type="button" class="btn-light">Apri Web UI</button>
+    </div>
+  </section>
+
+  <section class="tab-bar">
+    <div class="tab-info">
+      <span class="tab-badge">Scheda</span>
+      <span id="tabTitle" class="tab-title">Lettura pagina attiva...</span>
+    </div>
+    <div class="tab-actions">
+      <button id="refreshTabBtn" type="button" class="btn-light" title="Aggiorna testo pagina">↻</button>
+      <button id="clipToUiBtn" type="button" class="btn-blue" title="Invia pagina + screenshot alla Web UI principale">Invia a Web UI</button>
+    </div>
+  </section>
+
+  <section class="toggles">
+    <label class="chk">
+      <input id="chkText" type="checkbox" checked />
+      <span>Includi testo/URL scheda</span>
+    </label>
+    <label class="chk">
+      <input id="chkShot" type="checkbox" />
+      <span>Cattura screenshot</span>
+    </label>
+  </section>
+
+  <main id="chatFeed" class="feed">
+    <div class="empty-note">
+      Fai una domanda sulla pagina che stai guardando: OmniLocal userà automaticamente il modello attivo (Qwen4, GGUF locale, OpenRouter o API).
+    </div>
+  </main>
+
+  <form id="askForm" class="composer">
+    <textarea id="promptInput" rows="2" placeholder="Chiedi su questa pagina (es. riassumi, estrai dati, trova bug UI)..."></textarea>
+    <div class="composer-foot">
+      <span id="feedbackNote" class="feedback"></span>
+      <button id="sendBtn" type="submit" class="btn-blue">Invia</button>
+    </div>
+  </form>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

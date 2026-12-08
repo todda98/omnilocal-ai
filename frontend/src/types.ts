@@ -22,6 +22,27 @@ export interface ToolEvent {
   status?: 'running' | 'done' | 'error';
 }
 
+export interface ChatAttachmentItem {
+  id: string;
+  name: string;
+  kind: 'image' | 'text' | 'binary';
+  mime: string;
+  size: number;
+  text_content?: string;
+  data_url?: string;
+}
+
+export interface ExtensionClipItem {
+  id: string;
+  title: string;
+  url: string;
+  selection?: string;
+  text?: string;
+  screenshot_rel_path?: string | null;
+  screenshot_url?: string | null;
+  captured_at: string;
+}
+
 export interface SlashCommandSpec {
   command: string;
   title: string;

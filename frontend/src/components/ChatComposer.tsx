@@ -1,6 +1,6 @@
-import React from 'react';
-import { AudioWaveform, Mic, Send, Square, Volume2, VolumeX } from 'lucide-react';
-import type { GlobalSettings, ServerStatus, SlashCommandSpec } from '../types';
+import React, { useRef } from 'react';
+import { AudioWaveform, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { GeminiSparkle } from './GeminiSparkle';
 
@@ -24,6 +24,12 @@ interface ChatComposerProps {
   isStreaming: boolean;
   onSendMessage: (textToSend?: string) => void;
   onStopStreaming: () => void;
+  attachments?: ChatAttachmentItem[];
+  onAddFiles?: (files: FileList | File[]) => void;
+  onRemoveAttachment?: (id: string) => void;
+  extensionClip?: ExtensionClipItem | null;
+  onAttachExtensionClip?: () => void;
+  onDismissExtensionClip?: () => void;
 }
 
 export function ChatComposer({
@@ -46,7 +52,14 @@ export function ChatComposer({
   isStreaming,
   onSendMessage,
   onStopStreaming,
+  attachments = [],
+  onAddFiles,
+  onRemoveAttachment,
+  extensionClip,
+  onAttachExtensionClip,
+  onDismissExtensionClip,
 }: ChatComposerProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
       {(() => {
@@ -116,17 +129,104 @@ export function ChatComposer({
         );
       })()}
 
+      {extensionClip && (
+        <div className="max-w-3xl mx-auto mb-2 px-3.5 py-2 rounded-2xl bg-white border border-blue-200 shadow-2xs flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Globe className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+            <span className="truncate font-medium text-zinc-800">
+              Scheda Chrome: {extensionClip.title || extensionClip.url}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onAttachExtensionClip && (
+              <button
+                type="button"
+                onClick={onAttachExtensionClip}
+                className="px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-medium hover:bg-blue-700 cursor-pointer"
+              >
+                Allega
+              </button>
+            )}
+            {onDismissExtensionClip && (
+              <button
+                type="button"
+                onClick={onDismissExtensionClip}
+                className="p-1 rounded-full text-zinc-400 hover:text-zinc-800 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.html,.htm,.css,.js,.ts,.tsx,.py,.md,.json,.txt,.csv,.sql,.xml,.yaml,.yml,.svg,.log"
+        className="hidden"
+        onChange={e => {
+          if (e.target.files && e.target.files.length > 0 && onAddFiles) {
+            onAddFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
       <form
         onSubmit={e => {
           e.preventDefault();
           setSlashManualOpen(false);
           onSendMessage();
         }}
+        onDragOver={e => e.preventDefault()}
+        onDrop={e => {
+          if (e.dataTransfer?.files && e.dataTransfer.files.length > 0 && onAddFiles) {
+            e.preventDefault();
+            onAddFiles(e.dataTransfer.files);
+          }
+        }}
         className="w-full max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
       >
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pb-2 mb-1.5 border-b border-[#EFECE6]">
+            {attachments.map(att => (
+              <div
+                key={att.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] text-[11px] text-zinc-800 max-w-[210px]"
+              >
+                {att.kind === 'image' && att.data_url ? (
+                  <img src={att.data_url} alt={att.name} className="h-5 w-5 rounded object-cover shrink-0" />
+                ) : att.kind === 'image' ? (
+                  <ImageIcon className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                )}
+                <span className="truncate font-medium">{att.name}</span>
+                {onRemoveAttachment && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAttachment(att.id)}
+                    className="text-zinc-400 hover:text-zinc-900 cursor-pointer shrink-0"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
         <textarea
           ref={chatInputRef}
           value={inputText}
+          onPaste={e => {
+            const pastedFiles = e.clipboardData?.files;
+            if (pastedFiles && pastedFiles.length > 0 && onAddFiles) {
+              onAddFiles(pastedFiles);
+            }
+          }}
           onChange={e => {
             setInputText(e.target.value);
             setSlashActiveIdx(0);
@@ -256,6 +356,17 @@ export function ChatComposer({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {onAddFiles && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 shrink-0 transition-all cursor-pointer"
+                title="Allega file o immagine"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleDictation}
@@ -294,7 +405,7 @@ export function ChatComposer({
             ) : (
               <button
                 type="submit"
-                disabled={!inputText.trim()}
+                disabled={!inputText.trim() && attachments.length === 0}
                 className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                 title="Invia messaggio"
               >

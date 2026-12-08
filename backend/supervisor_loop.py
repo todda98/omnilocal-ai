@@ -534,6 +534,22 @@ async def run_supervised_loop(
                 "role": "user",
                 "content": f"{reply_text}\nApplica la correzione, verifica con un tool reale e continua.",
             })
+            _write_loop_state_md(
+                state_path,
+                goal=goal,
+                supervisor_mode=sup_mode,
+                worker_label=worker_label,
+                supervisor_label=sup_label,
+                inbox_dir=inbox_dir,
+                worker_rounds=round_idx,
+                supervisor_calls=supervisor_calls,
+                corrections_on_blocker=corrections_on_blocker,
+                max_corrections=max_corr,
+                current_blocker="",
+                verified_progress=verified_progress,
+                pending_help_id=None,
+                status_label="RUNNING",
+            )
             continue
 
         # Worker ha completato senza HELP_REQUEST -> Section 5 ("Finish on evidence")

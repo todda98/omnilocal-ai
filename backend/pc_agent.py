@@ -628,6 +628,182 @@ async def _tool_web_search(query: str) -> str:
     return _truncate(formatted)
 
 
+def _find_chromium_bin() -> Optional[str]:
+    env_bin = os.environ.get("OMNILOCAL_BROWSER_BIN", "").strip()
+    if env_bin and Path(env_bin).exists():
+        return env_bin
+    for name in ("chrome", "google-chrome", "chromium", "chromium-browser", "msedge"):
+        found = shutil.which(name)
+        if found:
+            return found
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        Path(local_app) / "ms-playwright" if local_app else None,
+        Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+        Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+        Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+        Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    ]
+    pw_root = candidates[0]
+    if pw_root and pw_root.exists():
+        for exe in sorted(pw_root.glob("**/chrome-headless-shell*.exe"), reverse=True):
+            return str(exe)
+        for exe in sorted(pw_root.glob("**/chrome.exe"), reverse=True):
+            return str(exe)
+        for exe in sorted(pw_root.glob("**/chrome-headless-shell"), reverse=True):
+            return str(exe)
+    for c in candidates[1:]:
+        if c and c.exists():
+            return str(c)
+    return None
+
+
+def _tool_browser_inspect_sync(
+    target: str,
+    width: int = 1280,
+    height: int = 760,
+    wait_ms: int = 1200,
+    save_screenshot: bool = True,
+) -> str:
+    raw = (target or "").strip().strip('"').strip("'")
+    if not raw:
+        return "ERROR: target URL or workspace HTML path is required."
+    if raw.startswith(("http://", "https://", "file://")):
+        url = raw
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw)[:36].strip("_") or "page"
+    else:
+        resolved = _resolve_path(raw)
+        if not resolved.exists() or not resolved.is_file():
+            return f"ERROR: Local file not found: {resolved}"
+        try:
+            rel_workspace = resolved.resolve().relative_to(DEFAULT_CWD.resolve()).as_posix()
+            url = resolved.resolve().as_uri()
+            slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", rel_workspace)[:36].strip("_") or "local"
+        except ValueError:
+            url = resolved.resolve().as_uri()
+            slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", resolved.name)[:36].strip("_") or "local"
+
+    browser_bin = _find_chromium_bin()
+    if not browser_bin:
+        return "ERROR: No headless Chrome/Edge binary found on host."
+
+    previews_dir = DEFAULT_CWD / "scratch" / "_previews"
+    previews_dir.mkdir(parents=True, exist_ok=True)
+    ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
+    shot_file = previews_dir / f"{ts_tag}_{slug}.png"
+    rel_shot = shot_file.relative_to(DEFAULT_CWD).as_posix()
+
+    w = max(360, min(int(width or 1280), 1920))
+    h = max(360, min(int(height or 760), 1440))
+    delay = max(250, min(int(wait_ms or 1200), 8000))
+
+    node_bin = shutil.which("node")
+    cdp_result: Optional[Dict[str, Any]] = None
+    if node_bin:
+        node_script = (
+            "const { spawn } = require('child_process');\n"
+            "const fs = require('fs');\n"
+            "const bin = process.argv[1], targetUrl = process.argv[2], outPng = process.argv[3];\n"
+            "const w = Number(process.argv[4]), h = Number(process.argv[5]), delay = Number(process.argv[6]), wantShot = process.argv[7] === '1';\n"
+            "const profileDir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'omni_cdp_'));\n"
+            "const proc = spawn(bin, ['--headless', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=0', `--window-size=${w},${h}`, `--user-data-dir=${profileDir}`, 'about:blank'], { stdio: ['ignore', 'pipe', 'pipe'] });\n"
+            "let wsEndpoint = null, done = false;\n"
+            "const cleanup = (obj) => { if (done) return; done = true; try { proc.kill('SIGKILL'); } catch {} try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {} console.log(JSON.stringify(obj)); process.exit(0); };\n"
+            "const timer = setTimeout(() => cleanup({ ok: false, error: 'CDP timeout' }), Math.max(15000, delay + 10000));\n"
+            "const onData = async (chunk) => {\n"
+            "  const m = chunk.toString().match(/DevTools listening on (ws:\\/\\/[^\\s]+)/);\n"
+            "  if (!m || wsEndpoint) return;\n"
+            "  wsEndpoint = m[1];\n"
+            "  try {\n"
+            "    const portUrl = wsEndpoint.replace(/^ws:\\/\\/([^/]+).*$/, 'http://$1/json/list');\n"
+            "    const targets = await (await fetch(portUrl)).json();\n"
+            "    const pageTarget = targets.find(t => t.type === 'page') || targets[0];\n"
+            "    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);\n"
+            "    let seq = 1;\n"
+            "    const pending = new Map();\n"
+            "    const consoleErrors = [];\n"
+            "    const exceptions = [];\n"
+            "    const send = (method, params = {}) => new Promise((res, rej) => {\n"
+            "      const id = seq++; pending.set(id, { res, rej });\n"
+            "      ws.send(JSON.stringify({ id, method, params }));\n"
+            "    });\n"
+            "    ws.onmessage = (ev) => {\n"
+            "      const msg = JSON.parse(ev.data);\n"
+            "      if (msg.id && pending.has(msg.id)) { const p = pending.get(msg.id); pending.delete(msg.id); msg.error ? p.rej(msg.error) : p.res(msg.result); }\n"
+            "      if (msg.method === 'Runtime.exceptionThrown') { const d = msg.params?.exceptionDetails; exceptions.push((d?.exception?.description || d?.text || 'Uncaught exception').slice(0, 300)); }\n"
+            "      if (msg.method === 'Runtime.consoleAPICalled' && (msg.params?.type === 'error' || msg.params?.type === 'assert')) {\n"
+            "        consoleErrors.push((msg.params.args || []).map(a => a.value || a.description || '').join(' ').slice(0, 260));\n"
+            "      }\n"
+            "    };\n"
+            "    ws.onopen = async () => {\n"
+            "      await send('Page.enable'); await send('Runtime.enable');\n"
+            "      await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });\n"
+            "      await send('Page.navigate', { url: targetUrl });\n"
+            "      await new Promise(r => setTimeout(r, delay));\n"
+            "      const evalRes = await send('Runtime.evaluate', { expression: '(() => ({ title: document.title || \"\", text: (document.body?.innerText || \"\").trim().slice(0, 1400), url: location.href }))()', returnByValue: true });\n"
+            "      let shotSaved = false;\n"
+            "      if (wantShot) {\n"
+            "        const cap = await send('Page.captureScreenshot', { format: 'png' });\n"
+            "        if (cap?.data) { fs.writeFileSync(outPng, Buffer.from(cap.data, 'base64')); shotSaved = true; }\n"
+            "      }\n"
+            "      clearTimeout(timer);\n"
+            "      try { ws.close(); } catch {}\n"
+            "      cleanup({ ok: true, title: evalRes?.result?.value?.title || '', final_url: evalRes?.result?.value?.url || targetUrl, text_excerpt: evalRes?.result?.value?.text || '', console_errors: consoleErrors.slice(0, 12), exceptions: exceptions.slice(0, 12), screenshot_saved: shotSaved });\n"
+            "    };\n"
+            "    ws.onerror = () => { clearTimeout(timer); cleanup({ ok: false, error: 'WS error' }); };\n"
+            "  } catch (err) { clearTimeout(timer); cleanup({ ok: false, error: String(err) }); }\n"
+            "};\n"
+            "proc.stderr.on('data', onData); proc.stdout.on('data', onData);\n"
+        )
+        try:
+            proc_res = subprocess.run(
+                [node_bin, "-e", node_script, browser_bin, url, str(shot_file), str(w), str(h), str(delay), "1" if save_screenshot else "0"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=22,
+            )
+            last_line = (proc_res.stdout or "").strip().splitlines()[-1] if (proc_res.stdout or "").strip() else ""
+            if last_line.startswith("{"):
+                cdp_result = json.loads(last_line)
+        except Exception:
+            cdp_result = None
+
+    if not cdp_result or not cdp_result.get("ok"):
+        try:
+            cmd = [browser_bin, "--headless", "--disable-gpu", f"--window-size={w},{h}"]
+            if save_screenshot:
+                cmd.append(f"--screenshot={shot_file}")
+            cmd.append(url)
+            subprocess.run(cmd, capture_output=True, text=True, timeout=18)
+            cdp_result = {
+                "ok": True,
+                "title": slug,
+                "final_url": url,
+                "text_excerpt": "(Rendered via headless screenshot fallback)",
+                "console_errors": [],
+                "exceptions": [],
+                "screenshot_saved": shot_file.exists(),
+            }
+        except Exception as exc:
+            return f"ERROR running headless browser on {url}: {exc}"
+
+    out: Dict[str, Any] = {
+        "target": target,
+        "url": cdp_result.get("final_url", url),
+        "title": cdp_result.get("title", ""),
+        "console_errors": cdp_result.get("console_errors", []),
+        "exceptions": cdp_result.get("exceptions", []),
+        "text_excerpt": _truncate(str(cdp_result.get("text_excerpt", "")), 1400),
+    }
+    if save_screenshot and shot_file.exists():
+        out["screenshot_path"] = rel_shot
+        out["screenshot_url"] = f"/api/workspace/raw/{rel_shot}"
+    return json.dumps(out, ensure_ascii=False, indent=2)
+
+
 def _tool_fetch_url_sync(url: str) -> str:
     target = (url or "").strip()
     if not (target.startswith("http://") or target.startswith("https://")):
@@ -690,7 +866,7 @@ def classify_intent(
         return "chat_direct"
 
     has_pc_keywords = bool(re.search(
-        r"(\b(pc|computer|host|sistema|hardware|file|cartell[ae]|directory|leggimi|leggi il|scrivi un file|modifica il|crea il|elimina|esegui|lancia|comando|powershell|bash|terminale|cmd|rete|porta|porte|firewall|tailscale|vram|gpu|cpu|ram|disco|dischi|processi|servizi|log|crash|traceback|errore|repository|repo|git|build|apk|android|adb|telefono collegato|sicurezza della|audit|omnilocal|pc_agent)\b|[a-z]:\\|~/|\.(py|tsx?|jsx?|json|ya?ml|md|bat|ps1|sh|sql)\b)",
+        r"(\b(pc|computer|host|sistema|hardware|file|cartell[ae]|directory|leggimi|leggi il|scrivi un file|modifica il|crea il|elimina|esegui|lancia|comando|powershell|bash|terminale|cmd|rete|porta|porte|firewall|tailscale|vram|gpu|cpu|ram|disco|dischi|processi|servizi|log|crash|traceback|errore|repository|repo|git|build|apk|android|adb|telefono collegato|sicurezza della|audit|omnilocal|pc_agent|apri|anteprima|browser|screenshot|ispeziona visivamente)\b|[a-z]:\\|~/|\.(py|tsx?|jsx?|html?|png|jpe?g|webp|svg|json|ya?ml|md|bat|ps1|sh|sql)\b)",
         lower,
     ))
     if agent_mode_enabled and has_pc_keywords:
@@ -854,6 +1030,24 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                     "url": {"type": "string", "description": "Full http:// or https:// URL to fetch."}
                 },
                 "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_inspect",
+            "description": "Render any webpage URL (http/https) or local workspace HTML file in a real headless Chromium browser to capture a PNG screenshot (shown directly in OmniLocal chat), read rendered text, and detect real JavaScript console errors or uncaught exceptions.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "http(s) URL or local workspace HTML path (e.g. 'scratch/sistema_solare/index.html')."},
+                    "width": {"type": "integer", "description": "Viewport width in px (default 1280)."},
+                    "height": {"type": "integer", "description": "Viewport height in px (default 760)."},
+                    "wait_ms": {"type": "integer", "description": "Wait duration after navigation in ms (default 1200)."},
+                    "save_screenshot": {"type": "boolean", "description": "Save a PNG screenshot under scratch/_previews/ (default true)."},
+                },
+                "required": ["target"],
             },
         },
     },
@@ -1151,6 +1345,15 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
         return await _tool_web_search(str(args.get("query", "")))
     if name == "fetch_url":
         return await asyncio.to_thread(_tool_fetch_url_sync, str(args.get("url", "")))
+    if name == "browser_inspect":
+        return await asyncio.to_thread(
+            _tool_browser_inspect_sync,
+            str(args.get("target", "")),
+            args.get("width", 1280),
+            args.get("height", 760),
+            args.get("wait_ms", 1200),
+            bool(args.get("save_screenshot", True)),
+        )
     if name == "save_memory":
         def _do_save():
             res = memory_manager.store_memory(
@@ -1263,7 +1466,8 @@ def build_agent_system_addition(allow_web_search: bool, access_level: str = "ful
         "1. PRIORITA ALL'ULTIMO MESSAGGIO: Se l'utente corregge l'argomento, abbandona subito il vecchio argomento in cronologia e rispondi solo al nuovo.\n"
         "- CONTESTO WORKSPACE vs CHAT GENERALE: NON chiamare tool sui file (`list_dir`, `read_file`, `grep_search`, `network_security_audit`) per domande generali o esterne se l'utente non nomina file, codice, PC o questo progetto.\n"
         f"{web_note}"
-        "2. Quando operi su PC/file/rete/codice: concatena più chiamate (`get_system_info`, `network_security_audit`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`, `delegate_subagent`) finché non hai verificato ogni dettaglio reale.\n"
+        "2. Quando operi su PC/file/rete/codice/pagine web: concatena più chiamate (`get_system_info`, `network_security_audit`, `browser_inspect`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`, `delegate_subagent`) finché non hai verificato ogni dettaglio reale.\n"
+        "   - Quando crei o modifichi una pagina HTML/SVG/web app, usa `browser_inspect` per verificare zero errori console JS e mostrare uno screenshot reale all'utente.\n"
         f"3. Non inventare mai output, file, prezzi o date precedenti al {year_str} spacciandole per attuali.\n"
         "4. Rispondi in italiano in modo diretto, preciso e concreto."
     )
@@ -1313,8 +1517,13 @@ async def run_subagent(
 
 def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int = 14000) -> List[Dict[str, Any]]:
     """Compatta automaticamente i risultati tool meno recenti per evitare overflow del context window (es. 8K/16K)."""
+    def content_size(val: Any) -> int:
+        if isinstance(val, list):
+            return sum(len(str(p.get("text", ""))) if isinstance(p, dict) and p.get("type") == "text" else 1200 for p in val)
+        return len(str(val or ""))
+
     def total_len(items: List[Dict[str, Any]]) -> int:
-        return sum(len(str(m.get("content") or "")) + len(str(m.get("tool_calls") or "")) for m in items)
+        return sum(content_size(m.get("content")) + len(str(m.get("tool_calls") or "")) for m in items)
 
     compacted = [dict(m) for m in msgs]
     if total_len(compacted) <= max_total_chars:
@@ -1376,7 +1585,7 @@ async def stream_agent_chat(
     req_headers = dict(extra_headers or {"Content-Type": "application/json"})
     working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
     if web_focus and allow_web_search:
-        active_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in ("web_search", "fetch_url")]
+        active_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in ("web_search", "fetch_url", "browser_inspect")]
     else:
         active_tools = [
             t
@@ -1445,7 +1654,14 @@ async def stream_agent_chat(
                     if resp.status_code != 200:
                         err_body = await resp.aread()
                         err_msg = err_body.decode(errors="ignore")
+                        has_multimodal = any(isinstance(m.get("content"), list) for m in working_messages)
                         if attempt == 0 and "exceed_context_size_error" in err_msg:
+                            retry_after_compact = True
+                        elif attempt == 0 and resp.status_code in (400, 422) and has_multimodal:
+                            for m in working_messages:
+                                if isinstance(m.get("content"), list):
+                                    parts_txt = [str(p.get("text", "")) for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"]
+                                    m["content"] = ("\n".join(parts_txt).strip() + "\n[Nota: immagine allegata non supportata in input vision da questo modello solo-testo]").strip()
                             retry_after_compact = True
                         else:
                             yield {"type": "content", "text": f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"}

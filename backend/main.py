@@ -3,6 +3,7 @@ import base64
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import re
 import shutil
@@ -11,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
+from pydantic import BaseModel, Field
+
 logger = logging.getLogger("unsloth_phone")
 
 import httpx
@@ -18,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel as _UnusedBaseModelAlias  # mantenuto retrocompatibile
 
 from database import (
     init_db,
@@ -294,6 +297,14 @@ class SettingsUpdateRequest(BaseModel):
     loop_worker_provider: str = "auto"
     loop_max_corrections: int = 2
 
+class ChatAttachment(BaseModel):
+    name: str
+    kind: str = "file"  # "image" | "text" | "binary"
+    mime: Optional[str] = None
+    text_content: Optional[str] = None
+    data_url: Optional[str] = None
+
+
 class ChatMessageRequest(BaseModel):
     message: str
     model: Optional[str] = None
@@ -304,6 +315,7 @@ class ChatMessageRequest(BaseModel):
     reasoning_effort: Optional[str] = None
     voice_mode: bool = False
     language: Optional[str] = None
+    attachments: List[ChatAttachment] = Field(default_factory=list)
 
 def get_gpu_status() -> Dict[str, Any]:
     tel = llama_manager.get_gpu_telemetry()
@@ -576,6 +588,166 @@ def api_submit_loop_reply(req: LoopReplyRequest):
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+_LATEST_EXTENSION_CLIP: Optional[Dict[str, Any]] = None
+_BLOCKED_WS_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__"}
+_BLOCKED_WS_FILES = {".env", "omnilocal.db", "omnilocal.db-wal", "omnilocal.db-shm"}
+
+
+def _resolve_workspace_safe(raw_path: str) -> tuple[Path, str]:
+    cleaned = (raw_path or "").strip().strip('"').strip("'")
+    if cleaned.lower().startswith("file:///"):
+        cleaned = cleaned[8:]
+        if not re.match(r"^[a-zA-Z]:[/\\]", cleaned):
+            cleaned = "/" + cleaned
+    cleaned = cleaned.replace("\\", "/")
+    root = pc_agent.DEFAULT_CWD.resolve()
+    cand = Path(cleaned)
+    target = cand.resolve() if cand.is_absolute() else (root / cleaned.lstrip("/")).resolve()
+    try:
+        rel = target.relative_to(root).as_posix()
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Percorso fuori dal workspace OmniLocal.")
+    parts_lower = {p.lower() for p in Path(rel).parts}
+    if parts_lower & _BLOCKED_WS_PARTS or target.name.lower() in _BLOCKED_WS_FILES or target.suffix.lower() in (".pem", ".key", ".sqlite", ".db"):
+        raise HTTPException(status_code=403, detail="Accesso negato a file sensibile o di ambiente.")
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"File non trovato: {rel}")
+    return target, rel
+
+
+def _classify_workspace_kind(path_obj: Path) -> str:
+    ext = path_obj.suffix.lower()
+    if ext in (".html", ".htm"):
+        return "html"
+    if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp", ".ico"):
+        return "image"
+    if ext in (".md", ".markdown"):
+        return "markdown"
+    if ext in (".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".css", ".scss", ".txt", ".log", ".yaml", ".yml", ".toml", ".xml", ".sh", ".ps1", ".bat", ".sql", ".csv"):
+        return "code"
+    return "binary"
+
+
+def _save_data_url_upload(data_url: str, orig_name: str) -> Optional[str]:
+    m = re.match(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", (data_url or "").strip(), re.DOTALL)
+    if not m:
+        return None
+    mime_t, b64_payload = m.group(1).lower(), m.group(2)
+    ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/svg+xml": ".svg"}
+    ext = ext_map.get(mime_t, ".png")
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(orig_name or "image").stem)[:36].strip("_") or "upload"
+    ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:20]
+    up_dir = pc_agent.DEFAULT_CWD / "scratch" / "_uploads"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    out_file = up_dir / f"{ts_tag}_{safe_stem}{ext}"
+    out_file.write_bytes(base64.b64decode(b64_payload))
+    return out_file.relative_to(pc_agent.DEFAULT_CWD).as_posix()
+
+
+@app.get("/api/workspace/file")
+def api_get_workspace_file(path: str):
+    target, rel = _resolve_workspace_safe(path)
+    kind = _classify_workspace_kind(target)
+    mime_type, _ = mimetypes.guess_type(str(target))
+    raw_url = f"/api/workspace/raw/{rel}"
+    content: Optional[str] = None
+    if kind in ("html", "markdown", "code") or target.suffix.lower() == ".svg":
+        content = target.read_text(encoding="utf-8", errors="replace")[:250_000]
+    return {
+        "ok": True,
+        "path": str(target),
+        "rel_path": rel,
+        "name": target.name,
+        "ext": target.suffix.lower(),
+        "mime": mime_type or "application/octet-stream",
+        "size": target.stat().st_size,
+        "kind": kind,
+        "raw_url": raw_url,
+        "content": content,
+    }
+
+
+@app.get("/api/workspace/raw/{rel_path:path}")
+def api_serve_workspace_raw(rel_path: str):
+    target, _ = _resolve_workspace_safe(rel_path)
+    mime_type, _ = mimetypes.guess_type(str(target))
+    if target.suffix.lower() in (".html", ".htm"):
+        mime_type = "text/html; charset=utf-8"
+    elif target.suffix.lower() == ".svg":
+        mime_type = "image/svg+xml"
+    elif target.suffix.lower() in (".js", ".mjs"):
+        mime_type = "application/javascript; charset=utf-8"
+    elif target.suffix.lower() == ".css":
+        mime_type = "text/css; charset=utf-8"
+    return FileResponse(
+        str(target),
+        media_type=mime_type or "application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/workspace/recent")
+def api_list_recent_workspace_files(limit: int = 24):
+    scratch_dir = (pc_agent.DEFAULT_CWD / "scratch").resolve()
+    items: List[Dict[str, Any]] = []
+    if scratch_dir.exists():
+        for root_p, dirnames, filenames in os.walk(scratch_dir):
+            dirnames[:] = [d for d in dirnames if not d.startswith("_") and d not in _BLOCKED_WS_PARTS]
+            for fn in filenames:
+                fp = Path(root_p) / fn
+                if fp.suffix.lower() in (".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".py", ".md"):
+                    try:
+                        rel = fp.resolve().relative_to(pc_agent.DEFAULT_CWD.resolve()).as_posix()
+                        st = fp.stat()
+                        items.append({
+                            "name": fn,
+                            "rel_path": rel,
+                            "kind": _classify_workspace_kind(fp),
+                            "size": st.st_size,
+                            "mtime": st.st_mtime,
+                            "raw_url": f"/api/workspace/raw/{rel}",
+                        })
+                    except OSError:
+                        pass
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    return {"files": items[: max(1, min(limit, 50))]}
+
+
+class ExtensionClipRequest(BaseModel):
+    title: str = ""
+    url: str = ""
+    selection: str = ""
+    text: str = ""
+    screenshot_data_url: Optional[str] = None
+
+
+@app.post("/api/extension/clip")
+def api_extension_clip(req: ExtensionClipRequest):
+    global _LATEST_EXTENSION_CLIP
+    shot_rel: Optional[str] = None
+    if req.screenshot_data_url:
+        try:
+            shot_rel = _save_data_url_upload(req.screenshot_data_url, "tab_capture.png")
+        except Exception:
+            shot_rel = None
+    _LATEST_EXTENSION_CLIP = {
+        "id": datetime.now().strftime("%Y%m%d%H%M%S%f"),
+        "title": (req.title or "").strip()[:300],
+        "url": (req.url or "").strip()[:1200],
+        "selection": (req.selection or "").strip()[:8000],
+        "text": (req.text or "").strip()[:24000],
+        "screenshot_rel_path": shot_rel,
+        "screenshot_url": f"/api/workspace/raw/{shot_rel}" if shot_rel else None,
+        "captured_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    return {"success": True, "clip": _LATEST_EXTENSION_CLIP}
+
+
+@app.get("/api/extension/latest")
+def api_extension_latest():
+    return {"clip": _LATEST_EXTENSION_CLIP}
 
 @app.get("/api/models")
 async def list_available_models():
@@ -1022,8 +1194,37 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     agent_access_level = "standard" if str(raw_access).lower() == "standard" else "full"
     restriction_level = global_settings.get("restriction_level", "uncensored")
 
+    # Processa eventuali file/immagini allegati in modo agnostico rispetto al modello attivo
+    uploaded_image_entries: List[Dict[str, str]] = []
+    text_attachment_blocks: List[str] = []
+    user_db_suffixes: List[str] = []
+    for att in (req.attachments or [])[:6]:
+        if att.kind == "image" and att.data_url:
+            saved_rel = None
+            try:
+                saved_rel = _save_data_url_upload(att.data_url, att.name)
+            except Exception:
+                saved_rel = None
+            uploaded_image_entries.append({
+                "name": att.name,
+                "data_url": att.data_url,
+                "rel_path": saved_rel or "",
+            })
+            if saved_rel:
+                user_db_suffixes.append(f"![{att.name}](/api/workspace/raw/{saved_rel})")
+            else:
+                user_db_suffixes.append(f"🖼️ `{att.name}`")
+        elif att.text_content:
+            snippet = att.text_content[:28000]
+            text_attachment_blocks.append(f"[ALLEGATO '{att.name}']:\n```\n{snippet}\n```")
+            user_db_suffixes.append(f"📎 `{att.name}`")
+
+    db_user_content = req.message
+    if user_db_suffixes:
+        db_user_content = (req.message.rstrip() + "\n\n" + "\n".join(user_db_suffixes)).strip()
+
     # 1. Salva il messaggio dell'utente nel DB prima dello stream
-    add_message(conv_id, role="user", content=req.message, model=req.model or conv["model"])
+    add_message(conv_id, role="user", content=db_user_content, model=req.model or conv["model"])
 
     existing_messages = get_messages(conv_id)
     if len(existing_messages) <= 2 and conv["title"] in ("Nuova Chat", "Nuova conversazione"):
@@ -1255,7 +1456,20 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         else:
             enriched_user_message = f"{effective_prompt}{correction_hint}"
 
-        llm_messages.append({"role": "user", "content": enriched_user_message})
+        if text_attachment_blocks:
+            enriched_user_message = enriched_user_message + "\n\n" + "\n\n".join(text_attachment_blocks)
+        if uploaded_image_entries:
+            paths_note = "\n".join(
+                f"- {img['name']}" + (f" (salvata nel workspace: `{img['rel_path']}`)" if img["rel_path"] else "")
+                for img in uploaded_image_entries
+            )
+            enriched_user_message = enriched_user_message + f"\n\n[IMMAGINI ALLEGATE DALL'UTENTE]:\n{paths_note}"
+            user_payload_content: Any = [{"type": "text", "text": enriched_user_message}]
+            for img in uploaded_image_entries:
+                user_payload_content.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
+            llm_messages.append({"role": "user", "content": user_payload_content})
+        else:
+            llm_messages.append({"role": "user", "content": enriched_user_message})
 
         try:
             if slash_meta and slash_meta.get("command") == "loop":
@@ -1331,12 +1545,29 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     payload["chat_template_kwargs"] = chat_kwargs
 
                 async with httpx.AsyncClient(timeout=180.0) as client:
-                    async with client.stream(
+                    stream_ctx = client.stream(
                         "POST",
                         f"{llm_target['v1_url']}/chat/completions",
                         json=payload,
                         headers=llm_target["headers"],
-                    ) as response:
+                    )
+                    response = await stream_ctx.__aenter__()
+                    if response.status_code in (400, 422) and isinstance(llm_messages[-1].get("content"), list):
+                        await stream_ctx.__aexit__(None, None, None)
+                        fallback_msgs = list(llm_messages)
+                        fallback_msgs[-1] = {
+                            "role": "user",
+                            "content": enriched_user_message + "\n[Nota: immagine allegata non supportata in input vision dal modello attivo]",
+                        }
+                        payload["messages"] = fallback_msgs
+                        stream_ctx = client.stream(
+                            "POST",
+                            f"{llm_target['v1_url']}/chat/completions",
+                            json=payload,
+                            headers=llm_target["headers"],
+                        )
+                        response = await stream_ctx.__aenter__()
+                    try:
                         if response.status_code != 200:
                             err_text = await response.aread()
                             yield f"data: {json.dumps({'type': 'error', 'error': f'HTTP {response.status_code}: {err_text.decode()}'})}\n\n"
@@ -1385,6 +1616,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                                             yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
                                 except Exception:
                                     pass
+                    finally:
+                        await stream_ctx.__aexit__(None, None, None)
 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"

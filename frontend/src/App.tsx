@@ -462,6 +462,12 @@ export default function App() {
             onOpenVoiceLive={() => setVoiceLiveOpen(true)}
             onSendMessage={handleSendMessage}
             onStopStreaming={handleStopStreaming}
+            attachments={chatState.attachments}
+            onAddFiles={chatState.addAttachments}
+            onRemoveAttachment={chatState.removeAttachment}
+            extensionClip={chatState.extensionClip}
+            onAttachExtensionClip={chatState.attachExtensionClip}
+            onDismissExtensionClip={chatState.dismissExtensionClip}
           />
         )}
 

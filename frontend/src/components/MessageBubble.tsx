@@ -1,10 +1,13 @@
 import React from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, Square, Volume2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Square, Volume2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { GlobalSettings, Message } from '../types';
 import { GeminiSparkle } from './GeminiSparkle';
 import { ToolTraceList } from './ToolTraceList';
+
+const WORKSPACE_FILE_RE =
+  /^(?:file:\/\/\/|[a-zA-Z]:[/\\]|scratch\/|backend\/|frontend\/|agent-loop\/|chrome-extension\/)?[^\s"'<>]+?\.(html?|png|jpe?g|webp|gif|svg|py|tsx?|jsx?|css|json|md|txt|csv|sql|yaml|yml|sh|ps1)$/i;
 
 interface MessageBubbleProps {
   msg: Message;
@@ -17,6 +20,8 @@ interface MessageBubbleProps {
   onCopy: (text: string, id: string) => void;
   speakingMsgId: string | null;
   onSpeakText: (msgId: string, text: string) => void;
+  getApi?: (path: string) => string;
+  onPreviewPath?: (path: string) => void;
 }
 
 export function MessageBubble({
@@ -30,12 +35,32 @@ export function MessageBubble({
   onCopy,
   speakingMsgId,
   onSpeakText,
+  getApi,
+  onPreviewPath,
 }: MessageBubbleProps) {
+  const resolveUrl = (p: string) => (getApi && p.startsWith('/') ? getApi(p) : p);
   return (
     <div className={`max-w-3xl mx-auto w-full flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
       {msg.role === 'user' ? (
-        <div className="max-w-[85%] md:max-w-[75%] rounded-3xl rounded-br-md px-5 py-3 text-[15px] leading-relaxed bg-[#18181B] text-white shadow-xs select-text">
-          {msg.content}
+        <div className="max-w-[85%] md:max-w-[75%] rounded-3xl rounded-br-md px-5 py-3 text-[15px] leading-relaxed bg-[#18181B] text-white shadow-xs select-text prose prose-invert max-w-none [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mt-2">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              img({ src, alt }: any) {
+                const url = resolveUrl(String(src || ''));
+                return (
+                  <img
+                    src={url}
+                    alt={alt || 'Immagine allegata'}
+                    onClick={() => onPreviewPath && src && onPreviewPath(String(src).replace(/^\/api\/workspace\/raw\//, ''))}
+                    className="max-h-56 rounded-xl border border-white/15 cursor-pointer"
+                  />
+                );
+              },
+            }}
+          >
+            {msg.content}
+          </ReactMarkdown>
         </div>
       ) : (
         <div className="w-full flex items-start gap-3 sm:gap-4 text-[15px] text-zinc-900">
@@ -48,6 +73,8 @@ export function MessageBubble({
               prefix={msg.id}
               expandedTools={expandedTools}
               setExpandedTools={setExpandedTools}
+              getApi={getApi}
+              onPreviewPath={onPreviewPath}
             />
 
             {settings.reasoning_effort !== 'off' && msg.reasoning_content && (
@@ -105,10 +132,62 @@ export function MessageBubble({
                         </div>
                       );
                     }
+                    const rawInline = String(children).trim();
+                    if (onPreviewPath && WORKSPACE_FILE_RE.test(rawInline) && !rawInline.includes('\n')) {
+                      const isImg = /\.(png|jpe?g|webp|gif|svg)$/i.test(rawInline);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewPath(rawInline)}
+                          className="inline-flex items-center gap-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-md text-[#1D4ED8] font-mono text-[12.5px] cursor-pointer align-baseline mx-0.5"
+                          title={`Apri anteprima: ${rawInline}`}
+                        >
+                          {isImg ? <ImageIcon className="h-3 w-3 shrink-0" /> : <FileCode2 className="h-3 w-3 shrink-0" />}
+                          <span className="break-all sm:break-words">{children}</span>
+                        </button>
+                      );
+                    }
                     return (
                       <code className="bg-[#EFECE6] border border-[#E2DDD4] px-1.5 py-0.5 rounded-md text-[#1D4ED8] font-mono text-[13px] break-all sm:break-words" {...props}>
                         {children}
                       </code>
+                    );
+                  },
+                  img({ src, alt }: any) {
+                    const url = resolveUrl(String(src || ''));
+                    const rel = String(src || '').replace(/^\/api\/workspace\/raw\//, '');
+                    return (
+                      <img
+                        src={url}
+                        alt={alt || 'Immagine'}
+                        onClick={() => onPreviewPath && rel && onPreviewPath(rel)}
+                        className="my-2 max-h-80 rounded-2xl border border-[#E2DDD4] shadow-xs cursor-pointer bg-white"
+                      />
+                    );
+                  },
+                  a({ href, children, ...props }: any) {
+                    const hrefStr = String(href || '');
+                    const isWs =
+                      hrefStr.startsWith('/api/workspace/raw/') ||
+                      hrefStr.startsWith('file:///') ||
+                      WORKSPACE_FILE_RE.test(hrefStr);
+                    if (onPreviewPath && isWs) {
+                      const target = hrefStr.replace(/^\/api\/workspace\/raw\//, '');
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewPath(target)}
+                          className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 underline font-medium cursor-pointer"
+                        >
+                          <span>{children}</span>
+                          <ExternalLink className="h-3 w-3 inline shrink-0" />
+                        </button>
+                      );
+                    }
+                    return (
+                      <a href={href} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline" {...props}>
+                        {children}
+                      </a>
                     );
                   },
                 }}

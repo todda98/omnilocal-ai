@@ -10,6 +10,13 @@ export interface ChatRequestPayload {
   agent_access_level: 'standard' | 'full';
   reasoning_effort: string;
   voice_mode: boolean;
+  attachments?: Array<{
+    name: string;
+    kind: string;
+    mime?: string;
+    text_content?: string;
+    data_url?: string;
+  }>;
 }
 
 /**

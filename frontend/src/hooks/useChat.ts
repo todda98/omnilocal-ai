@@ -1,6 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  ChatAttachmentItem,
   Conversation,
+  ExtensionClipItem,
   GlobalSettings,
   Message,
   MessageTelemetry,
@@ -62,10 +64,118 @@ export function useChat(deps: {
   const [editTitleValue, setEditTitleValue] = useState('');
   const [slashManualOpen, setSlashManualOpen] = useState(false);
   const [slashActiveIdx, setSlashActiveIdx] = useState(0);
+  const [attachments, setAttachments] = useState<ChatAttachmentItem[]>([]);
+  const [extensionClip, setExtensionClip] = useState<ExtensionClipItem | null>(null);
+  const [dismissedClipId, setDismissedClipId] = useState<string | null>(null);
 
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const pollExtensionClip = useCallback(async () => {
+    try {
+      const res = await fetch(getApi('/api/extension/latest'));
+      if (!res.ok) return;
+      const data = await res.json();
+      const clip: ExtensionClipItem | null = data?.clip || null;
+      if (clip && clip.id !== dismissedClipId) {
+        setExtensionClip(clip);
+      }
+    } catch {
+      // ignora errori di rete transitori
+    }
+  }, [getApi, dismissedClipId]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void pollExtensionClip();
+    }, 400);
+    const timer = window.setInterval(() => {
+      void pollExtensionClip();
+    }, 5000);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(timer);
+    };
+  }, [pollExtensionClip]);
+
+  const addAttachments = useCallback((files: FileList | File[]) => {
+    const list = Array.from(files || []).slice(0, 6);
+    for (const file of list) {
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
+      if (isImg) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+          if (!dataUrl) return;
+          setAttachments(prev =>
+            prev.slice(0, 5).concat({
+              id,
+              name: file.name,
+              kind: 'image',
+              mime: file.type || 'image/png',
+              size: file.size,
+              data_url: dataUrl,
+            }),
+          );
+        };
+        reader.readAsDataURL(file);
+      } else {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const rawTxt = typeof reader.result === 'string' ? reader.result : '';
+          setAttachments(prev =>
+            prev.slice(0, 5).concat({
+              id,
+              name: file.name,
+              kind: 'text',
+              mime: file.type || 'text/plain',
+              size: file.size,
+              text_content: rawTxt.slice(0, 40000),
+            }),
+          );
+        };
+        reader.readAsText(file.slice(0, 260_000));
+      }
+    }
+  }, []);
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments(prev => prev.filter(a => a.id !== id));
+  }, []);
+
+  const attachExtensionClip = useCallback(() => {
+    if (!extensionClip) return;
+    const textBody = [
+      `Titolo: ${extensionClip.title || '-'}`,
+      `URL: ${extensionClip.url || '-'}`,
+      extensionClip.selection ? `Selezione:\n${extensionClip.selection}` : '',
+      extensionClip.text ? `Contenuto pagina:\n${extensionClip.text.slice(0, 18000)}` : '',
+      extensionClip.screenshot_rel_path ? `Screenshot salvato in workspace: ${extensionClip.screenshot_rel_path}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    setAttachments(prev =>
+      prev.slice(0, 5).concat({
+        id: `ext-${extensionClip.id}`,
+        name: `${(extensionClip.title || 'pagina_web').slice(0, 28)}.md`,
+        kind: 'text',
+        mime: 'text/markdown',
+        size: textBody.length,
+        text_content: textBody,
+      }),
+    );
+    setDismissedClipId(extensionClip.id);
+    setExtensionClip(null);
+    chatInputRef.current?.focus();
+  }, [extensionClip]);
+
+  const dismissExtensionClip = useCallback(() => {
+    if (extensionClip) setDismissedClipId(extensionClip.id);
+    setExtensionClip(null);
+  }, [extensionClip]);
 
   const fetchConversations = async () => {
     try {
@@ -216,8 +326,10 @@ export function useChat(deps: {
   };
 
   const handleSendMessage = async (textToSend?: string) => {
-    const text = (textToSend || inputText).trim();
-    if (!text || isStreaming) return;
+    const rawTyped = (textToSend || inputText).trim();
+    const currentAttachments = textToSend ? [] : [...attachments];
+    if ((!rawTyped && currentAttachments.length === 0) || isStreaming) return;
+    const text = rawTyped || 'Analizza questi allegati.';
     const { autoVoiceReply: liveAutoVoice, chatTtsRef: liveChatTtsRef, setSpeakingMsgId: liveSetSpeakingMsgId } = voiceBridgeRef.current;
     if (liveAutoVoice) {
       unlockSharedAudioSync();
@@ -241,12 +353,18 @@ export function useChat(deps: {
     }
 
     setInputText('');
+    if (!textToSend) setAttachments([]);
+
+    const optimisticSuffix = currentAttachments
+      .map(att => (att.kind === 'image' && att.data_url ? `![${att.name}](${att.data_url})` : `📎 \`${att.name}\``))
+      .join('\n');
+    const optimisticContent = optimisticSuffix ? `${text}\n\n${optimisticSuffix}` : text;
 
     const tempUserMsg: Message = {
       id: `temp-${Date.now()}`,
       conversation_id: targetConvId!,
       role: 'user',
-      content: text,
+      content: optimisticContent,
       created_at: new Date().toISOString(),
     };
     setMessages(prev => [...prev, tempUserMsg]);
@@ -355,6 +473,13 @@ export function useChat(deps: {
           agent_access_level: settings.agent_access_level || 'full',
           reasoning_effort: settings.reasoning_effort,
           voice_mode: liveAutoVoice,
+          attachments: currentAttachments.map(a => ({
+            name: a.name,
+            kind: a.kind,
+            mime: a.mime,
+            text_content: a.text_content,
+            data_url: a.data_url,
+          })),
         },
         controller.signal,
       );
@@ -615,6 +740,12 @@ export function useChat(deps: {
     setSlashManualOpen,
     slashActiveIdx,
     setSlashActiveIdx,
+    attachments,
+    addAttachments,
+    removeAttachment,
+    extensionClip,
+    attachExtensionClip,
+    dismissExtensionClip,
     chatInputRef,
     messagesEndRef,
     fetchConversations,

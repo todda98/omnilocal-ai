@@ -1,0 +1,180 @@
+:root {
+  --canvas: #F7F5F0;
+  --card: #FFFFFF;
+  --secondary: #EFECE6;
+  --border: #E2DDD4;
+  --ink: #18181B;
+  --muted: #64748B;
+  --blue: #2563EB;
+  --emerald: #059669;
+  --amber: #D97706;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dot { width: 9px; height: 9px; border-radius: 999px; background: var(--amber); flex-shrink: 0; }
+.dot.online { background: var(--emerald); }
+.title { font-size: 13px; font-weight: 700; }
+.subtitle { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+
+.icon-btn {
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  border-radius: 8px;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+
+.cfg-panel {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+}
+.cfg-panel.hidden { display: none; }
+.cfg-panel label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+.cfg-panel input {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  font-size: 12px;
+}
+.cfg-actions { display: flex; gap: 6px; }
+
+.tab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #FBF9F5;
+  border-bottom: 1px solid var(--border);
+}
+.tab-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.tab-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.tab-title { font-size: 11px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab-actions { display: flex; gap: 5px; flex-shrink: 0; }
+
+.toggles {
+  display: flex;
+  gap: 12px;
+  padding: 6px 12px;
+  font-size: 11px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--border);
+}
+.chk { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+.feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.empty-note {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.msg {
+  max-width: 92%;
+  padding: 9px 12px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.msg.user {
+  align-self: flex-end;
+  background: var(--ink);
+  color: #FFFFFF;
+}
+.msg.assistant {
+  align-self: flex-start;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.composer {
+  padding: 10px 12px;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.composer textarea {
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--canvas);
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  outline: none;
+}
+.composer textarea:focus { border-color: var(--blue); }
+.composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.feedback { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+button { font-family: inherit; }
+.btn-blue, .btn-dark, .btn-light {
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.btn-blue { background: var(--blue); color: #FFF; }
+.btn-blue:disabled { opacity: 0.5; cursor: default; }
+.btn-dark { background: var(--ink); color: #FFF; }
+.btn-light { background: var(--secondary); color: var(--ink); border-color: var(--border); }
