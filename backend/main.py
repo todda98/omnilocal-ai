@@ -552,6 +552,31 @@ def api_get_agent_capabilities():
 def api_get_agent_commands():
     return {"commands": pc_agent.get_slash_commands()}
 
+
+class LoopReplyRequest(BaseModel):
+    help_id: str = "H1"
+    reply_text: str
+    loop_id: Optional[str] = None
+
+
+@app.get("/api/loop/latest")
+def api_get_latest_loop(loop_id: Optional[str] = None):
+    return supervisor_loop.get_latest_loop_snapshot(loop_id=loop_id)
+
+
+@app.post("/api/loop/reply")
+def api_submit_loop_reply(req: LoopReplyRequest):
+    try:
+        return supervisor_loop.submit_loop_reply(
+            help_id=req.help_id,
+            reply_text=req.reply_text,
+            loop_id=req.loop_id,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 @app.get("/api/models")
 async def list_available_models():
     models = []
@@ -1258,7 +1283,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result"):
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress"):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []
@@ -1286,7 +1311,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result"):
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress"):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []

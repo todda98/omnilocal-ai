@@ -382,10 +382,14 @@ export function useChat(deps: {
       let gotDone = false;
       const streamStartMs = performance.now();
       let chunkUnits = 0;
+      let toolStreamChars = 0;
 
       const refreshLiveStats = () => {
         const elapsedS = Math.max(0.1, (performance.now() - streamStartMs) / 1000);
-        const estTokens = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
+        const estTokens = Math.max(
+          chunkUnits,
+          Math.round((finalContent.length + finalReasoning.length + toolStreamChars) / 3.8),
+        );
         setStreamingStats({
           elapsedS: Number(elapsedS.toFixed(1)),
           estTokens,
@@ -415,6 +419,14 @@ export function useChat(deps: {
       await consumeSseJsonStream<ChatSseEvent>(response, data => {
         if (data.type === 'status') {
           setWebSearchProgress(data.message || '');
+        } else if (data.type === 'tool_progress') {
+          const deltaChars = Number(data.delta_chars || 0);
+          toolStreamChars += Math.max(0, deltaChars);
+          chunkUnits += Math.max(1, Math.round(deltaChars / 4));
+          const kb = (Math.max(Number(data.total_chars || 0), 0) / 1024).toFixed(1);
+          const fnName = data.name || 'tool';
+          setWebSearchProgress(`Generazione ${fnName} (${kb} KB)...`);
+          refreshLiveStats();
         } else if (data.type === 'tool_call') {
           setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
           finalTools = [
@@ -476,7 +488,10 @@ export function useChat(deps: {
         } else if (data.type === 'done') {
           gotDone = true;
           const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
-          const estTokensFallback = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
+          const estTokensFallback = Math.max(
+            chunkUnits,
+            Math.round((finalContent.length + finalReasoning.length + toolStreamChars) / 3.8),
+          );
           const resolvedTelemetry: MessageTelemetry = data.telemetry || {
             duration_s: elapsedFallback,
             completion_tokens: estTokensFallback,

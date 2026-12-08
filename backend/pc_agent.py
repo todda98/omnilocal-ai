@@ -1395,16 +1395,19 @@ async def stream_agent_chat(
     last_prompt_tokens = 0
     total_llm_gen_s = 0.0
     reported_tps_samples: List[float] = []
+    hit_max_steps = False
 
     base_char_budget = max(14000, min(int(context_window * 2.2), 110000))
 
-    async with httpx.AsyncClient(timeout=180.0) as client:
+    async with httpx.AsyncClient(timeout=300.0) as client:
         for step in range(1, max_steps + 1):
             step_text = ""
             tool_chunks: Dict[int, Dict[str, str]] = {}
             suppressed_xml_buffer = ""
             inside_xml_tool = False
             fatal_http_error = False
+            step_tool_chars = 0
+            last_reported_tool_chars = 0
 
             for attempt in range(2):
                 char_budget = base_char_budget if attempt == 0 else max(8500, base_char_budget // 2)
@@ -1427,6 +1430,8 @@ async def stream_agent_chat(
                 tool_chunks = {}
                 suppressed_xml_buffer = ""
                 inside_xml_tool = False
+                step_tool_chars = 0
+                last_reported_tool_chars = 0
                 retry_after_compact = False
                 t_step_start = time.perf_counter()
                 step_timings_tokens = 0
@@ -1488,6 +1493,9 @@ async def stream_agent_chat(
                                 yield {"type": "reasoning", "text": r_chunk}
 
                             if delta.get("tool_calls"):
+                                if ttft_s is None:
+                                    ttft_s = round(time.perf_counter() - t_overall_start, 2)
+                                active_tc_name = ""
                                 for tc in delta["tool_calls"]:
                                     idx = int(tc.get("index", 0))
                                     entry = tool_chunks.setdefault(idx, {"id": "", "name": "", "arguments": ""})
@@ -1497,7 +1505,20 @@ async def stream_agent_chat(
                                     if fn.get("name"):
                                         entry["name"] += fn["name"]
                                     if fn.get("arguments"):
-                                        entry["arguments"] += fn["arguments"]
+                                        arg_part = fn["arguments"]
+                                        entry["arguments"] += arg_part
+                                        step_tool_chars += len(arg_part)
+                                    if entry["name"]:
+                                        active_tc_name = entry["name"]
+                                if step_tool_chars - last_reported_tool_chars >= 260:
+                                    delta_c = step_tool_chars - last_reported_tool_chars
+                                    last_reported_tool_chars = step_tool_chars
+                                    yield {
+                                        "type": "tool_progress",
+                                        "name": active_tc_name or "tool",
+                                        "delta_chars": delta_c,
+                                        "total_chars": step_tool_chars,
+                                    }
 
                             if delta.get("content"):
                                 if ttft_s is None:
@@ -1664,6 +1685,7 @@ async def stream_agent_chat(
                 })
 
             if step == max_steps:
+                hit_max_steps = True
                 # Garantisce sempre una risposta finale sintetizzata sui dati gia raccolti
                 synth_messages = _compact_working_messages(
                     working_messages + [{
@@ -1712,6 +1734,7 @@ async def stream_agent_chat(
         "full_text": accumulated_final_text.strip(),
         "full_reasoning": accumulated_reasoning.strip(),
         "tool_events": tool_trace,
+        "hit_max_steps": hit_max_steps,
         "telemetry": {
             "duration_s": total_duration_s,
             "ttft_s": ttft_s,

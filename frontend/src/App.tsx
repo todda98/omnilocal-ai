@@ -419,6 +419,7 @@ export default function App() {
 
         {activeTab === 'chat' && (
           <ChatView
+            getApi={getApi}
             deviceTarget={deviceTarget}
             setDeviceTarget={setDeviceTarget}
             models={models}

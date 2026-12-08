@@ -26,6 +26,7 @@ import pc_agent
 REPO_ROOT = Path(__file__).resolve().parent.parent
 AGENT_LOOP_ROOT = REPO_ROOT / "agent-loop"
 RUNTIME_ROOT = AGENT_LOOP_ROOT / "runtime"
+SHARED_INBOX_DIR = AGENT_LOOP_ROOT / "inbox"
 
 HELP_TAG_RE = re.compile(r"<HELP_REQUEST>(.*?)</HELP_REQUEST>", re.DOTALL | re.IGNORECASE)
 
@@ -172,16 +173,29 @@ async def _call_supervisor_llm(
         return str(msg.get("content") or "").strip()
 
 
+def _write_inbox_pair(inbox_dir: Path, filename: str, content: str) -> Path:
+    primary = inbox_dir / filename
+    _atomic_write_text(primary, content)
+    if SHARED_INBOX_DIR.resolve() != inbox_dir.resolve():
+        _atomic_write_text(SHARED_INBOX_DIR / filename, content)
+    return primary
+
+
 async def _wait_for_external_reply(
     inbox_dir: Path,
     help_id: str,
     timeout_s: int = 180,
 ) -> Optional[str]:
-    candidates = [
-        inbox_dir / f"R{help_id[1:]}.md",
-        inbox_dir / f"REPLY_{help_id}.md",
-        inbox_dir / f"{help_id}_REPLY.md",
-    ]
+    dirs = [inbox_dir]
+    if SHARED_INBOX_DIR.resolve() != inbox_dir.resolve():
+        dirs.append(SHARED_INBOX_DIR)
+    candidates: List[Path] = []
+    for d in dirs:
+        candidates.extend([
+            d / f"R{help_id[1:]}.md",
+            d / f"REPLY_{help_id}.md",
+            d / f"{help_id}_REPLY.md",
+        ])
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         for cand in candidates:
@@ -189,6 +203,10 @@ async def _wait_for_external_reply(
                 try:
                     txt = cand.read_text(encoding="utf-8", errors="ignore").strip()
                     if txt:
+                        # Sincronizza anche nella inbox locale del loop se arrivata su SHARED_INBOX_DIR
+                        local_target = inbox_dir / f"R{help_id[1:]}.md"
+                        if cand.resolve() != local_target.resolve() and not local_target.exists():
+                            _atomic_write_text(local_target, txt)
                         return txt
                 except OSError:
                     pass
@@ -346,6 +364,7 @@ async def run_supervised_loop(
         round_text = ""
         round_tools: List[Dict[str, Any]] = []
         round_errors = 0
+        hit_max_steps = False
         raw_stream_chunks: List[str] = []
 
         async for ev in pc_agent.stream_agent_chat(
@@ -353,11 +372,12 @@ async def run_supervised_loop(
             model_id=worker_target["model_id"],
             messages=worker_messages,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=max(max_tokens, 8192),
             reasoning_effort=reasoning_effort if worker_target.get("is_local_llama") else None,
             allow_web_search=allow_web_search,
             access_level=access_level,
             context_window=context_window,
+            max_steps=12,
             allow_subagents=False,
             extra_headers=worker_target["headers"],
         ):
@@ -371,13 +391,14 @@ async def run_supervised_loop(
                 if "<HELP_REQUEST" not in "".join(raw_stream_chunks):
                     transcript_parts.append(ev["text"])
                     yield ev
-            elif et in ("tool_call", "tool_result"):
+            elif et in ("tool_call", "tool_result", "tool_progress"):
                 if et == "tool_result" and ev.get("ok") is False:
                     round_errors += 1
                 yield ev
             elif et == "agent_done":
                 round_text = ev.get("full_text") or "".join(raw_stream_chunks)
                 round_tools = ev.get("tool_events") or []
+                hit_max_steps = bool(ev.get("hit_max_steps"))
                 all_tool_events.extend(round_tools)
                 tel = ev.get("telemetry") or {}
                 total_worker_tokens += int(tel.get("completion_tokens") or 0)
@@ -396,11 +417,20 @@ async def run_supervised_loop(
             fail_names = [f"`{t['name']}` (ERR)" for t in round_tools if t.get("ok") is False]
             verified_progress.append(f"Round {round_idx}: " + ", ".join((ok_names + fail_names)[:6]))
 
-        needs_help = bool(help_body) or round_errors >= 2
+        is_final_review = (not help_body and round_errors < 2 and not hit_max_steps)
+        needs_help = bool(help_body) or round_errors >= 2 or hit_max_steps or (sup_mode == "inbox" and round_idx == 1)
         if needs_help:
             help_counter += 1
             help_id = f"H{help_counter}"
-            reason = help_body or f"Rilevati {round_errors} errori tool nel Round {round_idx}."
+            if help_body:
+                reason = help_body
+            elif hit_max_steps:
+                reason = f"Worker ha raggiunto il limite step (Round {round_idx}) senza completare le verifiche finali."
+            elif round_errors >= 2:
+                reason = f"Rilevati {round_errors} errori tool nel Round {round_idx}."
+            else:
+                reason = "Verifica finale Cord.md (Sez. 5): controlla output/script reali prima di chiudere. Rispondi VERIFIED_DONE se ok oppure indica correzione."
+
             sig = reason[:120].lower()
             if sig == last_blocker_sig:
                 corrections_on_blocker += 1
@@ -408,15 +438,20 @@ async def run_supervised_loop(
                 corrections_on_blocker = 1
                 last_blocker_sig = sig
 
+            tools_summary = "\n".join(
+                f"- {t.get('name')} (ok={t.get('ok')}): {str(t.get('result_preview', ''))[:260]}"
+                for t in round_tools[-6:]
+            ) or "(nessun tool eseguito)"
             help_file_content = (
                 f"HELP {help_id}\n"
+                f"Kind: {'REVIEW_VERIFY' if is_final_review else 'BLOCKER_HELP'}\n"
                 f"Current step: Round {round_idx} ({worker_label})\n"
                 f"Specific question: {reason}\n"
-                f"Tried / relevant evidence: {pc_agent._truncate(cleaned_worker_text or reason, 1200)}\n"
-                f"Blocked: yes\n"
+                f"Tried / relevant evidence:\n{pc_agent._truncate(cleaned_worker_text or reason, 1100)}\n\n"
+                f"Recent tool evidence:\n{tools_summary}\n"
+                f"Blocked: {'no (verifica finale)' if is_final_review else 'yes'}\n"
             )
-            help_path = inbox_dir / f"{help_id}.md"
-            _atomic_write_text(help_path, help_file_content)
+            help_path = _write_inbox_pair(inbox_dir, f"{help_id}.md", help_file_content)
 
             if corrections_on_blocker > max_corr:
                 _write_loop_state_md(
@@ -472,17 +507,17 @@ async def run_supervised_loop(
                 try:
                     raw_reply = await _call_supervisor_llm(sup_target, sup_prompt)
                     reply_text = f"REPLY {help_id}\n{raw_reply}"
-                    _atomic_write_text(inbox_dir / f"R{help_id[1:]}.md", reply_text)
+                    _write_inbox_pair(inbox_dir, f"R{help_id[1:]}.md", reply_text)
                     yield emit(f"\n> **Supervisore OpenRouter (`{sup_target['model_id']}` · `{help_id}`):**\n> " + raw_reply.replace("\n", "\n> ") + "\n\n")
                 except Exception as sup_err:
                     yield emit(f"\n⚠️ Errore chiamata Supervisore API: {sup_err}\n")
                     break
             else:
-                yield {"type": "status", "message": f"In attesa di REPLY {help_id} in {inbox_dir} (Antigravity / Codex)..."}
+                yield {"type": "status", "message": f"In attesa di REPLY {help_id} su Cord.md Inbox ({inbox_dir.name})..."}
                 yield emit(
                     f"\n⏸️ **Canale `Cord.md` aperto (`{help_id}`):**\n"
                     f"- Leggi richiesta: `{help_path}`\n"
-                    f"- Scrivi risposta (`REPLY {help_id}...`) in: `{inbox_dir / ('R' + help_id[1:] + '.md')}` (attesa fino a {inbox_wait_timeout_s}s)\n"
+                    f"- Scrivi risposta (`REPLY {help_id}...`) in: `{inbox_dir / ('R' + help_id[1:] + '.md')}` o dal pannello **Cord.md Loop** in chat (attesa fino a {inbox_wait_timeout_s}s)\n"
                 )
                 reply_text = await _wait_for_external_reply(inbox_dir, help_id, timeout_s=inbox_wait_timeout_s)
                 if not reply_text:
@@ -490,6 +525,9 @@ async def run_supervised_loop(
                     break
                 supervisor_calls += 1
                 yield emit(f"\n> **Supervisore Esterno (`{help_id}` ricevuto):**\n> " + reply_text.replace("\n", "\n> ") + "\n\n")
+                if is_final_review and "VERIFIED_DONE" in reply_text.upper():
+                    verified_progress.append(f"Verifica finale Cord.md ({help_id}): VERIFIED_DONE")
+                    break
 
             worker_messages.append({"role": "assistant", "content": cleaned_worker_text or reason})
             worker_messages.append({
@@ -562,4 +600,127 @@ async def run_supervised_loop(
             "prompt_tokens": 0,
             "tokens_per_sec": avg_tps,
         },
+    }
+
+
+def _parse_loop_state_fields(state_md: str) -> Dict[str, Any]:
+    fields: Dict[str, Any] = {}
+    for line in (state_md or "").splitlines():
+        m = re.match(r"^- \*\*(.+?):\*\*\s*(.*)$", line.strip())
+        if not m:
+            continue
+        k = m.group(1).strip().lower()
+        v = m.group(2).strip().strip("`")
+        if k == "updated":
+            fields["updated"] = v
+        elif k == "status":
+            fields["status"] = v
+        elif k == "goal":
+            fields["goal"] = v
+        elif k == "worker":
+            fields["worker"] = v
+        elif k.startswith("supervisor"):
+            fields["supervisor"] = v
+            sm = re.search(r"\(([^)]+)\)", k)
+            if sm:
+                fields["supervisor_mode"] = sm.group(1)
+        elif k == "shared inbox":
+            fields["inbox_dir"] = v
+        elif k == "stats":
+            fields["stats_raw"] = v
+            rm = re.search(r"worker_rounds=(\d+)", v)
+            cm = re.search(r"supervisor_calls=(\d+)", v)
+            km = re.search(r"corrections=(\d+/\d+)", v)
+            if rm:
+                fields["worker_rounds"] = int(rm.group(1))
+            if cm:
+                fields["supervisor_calls"] = int(cm.group(1))
+            if km:
+                fields["corrections"] = km.group(1)
+        elif k == "pending request":
+            fields["pending_help_id"] = None if v.lower() == "none" else v
+        elif k == "current blocker":
+            fields["current_blocker"] = "" if v.lower() == "none" else v
+    return fields
+
+
+def get_latest_loop_snapshot(loop_id: Optional[str] = None) -> Dict[str, Any]:
+    if not RUNTIME_ROOT.exists():
+        return {"has_loop": False}
+    dirs = [d for d in RUNTIME_ROOT.iterdir() if d.is_dir() and (d / "LOOP_STATE.md").exists()]
+    if not dirs:
+        return {"has_loop": False}
+    target_dir: Optional[Path] = None
+    if loop_id:
+        cand = RUNTIME_ROOT / loop_id
+        if cand.exists() and (cand / "LOOP_STATE.md").exists():
+            target_dir = cand
+    if target_dir is None:
+        dirs.sort(key=lambda d: (d / "LOOP_STATE.md").stat().st_mtime, reverse=True)
+        target_dir = dirs[0]
+
+    state_path = target_dir / "LOOP_STATE.md"
+    state_md = state_path.read_text(encoding="utf-8", errors="ignore")
+    meta = _parse_loop_state_fields(state_md)
+    raw_inbox = meta.get("inbox_dir")
+    inbox_dir = Path(raw_inbox) if raw_inbox else (target_dir / "PI_HELP")
+    if not inbox_dir.is_absolute():
+        cand_repo = (REPO_ROOT / inbox_dir)
+        inbox_dir = cand_repo if cand_repo.exists() else (target_dir / "PI_HELP")
+    if not inbox_dir.exists() and (target_dir / "PI_HELP").exists():
+        inbox_dir = target_dir / "PI_HELP"
+
+    messages: List[Dict[str, Any]] = []
+    if inbox_dir.exists() and inbox_dir.is_dir():
+        pair_files: List[Tuple[int, int, Path]] = []
+        for f in inbox_dir.iterdir():
+            if not f.is_file() or f.suffix.lower() != ".md":
+                continue
+            m = re.match(r"^([HR])(\d+)\.md$", f.name, re.IGNORECASE)
+            if m:
+                kind_order = 0 if m.group(1).upper() == "H" else 1
+                pair_files.append((int(m.group(2)), kind_order, f))
+        pair_files.sort(key=lambda item: (item[0], item[1]))
+        for num, _, f in pair_files:
+            role = "worker_help" if f.name.upper().startswith("H") else "supervisor_reply"
+            messages.append({
+                "id": f.stem.upper(),
+                "pair_index": num,
+                "role": role,
+                "filename": f.name,
+                "path": str(f),
+                "content": f.read_text(encoding="utf-8", errors="ignore").strip(),
+                "updated_ts": round(f.stat().st_mtime, 2),
+            })
+
+    return {
+        "has_loop": True,
+        "loop_id": target_dir.name,
+        "state_path": str(state_path),
+        "inbox_dir": str(inbox_dir),
+        "updated_ts": round(state_path.stat().st_mtime, 2),
+        **meta,
+        "messages": messages,
+    }
+
+
+def submit_loop_reply(help_id: str, reply_text: str, loop_id: Optional[str] = None) -> Dict[str, Any]:
+    snap = get_latest_loop_snapshot(loop_id=loop_id)
+    if not snap.get("has_loop"):
+        raise FileNotFoundError("Nessun loop attivo trovato")
+    hid = (help_id or snap.get("pending_help_id") or "H1").strip().upper()
+    if not re.match(r"^H\d+$", hid):
+        raise ValueError(f"help_id non valido: {hid}")
+    body = (reply_text or "").strip()
+    if not body:
+        raise ValueError("Testo della risposta vuoto")
+    if not body.upper().startswith(f"REPLY {hid}"):
+        body = f"REPLY {hid}\n{body}"
+    inbox_dir = Path(snap["inbox_dir"])
+    written = _write_inbox_pair(inbox_dir, f"R{hid[1:]}.md", body + "\n")
+    return {
+        "success": True,
+        "loop_id": snap["loop_id"],
+        "help_id": hid,
+        "reply_file": str(written),
     }

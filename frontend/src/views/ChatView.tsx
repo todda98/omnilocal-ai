@@ -8,8 +8,10 @@ import { GeminiSparkle } from '../components/GeminiSparkle';
 import { ToolTraceList } from '../components/ToolTraceList';
 import { MessageBubble } from '../components/MessageBubble';
 import { ChatComposer } from '../components/ChatComposer';
+import { CordLoopBanner } from '../components/CordLoopBanner';
 
 interface ChatViewProps {
+  getApi?: (path: string) => string;
   deviceTarget: 'server' | 'device' | 'hybrid';
   setDeviceTarget: (t: 'server' | 'device' | 'hybrid') => void;
   models: ModelItem[];
@@ -56,6 +58,7 @@ interface ChatViewProps {
 
 export function ChatView(props: ChatViewProps) {
   const {
+    getApi,
     deviceTarget,
     setDeviceTarget,
     models,
@@ -150,6 +153,14 @@ export function ChatView(props: ChatViewProps) {
           </button>
         </div>
       </div>
+
+      <CordLoopBanner
+        getApi={getApi}
+        isStreaming={isStreaming}
+        hasLoopInChat={messages.some(m =>
+          m.content.includes('/loop') || m.content.includes('Loop Supervisionato') || m.content.includes('Cord.md'),
+        )}
+      />
 
       {/* FEED MESSAGGI GEMINI */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 space-y-6 flex flex-col">
