@@ -79,42 +79,42 @@ export function Sidebar({
       {/* SIDEBAR OVERLAY MOBILE */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-40 bg-zinc-900/40 backdrop-blur-xs md:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* SIDEBAR (GEMINI DARK SURFACE) */}
+      {/* SIDEBAR (ALABASTER CERAMIC SURFACE) */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-white/[0.06] bg-[#1e1f20] transition-transform duration-300 ease-in-out md:translate-x-0 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-[#E2DDD4] bg-white transition-transform duration-300 ease-in-out md:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* BRAND / GPU STATUS */}
-        <div className="safe-top-padding p-4 border-b border-white/[0.06]">
+        <div className="safe-top-padding p-4 border-b border-[#E2DDD4]">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#282a2c]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EFECE6] border border-[#E2DDD4]">
                 <GeminiSparkle size="sm" />
               </div>
               <div>
-                <h1 className="font-semibold text-sm tracking-tight text-[#e3e3e3]">OmniLocal</h1>
-                <p className="text-[11px] text-[#8e918f]">
+                <h1 className="font-semibold text-sm tracking-tight text-zinc-900">OmniLocal</h1>
+                <p className="text-[11px] text-zinc-500">
                   {status?.context_size ? `${Math.round(status.context_size / 1024)}K ctx` : `${Math.round((settings.context_window || 51200) / 1024)}K ctx`} • Locale & Privato
                 </p>
               </div>
             </div>
             <button
               onClick={() => setSidebarOpen(false)}
-              className="p-1.5 rounded-full text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] md:hidden"
+              className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#EFECE6] md:hidden"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
           {/* TELEMETRIA HARDWARE COMPATTA */}
-          <div className="mt-3 rounded-2xl bg-[#131314] p-2.5 border border-white/[0.06] text-xs space-y-2">
-            <div className="flex items-center justify-between pb-1 border-b border-zinc-800/60">
+          <div className="mt-3 rounded-2xl bg-[#F7F5F0] p-2.5 border border-[#E2DDD4] text-xs space-y-2">
+            <div className="flex items-center justify-between pb-1 border-b border-[#E2DDD4]">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -124,8 +124,8 @@ export function Sidebar({
                   }}
                   className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
                     deviceTarget === 'device'
-                      ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40'
-                      : 'text-zinc-500 hover:text-zinc-300'
+                      ? 'bg-emerald-600/15 text-emerald-800 border border-emerald-600/30'
+                      : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
                   📱 {clientDevice.short}
@@ -139,74 +139,74 @@ export function Sidebar({
                   }}
                   className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
                     deviceTarget === 'server'
-                      ? 'bg-purple-600/30 text-purple-300 border border-purple-500/40'
-                      : 'text-zinc-500 hover:text-zinc-300'
+                      ? 'bg-blue-600/12 text-blue-700 border border-blue-600/30'
+                      : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
                   🖥️ {serverGpuName}
                 </button>
               </div>
-              <span className="text-[10px] text-zinc-400 font-mono">
+              <span className="text-[10px] text-zinc-500 font-mono">
                 {deviceTarget === 'device' ? clientDevice.tag : (status?.gpu?.temp_c ? `${status.gpu.temp_c}°C` : '40°C')}
               </span>
             </div>
 
             {deviceTarget === 'device' ? (
               <div>
-                <div className="flex items-center justify-between text-zinc-300 font-medium mb-1">
-                  <span className="flex items-center gap-1.5 text-[11px] text-emerald-400 truncate max-w-[140px]">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                <div className="flex items-center justify-between text-zinc-800 font-medium mb-1">
+                  <span className="flex items-center gap-1.5 text-[11px] text-emerald-700 truncate max-w-[140px]">
+                    <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse" />
                     {clientDevice.npu}
                   </span>
-                  <span className="text-[10px] text-zinc-400 font-mono">~{phoneRam.modelGb} GB Modello</span>
+                  <span className="text-[10px] text-zinc-500 font-mono">~{phoneRam.modelGb} GB Modello</span>
                 </div>
-                <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden my-1">
+                <div className="w-full bg-[#E2DDD4] h-1.5 rounded-full overflow-hidden my-1">
                   <div
-                    className="bg-gradient-to-r from-emerald-500 to-cyan-400 h-full rounded-full transition-all duration-500"
+                    className="bg-gradient-to-r from-emerald-600 to-blue-600 h-full rounded-full transition-all duration-500"
                     style={{ width: `${phoneRam.pct}%` }}
                   />
                 </div>
-                <div className="flex justify-between text-[10px] text-zinc-400 font-mono">
+                <div className="flex justify-between text-[10px] text-zinc-500 font-mono">
                   <span>RAM: {phoneRam.totalUsedGb} / {phoneRam.totalRamGb} GB</span>
-                  <span className="text-emerald-400 font-semibold">100% Locale</span>
+                  <span className="text-emerald-700 font-semibold">100% Locale</span>
                 </div>
               </div>
             ) : (
               <div>
-                <div className="flex items-center justify-between text-zinc-300 font-medium mb-1">
+                <div className="flex items-center justify-between text-zinc-800 font-medium mb-1">
                   <span className="flex items-center gap-1.5 text-[11px] truncate max-w-[150px]">
-                    <span className="h-2 w-2 rounded-full bg-purple-400 animate-pulse" />
+                    <span className="h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
                     {serverGpuName} ({serverGpuVram})
                   </span>
-                  <span className="text-[10px] text-zinc-400 font-mono">
+                  <span className="text-[10px] text-zinc-500 font-mono">
                     {status?.gpu?.memory_used_mb ? `${(status.gpu.memory_used_mb / 1024).toFixed(1)} GB` : '0 GB'}
                   </span>
                 </div>
-                <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden my-1">
+                <div className="w-full bg-[#E2DDD4] h-1.5 rounded-full overflow-hidden my-1">
                   <div
-                    className="bg-purple-500 h-full rounded-full transition-all duration-500"
+                    className="bg-[#2563EB] h-full rounded-full transition-all duration-500"
                     style={{
                       width: `${status && status.gpu.memory_total_mb > 0 ? Math.round((status.gpu.memory_used_mb / status.gpu.memory_total_mb) * 100) : 50}%`,
                     }}
                   />
                 </div>
-                <div className="flex justify-between text-[10px] text-zinc-400">
+                <div className="flex justify-between text-[10px] text-zinc-500">
                   <span>VRAM: {status ? Math.round(status.gpu.memory_used_mb / 1024) : 0} / {status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32} GB</span>
-                  <span>{serverOnline ? 'Online' : 'Offline'}</span>
+                  <span className={serverOnline ? 'text-emerald-700 font-semibold' : 'text-zinc-500'}>{serverOnline ? 'Online' : 'Offline'}</span>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* NAV TABS (GEMINI PILLS) */}
+        {/* NAV TABS */}
         <div className="p-2.5 space-y-1">
           <button
             onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors ${
               activeTab === 'chat'
-                ? 'bg-[#004a77]/65 text-[#c2e7ff]'
-                : 'text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-blue-600/12 text-blue-700 font-semibold'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
             }`}
           >
             <MessageSquare className="h-4 w-4" />
@@ -216,8 +216,8 @@ export function Sidebar({
             onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors ${
               activeTab === 'media'
-                ? 'bg-[#004a77]/65 text-[#c2e7ff]'
-                : 'text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-blue-600/12 text-blue-700 font-semibold'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
             }`}
           >
             <ImageIcon className="h-4 w-4" />
@@ -227,8 +227,8 @@ export function Sidebar({
             onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'projects'
-                ? 'bg-[#004a77]/65 text-[#c2e7ff]'
-                : 'text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-blue-600/12 text-blue-700 font-semibold'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
             }`}
           >
             <FolderGit2 className="h-4 w-4" />
@@ -238,25 +238,25 @@ export function Sidebar({
             onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
             className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'settings'
-                ? 'bg-[#004a77]/65 text-[#c2e7ff]'
-                : 'text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-blue-600/12 text-blue-700 font-semibold'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
             }`}
           >
             <span className="flex items-center gap-3">
               <Settings className="h-4 w-4" />
               Impostazioni
             </span>
-            <span className="text-[10px] text-[#c2e7ff] bg-[#131314]/80 px-2 py-0.5 rounded-full font-mono">
+            <span className="text-[10px] text-blue-700 bg-blue-600/10 px-2 py-0.5 rounded-full font-mono">
               {Math.round((settings.context_window || 51200) / 1024)}K
             </span>
           </button>
         </div>
 
-        {/* NUOVA CHAT (GEMINI PILL) */}
+        {/* NUOVA CHAT */}
         <div className="px-3 pt-1">
           <button
             onClick={onNewChat}
-            className="w-full flex items-center justify-center gap-2 rounded-full bg-[#282a2c] hover:bg-[#333537] border border-white/[0.06] px-4 py-2.5 text-sm font-medium text-[#e3e3e3] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 rounded-full bg-[#18181B] hover:bg-zinc-800 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             Nuova chat
@@ -265,7 +265,7 @@ export function Sidebar({
 
         {/* CRONOLOGIA CHAT */}
         <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
-          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
             Cronologia
           </div>
           {conversations.map(conv => (
@@ -274,12 +274,12 @@ export function Sidebar({
               onClick={() => onLoadConversation(conv.id)}
               className={`group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-sm cursor-pointer transition-colors ${
                 activeConvId === conv.id
-                  ? 'bg-zinc-800 text-zinc-100 font-medium'
-                  : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200'
+                  ? 'bg-[#EFECE6] text-zinc-900 font-semibold'
+                  : 'text-zinc-600 hover:bg-[#EFECE6]/70 hover:text-zinc-900'
               }`}
             >
               <div className="flex items-center gap-2 overflow-hidden pr-6">
-                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-hover:text-zinc-300" />
+                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-700" />
                 {editingTitleId === conv.id ? (
                   <input
                     type="text"
@@ -288,7 +288,7 @@ export function Sidebar({
                     onKeyDown={e => e.key === 'Enter' && onSaveTitle(conv.id)}
                     onBlur={() => onSaveTitle(conv.id)}
                     autoFocus
-                    className="w-full bg-zinc-950 px-1 py-0.5 text-xs text-white rounded-sm border border-purple-500 outline-none"
+                    className="w-full bg-white px-1 py-0.5 text-xs text-zinc-900 rounded-sm border border-blue-600 outline-none"
                     onClick={e => e.stopPropagation()}
                   />
                 ) : (
@@ -303,14 +303,14 @@ export function Sidebar({
                     setEditingTitleId(conv.id);
                     setEditTitleValue(conv.title);
                   }}
-                  className="p-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 rounded-sm"
+                  className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-[#E5E0D6] rounded-sm"
                   title="Rinomina"
                 >
                   <Edit2 className="h-3 w-3" />
                 </button>
                 <button
                   onClick={e => onDeleteConversation(conv.id, e)}
-                  className="p-1 text-zinc-400 hover:text-red-400 hover:bg-zinc-700 rounded-sm"
+                  className="p-1 text-zinc-500 hover:text-red-600 hover:bg-[#E5E0D6] rounded-sm"
                   title="Elimina"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -319,23 +319,23 @@ export function Sidebar({
             </div>
           ))}
           {conversations.length === 0 && (
-            <p className="px-3 py-4 text-center text-xs text-zinc-500 italic">
+            <p className="px-3 py-4 text-center text-xs text-zinc-400 italic">
               Nessuna chat recente
             </p>
           )}
         </div>
 
         {/* FOOTER DISPOSITIVO */}
-        <div className="safe-bottom-padding p-3 border-t border-zinc-800 text-[11px] text-zinc-500 flex items-center justify-between">
+        <div className="safe-bottom-padding p-3 border-t border-[#E2DDD4] text-[11px] text-zinc-500 flex items-center justify-between">
           <span className="flex items-center gap-1.5">
             {deviceTarget === 'device' ? (
               <>
-                <Smartphone className="h-3.5 w-3.5 text-blue-400" />
-                <span className="text-blue-300 font-medium">{clientDevice.short} Locale (~{phoneRam.modelGb} GB RAM)</span>
+                <Smartphone className="h-3.5 w-3.5 text-blue-600" />
+                <span className="text-blue-700 font-medium">{clientDevice.short} Locale (~{phoneRam.modelGb} GB RAM)</span>
               </>
             ) : (
               <>
-                <Server className="h-3.5 w-3.5 text-emerald-400" />
+                <Server className="h-3.5 w-3.5 text-emerald-600" />
                 <span>{serverGpuName} Online</span>
               </>
             )}

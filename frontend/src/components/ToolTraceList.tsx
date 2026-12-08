@@ -29,27 +29,27 @@ export function ToolTraceList({ events, prefix, expandedTools, setExpandedTools 
         return (
           <div
             key={key}
-            className="rounded-xl bg-zinc-950/85 border border-zinc-800/90 overflow-hidden text-xs"
+            className="rounded-xl bg-white border border-[#E2DDD4] shadow-2xs overflow-hidden text-xs"
           >
             <button
               type="button"
               onClick={() => setExpandedTools(prev => ({ ...prev, [key]: !prev[key] }))}
-              className="flex items-center justify-between w-full px-3 py-1.5 text-left hover:bg-zinc-900/60 transition-colors gap-2"
+              className="flex items-center justify-between w-full px-3 py-1.5 text-left hover:bg-[#EFECE6]/70 transition-colors gap-2"
             >
               <span className="flex items-center gap-2 min-w-0">
                 {isRunning ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-400 shrink-0" />
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-600 shrink-0" />
                 ) : isOk ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                 ) : (
-                  <AlertCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                  <AlertCircle className="h-3.5 w-3.5 text-red-600 shrink-0" />
                 )}
-                <Terminal className="h-3 w-3 text-purple-400 shrink-0" />
-                <span className="font-mono font-semibold text-[11px] text-zinc-200 shrink-0">
+                <Terminal className="h-3 w-3 text-blue-600 shrink-0" />
+                <span className="font-mono font-semibold text-[11px] text-zinc-900 shrink-0">
                   {ev.name}
                 </span>
                 {shortArg && (
-                  <span className="font-mono text-[10px] text-zinc-400 truncate">
+                  <span className="font-mono text-[10px] text-zinc-500 truncate">
                     {shortArg}
                   </span>
                 )}
@@ -60,14 +60,14 @@ export function ToolTraceList({ events, prefix, expandedTools, setExpandedTools 
               </span>
             </button>
             {isOpen && (
-              <div className="px-3 py-2 border-t border-zinc-800/60 bg-black/40 space-y-1.5">
+              <div className="px-3 py-2 border-t border-[#E2DDD4] bg-[#F7F5F0] space-y-1.5">
                 {Object.keys(argsObj).length > 0 && (
-                  <pre className="text-[10px] text-purple-300/90 font-mono whitespace-pre-wrap break-all">
+                  <pre className="text-[10px] text-blue-700 font-mono whitespace-pre-wrap break-all">
                     {JSON.stringify(argsObj, null, 2)}
                   </pre>
                 )}
                 {ev.result_preview && (
-                  <pre className="text-[10px] text-zinc-300 font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border-t border-zinc-800/50 pt-1.5">
+                  <pre className="text-[10px] text-zinc-700 font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border-t border-[#E2DDD4] pt-1.5">
                     {ev.result_preview}
                   </pre>
                 )}

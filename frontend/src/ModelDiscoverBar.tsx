@@ -139,17 +139,17 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
   const accent = kind === 'image' ? 'purple' : 'emerald';
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 space-y-2.5">
+    <div className="rounded-xl border border-[#E2DDD4] bg-[#F7F5F0] p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
           <Sparkles className={`h-3.5 w-3.5 text-${accent}-400`} />
           <span>
             {kind === 'llm' ? 'Esplora & Scarica Modelli Chat (HF Hub)' : 'Esplora Modelli Immagine (HF Hub)'}
           </span>
         </div>
-        <span className="text-[10px] text-zinc-400 flex items-center gap-1">
+        <span className="text-[10px] text-zinc-600 flex items-center gap-1">
           <Cpu className="h-3 w-3 text-zinc-500" />
-          Target HW: <strong className="text-zinc-200">{hwInfo?.name || hwLabel || 'GPU Host'}</strong>
+          Target HW: <strong className="text-zinc-800">{hwInfo?.name || hwLabel || 'GPU Host'}</strong>
           {hwInfo ? ` (${hwInfo.capacity_gb} GB)` : ''}
         </span>
       </div>
@@ -172,7 +172,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
                 ? 'Cerca GGUF su HF (es. Qwen3, Llama, Gemma, DeepSeek)...'
                 : 'Cerca Diffusers su HF (es. RealVisXL, Flux, Anime, Pony)...'
             }
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+            className="w-full bg-white border border-[#E2DDD4] rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
           />
         </div>
         <button
@@ -180,8 +180,8 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           disabled={loading}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
             kind === 'image'
-              ? 'bg-purple-600/25 hover:bg-purple-600/35 border-purple-500/40 text-purple-200'
-              : 'bg-emerald-600/25 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-200'
+              ? 'bg-[#2563EB]/25 hover:bg-[#2563EB]/35 border-blue-600/40 text-blue-700'
+              : 'bg-emerald-600/25 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-700'
           }`}
         >
           {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Cerca'}
@@ -197,8 +197,8 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           }}
           className={`px-2.5 py-1 rounded-md text-[10px] font-medium border flex items-center gap-1 cursor-pointer ${
             sort === 'recommended' && opened
-              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
-              : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-700'
+              : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
           }`}
         >
           <Sparkles className="h-3 w-3" />
@@ -212,8 +212,8 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           }}
           className={`px-2.5 py-1 rounded-md text-[10px] font-medium border flex items-center gap-1 cursor-pointer ${
             sort === 'downloads' && opened
-              ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
-              : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              ? 'bg-amber-500/20 border-amber-500/40 text-amber-700'
+              : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
           }`}
         >
           <Flame className="h-3 w-3" />
@@ -223,7 +223,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           <button
             type="button"
             onClick={() => setOpened(false)}
-            className="ml-auto text-[10px] text-zinc-500 hover:text-zinc-300"
+            className="ml-auto text-[10px] text-zinc-500 hover:text-zinc-700"
           >
             Chiudi
           </button>
@@ -231,13 +231,13 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
       </div>
 
       {dlState?.status === 'downloading' && kind === 'llm' && (
-        <div className="p-2 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-[11px] text-emerald-200 font-mono">
+        <div className="p-2 rounded-lg bg-emerald-50/80 border border-emerald-500/30 text-[11px] text-emerald-700 font-mono">
           {dlState.message || `Download ${dlState.progress_pct}%`}
         </div>
       )}
 
       {error && (
-        <div className="p-2 rounded-lg bg-red-950/30 border border-red-500/30 text-[11px] text-red-300">
+        <div className="p-2 rounded-lg bg-red-50/80 border border-red-500/30 text-[11px] text-red-700">
           {error}
         </div>
       )}
@@ -251,22 +251,22 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           {results.map(m => {
             const fitBadge =
               m.fit_tier === 'optimal'
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30'
                 : m.fit_tier === 'tight'
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                : 'bg-red-500/15 text-red-300 border-red-500/30';
+                ? 'bg-amber-500/15 text-amber-700 border-amber-500/30'
+                : 'bg-red-500/15 text-red-700 border-red-500/30';
             return (
               <div
                 key={m.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-zinc-900/75 border border-zinc-800/90 text-[11px]"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-[#E2DDD4] text-[11px]"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-semibold text-zinc-100 truncate">{m.name}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[9px] font-mono">
+                    <span className="font-semibold text-zinc-900 truncate">{m.name}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-[#EFECE6] text-zinc-700 text-[9px] font-mono">
                       {m.arch}
                     </span>
-                    <span className="text-[10px] text-zinc-400">↓ {formatDownloads(m.downloads)}</span>
+                    <span className="text-[10px] text-zinc-600">↓ {formatDownloads(m.downloads)}</span>
                     {m.params_b && <span className="text-[10px] text-zinc-500">{m.params_b}B</span>}
                   </div>
                   <div className="text-[10px] text-zinc-500 truncate">
@@ -283,7 +283,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
 
                 <div className="shrink-0 flex items-center gap-1.5">
                   {m.is_downloaded ? (
-                    <span className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] flex items-center gap-1">
+                    <span className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-[10px] flex items-center gap-1">
                       <CheckCircle2 className="h-3 w-3" /> Pronto
                     </span>
                   ) : kind === 'llm' ? (
@@ -291,7 +291,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
                       type="button"
                       disabled={Boolean(addingId)}
                       onClick={() => handleDownloadLlm(m)}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-700 text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >
                       <Download className="h-3 w-3" />
                       <span>{addingId === m.id ? 'Download...' : 'Scarica'}</span>
@@ -301,7 +301,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
                       type="button"
                       disabled={Boolean(addingId)}
                       onClick={() => handleAddImageRepo(m)}
-                      className="px-2.5 py-1 rounded-lg bg-purple-600/25 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      className="px-2.5 py-1 rounded-lg bg-[#2563EB]/25 hover:bg-[#2563EB]/35 border border-blue-600/40 text-blue-700 text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >
                       <Download className="h-3 w-3" />
                       <span>{addingId === m.id ? 'Aggiunta...' : 'Aggiungi & Usa'}</span>

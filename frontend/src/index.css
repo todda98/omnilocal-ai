@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html, body, #root {
@@ -10,8 +10,8 @@ html, body, #root {
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: #131314;
-  color: #e3e3e3;
+  background-color: #F7F5F0;
+  color: #18181B;
   font-family: "Google Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   overflow: hidden;
   touch-action: manipulation;
@@ -19,7 +19,7 @@ html, body, #root {
 }
 
 .gemini-gradient-text {
-  background: linear-gradient(74deg, #4285f4 0%, #9b72cb 45%, #d96570 100%);
+  background: linear-gradient(74deg, #2563EB 0%, #059669 52%, #D97706 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -36,12 +36,12 @@ html, body, #root {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #282a2c;
+  background: #D6D0C4;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #444746;
+  background: #B8B0A0;
 }
 
 /* Safe area padding classes */

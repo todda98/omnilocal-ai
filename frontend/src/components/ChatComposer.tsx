@@ -48,7 +48,7 @@ export function ChatComposer({
   onStopStreaming,
 }: ChatComposerProps) {
   return (
-    <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#131314] relative">
+    <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
       {(() => {
         const trimmed = inputText.trimStart();
         const autoSlash =
@@ -70,8 +70,8 @@ export function ChatComposer({
         const safeIdx = Math.min(slashActiveIdx, matched.length - 1);
 
         return (
-          <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-white/[0.08] bg-[#1e1f20] shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2 border-b border-white/[0.06] text-[11px] text-[#c4c7c5]">
+          <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#E2DDD4] bg-white shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-2 border-b border-[#E2DDD4] text-[11px] text-zinc-700">
               <span className="flex items-center gap-2 font-medium">
                 <GeminiSparkle size="sm" />
                 Agenti & Workflow Rapidi (`/`)
@@ -79,12 +79,12 @@ export function ChatComposer({
               <button
                 type="button"
                 onClick={() => setSlashManualOpen(false)}
-                className="text-[#8e918f] hover:text-white px-1.5 cursor-pointer"
+                className="text-zinc-400 hover:text-zinc-900 px-1.5 cursor-pointer"
               >
                 ✕
               </button>
             </div>
-            <div className="max-h-60 overflow-y-auto divide-y divide-white/[0.04]">
+            <div className="max-h-60 overflow-y-auto divide-y divide-[#EFECE6]">
               {matched.map((cmd, i) => (
                 <button
                   key={cmd.command}
@@ -96,17 +96,17 @@ export function ChatComposer({
                     setTimeout(() => chatInputRef.current?.focus(), 20);
                   }}
                   className={`w-full px-4 py-2.5 text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
-                    i === safeIdx ? 'bg-[#282a2c] text-white' : 'hover:bg-[#282a2c]/60 text-[#e3e3e3]'
+                    i === safeIdx ? 'bg-[#EFECE6] text-zinc-900' : 'hover:bg-[#F7F5F0] text-zinc-800'
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#c2e7ff]">/{cmd.command}</span>
-                      <span className="text-xs font-medium text-[#e3e3e3] truncate">{cmd.title}</span>
+                      <span className="font-mono text-xs font-semibold text-blue-700">/{cmd.command}</span>
+                      <span className="text-xs font-medium text-zinc-900 truncate">{cmd.title}</span>
                     </div>
-                    <p className="text-[11px] text-[#8e918f] truncate mt-0.5">{cmd.description}</p>
+                    <p className="text-[11px] text-zinc-500 truncate mt-0.5">{cmd.description}</p>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#131314] text-[#c4c7c5] shrink-0 border border-white/[0.06]">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#F7F5F0] text-zinc-600 shrink-0 border border-[#E2DDD4]">
                     {cmd.badge}
                   </span>
                 </button>
@@ -122,7 +122,7 @@ export function ChatComposer({
           setSlashManualOpen(false);
           onSendMessage();
         }}
-        className="max-w-3xl mx-auto bg-[#1e1f20] rounded-[24px] sm:rounded-[28px] border border-white/[0.08] px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-white/20 transition-colors shadow-xl"
+        className="max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
       >
         <textarea
           ref={chatInputRef}
@@ -184,7 +184,7 @@ export function ChatComposer({
           }}
           placeholder="Chiedi a OmniLocal (o / per agenti)..."
           rows={1}
-          className="w-full bg-transparent border-0 text-[15px] text-[#e3e3e3] placeholder-[#8e918f] focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
+          className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
 
         <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 sm:pt-2">
@@ -197,8 +197,8 @@ export function ChatComposer({
               }}
               className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 slashManualOpen || inputText.trimStart().startsWith('/')
-                  ? 'bg-[#004a77]/65 text-[#c2e7ff]'
-                  : 'text-[#c4c7c5] hover:bg-[#282a2c]'
+                  ? 'bg-blue-600/15 text-blue-700'
+                  : 'bg-[#EFECE6] text-zinc-700 hover:bg-[#E5E0D6]'
               }`}
               title="Apri comandi rapidi `/` per invocare agenti specializzati"
             >
@@ -209,12 +209,12 @@ export function ChatComposer({
             <button
               type="button"
               onClick={() => quickToggleSetting({ agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
-              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 settings.agent_mode !== 'off'
                   ? settings.agent_access_level === 'full'
-                    ? 'bg-amber-500/15 text-amber-300'
-                    : 'bg-emerald-500/15 text-emerald-300'
-                  : 'text-[#8e918f] hover:bg-[#282a2c]'
+                    ? 'bg-amber-500/15 text-amber-800'
+                    : 'bg-emerald-600/12 text-emerald-800'
+                  : 'bg-[#EFECE6] text-zinc-500 hover:bg-[#E5E0D6]'
               }`}
               title="Attiva/Disattiva accesso Agente Sistema"
             >
@@ -228,10 +228,10 @@ export function ChatComposer({
             <button
               type="button"
               onClick={() => quickToggleSetting({ web_search: settings.web_search === 'on' ? 'off' : 'on' })}
-              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 settings.web_search === 'on'
-                  ? 'bg-[#004a77]/55 text-[#c2e7ff]'
-                  : 'text-[#8e918f] hover:bg-[#282a2c]'
+                  ? 'bg-blue-600/12 text-blue-700'
+                  : 'bg-[#EFECE6] text-zinc-500 hover:bg-[#E5E0D6]'
               }`}
               title="Attiva/Disattiva ricerca web"
             >
@@ -242,7 +242,7 @@ export function ChatComposer({
               type="button"
               onClick={onToggleAutoVoice}
               className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                autoVoiceReply ? 'bg-purple-500/20 text-purple-300' : 'text-[#8e918f] hover:bg-[#282a2c]'
+                autoVoiceReply ? 'bg-blue-600/15 text-blue-700' : 'bg-[#EFECE6] text-zinc-500 hover:bg-[#E5E0D6]'
               }`}
               title="Leggi automaticamente ad alta voce le risposte AI"
             >
@@ -250,7 +250,7 @@ export function ChatComposer({
               <span className="hidden sm:inline">Voce</span>
             </button>
 
-            <span className="hidden sm:inline text-[11px] font-mono text-[#8e918f] px-1.5">
+            <span className="hidden sm:inline text-[11px] font-mono text-zinc-500 px-1.5">
               {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
             </span>
           </div>
@@ -261,8 +261,8 @@ export function ChatComposer({
               onClick={onToggleDictation}
               className={`flex h-9 w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
                 isDictating
-                  ? 'bg-red-500/20 text-red-300 border border-red-400/50 animate-pulse'
-                  : 'bg-[#282a2c] hover:bg-[#333537] text-[#c4c7c5]'
+                  ? 'bg-red-600/15 text-red-700 border border-red-500/40 animate-pulse'
+                  : 'bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700'
               }`}
               title={isDictating ? 'Ferma dettatura' : 'Detta con microfono'}
             >
@@ -275,8 +275,8 @@ export function ChatComposer({
                 unlockSharedAudioSync();
                 onOpenVoiceLive();
               }}
-              className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285f4]/25 via-[#9b72cb]/25 to-[#d96570]/25 hover:from-[#4285f4]/40 hover:to-[#d96570]/40 border border-blue-400/30 text-[#c2e7ff] text-xs font-medium shrink-0 transition-all cursor-pointer"
-              title="Apri Chat Vocale Live (stile Gemini Live)"
+              className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/12 to-red-600/12 hover:from-blue-600/20 hover:to-red-600/20 border border-blue-600/30 text-blue-700 text-xs font-semibold shrink-0 transition-all cursor-pointer"
+              title="Apri Chat Vocale Live"
             >
               <AudioWaveform className="h-4 w-4" />
               <span className="hidden sm:inline">Live</span>
@@ -286,7 +286,7 @@ export function ChatComposer({
               <button
                 type="button"
                 onClick={onStopStreaming}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500 hover:bg-red-400 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
                 title="Interrompi generazione"
               >
                 <Square className="h-4 w-4" />
@@ -295,7 +295,7 @@ export function ChatComposer({
               <button
                 type="submit"
                 disabled={!inputText.trim()}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e3e3e3] hover:bg-white disabled:bg-[#282a2c] disabled:text-[#5f6368] text-[#131314] shrink-0 transition-all cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                 title="Invia messaggio"
               >
                 <Send className="h-4 w-4" />
@@ -304,7 +304,7 @@ export function ChatComposer({
           </div>
         </div>
       </form>
-      <div className="text-center text-[10px] leading-tight text-[#8e918f] mt-1.5 px-2">
+      <div className="text-center text-[10px] leading-tight text-zinc-500 mt-1.5 px-2">
         OmniLocal può commettere errori: controlla i comandi critici e gli output di sistema.
       </div>
     </div>

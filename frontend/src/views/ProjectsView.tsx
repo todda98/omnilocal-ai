@@ -119,21 +119,21 @@ export function ProjectsView(props: ProjectsViewProps) {
   return (
     <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-6xl mx-auto w-full space-y-6">
       {/* 1. BANNER TELEMETRIA RETE & MULTI-DISPOSITIVO */}
-      <div className="rounded-2xl border border-zinc-800 bg-linear-to-r from-purple-950/40 via-zinc-900/80 to-blue-950/30 p-5 shadow-lg backdrop-blur-sm space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+      <div className="rounded-2xl border border-[#E2DDD4] bg-linear-to-r from-blue-50/70 via-white to-emerald-50/50 p-5 shadow-lg backdrop-blur-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E2DDD4] pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-purple-600/20 text-purple-400 border border-purple-500/30 shrink-0">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600/10 text-blue-700 border border-blue-600/30 shrink-0">
               <FolderGit2 className="h-6 w-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+              <h2 className="text-lg font-bold text-zinc-900 flex items-center gap-2">
                 Workspace Progetti Multi-Dispositivo
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-700 border border-emerald-500/30">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
                   LAN & Tailscale Attivi
                 </span>
               </h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
+              <p className="text-xs text-zinc-600 mt-0.5">
                 Accedi a tutti i tuoi progetti da qualsiasi dispositivo (telefoni, tablet, laptop e workstation) ed esegui modifiche con l&apos;Agente AI.
               </p>
             </div>
@@ -144,17 +144,17 @@ export function ProjectsView(props: ProjectsViewProps) {
               type="button"
               onClick={() => onFetchProjects(true)}
               disabled={projectsLoading}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold border border-zinc-700/60 shadow-sm transition-all cursor-pointer disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-xs font-semibold border border-[#E2DDD4] shadow-sm transition-all cursor-pointer disabled:opacity-50"
               title="Esegui una nuova scansione delle cartelle progetti sul disco"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${projectsLoading ? 'animate-spin text-purple-400' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${projectsLoading ? 'animate-spin text-blue-700' : ''}`} />
               <span>{projectsLoading ? 'Scansione...' : 'Riscansiona'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setConnectModalOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md shadow-purple-900/30 transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md shadow-blue-900/15 transition-all cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>Collega Progetto</span>
@@ -163,25 +163,25 @@ export function ProjectsView(props: ProjectsViewProps) {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Monitor className="h-4 w-4 text-purple-400 shrink-0" />
+              <Monitor className="h-4 w-4 text-blue-700 shrink-0" />
               <div>
                 <div className="text-[10px] uppercase font-semibold text-zinc-500">Host Server</div>
-                <div className="font-mono text-zinc-200 text-xs font-medium">{networkInfo?.host_name || 'Workstation Host'}</div>
+                <div className="font-mono text-zinc-800 text-xs font-medium">{networkInfo?.host_name || 'Workstation Host'}</div>
               </div>
             </div>
-            <span className="text-[10px] bg-purple-500/10 text-purple-300 px-2 py-0.5 rounded border border-purple-500/20 font-mono">
+            <span className="text-[10px] bg-purple-500/10 text-blue-700 px-2 py-0.5 rounded border border-blue-600/20 font-mono">
               {serverGpuName}
             </span>
           </div>
 
-          <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Wifi className="h-4 w-4 text-emerald-400 shrink-0" />
+              <Wifi className="h-4 w-4 text-emerald-700 shrink-0" />
               <div>
                 <div className="text-[10px] uppercase font-semibold text-zinc-500">Rete Locale (LAN)</div>
-                <div className="font-mono text-zinc-200 text-xs font-medium">
+                <div className="font-mono text-zinc-800 text-xs font-medium">
                   {networkInfo?.lan_url || (status?.lan_ip ? `http://${status.lan_ip}:8000` : 'http://127.0.0.1:8000')}
                 </div>
               </div>
@@ -194,19 +194,19 @@ export function ProjectsView(props: ProjectsViewProps) {
                   'lan-url',
                 )
               }
-              className="text-zinc-500 hover:text-zinc-200 p-1"
+              className="text-zinc-500 hover:text-zinc-800 p-1"
               title="Copia URL LAN"
             >
-              {copiedId === 'lan-url' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedId === 'lan-url' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
 
-          <div className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Radio className="h-4 w-4 text-blue-400 shrink-0" />
+              <Radio className="h-4 w-4 text-blue-700 shrink-0" />
               <div>
                 <div className="text-[10px] uppercase font-semibold text-zinc-500">Tailscale (Da ovunque)</div>
-                <div className="font-mono text-zinc-200 text-xs font-medium">
+                <div className="font-mono text-zinc-800 text-xs font-medium">
                   {networkInfo?.tailscale_url || (status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : 'Non rilevato')}
                 </div>
               </div>
@@ -215,10 +215,10 @@ export function ProjectsView(props: ProjectsViewProps) {
               <button
                 type="button"
                 onClick={() => onCopy(networkInfo?.tailscale_url || `http://${status?.tailscale_ip}:8000`, 'ts-url')}
-                className="text-zinc-500 hover:text-zinc-200 p-1"
+                className="text-zinc-500 hover:text-zinc-800 p-1"
                 title="Copia URL Tailscale"
               >
-                {copiedId === 'ts-url' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedId === 'ts-url' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
             )}
           </div>
@@ -234,13 +234,13 @@ export function ProjectsView(props: ProjectsViewProps) {
             value={projectSearch}
             onChange={e => setProjectSearch(e.target.value)}
             placeholder="Cerca progetti per nome, stack (es. React, Python, FastAPI)..."
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500 transition-colors"
+            className="w-full bg-white border border-[#E2DDD4] rounded-xl pl-10 pr-4 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600 transition-colors"
           />
           {projectSearch && (
             <button
               type="button"
               onClick={() => setProjectSearch('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-700"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -252,7 +252,7 @@ export function ProjectsView(props: ProjectsViewProps) {
             type="button"
             onClick={() => setProjectFilter('all')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              projectFilter === 'all' ? 'bg-purple-600 text-white shadow-xs' : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+              projectFilter === 'all' ? 'bg-[#2563EB] text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#E2DDD4]'
             }`}
           >
             Tutti ({projects.length})
@@ -261,17 +261,17 @@ export function ProjectsView(props: ProjectsViewProps) {
             type="button"
             onClick={() => setProjectFilter('fav')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              projectFilter === 'fav' ? 'bg-amber-600 text-white shadow-xs' : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+              projectFilter === 'fav' ? 'bg-amber-600 text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#E2DDD4]'
             }`}
           >
-            <Star className="h-3 w-3 fill-current text-amber-400" />
+            <Star className="h-3 w-3 fill-current text-amber-700" />
             Preferiti ({projects.filter(p => p.is_favorite).length})
           </button>
           <button
             type="button"
             onClick={() => setProjectFilter('git')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              projectFilter === 'git' ? 'bg-blue-600 text-white shadow-xs' : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+              projectFilter === 'git' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#E2DDD4]'
             }`}
           >
             <GitBranch className="h-3 w-3" />
@@ -281,7 +281,7 @@ export function ProjectsView(props: ProjectsViewProps) {
             type="button"
             onClick={() => setProjectFilter('local')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              projectFilter === 'local' ? 'bg-zinc-700 text-white shadow-xs' : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+              projectFilter === 'local' ? 'bg-white text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#E2DDD4]'
             }`}
           >
             Locali ({projects.filter(p => p.type === 'local').length})
@@ -291,22 +291,22 @@ export function ProjectsView(props: ProjectsViewProps) {
 
       {/* 3. GRIGLIA SCHEDE PROGETTO */}
       {projectsLoading && projects.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-zinc-800 bg-zinc-900/40 text-center space-y-3">
-          <RefreshCw className="h-8 w-8 text-purple-400 animate-spin" />
-          <p className="text-sm font-medium text-zinc-300">Scansione e indicizzazione progetti in corso...</p>
+        <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-[#E2DDD4] bg-white text-center space-y-3">
+          <RefreshCw className="h-8 w-8 text-blue-700 animate-spin" />
+          <p className="text-sm font-medium text-zinc-700">Scansione e indicizzazione progetti in corso...</p>
           <p className="text-xs text-zinc-500">Rilevamento stack tecnologico, branch Git e file di configurazione.</p>
         </div>
       ) : projects.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 text-center space-y-3">
+        <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-dashed border-[#E2DDD4] bg-white text-center space-y-3">
           <FolderGit2 className="h-10 w-10 text-zinc-600" />
-          <h4 className="text-sm font-semibold text-zinc-300">Nessun progetto trovato</h4>
+          <h4 className="text-sm font-semibold text-zinc-700">Nessun progetto trovato</h4>
           <p className="text-xs text-zinc-500 max-w-md">
             Non sono stati rilevati progetti nelle cartelle predefinite. Clicca su &quot;Collega Progetto&quot; per aggiungere una directory locale, una share di rete o un repository Git.
           </p>
           <button
             type="button"
             onClick={() => setConnectModalOpen(true)}
-            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md transition-colors"
+            className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-colors"
           >
             Collega il tuo primo progetto
           </button>
@@ -334,16 +334,16 @@ export function ProjectsView(props: ProjectsViewProps) {
               return (
                 <div
                   key={project.id}
-                  className="group relative rounded-2xl border border-zinc-800/90 bg-zinc-900/80 hover:bg-zinc-900 hover:border-purple-500/40 p-4 transition-all duration-200 shadow-md hover:shadow-purple-950/20 flex flex-col justify-between space-y-3"
+                  className="group relative rounded-2xl border border-[#E2DDD4] bg-white hover:bg-white hover:border-blue-600/40 p-4 transition-all duration-200 shadow-md hover:shadow-purple-950/20 flex flex-col justify-between space-y-3"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 overflow-hidden">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/15 text-purple-400 border border-purple-500/20 shrink-0">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2563EB]/15 text-blue-700 border border-blue-600/20 shrink-0">
                           {project.type === 'git' ? <GitBranch className="h-4 w-4" /> : <Folder className="h-4 w-4" />}
                         </div>
                         <div className="overflow-hidden">
-                          <h4 className="text-sm font-semibold text-zinc-100 truncate group-hover:text-purple-300 transition-colors" title={project.name}>
+                          <h4 className="text-sm font-semibold text-zinc-900 truncate group-hover:text-blue-700 transition-colors" title={project.name}>
                             {project.name}
                           </h4>
                           <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 font-mono truncate">
@@ -357,7 +357,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                           type="button"
                           onClick={e => onToggleFavorite(project.id, e)}
                           className={`p-1.5 rounded-lg transition-colors ${
-                            project.is_favorite ? 'text-amber-400 bg-amber-400/10' : 'text-zinc-600 hover:text-amber-300 hover:bg-zinc-800'
+                            project.is_favorite ? 'text-amber-700 bg-amber-600/10' : 'text-zinc-600 hover:text-amber-700 hover:bg-[#EFECE6]'
                           }`}
                           title={project.is_favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
                         >
@@ -366,7 +366,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                         <button
                           type="button"
                           onClick={e => onDeleteProject(project.id, e)}
-                          className="p-1.5 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-zinc-800 transition-colors"
+                          className="p-1.5 rounded-lg text-zinc-600 hover:text-red-700 hover:bg-[#EFECE6] transition-colors"
                           title="Rimuovi dal workspace"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -374,7 +374,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                       </div>
                     </div>
 
-                    <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
+                    <p className="text-[11px] text-zinc-600 line-clamp-2 leading-relaxed">
                       {project.description || 'Nessuna descrizione disponibile.'}
                     </p>
                   </div>
@@ -382,34 +382,34 @@ export function ProjectsView(props: ProjectsViewProps) {
                   <div className="space-y-2.5 pt-1">
                     <div className="flex flex-wrap gap-1">
                       {project.tech_stack?.slice(0, 4).map(tech => (
-                        <span key={tech} className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700/50">
+                        <span key={tech} className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-[#EFECE6] text-zinc-700 border border-[#E2DDD4]">
                           {tech}
                         </span>
                       ))}
                       {project.tech_stack?.length > 4 && (
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] text-zinc-500 bg-zinc-800/60">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] text-zinc-500 bg-[#EFECE6]">
                           +{project.tech_stack.length - 4}
                         </span>
                       )}
                     </div>
 
                     {hasGit && (
-                      <div className="flex items-center justify-between text-[10px] font-mono p-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800/80">
-                        <span className="flex items-center gap-1 text-blue-300 truncate">
+                      <div className="flex items-center justify-between text-[10px] font-mono p-1.5 rounded-lg bg-[#F7F5F0] border border-[#E2DDD4]">
+                        <span className="flex items-center gap-1 text-blue-700 truncate">
                           <GitBranch className="h-3 w-3 shrink-0" />
                           <span className="truncate">{project.git_branch || project.git_info?.branch || 'main'}</span>
                         </span>
                         {project.git_info?.is_clean ? (
-                          <span className="text-emerald-400 text-[9px] font-sans px-1.5 rounded bg-emerald-500/10">Pulito</span>
+                          <span className="text-emerald-700 text-[9px] font-sans px-1.5 rounded bg-emerald-500/10">Pulito</span>
                         ) : project.git_info?.modified_count ? (
-                          <span className="text-amber-400 text-[9px] font-sans px-1.5 rounded bg-amber-500/10">
+                          <span className="text-amber-700 text-[9px] font-sans px-1.5 rounded bg-amber-500/10">
                             {project.git_info.modified_count} mod
                           </span>
                         ) : null}
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500 font-mono pt-1 border-t border-zinc-800/60">
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500 font-mono pt-1 border-t border-[#E2DDD4]">
                       <span className="truncate" title={project.path}>{project.path}</span>
                       <button
                         type="button"
@@ -417,10 +417,10 @@ export function ProjectsView(props: ProjectsViewProps) {
                           e.stopPropagation();
                           onCopy(project.path, `path-${project.id}`);
                         }}
-                        className="text-zinc-500 hover:text-zinc-200 shrink-0 p-1"
+                        className="text-zinc-500 hover:text-zinc-800 shrink-0 p-1"
                         title="Copia percorso"
                       >
-                        {copiedId === `path-${project.id}` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                        {copiedId === `path-${project.id}` ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
                       </button>
                     </div>
 
@@ -428,17 +428,17 @@ export function ProjectsView(props: ProjectsViewProps) {
                       <button
                         type="button"
                         onClick={() => onOpenProjectExplorer(project)}
-                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition-colors cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
                         title="Esplora cartelle e file di codice sorgente"
                       >
-                        <FileCode className="h-3.5 w-3.5 text-blue-400" />
+                        <FileCode className="h-3.5 w-3.5 text-blue-700" />
                         <span>Esplora Codice</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => onStartProjectChat(project)}
-                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-purple-600/90 hover:bg-purple-600 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#2563EB]/90 hover:bg-[#2563EB] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
                         title="Apri una sessione chat con l'Agente AI su questo progetto"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
@@ -454,17 +454,17 @@ export function ProjectsView(props: ProjectsViewProps) {
 
       {/* 4. MODALE EXPLORER FILE & CODICE SORGENTE */}
       {selectedProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 animate-in fade-in duration-200">
-          <div className="flex flex-col h-[90dvh] w-full max-w-5xl rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-900/90 shrink-0">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/45 backdrop-blur-sm p-2 sm:p-4 animate-in fade-in duration-200">
+          <div className="flex flex-col h-[90dvh] w-full max-w-5xl rounded-2xl border border-[#E2DDD4] bg-[#F7F5F0] shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#E2DDD4] bg-white shrink-0">
               <div className="flex items-center gap-2.5 overflow-hidden">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/30 shrink-0">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/10 text-blue-700 border border-blue-600/30 shrink-0">
                   <FolderGit2 className="h-4 w-4" />
                 </div>
                 <div className="overflow-hidden">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-zinc-100 truncate">{selectedProject.name}</h3>
-                    <span className="text-[10px] text-zinc-400 bg-zinc-800 px-2 py-0.5 rounded font-mono">
+                    <h3 className="text-sm font-bold text-zinc-900 truncate">{selectedProject.name}</h3>
+                    <span className="text-[10px] text-zinc-600 bg-[#EFECE6] px-2 py-0.5 rounded font-mono">
                       {selectedProject.device_origin}
                     </span>
                   </div>
@@ -476,7 +476,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                 <button
                   type="button"
                   onClick={() => onStartProjectChat(selectedProject)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-colors"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>Apri Chat con Agente AI</span>
@@ -487,7 +487,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                     setSelectedProject(null);
                     setSelectedFile(null);
                   }}
-                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                  className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -495,15 +495,15 @@ export function ProjectsView(props: ProjectsViewProps) {
             </div>
 
             <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-              <div className="w-full md:w-72 border-r border-zinc-800 bg-zinc-950/70 p-3 overflow-y-auto shrink-0 flex flex-col">
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-800/80 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+              <div className="w-full md:w-72 border-r border-[#E2DDD4] bg-[#F7F5F0] p-3 overflow-y-auto shrink-0 flex flex-col">
+                <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#E2DDD4] text-[11px] font-semibold text-zinc-600 uppercase tracking-wider">
                   <span>File Progetto</span>
                   <span className="text-[10px] text-zinc-600 font-mono">{fileTree.length} elementi</span>
                 </div>
 
                 {loadingTree ? (
                   <div className="flex flex-col items-center justify-center py-10 space-y-2">
-                    <RefreshCw className="h-5 w-5 text-purple-400 animate-spin" />
+                    <RefreshCw className="h-5 w-5 text-blue-700 animate-spin" />
                     <span className="text-xs text-zinc-500">Lettura albero directory...</span>
                   </div>
                 ) : fileTree.length === 0 ? (
@@ -520,14 +520,14 @@ export function ProjectsView(props: ProjectsViewProps) {
                                 <button
                                   type="button"
                                   onClick={() => onToggleFolder(node.path)}
-                                  className="w-full flex items-center gap-1.5 py-1 px-1.5 rounded text-xs text-zinc-300 hover:bg-zinc-800/60 hover:text-white transition-colors text-left"
+                                  className="w-full flex items-center gap-1.5 py-1 px-1.5 rounded text-xs text-zinc-700 hover:bg-[#EFECE6] hover:text-zinc-900 transition-colors text-left"
                                 >
-                                  {isExp ? <ChevronDown className="h-3 w-3 text-zinc-400 shrink-0" /> : <ChevronRight className="h-3 w-3 text-zinc-500 shrink-0" />}
-                                  <Folder className="h-3.5 w-3.5 text-purple-400 shrink-0" />
+                                  {isExp ? <ChevronDown className="h-3 w-3 text-zinc-600 shrink-0" /> : <ChevronRight className="h-3 w-3 text-zinc-500 shrink-0" />}
+                                  <Folder className="h-3.5 w-3.5 text-blue-700 shrink-0" />
                                   <span className="truncate font-medium">{node.name}</span>
                                 </button>
                                 {isExp && node.children && node.children.length > 0 && (
-                                  <div className="border-l border-zinc-800/80 ml-2 pl-1">
+                                  <div className="border-l border-[#E2DDD4] ml-2 pl-1">
                                     {renderTreeNodes(node.children, level + 1)}
                                   </div>
                                 )}
@@ -543,12 +543,12 @@ export function ProjectsView(props: ProjectsViewProps) {
                               style={{ paddingLeft: `${level * 10 + 14}px` }}
                               className={`w-full flex items-center justify-between py-1 px-1.5 rounded text-xs transition-colors text-left ${
                                 isSel
-                                  ? 'bg-purple-600/20 text-purple-200 font-medium border border-purple-500/30'
-                                  : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200'
+                                  ? 'bg-blue-600/10 text-blue-700 font-medium border border-blue-600/30'
+                                  : 'text-zinc-600 hover:bg-[#EFECE6] hover:text-zinc-800'
                               }`}
                             >
                               <div className="flex items-center gap-1.5 truncate">
-                                <FileCode className="h-3 w-3 text-blue-400 shrink-0" />
+                                <FileCode className="h-3 w-3 text-blue-700 shrink-0" />
                                 <span className="truncate">{node.name}</span>
                               </div>
                               {node.size !== undefined && (
@@ -566,18 +566,18 @@ export function ProjectsView(props: ProjectsViewProps) {
                 )}
               </div>
 
-              <div className="flex-1 flex flex-col bg-zinc-950 overflow-hidden">
+              <div className="flex-1 flex flex-col bg-[#F7F5F0] overflow-hidden">
                 {loadingFile ? (
                   <div className="flex-1 flex flex-col items-center justify-center space-y-2">
-                    <RefreshCw className="h-6 w-6 text-purple-400 animate-spin" />
+                    <RefreshCw className="h-6 w-6 text-blue-700 animate-spin" />
                     <span className="text-xs text-zinc-500">Caricamento contenuto file...</span>
                   </div>
                 ) : selectedFile ? (
                   <div className="flex-1 flex flex-col overflow-hidden">
-                    <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-800/80 bg-zinc-900/50 text-xs">
+                    <div className="flex items-center justify-between px-4 py-2 border-b border-[#E2DDD4] bg-white text-xs">
                       <div className="flex items-center gap-2 overflow-hidden">
-                        <FileCode className="h-4 w-4 text-blue-400 shrink-0" />
-                        <span className="font-mono text-zinc-200 font-medium truncate">{selectedFile.path}</span>
+                        <FileCode className="h-4 w-4 text-blue-700 shrink-0" />
+                        <span className="font-mono text-zinc-800 font-medium truncate">{selectedFile.path}</span>
                         <span className="text-[10px] text-zinc-500 font-mono shrink-0">
                           ({Math.round((selectedFile.size || 0) / 1024)} KB)
                         </span>
@@ -587,7 +587,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                         <button
                           type="button"
                           onClick={() => onDiscussFileWithAI(selectedProject, selectedFile)}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 text-[11px] font-semibold transition-colors"
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/10 hover:bg-[#2563EB]/30 text-blue-700 border border-blue-600/30 text-[11px] font-semibold transition-colors"
                         >
                           <Sparkles className="h-3 w-3" />
                           <span>Chiedi ad AI su questo file</span>
@@ -595,15 +595,15 @@ export function ProjectsView(props: ProjectsViewProps) {
                         <button
                           type="button"
                           onClick={() => onCopy(selectedFile.content, 'file-content')}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] transition-colors"
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 text-[11px] transition-colors"
                         >
-                          {copiedId === 'file-content' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                          {copiedId === 'file-content' ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
                           <span>Copia</span>
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed bg-zinc-950 text-zinc-300 selection:bg-purple-600/40">
+                    <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed bg-[#F7F5F0] text-zinc-700 selection:bg-[#2563EB]/40">
                       {selectedFile.is_binary ? (
                         <div className="flex flex-col items-center justify-center h-full text-zinc-500 space-y-2">
                           <HardDrive className="h-8 w-8 text-zinc-600" />
@@ -630,16 +630,16 @@ export function ProjectsView(props: ProjectsViewProps) {
 
       {/* 5. MODALE COLLEGA PROGETTO O REPOSITORY GIT */}
       {connectModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/45 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-lg rounded-2xl border border-[#E2DDD4] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-600/20 text-purple-400 border border-purple-500/30">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600/10 text-blue-700 border border-blue-600/30">
                   <FolderGit2 className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-zinc-100">Collega Progetto o Git</h3>
-                  <p className="text-xs text-zinc-400">Aggiungi una cartella locale, share di rete o repo Git.</p>
+                  <h3 className="text-base font-bold text-zinc-900">Collega Progetto o Git</h3>
+                  <p className="text-xs text-zinc-600">Aggiungi una cartella locale, share di rete o repo Git.</p>
                 </div>
               </div>
               <button
@@ -648,14 +648,14 @@ export function ProjectsView(props: ProjectsViewProps) {
                   setConnectModalOpen(false);
                   setConnectError(null);
                 }}
-                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                className="p-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {connectError && (
-              <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
+              <div className="p-3 rounded-xl bg-red-50/80 border border-red-500/30 text-red-700 text-xs flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{connectError}</span>
               </div>
@@ -663,14 +663,14 @@ export function ProjectsView(props: ProjectsViewProps) {
 
             <form onSubmit={onConnectProjectSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">Percorso o URL Repository Git</label>
+                <label className="text-xs font-semibold text-zinc-700">Percorso o URL Repository Git</label>
                 <input
                   type="text"
                   required
                   value={newProjectPath}
                   onChange={e => setNewProjectPath(e.target.value)}
                   placeholder="Es: C:\progetti\mio-app oppure https://github.com/utente/repo.git"
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500 font-mono"
+                  className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3.5 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600 font-mono"
                 />
                 <span className="text-[10px] text-zinc-500">
                   Supporta percorsi assoluti, cartelle condivise di rete (\\server\share) o link HTTPS Git.
@@ -678,42 +678,42 @@ export function ProjectsView(props: ProjectsViewProps) {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">Nome Progetto (Opzionale)</label>
+                <label className="text-xs font-semibold text-zinc-700">Nome Progetto (Opzionale)</label>
                 <input
                   type="text"
                   value={newProjectName}
                   onChange={e => setNewProjectName(e.target.value)}
                   placeholder="Viene dedotto automaticamente se lasciato vuoto"
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3.5 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">Etichetta Dispositivo / Origine</label>
+                <label className="text-xs font-semibold text-zinc-700">Etichetta Dispositivo / Origine</label>
                 <input
                   type="text"
                   value={newProjectDevice}
                   onChange={e => setNewProjectDevice(e.target.value)}
                   placeholder="Es: Workstation V100, PC Laptop, Server Linux..."
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3.5 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2DDD4]">
                 <button
                   type="button"
                   onClick={() => {
                     setConnectModalOpen(false);
                     setConnectError(null);
                   }}
-                  className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors"
+                  className="px-4 py-2 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 text-xs font-semibold transition-colors"
                 >
                   Annulla
                 </button>
                 <button
                   type="submit"
                   disabled={connectingProject || !newProjectPath.trim()}
-                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-md transition-colors disabled:opacity-50"
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-colors disabled:opacity-50"
                 >
                   {connectingProject ? (
                     <>

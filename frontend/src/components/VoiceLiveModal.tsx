@@ -89,15 +89,15 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#131314] text-[#e3e3e3] flex flex-col justify-between p-4 sm:p-6 select-none">
+    <div className="fixed inset-0 z-50 bg-[#F7F5F0] text-[#18181B] flex flex-col justify-between p-4 sm:p-6 select-none">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-2 max-w-2xl w-full mx-auto">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-full bg-[#1e1f20] border border-white/10 flex items-center justify-center shrink-0">
-            <Sparkles className="h-4 w-4 text-blue-400" />
+          <div className="w-8 h-8 rounded-full bg-white border border-[#E2DDD4] shadow-2xs flex items-center justify-center shrink-0">
+            <Sparkles className="h-4 w-4 text-blue-600" />
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#e3e3e3] flex items-center gap-2 flex-wrap">
+            <div className="text-sm font-semibold text-zinc-900 flex items-center gap-2 flex-wrap">
               <span>OmniLocal Live</span>
               <select
                 value={voiceLanguage || 'it'}
@@ -114,17 +114,17 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                   if (nextOmni) omniSpeakerRef.current = nextOmni;
                   onChangeVoiceLanguage(nextLang, nextTts, nextOmni);
                 }}
-                className="text-[11px] bg-[#1e1f20] border border-cyan-500/30 rounded-full px-2 py-0.5 text-cyan-200 focus:outline-none cursor-pointer"
+                className="text-[11px] bg-white border border-[#D6D0C4] rounded-full px-2 py-0.5 text-zinc-800 focus:outline-none cursor-pointer"
                 title="Seleziona lingua conversazione"
               >
                 {languagesList.map(l => (
-                  <option key={l.code} value={l.code} className="bg-[#1e1f20] text-[#e3e3e3]">
+                  <option key={l.code} value={l.code} className="bg-white text-zinc-900">
                     {l.flag} {l.native}
                   </option>
                 ))}
               </select>
 
-              <div className="inline-flex rounded-full bg-[#1e1f20] border border-white/10 p-0.5 text-[10px]">
+              <div className="inline-flex rounded-full bg-[#EFECE6] border border-[#E2DDD4] p-0.5 text-[10px]">
                 <button
                   type="button"
                   onClick={() => {
@@ -135,7 +135,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                     setStatusNote('Modalità Whisper + Voce Neurale attiva');
                   }}
                   className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                    voiceEngine === 'pipeline' ? 'bg-blue-500/25 text-blue-200 font-semibold' : 'text-[#8e918f] hover:text-white'
+                    voiceEngine === 'pipeline' ? 'bg-white text-blue-700 font-semibold shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
                   }`}
                 >
                   Neurale + LLM
@@ -156,7 +156,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                       .catch(() => {});
                   }}
                   className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                    voiceEngine === 'qwen_omni' ? 'bg-emerald-500/25 text-emerald-200 font-semibold' : 'text-[#8e918f] hover:text-white'
+                    voiceEngine === 'qwen_omni' ? 'bg-emerald-600/15 text-emerald-800 font-semibold' : 'text-zinc-600 hover:text-zinc-900'
                   }`}
                 >
                   Qwen-Omni
@@ -176,13 +176,13 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                         .then(d => d && setOmniStatus(d))
                         .catch(() => {});
                     }}
-                    className="text-[11px] bg-[#1e1f20] border border-emerald-500/30 rounded-full px-2.5 py-0.5 text-emerald-200 focus:outline-none cursor-pointer"
+                    className="text-[11px] bg-white border border-emerald-600/30 rounded-full px-2.5 py-0.5 text-emerald-800 focus:outline-none cursor-pointer"
                     title="Modello Qwen-Omni"
                   >
-                    <option value="Qwen/Qwen2.5-Omni-3B" className="bg-[#1e1f20] text-[#e3e3e3]">
+                    <option value="Qwen/Qwen2.5-Omni-3B" className="bg-white text-zinc-900">
                       Qwen2.5-Omni 3B (Veloce)
                     </option>
-                    <option value="Qwen/Qwen2.5-Omni-7B" className="bg-[#1e1f20] text-[#e3e3e3]">
+                    <option value="Qwen/Qwen2.5-Omni-7B" className="bg-white text-zinc-900">
                       Qwen2.5-Omni 7B (Pro)
                     </option>
                   </select>
@@ -198,30 +198,30 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                         setStatusNote('Caricamento Qwen3-TTS 1.7B sulla V100 in corso...');
                       }
                     }}
-                    className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
+                    className="text-[11px] bg-white border border-blue-600/30 rounded-full px-2.5 py-0.5 text-blue-800 focus:outline-none cursor-pointer"
                     title="Voce output multilingua"
                   >
                     {voicesList
                       .filter(v => !v.lang || v.lang === 'all' || v.lang === (voiceLanguage || 'it'))
                       .map(v => (
-                        <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
+                        <option key={v.id} value={v.id} className="bg-white text-zinc-900">
                           {v.label}
                         </option>
                       ))}
-                    <option value="Chelsie" className="bg-[#1e1f20] text-[#e3e3e3]">
+                    <option value="Chelsie" className="bg-white text-zinc-900">
                       Chelsie · Qwen Nativa (EN)
                     </option>
-                    <option value="Ethan" className="bg-[#1e1f20] text-[#e3e3e3]">
+                    <option value="Ethan" className="bg-white text-zinc-900">
                       Ethan · Qwen Nativo (EN)
                     </option>
                   </select>
                   <span
                     className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
                       omniStatus?.loaded
-                        ? 'bg-emerald-500/20 text-emerald-300'
+                        ? 'bg-emerald-600/12 text-emerald-800'
                         : omniStatus?.state === 'error'
-                          ? 'bg-red-500/20 text-red-300'
-                          : 'bg-amber-500/20 text-amber-200'
+                          ? 'bg-red-600/12 text-red-700'
+                          : 'bg-amber-600/12 text-amber-800'
                     }`}
                   >
                     {omniStatus?.loaded
@@ -237,7 +237,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                 </>
               ) : (
                 <>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-600/12 text-blue-700">
                     {sttInfo?.stt_ready ? `Whisper ${sttInfo.model || 'base'}` : 'Whisper...'}
                   </span>
                   <select
@@ -249,13 +249,13 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                       onChangeTtsVoice(vid);
                       fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
                     }}
-                    className="text-[11px] bg-[#1e1f20] border border-purple-500/30 rounded-full px-2.5 py-0.5 text-purple-200 focus:outline-none cursor-pointer"
+                    className="text-[11px] bg-white border border-blue-600/30 rounded-full px-2.5 py-0.5 text-blue-800 focus:outline-none cursor-pointer"
                     title="Cambia voce AI"
                   >
                     {voicesList
                       .filter(v => !v.lang || v.lang === 'all' || v.lang === (voiceLanguage || 'it'))
                       .map(v => (
-                        <option key={v.id} value={v.id} className="bg-[#1e1f20] text-[#e3e3e3]">
+                        <option key={v.id} value={v.id} className="bg-white text-zinc-900">
                           {v.label}
                         </option>
                       ))}
@@ -263,7 +263,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                 </>
               )}
             </div>
-            <div className="text-[11px] text-[#8e918f] truncate">
+            <div className="text-[11px] text-zinc-500 truncate">
               {voiceEngine === 'qwen_omni' ? `${omniModel} · End-to-End GPU` : selectedModel}
             </div>
           </div>
@@ -273,7 +273,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
           <button
             type="button"
             onClick={() => setTtsRate(r => (r >= 1.25 ? 0.95 : Number((r + 0.15).toFixed(2))))}
-            className="px-2.5 py-1.5 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-xs font-mono text-[#c4c7c5] cursor-pointer"
+            className="px-2.5 py-1.5 rounded-full bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-xs font-mono text-zinc-700 cursor-pointer"
             title="Velocità voce AI"
           >
             {ttsRate.toFixed(2)}x
@@ -281,15 +281,15 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
           <button
             type="button"
             onClick={() => setTtsMuted(v => !v)}
-            className="p-2 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-[#c4c7c5] cursor-pointer"
+            className="p-2 rounded-full bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 cursor-pointer"
             title={ttsMuted ? 'Riattiva voce AI' : 'Silenzia voce AI'}
           >
-            {ttsMuted ? <VolumeX className="h-4 w-4 text-amber-400" /> : <Volume2 className="h-4 w-4 text-blue-300" />}
+            {ttsMuted ? <VolumeX className="h-4 w-4 text-amber-600" /> : <Volume2 className="h-4 w-4 text-blue-600" />}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-[#c4c7c5] cursor-pointer"
+            className="p-2 rounded-full bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 cursor-pointer"
             title="Chiudi Live"
           >
             <X className="h-4 w-4" />
@@ -297,19 +297,19 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
         </div>
       </div>
 
-      {/* Center Gemini Orb & Live Transcripts */}
+      {/* Center Orb & Live Transcripts */}
       <div className="flex-1 flex flex-col items-center justify-center max-w-xl w-full mx-auto gap-6 py-4 overflow-hidden">
         {phase === 'blocked' ? (
-          <div className="w-full rounded-2xl bg-[#1e1f20] border border-amber-500/30 p-5 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full bg-amber-500/15 text-amber-300 flex items-center justify-center mx-auto">
+          <div className="w-full rounded-2xl bg-white border border-amber-500/35 p-5 text-center space-y-3 shadow-sm">
+            <div className="w-12 h-12 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center mx-auto">
               <Lock className="h-6 w-6" />
             </div>
-            <h3 className="text-base font-semibold text-white">Microfono bloccato su HTTP non cifrato</h3>
-            <p className="text-xs text-[#c4c7c5] leading-relaxed">{statusNote}</p>
+            <h3 className="text-base font-semibold text-zinc-900">Microfono bloccato su HTTP non cifrato</h3>
+            <p className="text-xs text-zinc-600 leading-relaxed">{statusNote}</p>
             {httpsTargetUrl && (
               <a
                 href={httpsTargetUrl}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#2563EB] hover:bg-blue-700 text-xs font-semibold text-white transition-colors"
               >
                 <Lock className="h-3.5 w-3.5" />
                 Apri su HTTPS Tailscale ({httpsTargetUrl})
@@ -325,31 +325,31 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
               title={phase === 'speaking' || phase === 'thinking' ? 'Tocca per interrompere' : 'Tocca per inviare subito'}
             >
               <div
-                className="absolute inset-0 rounded-full blur-2xl opacity-55 transition-transform duration-150"
+                className="absolute inset-0 rounded-full blur-2xl opacity-45 transition-transform duration-150"
                 style={{
                   transform: `scale(${orbScale})`,
                   background:
                     phase === 'speaking'
-                      ? 'radial-gradient(circle, #a8c7fa 0%, #9b72cb 45%, #d96570 80%, transparent 100%)'
+                      ? 'radial-gradient(circle, #60a5fa 0%, #059669 45%, #d97706 80%, transparent 100%)'
                       : phase === 'thinking' || phase === 'transcribing'
-                        ? 'radial-gradient(circle, #c2e7ff 0%, #7c3aed 55%, transparent 100%)'
-                        : 'radial-gradient(circle, #4285f4 0%, #1a73e8 45%, #004a77 75%, transparent 100%)',
+                        ? 'radial-gradient(circle, #93c5fd 0%, #2563eb 55%, transparent 100%)'
+                        : 'radial-gradient(circle, #3b82f6 0%, #1d4ed8 45%, #059669 75%, transparent 100%)',
                 }}
               />
               <div
-                className={`relative w-32 h-32 rounded-full flex items-center justify-center border border-white/20 shadow-2xl transition-transform duration-150 ${
+                className={`relative w-32 h-32 rounded-full flex items-center justify-center border border-white/60 shadow-xl transition-transform duration-150 ${
                   phase === 'thinking' || phase === 'transcribing' ? 'animate-pulse' : ''
                 }`}
                 style={{
                   transform: `scale(${Math.min(1.22, 0.94 + micLevel * 0.25)})`,
                   background:
                     phase === 'muted'
-                      ? '#282a2c'
-                      : 'linear-gradient(135deg, rgba(66,133,244,0.88), rgba(155,114,203,0.85), rgba(217,101,112,0.82))',
+                      ? '#E5E0D6'
+                      : 'linear-gradient(135deg, #2563EB, #059669, #D97706)',
                 }}
               >
                 {phase === 'muted' ? (
-                  <MicOff className="h-10 w-10 text-zinc-400" />
+                  <MicOff className="h-10 w-10 text-zinc-600" />
                 ) : phase === 'speaking' ? (
                   <Volume2 className="h-10 w-10 text-white animate-pulse" />
                 ) : (
@@ -358,18 +358,18 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
               </div>
             </button>
 
-            <div className="text-xs font-medium text-[#c2e7ff] tracking-wide text-center px-4">{statusNote}</div>
+            <div className="text-xs font-medium text-blue-700 tracking-wide text-center px-4">{statusNote}</div>
 
             {(userTranscript || assistantTranscript) && (
-              <div className="w-full max-h-48 overflow-y-auto rounded-2xl bg-[#1e1f20]/90 border border-white/[0.08] p-4 space-y-2.5 text-left">
+              <div className="w-full max-h-48 overflow-y-auto rounded-2xl bg-white border border-[#E2DDD4] shadow-sm p-4 space-y-2.5 text-left">
                 {userTranscript && (
-                  <p className="text-xs text-[#9aa0a6]">
-                    <span className="font-semibold text-[#c2e7ff]">Tu: </span>
+                  <p className="text-xs text-zinc-500">
+                    <span className="font-semibold text-blue-700">Tu: </span>
                     {userTranscript}
                   </p>
                 )}
                 {assistantTranscript && (
-                  <p className="text-sm text-[#e3e3e3] leading-relaxed">{assistantTranscript}</p>
+                  <p className="text-sm text-zinc-900 leading-relaxed">{assistantTranscript}</p>
                 )}
               </div>
             )}
@@ -383,7 +383,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
           type="button"
           onClick={toggleMute}
           className={`h-14 w-14 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-            muted ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40' : 'bg-[#1e1f20] hover:bg-[#282a2c] text-[#e3e3e3] border border-white/10'
+            muted ? 'bg-amber-500/15 text-amber-800 border border-amber-500/40' : 'bg-white hover:bg-[#EFECE6] text-zinc-800 border border-[#E2DDD4] shadow-xs'
           }`}
           title={muted ? 'Riattiva microfono' : 'Metti in muto'}
         >
@@ -394,7 +394,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
           <button
             type="button"
             onClick={handleOrbTap}
-            className="h-14 px-5 rounded-full bg-[#004a77] hover:bg-[#005f99] text-[#c2e7ff] text-xs font-semibold flex items-center gap-2 cursor-pointer transition-all"
+            className="h-14 px-5 rounded-full bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer shadow-sm transition-all"
             title="Invia frase registrata subito"
           >
             <Send className="h-4 w-4" />
@@ -406,7 +406,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
           <button
             type="button"
             onClick={handleOrbTap}
-            className="h-14 px-5 rounded-full bg-[#282a2c] hover:bg-[#333537] text-[#e3e3e3] text-xs font-semibold flex items-center gap-2 cursor-pointer border border-white/10 transition-all"
+            className="h-14 px-5 rounded-full bg-white hover:bg-[#EFECE6] text-zinc-900 text-xs font-semibold flex items-center gap-2 cursor-pointer border border-[#E2DDD4] shadow-xs transition-all"
           >
             Interrompi
           </button>

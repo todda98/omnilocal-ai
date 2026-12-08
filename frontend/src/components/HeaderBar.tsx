@@ -56,12 +56,12 @@ export function HeaderBar({
   onUnloadGpuAll,
 }: HeaderBarProps) {
   return (
-    <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-[#131314]/95 backdrop-blur-md z-10 border-b border-white/[0.05]">
+    <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#E2DDD4]">
       <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-full text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c] active:scale-95 transition-all md:hidden shrink-0"
+            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] active:scale-95 transition-all md:hidden shrink-0"
             title="Apri menu"
           >
             <Menu className="h-5 w-5" />
@@ -69,7 +69,7 @@ export function HeaderBar({
           <div className="flex items-center gap-2 min-w-0">
             <GeminiSparkle size="sm" />
             <span
-              className={`text-base font-medium text-[#e3e3e3] tracking-tight truncate ${
+              className={`text-base font-semibold text-[#18181B] tracking-tight truncate ${
                 activeTab === 'chat' ? 'hidden sm:inline' : ''
               }`}
             >
@@ -95,7 +95,7 @@ export function HeaderBar({
                       setMediaGuidance(found.default_guidance);
                     }
                   }}
-                  className="appearance-none bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] rounded-full px-3 py-1 pr-7 text-xs font-medium text-[#c4c7c5] focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
+                  className="appearance-none bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
                 >
                   {imageModels.map(m => (
                     <option key={m.id} value={m.id}>
@@ -103,18 +103,18 @@ export function HeaderBar({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-[#9aa0a6]" />
+                <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-zinc-500" />
               </div>
             ) : (
               <>
-                <div className="inline-flex rounded-full bg-[#1e1f20] border border-white/[0.08] p-0.5 text-[11px]">
+                <div className="inline-flex rounded-full bg-[#EFECE6] border border-[#E2DDD4] p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => onActivateProvider('local', { unload_gpu: false })}
                     className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
                       (settings.llm_provider || 'local') === 'local'
-                        ? 'bg-purple-500/25 text-purple-200 font-semibold'
-                        : 'text-[#8e918f] hover:text-white'
+                        ? 'bg-white text-violet-700 font-semibold shadow-2xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
                     }`}
                     title="Modelli GGUF locali su GPU (caricati solo su richiesta)"
                   >
@@ -125,8 +125,8 @@ export function HeaderBar({
                     onClick={() => onActivateProvider('strata', { unload_gpu: true })}
                     className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
                       settings.llm_provider === 'strata'
-                        ? 'bg-emerald-500/25 text-emerald-200 font-semibold'
-                        : 'text-[#8e918f] hover:text-white'
+                        ? 'bg-emerald-600/15 text-emerald-800 font-semibold'
+                        : 'text-zinc-600 hover:text-zinc-900'
                     }`}
                     title={strataInstances.length ? `Strata rilevato (${strataInstances[0].model_id})` : 'Usa server API Strata locale'}
                   >
@@ -143,8 +143,8 @@ export function HeaderBar({
                     }}
                     className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
                       settings.llm_provider === 'api'
-                        ? 'bg-sky-500/25 text-sky-200 font-semibold'
-                        : 'text-[#8e918f] hover:text-white'
+                        ? 'bg-blue-600/15 text-blue-700 font-semibold'
+                        : 'text-zinc-600 hover:text-zinc-900'
                     }`}
                     title="Usa OpenRouter / OpenAI / Groq / API Custom"
                   >
@@ -165,7 +165,7 @@ export function HeaderBar({
                           }
                         }}
                         disabled={isLoadingModel}
-                        className="appearance-none bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] rounded-full px-3 py-1 pr-7 text-xs font-medium text-[#c4c7c5] focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[180px] truncate"
+                        className="appearance-none bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[180px] truncate"
                       >
                         {(deviceTarget === 'device'
                           ? deviceModels
@@ -187,13 +187,13 @@ export function HeaderBar({
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-[#9aa0a6]" />
+                      <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-zinc-500" />
                     </div>
                     {status?.engine_online && (
                       <button
                         type="button"
                         onClick={onUnloadGpuAll}
-                        className="px-2 py-1 rounded-full bg-[#1e1f20] hover:bg-red-950/60 border border-white/[0.08] text-[10px] text-red-300 cursor-pointer"
+                        className="px-2 py-1 rounded-full bg-[#EFECE6] hover:bg-red-50 border border-red-300 text-[10px] font-medium text-red-700 cursor-pointer"
                         title="Scarica subito tutti i modelli dalla VRAM della GPU"
                       >
                         Scarica GPU
@@ -204,7 +204,7 @@ export function HeaderBar({
                   <button
                     type="button"
                     onClick={() => setActiveTab('settings')}
-                    className="px-2.5 py-1 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.08] text-xs font-medium text-[#c4c7c5] cursor-pointer max-w-[200px] truncate"
+                    className="px-2.5 py-1 rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] text-xs font-medium text-zinc-800 cursor-pointer max-w-[200px] truncate"
                     title="Configura provider e modello nelle Impostazioni"
                   >
                     {status?.active_model ||
@@ -225,7 +225,7 @@ export function HeaderBar({
                 value={selectedImageModel}
                 onChange={e => setSelectedImageModel(e.target.value)}
                 disabled={isLoadingModel}
-                className="appearance-none bg-[#1e1f20] border border-white/[0.08] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-[#e3e3e3] focus:outline-none max-w-[44vw] truncate"
+                className="appearance-none bg-[#EFECE6] border border-[#D6D0C4] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-zinc-900 focus:outline-none max-w-[44vw] truncate"
               >
                 {imageModels.map(m => (
                   <option key={m.id} value={m.id}>
@@ -261,12 +261,12 @@ export function HeaderBar({
                   }
                 }}
                 disabled={isLoadingModel}
-                className={`appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium focus:outline-none max-w-[42vw] truncate ${
+                className={`appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-semibold focus:outline-none max-w-[42vw] truncate ${
                   settings.llm_provider === 'strata'
-                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                    ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
                     : settings.llm_provider === 'api'
-                      ? 'bg-sky-500/15 border-sky-500/35 text-sky-200'
-                      : 'bg-[#1e1f20] border-white/[0.08] text-[#e3e3e3]'
+                      ? 'bg-blue-600/10 border-blue-600/30 text-blue-800'
+                      : 'bg-[#EFECE6] border-[#D6D0C4] text-zinc-900'
                 }`}
               >
                 <optgroup label="Provider / API">
@@ -289,34 +289,34 @@ export function HeaderBar({
                 </optgroup>
               </select>
             )}
-            <ChevronDown className="absolute right-2 top-2 h-3 w-3 pointer-events-none text-[#9aa0a6]" />
+            <ChevronDown className="absolute right-2 top-2 h-3 w-3 pointer-events-none text-zinc-500" />
           </div>
 
           {/* PILL STATO CONTESTO & HARDWARE */}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] text-[10px] sm:text-[11px] text-[#c4c7c5] transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#E2DDD4] text-[10px] sm:text-[11px] text-zinc-700 transition-colors cursor-pointer shrink-0"
             title="Configura finestra di contesto, temperatura e modello"
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 isLoadingModel
-                  ? 'bg-amber-400 animate-ping'
+                  ? 'bg-amber-600 animate-ping'
                   : activeModelInfo?.status === 'ready' || deviceTarget === 'device'
-                    ? 'bg-emerald-400'
-                    : 'bg-zinc-500'
+                    ? 'bg-emerald-600'
+                    : 'bg-blue-600'
               }`}
             />
-            <span className="font-mono">
+            <span className="font-mono font-semibold">
               {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
             </span>
             {isLoadingModel ? (
-              <span className="hidden sm:inline text-amber-300 font-mono truncate max-w-[120px]">
+              <span className="hidden sm:inline text-amber-700 font-mono truncate max-w-[120px]">
                 • {modelLoadingMessage || 'Caricamento...'}
               </span>
             ) : gpuTelemetry?.vram_used_mb && deviceTarget !== 'device' ? (
-              <span className="hidden sm:inline text-[#8e918f] font-mono">
+              <span className="hidden sm:inline text-zinc-500 font-mono">
                 • {(gpuTelemetry.vram_used_mb / 1024).toFixed(1)}G
               </span>
             ) : null}
@@ -327,8 +327,8 @@ export function HeaderBar({
             onClick={() => setActiveTab(activeTab === 'settings' ? 'chat' : 'settings')}
             className={`p-2 rounded-full transition-colors cursor-pointer ${
               activeTab === 'settings'
-                ? 'bg-[#004a77]/65 text-[#c2e7ff]'
-                : 'text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-blue-600/15 text-blue-700'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
             }`}
             title="Impostazioni"
           >

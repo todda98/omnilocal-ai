@@ -9,9 +9,9 @@ export function GeminiSparkle({ spinning = false, size = 'md' }: { spinning?: bo
     >
       <defs>
         <linearGradient id="geminiGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#4285F4" />
-          <stop offset="50%" stopColor="#9B72CB" />
-          <stop offset="100%" stopColor="#D96570" />
+          <stop offset="0%" stopColor="#2563EB" />
+          <stop offset="55%" stopColor="#059669" />
+          <stop offset="100%" stopColor="#D97706" />
         </linearGradient>
       </defs>
       <path

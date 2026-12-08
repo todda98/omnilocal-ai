@@ -101,10 +101,10 @@ export function ChatView(props: ChatViewProps) {
   } = props;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#131314]">
-      {/* ULTRA-SLIM GEMINI EXECUTION TARGET BAR */}
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#F7F5F0]">
+      {/* ULTRA-SLIM HARDWARE EXECUTION TARGET BAR */}
       <div className="px-3 sm:px-4 py-1.5 flex items-center justify-center shrink-0">
-        <div className="inline-flex items-center p-0.5 bg-[#1e1f20] border border-white/[0.06] rounded-full gap-0.5 text-[11px]">
+        <div className="inline-flex items-center p-0.5 bg-white border border-[#E2DDD4] shadow-2xs rounded-full gap-0.5 text-[11px]">
           <button
             type="button"
             onClick={() => {
@@ -114,11 +114,11 @@ export function ChatView(props: ChatViewProps) {
             }}
             className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
               deviceTarget === 'server'
-                ? 'bg-[#282a2c] text-[#e3e3e3] shadow-xs'
-                : 'text-[#8e918f] hover:text-[#c4c7c5]'
+                ? 'bg-[#EFECE6] text-zinc-900 font-semibold shadow-2xs'
+                : 'text-zinc-500 hover:text-zinc-900'
             }`}
           >
-            <Server className="h-3 w-3 text-blue-400" />
+            <Server className="h-3 w-3 text-blue-600" />
             <span className="truncate max-w-[115px]">{serverGpuName.startsWith('NVIDIA ') ? serverGpuName.replace('NVIDIA ', '') : serverGpuName}</span>
           </button>
           <button
@@ -129,11 +129,11 @@ export function ChatView(props: ChatViewProps) {
             }}
             className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
               deviceTarget === 'device'
-                ? 'bg-[#282a2c] text-[#e3e3e3] shadow-xs'
-                : 'text-[#8e918f] hover:text-[#c4c7c5]'
+                ? 'bg-[#EFECE6] text-zinc-900 font-semibold shadow-2xs'
+                : 'text-zinc-500 hover:text-zinc-900'
             }`}
           >
-            <Smartphone className="h-3 w-3 text-emerald-400" />
+            <Smartphone className="h-3 w-3 text-emerald-600" />
             <span className="truncate max-w-[95px]">{clientDevice.short}</span>
           </button>
           <button
@@ -141,11 +141,11 @@ export function ChatView(props: ChatViewProps) {
             onClick={() => setDeviceTarget('hybrid')}
             className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
               deviceTarget === 'hybrid'
-                ? 'bg-[#282a2c] text-[#e3e3e3] shadow-xs'
-                : 'text-[#8e918f] hover:text-[#c4c7c5]'
+                ? 'bg-[#EFECE6] text-zinc-900 font-semibold shadow-2xs'
+                : 'text-zinc-500 hover:text-zinc-900'
             }`}
           >
-            <Sparkles className="h-3 w-3 text-purple-400" />
+            <Sparkles className="h-3 w-3 text-amber-600" />
             <span>Ibrido</span>
           </button>
         </div>
@@ -162,10 +162,10 @@ export function ChatView(props: ChatViewProps) {
               <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight gemini-gradient-text">
                 Ciao Matteo
               </h2>
-              <p className="text-xl sm:text-2xl text-[#8e918f] font-normal">
+              <p className="text-xl sm:text-2xl text-zinc-500 font-normal">
                 Come posso aiutarti oggi?
               </p>
-              <p className="text-xs text-[#8e918f]/80 pt-1">
+              <p className="text-xs text-zinc-500 pt-1">
                 {deviceTarget === 'device'
                   ? `${clientDevice.name} (${clientDevice.type}) • Inferenza locale`
                   : `${serverGpuName} • Contesto ${status?.context_size ? Math.round(status.context_size / 1024) : Math.round((settings.context_window || 51200) / 1024)}K token • ${settings.agent_access_level === 'full' ? 'Pieno Potere' : 'Standard'}`}
@@ -183,10 +183,10 @@ export function ChatView(props: ChatViewProps) {
                   key={card.label}
                   type="button"
                   onClick={() => onSendMessage(card.cmd)}
-                  className="p-3.5 text-left rounded-2xl bg-[#1e1f20] hover:bg-[#282a2c] active:scale-98 border border-white/[0.06] transition-all cursor-pointer flex flex-col justify-between min-h-[76px]"
+                  className="p-3.5 text-left rounded-2xl bg-white hover:bg-[#EFECE6] active:scale-98 border border-[#E2DDD4] shadow-2xs transition-all cursor-pointer flex flex-col justify-between min-h-[76px]"
                 >
-                  <span className="text-xs font-medium text-[#e3e3e3]">{card.label}</span>
-                  <span className="text-[11px] text-[#8e918f] font-mono truncate mt-1">{card.sub}</span>
+                  <span className="text-xs font-semibold text-zinc-900">{card.label}</span>
+                  <span className="text-[11px] text-zinc-500 font-mono truncate mt-1">{card.sub}</span>
                 </button>
               ))}
             </div>
@@ -210,14 +210,14 @@ export function ChatView(props: ChatViewProps) {
         ))}
 
         {isStreaming && (
-          <div className="max-w-3xl mx-auto w-full flex items-start gap-3 sm:gap-4 text-[15px] text-[#e3e3e3]">
+          <div className="max-w-3xl mx-auto w-full flex items-start gap-3 sm:gap-4 text-[15px] text-zinc-900">
             <div className="pt-1 hidden sm:block shrink-0">
               <GeminiSparkle spinning size="md" />
             </div>
             <div className="flex-1 min-w-0">
               {webSearchProgress && (
-                <div className="mb-3 rounded-full bg-[#1e1f20] border border-white/[0.08] px-3.5 py-1.5 text-xs text-[#c2e7ff] inline-flex items-center gap-2">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-400 shrink-0" />
+                <div className="mb-3 rounded-full bg-white border border-[#E2DDD4] shadow-2xs px-3.5 py-1.5 text-xs text-blue-700 inline-flex items-center gap-2">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-600 shrink-0" />
                   <span className="text-[11px] font-medium">{webSearchProgress}</span>
                 </div>
               )}
@@ -230,26 +230,26 @@ export function ChatView(props: ChatViewProps) {
               />
 
               {settings.reasoning_effort !== 'off' && streamingReasoning && (
-                <div className="mb-3 rounded-2xl bg-[#1e1f20] border border-white/[0.06] overflow-hidden text-xs">
-                  <div className="flex items-center gap-2 px-3.5 py-2 font-medium text-[12px] text-[#c4c7c5]">
+                <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] overflow-hidden text-xs shadow-2xs">
+                  <div className="flex items-center gap-2 px-3.5 py-2 font-medium text-[12px] text-zinc-700">
                     <GeminiSparkle spinning size="sm" />
                     Sto ragionando...
                   </div>
-                  <div className="px-3.5 pb-3 text-[#9aa0a6] text-[12px] leading-relaxed border-t border-white/[0.05] whitespace-pre-wrap font-mono">
+                  <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#E2DDD4] whitespace-pre-wrap font-mono">
                     {streamingReasoning}
                   </div>
                 </div>
               )}
 
-              <div className="prose prose-invert max-w-none break-words [overflow-wrap:anywhere] text-[15px] leading-7 text-[#e3e3e3] select-text">
+              <div className="prose prose-zinc max-w-none break-words [overflow-wrap:anywhere] text-[15px] leading-7 text-zinc-900 select-text">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
                   {streamingContent}
                 </ReactMarkdown>
               </div>
 
-              <div className="mt-2.5 flex items-center gap-2 text-[11px] font-mono text-[#8e918f]">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1e1f20] border border-white/[0.06] text-[#c4c7c5]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-400 animate-pulse" />
+              <div className="mt-2.5 flex items-center gap-2 text-[11px] font-mono text-zinc-500">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#E2DDD4] text-zinc-700 shadow-2xs">
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
                   {streamingStats ? (
                     <span>
                       ⚡ {streamingStats.tps} tok/s • {streamingStats.elapsedS}s • ~{streamingStats.estTokens} tok
