@@ -22,6 +22,23 @@ export interface ToolEvent {
   status?: 'running' | 'done' | 'error';
 }
 
+export interface PlanStepItem {
+  title: string;
+  status: 'pending' | 'in_progress' | 'done' | 'failed';
+}
+
+export interface BackgroundTaskItem {
+  task_id: string;
+  pid: number;
+  command: string;
+  cwd: string;
+  started_at: string;
+  running: boolean;
+  exit_code: number | null;
+  log_path: string;
+  tail?: string;
+}
+
 export interface ChatAttachmentItem {
   id: string;
   name: string;

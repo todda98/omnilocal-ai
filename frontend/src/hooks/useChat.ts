@@ -6,6 +6,7 @@ import type {
   GlobalSettings,
   Message,
   MessageTelemetry,
+  PlanStepItem,
   ServerStatus,
   ToolEvent,
 } from '../types';
@@ -56,6 +57,7 @@ export function useChat(deps: {
   const [streamingContent, setStreamingContent] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
   const [streamingTools, setStreamingTools] = useState<ToolEvent[]>([]);
+  const [streamingPlanSteps, setStreamingPlanSteps] = useState<PlanStepItem[]>([]);
   const [streamingStats, setStreamingStats] = useState<{ elapsedS: number; estTokens: number; tps: number } | null>(null);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [webSearchProgress, setWebSearchProgress] = useState<string>('');
@@ -372,6 +374,7 @@ export function useChat(deps: {
     setIsStreaming(true);
     setStreamingContent('');
     setStreamingReasoning('');
+    setStreamingPlanSteps([]);
     setWebSearchProgress('');
 
     let liveWebContext = '';
@@ -544,6 +547,8 @@ export function useChat(deps: {
       await consumeSseJsonStream<ChatSseEvent>(response, data => {
         if (data.type === 'status') {
           setWebSearchProgress(data.message || '');
+        } else if (data.type === 'plan_steps' && Array.isArray(data.steps)) {
+          setStreamingPlanSteps(data.steps);
         } else if (data.type === 'tool_progress') {
           const deltaChars = Number(data.delta_chars || 0);
           toolStreamChars += Math.max(0, deltaChars);
@@ -637,6 +642,7 @@ export function useChat(deps: {
           setStreamingContent('');
           setStreamingReasoning('');
           setStreamingTools([]);
+          setStreamingPlanSteps([]);
           setStreamingStats(null);
           setWebSearchProgress('');
           fetchConversations();
@@ -677,6 +683,7 @@ export function useChat(deps: {
         setStreamingContent('');
         setStreamingReasoning('');
         setStreamingTools([]);
+        setStreamingPlanSteps([]);
         setStreamingStats(null);
       }
     } catch (err: any) {
@@ -697,6 +704,7 @@ export function useChat(deps: {
         setStreamingContent('');
         setStreamingReasoning('');
         setStreamingTools([]);
+        setStreamingPlanSteps([]);
         setStreamingStats(null);
         setWebSearchProgress('');
       }
@@ -725,6 +733,7 @@ export function useChat(deps: {
     streamingContent,
     streamingReasoning,
     streamingTools,
+    streamingPlanSteps,
     streamingStats,
     expandedTools,
     setExpandedTools,

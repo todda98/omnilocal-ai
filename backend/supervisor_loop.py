@@ -379,7 +379,7 @@ async def run_supervised_loop(
             allow_web_search=allow_web_search,
             access_level=access_level,
             context_window=context_window,
-            max_steps=45,
+            max_steps=60,
             stop_on_consecutive_errors=2,
             allow_subagents=False,
             extra_headers=worker_target["headers"],
@@ -394,7 +394,7 @@ async def run_supervised_loop(
                 if "<HELP_REQUEST" not in "".join(raw_stream_chunks):
                     transcript_parts.append(ev["text"])
                     yield ev
-            elif et in ("tool_call", "tool_result", "tool_progress"):
+            elif et in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
                 if et == "tool_result" and ev.get("ok") is False:
                     round_errors += 1
                 yield ev
@@ -432,7 +432,7 @@ async def run_supervised_loop(
             elif stopped_on_error:
                 reason = error_halt_reason or f"Worker fermato su errori consecutivi (Round {round_idx})."
             elif hit_max_steps:
-                reason = f"Worker ha raggiunto il limite di sicurezza ({45} step, Round {round_idx})."
+                reason = f"Worker ha raggiunto il limite di sicurezza (60 step, Round {round_idx})."
             elif round_errors >= 2:
                 reason = f"Rilevati {round_errors} errori tool nel Round {round_idx}."
             else:

@@ -565,6 +565,19 @@ def api_get_agent_commands():
     return {"commands": pc_agent.get_slash_commands()}
 
 
+@app.get("/api/agent/tasks")
+def api_get_agent_tasks():
+    return {"tasks": pc_agent.list_background_tasks()}
+
+
+@app.post("/api/agent/tasks/{task_id}/kill")
+def api_kill_agent_task(task_id: str):
+    try:
+        return {"success": True, "task": pc_agent.kill_background_task(task_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 class LoopReplyRequest(BaseModel):
     help_id: str = "H1"
     reply_text: str
@@ -1521,7 +1534,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result", "tool_progress"):
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []
@@ -1550,7 +1563,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result", "tool_progress"):
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []

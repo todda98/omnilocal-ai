@@ -25,10 +25,13 @@ DEFAULT_CWD = PROJECT_ROOT
 HOST_OS = platform.system()  # "Windows", "Linux", "Darwin"
 IS_WINDOWS = HOST_OS == "Windows"
 
-MAX_AGENT_STEPS = 50
+MAX_AGENT_STEPS = 80
 MAX_OUTPUT_CHARS = 32000
 DEFAULT_CMD_TIMEOUT = 60
 MAX_CMD_TIMEOUT = 150
+
+_BACKGROUND_TASKS: Dict[str, Dict[str, Any]] = {}
+_TASK_SEQ = 0
 
 SKIP_DIRS = {
     ".git",
@@ -116,6 +119,22 @@ def _is_dangerous_command(cmd: str, access_level: str = "standard") -> Optional[
     return None
 
 
+def _build_shell_argv(command: str) -> List[str]:
+    shell_info = get_host_shell_info()
+    shell_bin = shell_info["shell_bin"]
+    if IS_WINDOWS and ("powershell" in shell_bin.lower() or shell_bin.lower().endswith("pwsh.exe")):
+        wrapped = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "$OutputEncoding = [System.Text.Encoding]::UTF8; "
+            f"{command}"
+        )
+        return [shell_bin, "-NoProfile", "-NonInteractive", "-Command", wrapped]
+    if IS_WINDOWS:
+        return ["cmd.exe", "/c", command]
+    flag = "-lc" if shell_bin.endswith("bash") else "-c"
+    return [shell_bin, flag, command]
+
+
 def _run_shell_sync(
     command: str,
     cwd: Path,
@@ -124,21 +143,7 @@ def _run_shell_sync(
 ) -> Dict[str, Any]:
     timeout = max(1, min(int(timeout_sec or DEFAULT_CMD_TIMEOUT), MAX_CMD_TIMEOUT))
     work_dir = str(cwd if cwd.exists() else DEFAULT_CWD)
-    shell_info = get_host_shell_info()
-    shell_bin = shell_info["shell_bin"]
-
-    if IS_WINDOWS and "powershell" in shell_bin.lower() or shell_bin.lower().endswith("pwsh.exe"):
-        wrapped = (
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            "$OutputEncoding = [System.Text.Encoding]::UTF8; "
-            f"{command}"
-        )
-        cmd_argv = [shell_bin, "-NoProfile", "-NonInteractive", "-Command", wrapped]
-    elif IS_WINDOWS:
-        cmd_argv = ["cmd.exe", "/c", command]
-    else:
-        flag = "-lc" if shell_bin.endswith("bash") else "-c"
-        cmd_argv = [shell_bin, flag, command]
+    cmd_argv = _build_shell_argv(command)
 
     proc = subprocess.run(
         cmd_argv,
@@ -154,6 +159,54 @@ def _run_shell_sync(
         "stdout": _truncate((proc.stdout or "").strip(), stdout_limit),
         "stderr": _truncate((proc.stderr or "").strip(), MAX_OUTPUT_CHARS // 3),
     }
+
+
+def _tail_text(path: Path, max_lines: int = 50) -> str:
+    if not path.exists():
+        return ""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return _truncate("\n".join(lines[-max_lines:]), 4000)
+    except OSError:
+        return ""
+
+
+def _refresh_task_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+    proc = entry["proc"]
+    rc = proc.poll()
+    return {
+        "task_id": entry["task_id"],
+        "pid": proc.pid,
+        "command": entry["command"],
+        "cwd": entry["cwd"],
+        "started_at": entry["started_at"],
+        "running": rc is None,
+        "exit_code": rc,
+        "log_path": str(entry["log_path"]),
+        "tail": _tail_text(entry["log_path"], 40),
+    }
+
+
+def list_background_tasks() -> List[Dict[str, Any]]:
+    return [_refresh_task_entry(v) for v in _BACKGROUND_TASKS.values()]
+
+
+def kill_background_task(task_id: str) -> Dict[str, Any]:
+    entry = _BACKGROUND_TASKS.get(task_id)
+    if not entry:
+        raise KeyError(f"Task '{task_id}' non trovato")
+    proc = entry["proc"]
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    try:
+        entry["log_handle"].close()
+    except Exception:
+        pass
+    return _refresh_task_entry(entry)
 
 
 def _tool_list_dir(path: str = ".") -> str:
@@ -202,7 +255,12 @@ def _tool_read_file(path: str, start_line: int = 1, end_line: int = 400) -> str:
     slice_lines = lines[start - 1 : end]
     formatted = [f"L{start + i}: {line.rstrip()}" for i, line in enumerate(slice_lines)]
     header = f"File: {target} (lines {start}-{min(end, total)} of {total})"
-    return _truncate(header + "\n" + "\n".join(formatted))
+    footer = (
+        f"\n[NOTA: restano {total - end} righe oltre L{end}. Per file grandi usa `grep_search` per saltare direttamente alla funzione cercata.]"
+        if total > end
+        else ""
+    )
+    return _truncate(header + "\n" + "\n".join(formatted) + footer)
 
 
 def _tool_grep_search(pattern: str, path: str = ".", glob: str = "*", max_results: int = 40) -> str:
@@ -323,13 +381,55 @@ def _tool_run_command(
     cwd: str = "",
     timeout_sec: int = DEFAULT_CMD_TIMEOUT,
     access_level: str = "standard",
+    background: bool = False,
 ) -> str:
+    global _TASK_SEQ
     if not (command or "").strip():
         return "ERROR: Empty command."
     danger = _is_dangerous_command(command, access_level)
     if danger:
         return f"ERROR: {danger}"
     work_dir = _resolve_path(cwd) if cwd else DEFAULT_CWD
+    if background:
+        _TASK_SEQ += 1
+        task_id = f"bg_{_TASK_SEQ}"
+        logs_dir = DEFAULT_CWD / "scratch" / "_task_logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        log_path = logs_dir / f"{task_id}.log"
+        log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+        try:
+            proc = subprocess.Popen(
+                _build_shell_argv(command),
+                cwd=str(work_dir if work_dir.exists() else DEFAULT_CWD),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            time.sleep(0.5)
+            _BACKGROUND_TASKS[task_id] = {
+                "task_id": task_id,
+                "proc": proc,
+                "command": command.strip(),
+                "cwd": str(work_dir),
+                "started_at": datetime.now().isoformat(timespec="seconds"),
+                "log_path": log_path,
+                "log_handle": log_fh,
+            }
+            info = _refresh_task_entry(_BACKGROUND_TASKS[task_id])
+            return json.dumps({
+                "status": "running" if info["running"] else "exited",
+                "task_id": task_id,
+                "pid": info["pid"],
+                "exit_code": info["exit_code"],
+                "log_path": str(log_path),
+                "initial_output": info["tail"],
+            }, ensure_ascii=False, indent=2)
+        except Exception as exc:
+            try:
+                log_fh.close()
+            except Exception:
+                pass
+            return f"ERROR launching background task: {exc}"
     try:
         res = _run_shell_sync(command, work_dir, timeout_sec, stdout_limit=4500)
         parts = [f"OS: {HOST_OS}", f"CWD: {work_dir}", f"Exit Code: {res['exit_code']}"]
@@ -339,9 +439,31 @@ def _tool_run_command(
             parts.append(f"STDERR:\n{res['stderr']}")
         return "\n".join(parts)
     except subprocess.TimeoutExpired:
-        return f"ERROR: Command timed out after {timeout_sec}s."
+        return f"ERROR: Command timed out after {timeout_sec}s (for long servers/watches set background=true)."
     except Exception as exc:
         return f"ERROR executing command: {exc}"
+
+
+def _tool_manage_task(action: str, task_id: str = "") -> str:
+    act = (action or "list").strip().lower()
+    if act == "list":
+        tasks = list_background_tasks()
+        if not tasks:
+            return "Nessun task in background avviato in questa sessione."
+        return json.dumps([
+            {k: v for k, v in t.items() if k != "tail"}
+            for t in tasks
+        ], ensure_ascii=False, indent=2)
+    if not task_id:
+        return "ERROR: `task_id` è obbligatorio per `status` o `kill`."
+    entry = _BACKGROUND_TASKS.get(task_id.strip())
+    if not entry:
+        return f"ERROR: Task '{task_id}' non trovato."
+    if act == "status":
+        return json.dumps(_refresh_task_entry(entry), ensure_ascii=False, indent=2)
+    if act == "kill":
+        return json.dumps(kill_background_task(task_id.strip()), ensure_ascii=False, indent=2)
+    return f"ERROR: Azione manage_task non valida '{action}' (usa list, status, kill)."
 
 
 def _tool_get_system_info(access_level: str = "standard") -> str:
@@ -991,9 +1113,49 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                 "properties": {
                     "command": {"type": "string", "description": "Shell command to execute."},
                     "cwd": {"type": "string", "description": "Optional working directory."},
-                    "timeout_sec": {"type": "integer", "description": "Timeout in seconds (default 30, max 120)."},
+                    "timeout_sec": {"type": "integer", "description": "Timeout in seconds (default 60, max 150)."},
+                    "background": {"type": "boolean", "description": "Set true for long-running servers, watchers, or builds to run asynchronously in background and inspect via manage_task."},
                 },
                 "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_task",
+            "description": "Inspect or stop asynchronous background tasks started with run_command(background=true).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "status", "kill"], "description": "Action to perform."},
+                    "task_id": {"type": "string", "description": "Task identifier (e.g. 'bg_1'), required for status/kill."},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_steps",
+            "description": "Publish a live progress checklist shown to the user in OmniLocal chat for multi-step tasks (3-8 steps).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "failed"]},
+                            },
+                            "required": ["title", "status"],
+                        },
+                    }
+                },
+                "required": ["steps"],
             },
         },
     },
@@ -1300,7 +1462,7 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
             _tool_read_file,
             str(args.get("path", "")),
             args.get("start_line", 1),
-            args.get("end_line", 200),
+            args.get("end_line", 400),
         )
     if name == "grep_search":
         return await asyncio.to_thread(
@@ -1338,7 +1500,17 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
             str(args.get("cwd", "")),
             args.get("timeout_sec", DEFAULT_CMD_TIMEOUT),
             access_level,
+            bool(args.get("background", False)),
         )
+    if name == "manage_task":
+        return await asyncio.to_thread(
+            _tool_manage_task,
+            str(args.get("action", "list")),
+            str(args.get("task_id", "")),
+        )
+    if name == "update_steps":
+        steps = args.get("steps") or []
+        return f"Checklist aggiornata ({len(steps)} step)."
     if name == "network_security_audit":
         return await asyncio.to_thread(_tool_network_security_audit, access_level)
     if name == "web_search":
@@ -1466,8 +1638,11 @@ def build_agent_system_addition(allow_web_search: bool, access_level: str = "ful
         "1. PRIORITA ALL'ULTIMO MESSAGGIO: Se l'utente corregge l'argomento, abbandona subito il vecchio argomento in cronologia e rispondi solo al nuovo.\n"
         "- CONTESTO WORKSPACE vs CHAT GENERALE: NON chiamare tool sui file (`list_dir`, `read_file`, `grep_search`, `network_security_audit`) per domande generali o esterne se l'utente non nomina file, codice, PC o questo progetto.\n"
         f"{web_note}"
-        "2. Quando operi su PC/file/rete/codice/pagine web: concatena più chiamate (`get_system_info`, `network_security_audit`, `browser_inspect`, `run_command`, `list_dir`, `read_file`, `grep_search`, `write_file`, `edit_file`, `delete_path`, `delegate_subagent`) finché non hai verificato ogni dettaglio reale.\n"
-        "   - Quando crei o modifichi una pagina HTML/SVG/web app, usa `browser_inspect` per verificare zero errori console JS e mostrare uno screenshot reale all'utente.\n"
+        "2. Metodo Antigravity per codice/file/pagine web:\n"
+        "   - Su task complessi (3+ azioni), usa `update_steps` per mostrare la checklist di avanzamento in chat.\n"
+        "   - Usa `grep_search` prima di `read_file` per saltare alle righe esatte senza rileggere interi file.\n"
+        "   - Per server/processi lunghi usa `run_command(background=true)` + `manage_task`.\n"
+        "   - Dopo le modifiche verifica sempre con un comando reale (`run_command`); su `.html`/web app usa `browser_inspect` per verificare zero errori console JS e mostrare uno screenshot reale.\n"
         f"3. Non inventare mai output, file, prezzi o date precedenti al {year_str} spacciandole per attuali.\n"
         "4. Rispondi in italiano in modo diretto, preciso e concreto."
     )
@@ -1515,8 +1690,8 @@ async def run_subagent(
     return _truncate(f"[Sub-Agent '{role}' | tool usati: {used}]\n{sub_text or '(nessun output)'}", MAX_OUTPUT_CHARS // 2)
 
 
-def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int = 14000) -> List[Dict[str, Any]]:
-    """Compatta automaticamente i risultati tool meno recenti per evitare overflow del context window (es. 8K/16K)."""
+def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int = 18000) -> List[Dict[str, Any]]:
+    """Compattazione strutturata stile Antigravity: sintetizza in CHECKPOINT i turni vecchi invece di dimenticarli."""
     def content_size(val: Any) -> int:
         if isinstance(val, list):
             return sum(len(str(p.get("text", ""))) if isinstance(p, dict) and p.get("type") == "text" else 1200 for p in val)
@@ -1529,33 +1704,59 @@ def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int =
     if total_len(compacted) <= max_total_chars:
         return compacted
 
-    # Pass 1: tronca output tool vecchi mantenendo intatto system prompt, user e gli ultimi 2 messaggi
-    cutoff = max(2, len(compacted) - 2)
+    # Pass 1: tronca output tool vecchi mantenendo intatti gli ultimi 4 messaggi
+    cutoff = max(2, len(compacted) - 4)
     for i in range(1, cutoff):
         if compacted[i].get("role") == "tool":
             raw = str(compacted[i].get("content") or "")
-            if len(raw) > 650:
-                compacted[i]["content"] = raw[:550] + "\n... [output precedente compattato per limite contesto]"
+            if len(raw) > 700:
+                compacted[i]["content"] = raw[:580] + "\n... [output precedente compattato]"
 
-    # Pass 2: se ancora oltre soglia, comprime ulteriormente anche gli ultimi tool e la cronologia vecchia
+    # Pass 2: se ancora oltre soglia, costruisce un CHECKPOINT PROGRESSO SESSIONE strutturato dei turni vecchi
+    if total_len(compacted) > max_total_chars and len(compacted) > 8:
+        preserve_tail = 6
+        middle = compacted[1:-preserve_tail]
+        tail = compacted[-preserve_tail:]
+        mutated_files: List[str] = []
+        cmds_run: List[str] = []
+        errs_seen: List[str] = []
+        for m in middle:
+            if m.get("role") == "assistant" and isinstance(m.get("tool_calls"), list):
+                for tc in m["tool_calls"]:
+                    fn = (tc.get("function") or {}).get("name") or ""
+                    raw_args = (tc.get("function") or {}).get("arguments") or "{}"
+                    try:
+                        parsed_a = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    except Exception:
+                        parsed_a = {}
+                    if fn in ("write_file", "edit_file", "delete_path") and parsed_a.get("path"):
+                        p_str = str(parsed_a["path"])
+                        if p_str not in mutated_files:
+                            mutated_files.append(p_str)
+                    elif fn == "run_command" and parsed_a.get("command"):
+                        cmds_run.append(str(parsed_a["command"])[:90])
+            elif m.get("role") == "tool":
+                c_txt = str(m.get("content") or "")
+                if c_txt.startswith("ERROR:"):
+                    errs_seen.append(c_txt[:140])
+        checkpoint_lines = ["[CHECKPOINT PROGRESSO SESSIONE (Contesto Compattato)]"]
+        if mutated_files:
+            checkpoint_lines.append("File modificati finora: " + ", ".join(mutated_files[-12:]))
+        if cmds_run:
+            checkpoint_lines.append("Comandi già eseguiti: " + " | ".join(cmds_run[-6:]))
+        if errs_seen:
+            checkpoint_lines.append("Errori già incontrati: " + " | ".join(errs_seen[-4:]))
+        checkpoint_msg = {"role": "system", "content": "\n".join(checkpoint_lines)}
+        compacted = [compacted[0], checkpoint_msg] + tail
+
+    # Pass 3: ultima rete di sicurezza su output tool molto lunghi
     if total_len(compacted) > max_total_chars:
         for i in range(1, len(compacted)):
             if compacted[i].get("role") == "tool":
                 raw = str(compacted[i].get("content") or "")
-                limit = 2200 if i >= len(compacted) - 2 else 300
+                limit = 2200 if i >= len(compacted) - 2 else 400
                 if len(raw) > limit:
                     compacted[i]["content"] = raw[:limit] + "\n... [compattato]"
-
-    # Pass 3: se la chat aveva molti turni pregressi, mantiene system + ultimi messaggi recenti + turni correnti
-    while total_len(compacted) > max_total_chars and len(compacted) > 5:
-        removed = False
-        for i in range(1, len(compacted) - 3):
-            if compacted[i].get("role") in ("user", "assistant") and not compacted[i].get("tool_calls"):
-                compacted.pop(i)
-                removed = True
-                break
-        if not removed:
-            break
 
     return compacted
 
@@ -1848,6 +2049,11 @@ async def stream_agent_chat(
                     "arguments": tc["arguments"],
                     "step": step,
                 }
+                if tc["name"] == "update_steps" and isinstance(tc["arguments"].get("steps"), list):
+                    yield {
+                        "type": "plan_steps",
+                        "steps": tc["arguments"]["steps"],
+                    }
 
             async def _run_one_call(tc_item: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
                 t0 = time.perf_counter()

@@ -1,8 +1,9 @@
-import type { MessageTelemetry } from '../types';
+import type { MessageTelemetry, PlanStepItem } from '../types';
 
 export type ChatSseEvent =
   | { type: 'status'; message?: string }
   | { type: 'tool_progress'; name?: string; delta_chars?: number; total_chars?: number }
+  | { type: 'plan_steps'; steps?: PlanStepItem[] }
   | { type: 'tool_call'; id: string; step?: number; name: string; arguments?: Record<string, any> }
   | { type: 'tool_result'; id: string; name?: string; result?: string; duration_ms?: number; ok?: boolean }
   | { type: 'reasoning'; delta: string }

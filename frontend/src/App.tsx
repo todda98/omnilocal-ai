@@ -436,6 +436,7 @@ export default function App() {
             streamingContent={streamingContent}
             streamingReasoning={streamingReasoning}
             streamingTools={streamingTools}
+            streamingPlanSteps={chatState.streamingPlanSteps}
             streamingStats={streamingStats}
             webSearchProgress={chatState.webSearchProgress}
             expandedTools={expandedTools}

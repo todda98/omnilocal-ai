@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { Eye, RefreshCw, Server, Smartphone, Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, Circle, Eye, ListChecks, RefreshCw, Server, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
+import type { BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { GeminiSparkle } from '../components/GeminiSparkle';
 import { ToolTraceList } from '../components/ToolTraceList';
@@ -29,6 +29,7 @@ interface ChatViewProps {
   streamingContent: string;
   streamingReasoning: string;
   streamingTools: ToolEvent[];
+  streamingPlanSteps?: PlanStepItem[];
   streamingStats: { elapsedS: number; estTokens: number; tps: number } | null;
   webSearchProgress: string;
   expandedTools: Record<string, boolean>;
@@ -82,6 +83,7 @@ export function ChatView(props: ChatViewProps) {
     streamingContent,
     streamingReasoning,
     streamingTools,
+    streamingPlanSteps = [],
     streamingStats,
     webSearchProgress,
     expandedTools,
@@ -118,10 +120,47 @@ export function ChatView(props: ChatViewProps) {
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [bgTasks, setBgTasks] = useState<BackgroundTaskItem[]>([]);
 
   const openPreview = (path: string) => {
     setPreviewPath(path);
     setPreviewOpen(true);
+  };
+
+  const refreshBgTasks = useCallback(async () => {
+    if (!getApi) return;
+    try {
+      const res = await fetch(getApi('/api/agent/tasks'));
+      if (!res.ok) return;
+      const data = await res.json();
+      setBgTasks((data.tasks || []).filter((t: BackgroundTaskItem) => t.running));
+    } catch {
+      // ignora errori di rete transitori
+    }
+  }, [getApi]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void refreshBgTasks();
+    }, 0);
+    const intervalMs = isStreaming || bgTasks.length > 0 ? 3500 : 12000;
+    const timer = window.setInterval(() => {
+      void refreshBgTasks();
+    }, intervalMs);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(timer);
+    };
+  }, [refreshBgTasks, isStreaming, bgTasks.length]);
+
+  const killBgTask = async (taskId: string) => {
+    if (!getApi) return;
+    try {
+      await fetch(getApi(`/api/agent/tasks/${encodeURIComponent(taskId)}/kill`), { method: 'POST' });
+      await refreshBgTasks();
+    } catch {
+      // ignora
+    }
   };
 
   return (
@@ -197,6 +236,34 @@ export function ChatView(props: ChatViewProps) {
         )}
       />
 
+      {bgTasks.length > 0 && (
+        <div className="px-3 sm:px-6 pb-1 shrink-0">
+          <div className="max-w-3xl mx-auto flex flex-wrap items-center gap-1.5">
+            {bgTasks.map(task => (
+              <div
+                key={task.task_id}
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E2DDD4] shadow-2xs text-[11px] text-zinc-800"
+                title={task.command}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <Terminal className="h-3 w-3 text-blue-600" />
+                <span className="font-mono font-semibold">{task.task_id}</span>
+                <span className="truncate max-w-[180px] text-zinc-500 font-mono">{task.command}</span>
+                <button
+                  type="button"
+                  onClick={() => void killBgTask(task.task_id)}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-red-50 text-red-700 hover:bg-red-100 text-[10px] font-medium cursor-pointer"
+                  title="Ferma processo in background"
+                >
+                  <Square className="h-2.5 w-2.5" />
+                  Stop
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* FEED MESSAGGI GEMINI */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 space-y-6 flex flex-col">
         {messages.length === 0 && !isStreaming && (
@@ -267,6 +334,33 @@ export function ChatView(props: ChatViewProps) {
                 <div className="mb-3 rounded-full bg-white border border-[#E2DDD4] shadow-2xs px-3.5 py-1.5 text-xs text-blue-700 inline-flex items-center gap-2">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-600 shrink-0" />
                   <span className="text-[11px] font-medium">{webSearchProgress}</span>
+                </div>
+              )}
+
+              {streamingPlanSteps.length > 0 && (
+                <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] shadow-2xs p-3 text-xs space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-zinc-800 text-[11.5px]">
+                    <ListChecks className="h-3.5 w-3.5 text-blue-600" />
+                    <span>Avanzamento Task</span>
+                  </div>
+                  <div className="space-y-1">
+                    {streamingPlanSteps.map((st, sidx) => (
+                      <div key={`${st.title}-${sidx}`} className="flex items-center gap-2 text-[11.5px]">
+                        {st.status === 'done' ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        ) : st.status === 'in_progress' ? (
+                          <RefreshCw className="h-3.5 w-3.5 text-blue-600 animate-spin shrink-0" />
+                        ) : st.status === 'failed' ? (
+                          <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
+                        )}
+                        <span className={st.status === 'done' ? 'text-zinc-500 line-through' : st.status === 'in_progress' ? 'text-zinc-900 font-medium' : 'text-zinc-600'}>
+                          {st.title}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
