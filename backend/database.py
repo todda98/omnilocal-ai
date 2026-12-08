@@ -148,7 +148,10 @@ def init_db():
             "restriction_level": "uncensored",
             "default_chat_model": "Qwen3.8-27B-ABLITERATED-GGUF",
             "default_image_model": "unsloth/Qwen-Image-2.1",
-            "default_device_target": "server"
+            "default_device_target": "server",
+            "loop_supervisor_mode": "openrouter",
+            "loop_worker_provider": "auto",
+            "loop_max_corrections": "2",
         }
         for k, v in defaults.items():
             cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))

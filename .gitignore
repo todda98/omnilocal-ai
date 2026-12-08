@@ -79,3 +79,5 @@ backend/download_qwen38.py
 .idea/
 Thumbs.db
 .DS_Store
+agent-loop/runtime/
+agent-loop/inbox/

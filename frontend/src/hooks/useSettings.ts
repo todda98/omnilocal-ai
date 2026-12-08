@@ -29,6 +29,9 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
   default_image_model: 'FLUX.2-klein-9B',
   default_device_target: 'server',
+  loop_supervisor_mode: 'openrouter',
+  loop_worker_provider: 'auto',
+  loop_max_corrections: 2,
 };
 
 export function useSettings() {
@@ -94,6 +97,9 @@ export function useSettings() {
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
           default_device_target: (data.default_device_target as any) || 'server',
+          loop_supervisor_mode: data.loop_supervisor_mode === 'inbox' ? 'inbox' : 'openrouter',
+          loop_worker_provider: (data.loop_worker_provider as any) || 'auto',
+          loop_max_corrections: parseInt(data.loop_max_corrections) || 2,
         };
         setSettings(loadedSettings);
 

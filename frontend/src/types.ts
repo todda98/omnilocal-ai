@@ -147,6 +147,9 @@ export interface GlobalSettings {
   default_chat_model?: string;
   default_image_model?: string;
   default_device_target?: 'server' | 'device' | 'hybrid';
+  loop_supervisor_mode?: 'openrouter' | 'inbox';
+  loop_worker_provider?: 'auto' | 'strata' | 'local';
+  loop_max_corrections?: number;
 }
 
 export interface MemoryItem {

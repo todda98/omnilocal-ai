@@ -15,6 +15,7 @@ export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'fix', title: 'Bug Hunter & Auto-Fix', badge: 'Debug', description: 'Trova errori nei file/log, applica la patch e verifica.', placeholder: 'errore o bug da risolvere...' },
   { command: 'research', title: 'Deep Web Researcher', badge: 'Web Search', description: 'Cerca fonti e documentazione online aggiornata con URL reali.', placeholder: 'argomento o docs da cercare...' },
   { command: 'terminal', title: 'Direct Shell Executor', badge: 'Shell', description: 'Esegue comandi reali PowerShell/Bash e spiega l’output.', placeholder: 'comando da eseguire...' },
+  { command: 'loop', title: 'Supervised Agent Loop (Cord.md)', badge: 'Worker+Sup', description: 'Worker locale Qwen4 supervisionato da OpenRouter API o Antigravity/Codex via Cord.md.', placeholder: '[--openrouter | --inbox] obiettivo da completare...' },
 ];
 
 export function useModels(deps: {

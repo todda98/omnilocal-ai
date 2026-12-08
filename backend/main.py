@@ -45,6 +45,7 @@ import memory_manager
 import voice_engine
 from qwen_omni_engine import qwen_omni_manager, is_model_downloaded as is_omni_model_downloaded
 import llm_providers
+import supervisor_loop
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -289,6 +290,9 @@ class SettingsUpdateRequest(BaseModel):
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
     default_device_target: Optional[str] = "server"
+    loop_supervisor_mode: str = "openrouter"
+    loop_worker_provider: str = "auto"
+    loop_max_corrections: int = 2
 
 class ChatMessageRequest(BaseModel):
     message: str
@@ -1229,7 +1233,36 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         llm_messages.append({"role": "user", "content": enriched_user_message})
 
         try:
-            if run_with_tools:
+            if slash_meta and slash_meta.get("command") == "loop":
+                inline_sup_mode, loop_goal = supervisor_loop.parse_loop_prompt(effective_prompt)
+                async for ev in supervisor_loop.run_supervised_loop(
+                    goal=loop_goal,
+                    settings=global_settings,
+                    llama_manager=llama_manager,
+                    supervisor_mode=inline_sup_mode,
+                    access_level=agent_access_level,
+                    allow_web_search=web_search_enabled,
+                    context_window=context_window_val,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                ):
+                    ev_type = ev.get("type")
+                    if ev_type == "status":
+                        yield f"data: {json.dumps(ev)}\n\n"
+                    elif ev_type == "reasoning":
+                        if reasoning_effort != "off" and ev.get("text"):
+                            collected_reasoning.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "content":
+                        if ev.get("text"):
+                            collected_content.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type in ("tool_call", "tool_result"):
+                        yield f"data: {json.dumps(ev)}\n\n"
+                    elif ev_type == "agent_done":
+                        collected_tool_events = ev.get("tool_events") or []
+                        response_telemetry = ev.get("telemetry")
+            elif run_with_tools:
                 async for ev in pc_agent.stream_agent_chat(
                     server_url=llm_target["v1_url"],
                     model_id=model_id,

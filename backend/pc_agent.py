@@ -1049,6 +1049,19 @@ SLASH_COMMANDS: List[Dict[str, Any]] = [
             "2. Se un comando restituisce errore, diagnosticalo ed esegui il comando corretto finche l'operazione non riesce."
         ),
     },
+    {
+        "command": "loop",
+        "title": "Supervised Agent Loop (Cord.md)",
+        "badge": "Worker+Sup",
+        "description": "Esegue task in locale (Qwen4 Strata) supervisionati da OpenRouter API oppure da Antigravity/Codex via Cord.md Inbox.",
+        "placeholder": "[--openrouter | --inbox] obiettivo da completare in autonomia...",
+        "default_prompt": "Verifica lo stato di backend e frontend del progetto e segnala eventuali problemi.",
+        "enable_web": False,
+        "system_directive": (
+            "[AGENTE ATTIVO: /loop - SUPERVISED AGENT LOOP (Cord.md)]\n"
+            "Esegue worker locale + supervisore selettivo tramite supervisor_loop.py."
+        ),
+    },
 ]
 
 
