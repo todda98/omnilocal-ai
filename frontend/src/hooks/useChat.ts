@@ -379,6 +379,7 @@ export function useChat(deps: {
       let finalContent = '';
       let finalReasoning = '';
       let finalTools: ToolEvent[] = [];
+      let gotDone = false;
       const streamStartMs = performance.now();
       let chunkUnits = 0;
 
@@ -473,6 +474,7 @@ export function useChat(deps: {
           finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
           setStreamingContent(finalContent);
         } else if (data.type === 'done') {
+          gotDone = true;
           const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
           const estTokensFallback = Math.max(chunkUnits, Math.round((finalContent.length + finalReasoning.length) / 3.8));
           const resolvedTelemetry: MessageTelemetry = data.telemetry || {
@@ -509,6 +511,34 @@ export function useChat(deps: {
           }
         }
       });
+
+      if (!gotDone) {
+        const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
+        setMessages(prev => [
+          ...prev,
+          {
+            id: streamMsgId,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content:
+              finalContent.trim() ||
+              '⚠️ Lo stream si è chiuso in modo imprevisto prima del completamento. Riprova o controlla i log del backend.',
+            reasoning_content: settings.reasoning_effort !== 'off' ? finalReasoning || undefined : undefined,
+            tool_events: finalTools,
+            telemetry: {
+              duration_s: elapsedFallback,
+              completion_tokens: Math.max(chunkUnits, Math.round(finalContent.length / 3.8)),
+              tokens_per_sec: Number((Math.max(chunkUnits, 1) / Math.max(0.1, elapsedFallback)).toFixed(1)),
+            },
+            model: effectiveChatModel,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setStreamingTools([]);
+        setStreamingStats(null);
+      }
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         console.error('Errore streaming:', err);

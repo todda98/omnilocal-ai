@@ -1162,7 +1162,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
         if req.voice_mode:
-            vlang = voice_engine.get_language_meta(req.language or current_settings.get("voice_language", "it"))
+            vlang = voice_engine.get_language_meta(req.language or global_settings.get("voice_language", "it"))
             final_system_prompt += (
                 "\n\n[MODALITA CHAT VOCALE LIVE ATTIVA]: "
                 "Stai parlando ad alta voce in una conversazione vocale diretta come Gemini Live. "
