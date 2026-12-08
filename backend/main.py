@@ -1532,11 +1532,12 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     model_id=model_id,
                     messages=llm_messages,
                     temperature=temperature,
-                    max_tokens=max_tokens,
+                    max_tokens=max(max_tokens, 8192) if context_window_val >= 24576 else max_tokens,
                     reasoning_effort=llama_reasoning_effort if (reasoning_effort != "off" and llm_target["is_local_llama"]) else None,
                     allow_web_search=web_search_enabled,
                     access_level=agent_access_level,
                     context_window=context_window_val,
+                    max_steps=pc_agent.MAX_AGENT_STEPS,
                     web_focus=is_web_focus,
                     extra_headers=llm_target["headers"],
                 ):

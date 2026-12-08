@@ -25,10 +25,10 @@ DEFAULT_CWD = PROJECT_ROOT
 HOST_OS = platform.system()  # "Windows", "Linux", "Darwin"
 IS_WINDOWS = HOST_OS == "Windows"
 
-MAX_AGENT_STEPS = 10
-MAX_OUTPUT_CHARS = 18000
-DEFAULT_CMD_TIMEOUT = 45
-MAX_CMD_TIMEOUT = 120
+MAX_AGENT_STEPS = 24
+MAX_OUTPUT_CHARS = 32000
+DEFAULT_CMD_TIMEOUT = 60
+MAX_CMD_TIMEOUT = 150
 
 SKIP_DIRS = {
     ".git",
@@ -182,14 +182,14 @@ def _tool_list_dir(path: str = ".") -> str:
     return f"Directory: {target}\n" + ("\n".join(entries) if entries else "(empty)")
 
 
-def _tool_read_file(path: str, start_line: int = 1, end_line: int = 200) -> str:
+def _tool_read_file(path: str, start_line: int = 1, end_line: int = 400) -> str:
     target = _resolve_path(path)
     if not target.exists():
         return f"ERROR: File not found: {target}"
     if not target.is_file():
         return f"ERROR: Not a regular file: {target}"
     start = max(1, int(start_line or 1))
-    end = max(start, min(int(end_line or (start + 199)), start + 249))
+    end = max(start, min(int(end_line or (start + 399)), start + 549))
     try:
         with open(target, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
@@ -1606,7 +1606,9 @@ async def stream_agent_chat(
     reported_tps_samples: List[float] = []
     hit_max_steps = False
 
-    base_char_budget = max(14000, min(int(context_window * 2.2), 110000))
+    base_char_budget = max(18000, min(int(context_window * 2.4), 140000))
+    if context_window >= 24576:
+        max_tokens = min(max(int(max_tokens or 4096), 8192), max(4096, context_window // 2))
 
     async with httpx.AsyncClient(timeout=300.0) as client:
         for step in range(1, max_steps + 1):
@@ -1902,13 +1904,17 @@ async def stream_agent_chat(
 
             if step == max_steps:
                 hit_max_steps = True
-                # Garantisce sempre una risposta finale sintetizzata sui dati gia raccolti
+                # Garantisce una sintesi chiara dello stato reale raggiunto (distinguendo cosa manca se servono altri step)
                 synth_messages = _compact_working_messages(
                     working_messages + [{
                         "role": "user",
-                        "content": "Sintetizza ora la risposta finale completa basandoti esclusivamente sui dati reali gia raccolti dagli strumenti precedenti (nessun altro tool call).",
+                        "content": (
+                            f"Hai raggiunto il limite di {max_steps} step per questo turno. "
+                            "NON eseguire altri tool e NON promettere verifiche future non fatte: "
+                            "elenca con precisione quali modifiche reali sono già state completate su file e cosa resta eventualmente da completare."
+                        ),
                     }],
-                    max_total_chars=12000,
+                    max_total_chars=16000,
                 )
                 synth_payload: Dict[str, Any] = {
                     "model": model_id,

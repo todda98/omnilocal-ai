@@ -221,7 +221,7 @@ async def run_supervised_loop(
     llama_manager: Any = None,
     supervisor_mode: Optional[str] = None,
     worker_pref: Optional[str] = None,
-    max_rounds: int = 4,
+    max_rounds: int = 5,
     max_corrections: Optional[int] = None,
     access_level: str = "full",
     allow_web_search: bool = False,
@@ -377,7 +377,7 @@ async def run_supervised_loop(
             allow_web_search=allow_web_search,
             access_level=access_level,
             context_window=context_window,
-            max_steps=12,
+            max_steps=20,
             allow_subagents=False,
             extra_headers=worker_target["headers"],
         ):
