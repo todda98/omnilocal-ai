@@ -1245,6 +1245,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     context_window=context_window_val,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "status":
