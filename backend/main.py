@@ -44,6 +44,7 @@ import pc_agent
 import memory_manager
 import voice_engine
 from qwen_omni_engine import qwen_omni_manager, is_model_downloaded as is_omni_model_downloaded
+import llm_providers
 import time
 from media_engine import (
     AVAILABLE_IMAGE_MODELS,
@@ -165,17 +166,22 @@ async def startup_event():
         projects_manager.detect_tailscale_dns()
     except Exception:
         pass
-    # Avvia il caricamento automatico e i servizi di memoria semantica/progetti in background senza bloccare FastAPI
+    # Avvia memoria semantica/progetti; NESSUN modello caricato su GPU all'avvio se autoload_on_startup != 'on'
     startup_cfg = get_settings()
-    if startup_cfg.get("voice_engine") == "qwen_omni":
-        chosen_omni = (startup_cfg.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
-        if is_omni_model_downloaded(chosen_omni):
-            logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU V100...")
-            asyncio.create_task(asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_omni, llama_manager))
+    autoload = (startup_cfg.get("autoload_on_startup") or "off").strip().lower() == "on"
+    active_provider = (startup_cfg.get("llm_provider") or "local").strip().lower()
+    if autoload and active_provider == "local":
+        if startup_cfg.get("voice_engine") == "qwen_omni":
+            chosen_omni = (startup_cfg.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+            if is_omni_model_downloaded(chosen_omni):
+                logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU V100...")
+                asyncio.create_task(asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_omni, llama_manager))
+            else:
+                asyncio.create_task(asyncio.to_thread(ensure_llama_server))
         else:
             asyncio.create_task(asyncio.to_thread(ensure_llama_server))
     else:
-        asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+        logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
     memory_manager.startup_memory_services()
 
 @app.get("/api/models/active")
@@ -189,6 +195,7 @@ async def api_get_gpu_telemetry():
 @app.post("/api/models/load")
 async def api_load_model(req: LoadModelRequest):
     """Carica o commuta dinamicamente un modello nella VRAM della GPU."""
+    save_settings({"llm_provider": "local"})
     qwen_omni_manager.unload_if_active()
     evict_media_for_chat()
     
@@ -239,7 +246,13 @@ async def api_load_model(req: LoadModelRequest):
 @app.post("/api/models/unload")
 async def api_unload_model():
     llama_manager.stop_model()
-    return {"success": True, "message": "Modello scaricato dalla VRAM della GPU"}
+    qwen_omni_manager.unload_if_active()
+    try:
+        from qwen3_tts_engine import qwen3_tts_manager
+        qwen3_tts_manager.unload()
+    except Exception:
+        pass
+    return {"success": True, "message": "Tutti i modelli OmniLocal scaricati dalla VRAM della GPU"}
 
 
 class CreateConvRequest(BaseModel):
@@ -263,6 +276,15 @@ class SettingsUpdateRequest(BaseModel):
     voice_engine: str = "pipeline"   # "pipeline" | "qwen_omni"
     omni_model: str = "Qwen/Qwen2.5-Omni-3B"
     omni_speaker: str = "edge:it-IT-IsabellaNeural"
+    autoload_on_startup: str = "off" # "off" | "on"
+    llm_provider: str = "local"      # "local" | "strata" | "api"
+    api_provider_preset: str = "openrouter"
+    api_base_url: str = "https://openrouter.ai/api/v1"
+    api_key: Optional[str] = None
+    api_model: str = ""
+    strata_url: str = ""
+    strata_api_key: Optional[str] = None
+    strata_model: str = ""
     restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
     default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
     default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
@@ -298,27 +320,60 @@ def get_gpu_status() -> Dict[str, Any]:
 @app.get("/api/status")
 async def get_status():
     gpu = get_gpu_status()
+    cfg = get_settings()
+    target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
     engine_online = False
-    active_model = "Disconnesso"
+    active_model = "Nessuno carico (GPU a riposo)"
     context_size = 0
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            resp = await client.get(f"{llama_manager.server_url}/v1/models")
-            if resp.status_code == 200:
-                data = resp.json()
-                engine_online = True
-                models = data.get("data", [])
-                if models:
-                    active_model = models[0].get("id", "LLM")
-                    context_size = models[0].get("meta", {}).get("n_ctx", 0)
-    except Exception:
-        pass
+
+    if target["is_local_llama"]:
+        try:
+            async with httpx.AsyncClient(timeout=1.5) as client:
+                resp = await client.get(f"{llama_manager.server_url}/v1/models")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    engine_online = True
+                    models = data.get("data", [])
+                    if models:
+                        active_model = models[0].get("id", "LLM")
+                        context_size = models[0].get("meta", {}).get("n_ctx", 0)
+        except Exception:
+            pass
+    elif target["provider"] == "strata":
+        instances = llm_providers.detect_strata_instances()
+        if instances or target["configured"]:
+            probe = await llm_providers.probe_provider_models(
+                target["v1_url"],
+                target["headers"].get("Authorization", "").replace("Bearer ", ""),
+                timeout_s=1.8,
+            )
+            engine_online = bool(probe.get("online"))
+            if engine_online:
+                m_list = probe.get("models") or []
+                chosen_id = target["model_id"] or (m_list[0]["id"] if m_list else "strata")
+                active_model = f"Strata · {chosen_id}"
+                context_size = (m_list[0].get("context_length") if m_list else 0) or 262144
+            else:
+                active_model = f"Strata Offline ({target['v1_url']})"
+    else:
+        engine_online = bool(target.get("online_hint"))
+        active_model = target["label"] if target["configured"] else "API non configurata"
+        context_size = int(cfg.get("context_window", 51200) or 51200)
+
+    strata_summary = [
+        {k: v for k, v in inst.items() if k != "api_key"}
+        for inst in llm_providers.detect_strata_instances()
+    ]
 
     return {
         "status": "online",
         "engine_online": engine_online,
         "active_model": active_model,
         "context_size": context_size,
+        "llm_provider": target["provider"],
+        "provider_label": target["label"],
+        "autoload_on_startup": cfg.get("autoload_on_startup", "off"),
+        "strata_instances": strata_summary,
         "gpu": gpu,
         "server_host": "0.0.0.0",
         "tailscale_ip": projects_manager.detect_tailscale_ip(),
@@ -330,18 +385,37 @@ async def get_status():
         "media_engine": get_media_engine_status(),
     }
 
+def _sanitize_settings_for_client(raw: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(raw)
+    ak = str(out.get("api_key") or "")
+    sk = str(out.get("strata_api_key") or "")
+    out["has_api_key"] = str(bool(ak)).lower()
+    out["api_key_masked"] = (f"{ak[:4]}...{ak[-4:]}" if len(ak) > 9 else ("••••" if ak else ""))
+    out["has_strata_api_key"] = str(bool(sk)).lower()
+    out["api_key"] = ""
+    out["strata_api_key"] = ""
+    return out
+
+
 @app.get("/api/settings")
 def api_get_settings():
-    return get_settings()
+    return _sanitize_settings_for_client(get_settings())
+
 
 @app.post("/api/settings")
 async def api_save_settings(req: SettingsUpdateRequest):
     prev = get_settings()
     prev_ctx = int(prev.get("context_window", 51200) or 51200)
-    save_settings(req.dict())
+    payload = req.dict()
+    if payload.get("api_key") in (None, "__KEEP__"):
+        payload["api_key"] = prev.get("api_key", "")
+    if payload.get("strata_api_key") in (None, "__KEEP__"):
+        payload["strata_api_key"] = prev.get("strata_api_key", "")
+    save_settings(payload)
     new_ctx = int(req.context_window or 51200)
     if (
-        new_ctx != prev_ctx
+        (req.llm_provider or "local") == "local"
+        and new_ctx != prev_ctx
         and llama_manager.current_model_info
         and abs(int(llama_manager.current_model_info.get("ctx_size") or 0) - new_ctx) > 256
     ):
@@ -357,7 +431,100 @@ async def api_save_settings(req: SettingsUpdateRequest):
                     99,
                 )
             )
-    return {"success": True, "settings": get_settings()}
+    return {"success": True, "settings": _sanitize_settings_for_client(get_settings())}
+
+
+class ProviderTestRequest(BaseModel):
+    provider: str = "api"
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+
+
+class ProviderSelectRequest(BaseModel):
+    llm_provider: str
+    model_id: Optional[str] = None
+    api_provider_preset: Optional[str] = None
+    api_base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    strata_url: Optional[str] = None
+    strata_api_key: Optional[str] = None
+    unload_gpu: bool = False
+
+
+@app.get("/api/providers/status")
+async def api_providers_status():
+    cfg = get_settings()
+    strata_raw = llm_providers.detect_strata_instances()
+    strata_safe = [{k: v for k, v in inst.items() if k != "api_key"} for inst in strata_raw]
+    target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
+    return {
+        "presets": llm_providers.API_PROVIDER_PRESETS,
+        "strata_instances": strata_safe,
+        "active_provider": target["provider"],
+        "active_label": target["label"],
+        "autoload_on_startup": cfg.get("autoload_on_startup", "off"),
+        "settings": _sanitize_settings_for_client(cfg),
+    }
+
+
+@app.post("/api/providers/test")
+async def api_providers_test(req: ProviderTestRequest):
+    cfg = get_settings()
+    prov = (req.provider or "api").strip().lower()
+    if prov == "strata":
+        instances = llm_providers.detect_strata_instances()
+        inst = instances[0] if instances else None
+        url = (req.base_url or cfg.get("strata_url") or (inst["v1_url"] if inst else "http://127.0.0.1:18500/v1")).strip()
+        key = (req.api_key if req.api_key not in (None, "", "__KEEP__") else (cfg.get("strata_api_key") or (inst["api_key"] if inst else ""))).strip()
+    else:
+        url = (req.base_url or cfg.get("api_base_url") or "https://openrouter.ai/api/v1").strip()
+        key = (req.api_key if req.api_key not in (None, "", "__KEEP__") else (cfg.get("api_key") or "")).strip()
+    return await llm_providers.probe_provider_models(url, key, timeout_s=8.0)
+
+
+@app.post("/api/providers/select")
+async def api_providers_select(req: ProviderSelectRequest):
+    prov = (req.llm_provider or "local").strip().lower()
+    if prov not in ("local", "strata", "api"):
+        raise HTTPException(status_code=400, detail="Provider non valido")
+
+    updates: Dict[str, Any] = {"llm_provider": prov}
+    if prov == "api":
+        if req.api_provider_preset is not None:
+            updates["api_provider_preset"] = req.api_provider_preset
+        if req.api_base_url is not None:
+            updates["api_base_url"] = req.api_base_url
+        if req.api_key is not None and req.api_key != "__KEEP__":
+            updates["api_key"] = req.api_key
+        if req.model_id:
+            updates["api_model"] = req.model_id
+    elif prov == "strata":
+        if req.strata_url is not None:
+            updates["strata_url"] = req.strata_url
+        if req.strata_api_key is not None and req.strata_api_key != "__KEEP__":
+            updates["strata_api_key"] = req.strata_api_key
+        if req.model_id:
+            updates["strata_model"] = req.model_id
+    elif req.model_id:
+        updates["default_chat_model"] = req.model_id
+
+    save_settings(updates)
+    if req.unload_gpu or prov in ("strata", "api"):
+        llama_manager.stop_model()
+        qwen_omni_manager.unload_if_active()
+        try:
+            from qwen3_tts_engine import qwen3_tts_manager
+            qwen3_tts_manager.unload()
+        except Exception:
+            pass
+
+    target = llm_providers.resolve_active_llm_target(get_settings(), llama_manager)
+    return {
+        "success": True,
+        "active_provider": target["provider"],
+        "active_label": target["label"],
+        "settings": _sanitize_settings_for_client(get_settings()),
+    }
 
 @app.get("/api/agent/capabilities")
 def api_get_agent_capabilities():
@@ -890,8 +1057,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         )
 
     history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
-    model_id = req.model or conv["model"]
-    chat_kwargs = {"preserve_thinking": False} if reasoning_effort == "off" else {}
+    llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req.model or conv["model"])
+    model_id = llm_target["model_id"]
+    chat_kwargs = {"preserve_thinking": False} if (reasoning_effort == "off" and llm_target["is_local_llama"]) else {}
 
     async def event_generator():
         collected_content = []
@@ -905,30 +1073,36 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         non_agent_prompt_tokens = 0
         context_window_val = int(global_settings.get("context_window", 51200) or 51200)
 
-        # Avvia subito i task asincroni inviando keepalive/status SSE per evitare timeout HTTP/mobile
-        if not llama_manager.check_health():
-            gpu_label = get_gpu_status().get("name", "GPU host")
-            yield f"data: {json.dumps({'type': 'status', 'message': f'Ricaricamento modello LLM su {gpu_label} in corso...'})}\n\n"
-            ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server))
-            last_msg = ""
-            while not ensure_task.done():
-                msg = llama_manager.status_message or "Caricamento modello LLM in VRAM..."
-                if msg != last_msg:
-                    yield f"data: {json.dumps({'type': 'status', 'message': msg})}\n\n"
-                    last_msg = msg
-                else:
-                    yield ": keepalive\n\n"
-                try:
-                    await asyncio.wait_for(asyncio.shield(ensure_task), timeout=2.0)
-                except asyncio.TimeoutError:
-                    pass
-            llm_ready = ensure_task.result()
-        else:
-            llm_ready = True
+        # Se usiamo llama.cpp locale lo avvia su richiesta; per Strata/OpenRouter/API non tocca la GPU!
+        if llm_target["is_local_llama"]:
+            if not llama_manager.check_health():
+                gpu_label = get_gpu_status().get("name", "GPU host")
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Caricamento modello locale su {gpu_label} in corso...'})}\n\n"
+                ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+                last_msg = ""
+                while not ensure_task.done():
+                    msg = llama_manager.status_message or "Caricamento modello LLM in VRAM..."
+                    if msg != last_msg:
+                        yield f"data: {json.dumps({'type': 'status', 'message': msg})}\n\n"
+                        last_msg = msg
+                    else:
+                        yield ": keepalive\n\n"
+                    try:
+                        await asyncio.wait_for(asyncio.shield(ensure_task), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        pass
+                llm_ready = ensure_task.result()
+            else:
+                llm_ready = True
 
-        if not llm_ready:
-            err_msg = llama_manager.status_message or "Motore LLM non pronto su GPU."
-            yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+            if not llm_ready:
+                err_msg = llama_manager.status_message or "Motore LLM locale non pronto su GPU."
+                yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+                yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
+                return
+        elif not llm_target["configured"]:
+            err_msg = f"Provider '{llm_target['provider']}' non configurato o modello mancante nelle Impostazioni."
             yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
             yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
             return
@@ -1055,16 +1229,17 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         try:
             if run_with_tools:
                 async for ev in pc_agent.stream_agent_chat(
-                    server_url=llama_manager.server_url,
+                    server_url=llm_target["v1_url"],
                     model_id=model_id,
                     messages=llm_messages,
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
+                    reasoning_effort=llama_reasoning_effort if (reasoning_effort != "off" and llm_target["is_local_llama"]) else None,
                     allow_web_search=web_search_enabled,
                     access_level=agent_access_level,
                     context_window=context_window_val,
                     web_focus=is_web_focus,
+                    extra_headers=llm_target["headers"],
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":
@@ -1081,24 +1256,25 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         collected_tool_events = ev.get("tool_events") or []
                         response_telemetry = ev.get("telemetry")
             else:
-                payload = {
+                payload: Dict[str, Any] = {
                     "model": model_id,
                     "messages": llm_messages,
                     "stream": True,
                     "stream_options": {"include_usage": True},
                     "temperature": temperature,
                     "max_tokens": max_tokens,
-                    "reasoning_effort": llama_reasoning_effort,
                 }
+                if llm_target["is_local_llama"]:
+                    payload["reasoning_effort"] = llama_reasoning_effort
                 if chat_kwargs:
                     payload["chat_template_kwargs"] = chat_kwargs
 
                 async with httpx.AsyncClient(timeout=180.0) as client:
                     async with client.stream(
                         "POST",
-                        f"{llama_manager.server_url}/v1/chat/completions",
+                        f"{llm_target['v1_url']}/chat/completions",
                         json=payload,
-                        headers={"Content-Type": "application/json"}
+                        headers=llm_target["headers"],
                     ) as response:
                         if response.status_code != 200:
                             err_text = await response.aread()

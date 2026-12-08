@@ -1351,10 +1351,16 @@ async def stream_agent_chat(
     max_steps: int = MAX_AGENT_STEPS,
     allow_subagents: bool = True,
     web_focus: bool = False,
+    extra_headers: Optional[Dict[str, str]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
-    Loop multi-step OpenAI `tools` in streaming contro llama-server (multipiattaforma Windows/Linux/macOS).
+    Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
     """
+    clean_base = (server_url or "http://127.0.0.1:8080").strip().rstrip("/")
+    if not clean_base.endswith("/v1") and "/v1beta/openai" not in clean_base and "/api/v1" not in clean_base:
+        clean_base = f"{clean_base}/v1"
+    completions_url = f"{clean_base}/chat/completions"
+    req_headers = dict(extra_headers or {"Content-Type": "application/json"})
     working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
     if web_focus and allow_web_search:
         active_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in ("web_search", "fetch_url")]
@@ -1414,8 +1420,9 @@ async def stream_agent_chat(
 
                 async with client.stream(
                     "POST",
-                    f"{server_url}/v1/chat/completions",
+                    completions_url,
                     json=payload,
+                    headers=req_headers,
                 ) as resp:
                     if resp.status_code != 200:
                         err_body = await resp.aread()
@@ -1656,8 +1663,9 @@ async def stream_agent_chat(
                 }
                 async with client.stream(
                     "POST",
-                    f"{server_url}/v1/chat/completions",
+                    completions_url,
                     json=synth_payload,
+                    headers=req_headers,
                 ) as sresp:
                     if sresp.status_code == 200:
                         async for sline in sresp.aiter_lines():

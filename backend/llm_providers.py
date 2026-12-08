@@ -1,0 +1,225 @@
+"""
+OmniLocal AI - Universal LLM Provider & Auto-Discovery (Local llama.cpp / Strata / OpenRouter & Custom APIs)
+Consente di scegliere dinamicamente se usare modelli GGUF locali (caricati solo su richiesta),
+istanze locali Strata (auto-rilevate da AppData/Local/Strata + ~/.strata) oppure API OpenAI-compatibili
+come OpenRouter, OpenAI, Groq, Together, DeepSeek, Ollama/LM Studio/vLLM o endpoint custom.
+"""
+
+import glob
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+logger = logging.getLogger("omnilocal.providers")
+
+API_PROVIDER_PRESETS: List[Dict[str, str]] = [
+    {"id": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "sample_model": "qwen/qwen3-32b"},
+    {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "sample_model": "gpt-4o-mini"},
+    {"id": "groq", "name": "Groq", "base_url": "https://api.groq.com/openai/v1", "sample_model": "llama-3.3-70b-versatile"},
+    {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "sample_model": "deepseek-chat"},
+    {"id": "together", "name": "Together AI", "base_url": "https://api.together.xyz/v1", "sample_model": "Qwen/Qwen2.5-72B-Instruct-Turbo"},
+    {"id": "gemini_openai", "name": "Google Gemini (OpenAI Compat)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "sample_model": "gemini-2.5-flash"},
+    {"id": "ollama", "name": "Ollama Locale", "base_url": "http://127.0.0.1:11434/v1", "sample_model": "qwen2.5:14b"},
+    {"id": "lmstudio", "name": "LM Studio Locale", "base_url": "http://127.0.0.1:1234/v1", "sample_model": "local-model"},
+    {"id": "custom", "name": "Endpoint Custom (OpenAI API)", "base_url": "", "sample_model": ""},
+]
+
+
+def _normalize_v1_url(url: str) -> str:
+    clean = (url or "").strip().rstrip("/")
+    if not clean:
+        return ""
+    if clean.endswith("/chat/completions"):
+        clean = clean[: -len("/chat/completions")].rstrip("/")
+    if not clean.endswith("/v1") and "/v1beta/openai" not in clean and "/api/v1" not in clean:
+        clean = f"{clean}/v1"
+    return clean
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        import psutil
+        return psutil.pid_exists(pid)
+    except Exception:
+        return True
+
+
+def detect_strata_instances() -> List[Dict[str, Any]]:
+    """Rileva automaticamente le istanze Strata attive e le configurazioni native locali su Windows."""
+    home = Path.home()
+    ready_dir = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local")) / "Strata" / "runtime"
+    instances_dir = home / ".strata" / "data" / "native-instances"
+
+    native_by_port: Dict[int, Dict[str, Any]] = {}
+    native_by_model: Dict[str, Dict[str, Any]] = {}
+    if instances_dir.is_dir():
+        for jf in glob.glob(str(instances_dir / "*.json")):
+            try:
+                data = json.loads(Path(jf).read_text(encoding="utf-8", errors="ignore"))
+                port = int(data.get("port") or 0)
+                mname = str(data.get("model_name") or "").strip()
+                if port > 0:
+                    native_by_port[port] = data
+                if mname:
+                    native_by_model[mname] = data
+            except Exception:
+                pass
+
+    discovered: List[Dict[str, Any]] = []
+    seen_urls = set()
+
+    if ready_dir.is_dir():
+        for rf in sorted(glob.glob(str(ready_dir / "*.ready.json")), key=os.path.getmtime, reverse=True):
+            try:
+                rdata = json.loads(Path(rf).read_text(encoding="utf-8", errors="ignore"))
+                api_url = str(rdata.get("api_url") or "").strip().rstrip("/")
+                port = int(rdata.get("bound_port") or 0)
+                pid = int(rdata.get("pid") or 0)
+                model_id = str(rdata.get("model_id") or "").strip()
+                api_state = str(rdata.get("api_state") or "").strip()
+                if not api_url and port > 0:
+                    api_url = f"http://127.0.0.1:{port}"
+                if not api_url or api_url in seen_urls:
+                    continue
+                alive = _pid_alive(pid) if pid else False
+                if not alive:
+                    continue
+                seen_urls.add(api_url)
+                cfg = native_by_port.get(port) or native_by_model.get(model_id) or {}
+                discovered.append({
+                    "api_url": api_url,
+                    "v1_url": _normalize_v1_url(api_url),
+                    "port": port,
+                    "pid": pid,
+                    "model_id": model_id or str(cfg.get("model_name") or "strata"),
+                    "title": str(cfg.get("shape_title") or model_id or "Strata Local"),
+                    "api_state": api_state or "ready",
+                    "model_state": str(rdata.get("model_state") or "ready"),
+                    "api_key": str(cfg.get("api_key") or "").strip(),
+                    "max_ctx": 262144 if "--max-ctx" in (cfg.get("args") or []) else 65536,
+                    "alive": True,
+                })
+            except Exception:
+                pass
+
+    return discovered
+
+
+def _build_api_headers(base_url: str, api_key: str) -> Dict[str, str]:
+    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if "openrouter.ai" in (base_url or "").lower():
+        headers["HTTP-Referer"] = "https://omnilocal.ai"
+        headers["X-Title"] = "OmniLocal AI"
+    return headers
+
+
+def resolve_active_llm_target(
+    settings_dict: Dict[str, Any],
+    llama_manager,
+    requested_model: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Risolve il target OpenAI-compatibile attivo in base al provider configurato:
+      - `local`: llama-server.exe su localhost
+      - `strata`: istanza Strata locale (auto-rilevata o manuale)
+      - `api`: fornitore API esterno/locale (OpenRouter, OpenAI, Groq, custom...)
+    """
+    provider = (settings_dict.get("llm_provider") or "local").strip().lower()
+    if provider not in ("local", "strata", "api"):
+        provider = "local"
+
+    if provider == "strata":
+        manual_url = (settings_dict.get("strata_url") or "").strip()
+        manual_key = (settings_dict.get("strata_api_key") or "").strip()
+        manual_model = (settings_dict.get("strata_model") or "").strip()
+        instances = detect_strata_instances()
+        inst = instances[0] if instances else None
+
+        raw_url = manual_url or (inst["api_url"] if inst else "http://127.0.0.1:18500")
+        v1_url = _normalize_v1_url(raw_url)
+        api_key = manual_key or (inst["api_key"] if inst else "")
+        model_id = (
+            (requested_model if requested_model and not requested_model.lower().endswith(".gguf") else "")
+            or manual_model
+            or (inst["model_id"] if inst else "qwen4-35b-a3b-balanced")
+        )
+        return {
+            "provider": "strata",
+            "is_local_llama": False,
+            "v1_url": v1_url,
+            "headers": _build_api_headers(v1_url, api_key),
+            "model_id": model_id,
+            "label": f"Strata · {model_id}",
+            "configured": bool(v1_url and (inst or manual_url)),
+            "online_hint": bool(inst and inst.get("alive")),
+        }
+
+    if provider == "api":
+        raw_url = (settings_dict.get("api_base_url") or "https://openrouter.ai/api/v1").strip()
+        v1_url = _normalize_v1_url(raw_url)
+        api_key = (settings_dict.get("api_key") or "").strip()
+        preset_name = (settings_dict.get("api_provider_preset") or "openrouter").strip()
+        model_id = (
+            (requested_model if requested_model and not requested_model.lower().endswith(".gguf") else "")
+            or (settings_dict.get("api_model") or "").strip()
+            or "qwen/qwen3-32b"
+        )
+        return {
+            "provider": "api",
+            "is_local_llama": False,
+            "v1_url": v1_url,
+            "headers": _build_api_headers(v1_url, api_key),
+            "model_id": model_id,
+            "label": f"{preset_name.capitalize()} · {model_id}",
+            "configured": bool(v1_url and model_id),
+            "online_hint": bool(v1_url and model_id and (api_key or "127.0.0.1" in v1_url or "localhost" in v1_url)),
+        }
+
+    # Default: motore locale llama.cpp
+    base_url = _normalize_v1_url(llama_manager.server_url)
+    return {
+        "provider": "local",
+        "is_local_llama": True,
+        "v1_url": base_url,
+        "headers": {"Content-Type": "application/json"},
+        "model_id": (requested_model or settings_dict.get("default_chat_model") or "local-model").strip(),
+        "label": "Locale GPU (llama.cpp)",
+        "configured": True,
+        "online_hint": False,
+    }
+
+
+async def probe_provider_models(v1_url: str, api_key: str = "", timeout_s: float = 6.0) -> Dict[str, Any]:
+    """Interroga `GET {v1_url}/models` per verificare connettività e leggere i modelli reali disponibili."""
+    norm = _normalize_v1_url(v1_url)
+    if not norm:
+        return {"online": False, "error": "URL provider mancante", "models": []}
+    headers = _build_api_headers(norm, api_key)
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s) as client:
+            resp = await client.get(f"{norm}/models", headers=headers)
+            if resp.status_code != 200:
+                return {"online": False, "error": f"HTTP {resp.status_code}: {resp.text[:220]}", "models": []}
+            data = resp.json()
+            raw_list = data.get("data") if isinstance(data, dict) else None
+            if raw_list is None and isinstance(data, list):
+                raw_list = data
+            models: List[Dict[str, Any]] = []
+            for item in (raw_list or [])[:150]:
+                if isinstance(item, dict) and item.get("id"):
+                    models.append({
+                        "id": str(item["id"]),
+                        "name": str(item.get("name") or item["id"]),
+                        "context_length": item.get("context_length") or (item.get("meta") or {}).get("n_ctx") or 0,
+                    })
+            return {"online": True, "models": models, "error": None}
+    except Exception as e:
+        return {"online": False, "error": str(e), "models": []}

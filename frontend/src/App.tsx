@@ -160,6 +160,21 @@ interface ServerStatus {
   active_model: string;
   context_size: number;
   gpu: GpuStatus;
+  llm_provider?: 'local' | 'strata' | 'api';
+  provider_label?: string;
+  autoload_on_startup?: 'on' | 'off';
+  strata_instances?: Array<{
+    api_url: string;
+    v1_url: string;
+    port: number;
+    pid: number;
+    model_id: string;
+    title: string;
+    api_state: string;
+    model_state: string;
+    max_ctx: number;
+    alive: boolean;
+  }>;
   tailscale_ip: string | null;
   tailscale_dns?: string | null;
   https_configured?: boolean;
@@ -209,6 +224,17 @@ interface GlobalSettings {
   voice_engine?: 'pipeline' | 'qwen_omni';
   omni_model?: string;
   omni_speaker?: string;
+  autoload_on_startup?: 'on' | 'off';
+  llm_provider?: 'local' | 'strata' | 'api';
+  api_provider_preset?: string;
+  api_base_url?: string;
+  api_key?: string;
+  api_model?: string;
+  strata_url?: string;
+  strata_api_key?: string;
+  strata_model?: string;
+  has_api_key?: string;
+  api_key_masked?: string;
   restriction_level: 'uncensored' | 'helpful' | 'coder';
   default_chat_model?: string;
   default_image_model?: string;
@@ -399,6 +425,15 @@ export default function App() {
     voice_engine: 'pipeline',
     omni_model: 'Qwen/Qwen2.5-Omni-3B',
     omni_speaker: 'edge:it-IT-IsabellaNeural',
+    autoload_on_startup: 'off',
+    llm_provider: 'local',
+    api_provider_preset: 'openrouter',
+    api_base_url: 'https://openrouter.ai/api/v1',
+    api_key: '',
+    api_model: '',
+    strata_url: '',
+    strata_api_key: '',
+    strata_model: '',
     restriction_level: 'uncensored',
     default_chat_model: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
     default_image_model: 'FLUX.2-klein-9B',
@@ -461,6 +496,22 @@ export default function App() {
     { code: 'ko', name: 'Coreano', native: '한국어', flag: '🇰🇷' },
     { code: 'ru', name: 'Russo', native: 'Русский', flag: '🇷🇺' },
   ]);
+  const [providerPresets, setProviderPresets] = useState<Array<{ id: string; name: string; base_url: string; sample_model: string }>>([
+    { id: 'openrouter', name: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', sample_model: 'qwen/qwen3-32b' },
+    { id: 'openai', name: 'OpenAI', base_url: 'https://api.openai.com/v1', sample_model: 'gpt-4o-mini' },
+    { id: 'groq', name: 'Groq', base_url: 'https://api.groq.com/openai/v1', sample_model: 'llama-3.3-70b-versatile' },
+    { id: 'deepseek', name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', sample_model: 'deepseek-chat' },
+    { id: 'together', name: 'Together AI', base_url: 'https://api.together.xyz/v1', sample_model: 'Qwen/Qwen2.5-72B-Instruct-Turbo' },
+    { id: 'ollama', name: 'Ollama Locale', base_url: 'http://127.0.0.1:11434/v1', sample_model: 'qwen2.5:14b' },
+    { id: 'lmstudio', name: 'LM Studio Locale', base_url: 'http://127.0.0.1:1234/v1', sample_model: 'local-model' },
+    { id: 'custom', name: 'Endpoint Custom (OpenAI API)', base_url: '', sample_model: '' },
+  ]);
+  const [strataInstances, setStrataInstances] = useState<NonNullable<ServerStatus['strata_instances']>>([]);
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [apiShowKey, setApiShowKey] = useState(false);
+  const [providerModelsList, setProviderModelsList] = useState<Array<{ id: string; name: string; context_length?: number }>>([]);
+  const [testingProvider, setTestingProvider] = useState(false);
+  const [providerTestMsg, setProviderTestMsg] = useState<string | null>(null);
 
   // Stati Sezione Media & Immagini (Diffusers Standalone)
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
@@ -693,6 +744,17 @@ export default function App() {
           voice_engine: data.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline',
           omni_model: data.omni_model || 'Qwen/Qwen2.5-Omni-3B',
           omni_speaker: data.omni_speaker || 'edge:it-IT-IsabellaNeural',
+          autoload_on_startup: data.autoload_on_startup === 'on' ? 'on' : 'off',
+          llm_provider: (data.llm_provider as any) || 'local',
+          api_provider_preset: data.api_provider_preset || 'openrouter',
+          api_base_url: data.api_base_url || 'https://openrouter.ai/api/v1',
+          api_key: data.has_api_key === 'true' ? '__KEEP__' : '',
+          api_model: data.api_model || '',
+          strata_url: data.strata_url || '',
+          strata_api_key: data.has_strata_api_key === 'true' ? '__KEEP__' : '',
+          strata_model: data.strata_model || '',
+          has_api_key: data.has_api_key || 'false',
+          api_key_masked: data.api_key_masked || '',
           restriction_level: data.restriction_level || 'uncensored',
           default_chat_model: data.default_chat_model || 'Qwen3.8-27B-ABLITERATED-GGUF',
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
@@ -743,8 +805,18 @@ export default function App() {
         })
       });
       if (res.ok) {
-        setSettings(newSettings);
+        const resJson = await res.json().catch(() => null);
+        const saved = resJson?.settings;
+        setSettings(saved ? {
+          ...newSettings,
+          api_key: saved.has_api_key === 'true' ? '__KEEP__' : '',
+          has_api_key: saved.has_api_key || 'false',
+          api_key_masked: saved.api_key_masked || '',
+          strata_api_key: saved.has_strata_api_key === 'true' ? '__KEEP__' : '',
+        } : newSettings);
+        setApiKeyDraft('');
         setSettingsOpen(false);
+        fetchStatus();
       }
     } catch (e) {
       console.error('Errore salvataggio settings:', e);
@@ -760,6 +832,9 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setStatus(data);
+        if (Array.isArray(data.strata_instances)) {
+          setStrataInstances(data.strata_instances);
+        }
         setServerOnline(true);
         try {
           const capRes = await fetch(getApi('/api/agent/capabilities'));
@@ -1095,6 +1170,93 @@ export default function App() {
       // Nessuna risposta
     }
     return '';
+  };
+
+  const fetchProvidersStatus = async () => {
+    try {
+      const r = await fetch(getApi('/api/providers/status'));
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.presets) && d.presets.length) setProviderPresets(d.presets);
+        if (Array.isArray(d.strata_instances)) setStrataInstances(d.strata_instances);
+      }
+    } catch {}
+  };
+
+  const handleTestProvider = async (prov: 'strata' | 'api') => {
+    setTestingProvider(true);
+    setProviderTestMsg(null);
+    try {
+      const res = await fetch(getApi('/api/providers/test'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: prov,
+          base_url: prov === 'strata' ? (settings.strata_url || undefined) : settings.api_base_url,
+          api_key: prov === 'strata' ? (settings.strata_api_key || undefined) : (apiKeyDraft || settings.api_key || undefined),
+        }),
+      });
+      const d = await res.json();
+      if (d.online) {
+        setProviderModelsList(d.models || []);
+        setProviderTestMsg(`✅ Connesso (${(d.models || []).length} modelli trovati)`);
+      } else {
+        setProviderTestMsg(`⚠️ ${d.error || 'Provider non raggiungibile'}`);
+      }
+    } catch (e: any) {
+      setProviderTestMsg(`⚠️ ${e?.message || e}`);
+    } finally {
+      setTestingProvider(false);
+    }
+  };
+
+  const handleActivateProvider = async (
+    prov: 'local' | 'strata' | 'api',
+    opts?: { model_id?: string; unload_gpu?: boolean }
+  ) => {
+    try {
+      const res = await fetch(getApi('/api/providers/select'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          llm_provider: prov,
+          model_id: opts?.model_id,
+          api_provider_preset: settings.api_provider_preset,
+          api_base_url: settings.api_base_url,
+          api_key: apiKeyDraft || settings.api_key || undefined,
+          strata_url: settings.strata_url || undefined,
+          strata_api_key: settings.strata_api_key || undefined,
+          unload_gpu: Boolean(opts?.unload_gpu ?? prov !== 'local'),
+        }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        const s = d.settings || {};
+        setSettings(prev => ({
+          ...prev,
+          llm_provider: prov,
+          api_model: s.api_model ?? prev.api_model,
+          strata_model: s.strata_model ?? prev.strata_model,
+          has_api_key: s.has_api_key ?? prev.has_api_key,
+          api_key_masked: s.api_key_masked ?? prev.api_key_masked,
+          api_key: s.has_api_key === 'true' ? '__KEEP__' : prev.api_key,
+        }));
+        if (d.active_label) {
+          setProviderTestMsg(`✅ Attivo: ${d.active_label}`);
+        }
+        setApiKeyDraft('');
+        fetchStatus();
+        fetchModels();
+      }
+    } catch {}
+  };
+
+  const handleUnloadGpuAll = async () => {
+    try {
+      await fetch(getApi('/api/models/unload'), { method: 'POST' });
+      fetchStatus();
+      fetchModels();
+    } catch {}
   };
 
   const quickToggleSetting = async (patch: Partial<GlobalSettings>) => {
@@ -2282,6 +2444,7 @@ export default function App() {
       if (d?.voices?.length) setAvailableVoices(d.voices);
       if (d?.languages?.length) setAvailableLanguages(d.languages);
     }).catch(() => {});
+    fetchProvidersStatus();
     fetchConversations();
     fetchImageModels();
     fetchGgufCatalog();
@@ -2654,51 +2817,126 @@ export default function App() {
                 </span>
               </div>
 
-              {/* MODEL SWITCHER PILL STILE GEMINI ACCANTO AL TITOLO */}
-              <div className="relative hidden sm:block ml-1">
+              {/* MODEL & PROVIDER SWITCHER PILL ACCANTO AL TITOLO */}
+              <div className="hidden sm:flex items-center gap-1.5 ml-1">
                 {activeTab === 'media' ? (
-                  <select
-                    value={selectedImageModel}
-                    onChange={e => {
-                      const newId = e.target.value;
-                      setSelectedImageModel(newId);
-                      const found = imageModels.find(m => m.id === newId);
-                      if (found) {
-                        setMediaSteps(found.default_steps);
-                        setMediaGuidance(found.default_guidance);
-                      }
-                    }}
-                    className="appearance-none bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] rounded-full px-3 py-1 pr-7 text-xs font-medium text-[#c4c7c5] focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
-                  >
-                    {imageModels.map(m => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} {m.is_cached ? '⚡' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={selectedImageModel}
+                      onChange={e => {
+                        const newId = e.target.value;
+                        setSelectedImageModel(newId);
+                        const found = imageModels.find(m => m.id === newId);
+                        if (found) {
+                          setMediaSteps(found.default_steps);
+                          setMediaGuidance(found.default_guidance);
+                        }
+                      }}
+                      className="appearance-none bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] rounded-full px-3 py-1 pr-7 text-xs font-medium text-[#c4c7c5] focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
+                    >
+                      {imageModels.map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} {m.is_cached ? '⚡' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-[#9aa0a6]" />
+                  </div>
                 ) : (
-                  <select
-                    value={selectedModel}
-                    onChange={e => {
-                      const val = e.target.value;
-                      setSelectedModel(val);
-                      if (deviceTarget === 'server') {
-                        handleLoadModelToGpu(val);
-                      }
-                    }}
-                    disabled={isLoadingModel}
-                    className="appearance-none bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] rounded-full px-3 py-1 pr-7 text-xs font-medium text-[#c4c7c5] focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[200px] truncate"
-                  >
-                    {(deviceTarget === 'device' ? deviceModels : (models.length > 0 ? models : [
-                      { id: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf', name: 'LFM2.5 24B', active: true, vram_mb: 17000, context_tokens: 51200, type: 'GPU' }
-                    ])).map(m => (
-                      <option key={m.id} value={m.id}>
-                        {m.name.split('(')[0].trim()} {m.active ? '●' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <div className="inline-flex rounded-full bg-[#1e1f20] border border-white/[0.08] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => handleActivateProvider('local', { unload_gpu: false })}
+                        className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                          (settings.llm_provider || 'local') === 'local'
+                            ? 'bg-purple-500/25 text-purple-200 font-semibold'
+                            : 'text-[#8e918f] hover:text-white'
+                        }`}
+                        title="Modelli GGUF locali su GPU (caricati solo su richiesta)"
+                      >
+                        GPU
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleActivateProvider('strata', { unload_gpu: true })}
+                        className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                          settings.llm_provider === 'strata'
+                            ? 'bg-emerald-500/25 text-emerald-200 font-semibold'
+                            : 'text-[#8e918f] hover:text-white'
+                        }`}
+                        title={strataInstances.length ? `Strata rilevato (${strataInstances[0].model_id})` : 'Usa server API Strata locale'}
+                      >
+                        Strata{strataInstances.length ? ' ●' : ''}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (settings.api_model) {
+                            handleActivateProvider('api', { unload_gpu: true });
+                          } else {
+                            setActiveTab('settings');
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                          settings.llm_provider === 'api'
+                            ? 'bg-sky-500/25 text-sky-200 font-semibold'
+                            : 'text-[#8e918f] hover:text-white'
+                        }`}
+                        title="Usa OpenRouter / OpenAI / Groq / API Custom"
+                      >
+                        API
+                      </button>
+                    </div>
+
+                    {(settings.llm_provider || 'local') === 'local' ? (
+                      <div className="flex items-center gap-1">
+                        <div className="relative">
+                          <select
+                            value={selectedModel}
+                            onChange={e => {
+                              const val = e.target.value;
+                              setSelectedModel(val);
+                              if (deviceTarget === 'server') {
+                                handleLoadModelToGpu(val);
+                              }
+                            }}
+                            disabled={isLoadingModel}
+                            className="appearance-none bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] rounded-full px-3 py-1 pr-7 text-xs font-medium text-[#c4c7c5] focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[180px] truncate"
+                          >
+                            {(deviceTarget === 'device' ? deviceModels : (models.length > 0 ? models : [
+                              { id: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf', name: 'LFM2.5 24B', active: false, vram_mb: 17000, context_tokens: 51200, type: 'GPU' }
+                            ])).map(m => (
+                              <option key={m.id} value={m.id}>
+                                {m.name.split('(')[0].trim()} {m.active ? '●' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-[#9aa0a6]" />
+                        </div>
+                        {status?.engine_online && (
+                          <button
+                            type="button"
+                            onClick={handleUnloadGpuAll}
+                            className="px-2 py-1 rounded-full bg-[#1e1f20] hover:bg-red-950/60 border border-white/[0.08] text-[10px] text-red-300 cursor-pointer"
+                            title="Scarica subito tutti i modelli dalla VRAM della GPU"
+                          >
+                            Scarica GPU
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('settings')}
+                        className="px-2.5 py-1 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.08] text-xs font-medium text-[#c4c7c5] cursor-pointer max-w-[200px] truncate"
+                        title="Configura provider e modello nelle Impostazioni"
+                      >
+                        {status?.active_model || (settings.llm_provider === 'strata' ? 'Strata · Qwen4' : (settings.api_model || 'Configura API'))}
+                      </button>
+                    )}
+                  </>
                 )}
-                <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-[#9aa0a6]" />
               </div>
             </div>
 
@@ -6182,6 +6420,253 @@ export default function App() {
                 {/* TOGGLE AGENTE SISTEMA UNIVERSALE NELLA SEZIONE IMPOSTAZIONI */}
                 {renderAgentPermissionControls()}
 
+                {/* MOTORE LLM, GPU A RIPOSO ALL'AVVIO & PROVIDER API (STRATA / OPENROUTER / CUSTOM) */}
+                <div className="pt-3 border-t border-zinc-800/60 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                      <Server className="h-4 w-4 text-sky-400" />
+                      Motore Chat & Fornitori API (GPU / Strata / OpenRouter)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUnloadGpuAll}
+                      className="text-[11px] px-2.5 py-1 rounded-lg bg-red-950/60 hover:bg-red-900/70 text-red-300 border border-red-500/20 cursor-pointer"
+                    >
+                      Scarica tutta la VRAM ora
+                    </button>
+                  </div>
+
+                  {/* Toggle Autoload GPU all'avvio */}
+                  <div className="flex items-center justify-between gap-3 bg-[#131314] border border-white/[0.08] rounded-xl p-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-zinc-200">Pre-carica modello in GPU all'avvio</div>
+                      <p className="text-[11px] text-zinc-400">
+                        Consigliato <strong>Spento</strong>: all'avvio OmniLocal lascia la GPU a riposo (`0 MB`) e carichi/usi solo ciò che decidi tu.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => quickToggleSetting({ autoload_on_startup: settings.autoload_on_startup === 'on' ? 'off' : 'on' })}
+                      className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                        settings.autoload_on_startup === 'on' ? 'bg-purple-600' : 'bg-zinc-800'
+                      }`}
+                    >
+                      <div
+                        className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                          settings.autoload_on_startup === 'on' ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Selezione 3 modalità */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'local' as const, label: 'Locale (GPU)', sub: 'GGUF su richiesta' },
+                      { id: 'strata' as const, label: 'Strata Locale', sub: strataInstances.length ? `${strataInstances.length} attiva` : 'Qwen4 / Custom' },
+                      { id: 'api' as const, label: 'API Esterna', sub: 'OpenRouter / Custom' },
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setSettings(prev => ({ ...prev, llm_provider: tab.id }));
+                          setProviderTestMsg(null);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          (settings.llm_provider || 'local') === tab.id
+                            ? 'bg-sky-500/15 border-sky-500/50 text-sky-200'
+                            : 'bg-[#131314] border-white/10 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{tab.label}</div>
+                        <div className="text-[10px] opacity-75">{tab.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {(settings.llm_provider || 'local') === 'local' && (
+                    <div className="bg-[#131314] border border-white/[0.08] rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-xs text-zinc-300">
+                        Stato GPU attuale: <strong className="text-zinc-100">{status?.active_model || 'Nessun modello carico'}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleActivateProvider('local', { unload_gpu: false })}
+                        className="px-3 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 text-xs font-semibold cursor-pointer"
+                      >
+                        Usa Locale GPU (su richiesta)
+                      </button>
+                    </div>
+                  )}
+
+                  {settings.llm_provider === 'strata' && (
+                    <div className="bg-[#131314] border border-emerald-500/25 rounded-xl p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-emerald-300">Istanze Strata rilevate automaticamente</span>
+                        <button
+                          type="button"
+                          onClick={fetchProvidersStatus}
+                          className="text-[11px] px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer flex items-center gap-1"
+                        >
+                          <RefreshCw className="h-3 w-3" /> Rileva
+                        </button>
+                      </div>
+                      {strataInstances.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {strataInstances.map(inst => (
+                            <div key={inst.api_url} className="flex items-center justify-between gap-2 rounded-lg bg-emerald-950/30 border border-emerald-500/25 px-3 py-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-emerald-200 truncate">{inst.title} ({inst.model_id})</div>
+                                <div className="text-[10px] font-mono text-zinc-400">{inst.api_url} • ctx {Math.round((inst.max_ctx || 65536) / 1024)}K</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleActivateProvider('strata', { model_id: inst.model_id, unload_gpu: true })}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                              >
+                                Attiva Strata
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-amber-300">
+                          Nessuna istanza Strata attiva rilevata in automatico: avvia Strata oppure inserisci URL/Token qui sotto.
+                        </p>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={settings.strata_url || ''}
+                          onChange={e => setSettings({ ...settings, strata_url: e.target.value })}
+                          placeholder="URL Strata (vuoto = auto http://127.0.0.1:18500)"
+                          className="bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200"
+                        />
+                        <input
+                          type="text"
+                          value={settings.strata_model || ''}
+                          onChange={e => setSettings({ ...settings, strata_model: e.target.value })}
+                          placeholder="Modello Strata (es. qwen4-35b-a3b-balanced)"
+                          className="bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200"
+                        />
+                      </div>
+                      <div className="flex gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleTestProvider('strata')}
+                          disabled={testingProvider}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
+                        >
+                          {testingProvider ? 'Test in corso...' : 'Testa Connessione Strata'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleActivateProvider('strata', { model_id: settings.strata_model || undefined, unload_gpu: true })}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Salva e Usa Strata (libera VRAM OmniLocal)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {settings.llm_provider === 'api' && (
+                    <div className="bg-[#131314] border border-sky-500/25 rounded-xl p-3 space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={settings.api_provider_preset || 'openrouter'}
+                          onChange={e => {
+                            const pid = e.target.value;
+                            const found = providerPresets.find(p => p.id === pid);
+                            setSettings(prev => ({
+                              ...prev,
+                              api_provider_preset: pid,
+                              api_base_url: found?.base_url ?? prev.api_base_url,
+                              api_model: prev.api_model || found?.sample_model || '',
+                            }));
+                          }}
+                          className="bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200"
+                        >
+                          {providerPresets.map(p => (
+                            <option key={p.id} value={p.id}>{p.name}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={settings.api_base_url || ''}
+                          onChange={e => setSettings({ ...settings, api_base_url: e.target.value })}
+                          placeholder="Base URL (es. https://openrouter.ai/api/v1)"
+                          className="bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex gap-1">
+                          <input
+                            type={apiShowKey ? 'text' : 'password'}
+                            value={apiKeyDraft}
+                            onChange={e => setApiKeyDraft(e.target.value)}
+                            placeholder={settings.has_api_key === 'true' ? `Chiave salvata (${settings.api_key_masked || '••••'}) — digita per cambiare` : 'API Key (sk-or-v1-...)'}
+                            className="flex-1 bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setApiShowKey(v => !v)}
+                            className="px-2 py-1 rounded-lg bg-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                          >
+                            {apiShowKey ? 'Nascondi' : 'Mostra'}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={settings.api_model || ''}
+                          onChange={e => setSettings({ ...settings, api_model: e.target.value })}
+                          placeholder="ID Modello (es. qwen/qwen3-235b-a22b)"
+                          className="bg-[#1e1f20] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono"
+                        />
+                      </div>
+
+                      {providerModelsList.length > 0 && (
+                        <select
+                          value={settings.api_model || ''}
+                          onChange={e => setSettings({ ...settings, api_model: e.target.value })}
+                          className="w-full bg-[#1e1f20] border border-sky-500/30 rounded-lg px-2.5 py-1.5 text-xs text-sky-200"
+                        >
+                          <option value="">-- Seleziona tra i {providerModelsList.length} modelli caricati --</option>
+                          {providerModelsList.map(m => (
+                            <option key={m.id} value={m.id}>{m.id}</option>
+                          ))}
+                        </select>
+                      )}
+
+                      <div className="flex gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleTestProvider('api')}
+                          disabled={testingProvider}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
+                        >
+                          {testingProvider ? 'Verifica...' : 'Testa & Carica Modelli'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleActivateProvider('api', { model_id: settings.api_model, unload_gpu: true })}
+                          className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Salva e Attiva Provider API (libera VRAM)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {providerTestMsg && (
+                    <div className="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 border border-white/10 text-zinc-200">
+                      {providerTestMsg}
+                    </div>
+                  )}
+                </div>
+
                 {/* LINGUA & VOCE AI MULTILINGUA */}
                 <div className="pt-3 border-t border-zinc-800/60 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -6418,7 +6903,11 @@ export default function App() {
         apiBase={getApi}
         conversationId={activeConvId}
         ensureConversationId={ensureActiveConversation}
-        selectedModel={selectedModel}
+        selectedModel={
+          (settings.llm_provider === 'strata' || settings.llm_provider === 'api')
+            ? (status?.active_model || selectedModel)
+            : selectedModel
+        }
         webSearch={settings.web_search === 'on'}
         agentMode={settings.agent_mode !== 'off'}
         agentAccessLevel={settings.agent_access_level || 'full'}
