@@ -1601,13 +1601,21 @@ export default function App() {
       setSpeakingMsgId(null);
     }
 
+    const activeProvider = settings.llm_provider || 'local';
+    const effectiveChatModel =
+      activeProvider === 'strata'
+        ? (strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced')
+        : activeProvider === 'api'
+          ? (settings.api_model || selectedModel)
+          : selectedModel;
+
     let targetConvId = activeConvId;
     if (!targetConvId) {
       try {
         const res = await fetch(getApi('/api/conversations'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+          body: JSON.stringify({ title: 'Nuova Chat', model: effectiveChatModel })
         });
         if (res.ok) {
           const newConv = await res.json();
@@ -1727,7 +1735,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
-          model: selectedModel,
+          model: effectiveChatModel,
           web_search: settings.web_search === 'on',
           agent_mode: settings.agent_mode !== 'off',
           agent_access_level: settings.agent_access_level || 'full',
@@ -1745,7 +1753,7 @@ export default function App() {
         const recreateRes = await fetch(getApi('/api/conversations'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+          body: JSON.stringify({ title: 'Nuova Chat', model: effectiveChatModel })
         });
         if (recreateRes.ok) {
           const newConv = await recreateRes.json();
@@ -1889,7 +1897,7 @@ export default function App() {
                   reasoning_content: settings.reasoning_effort !== 'off' ? (data.reasoning || finalReasoning) : undefined,
                   tool_events: (data.tool_events && data.tool_events.length > 0) ? data.tool_events : finalTools,
                   telemetry: resolvedTelemetry,
-                  model: selectedModel,
+                  model: data.model || effectiveChatModel,
                   created_at: new Date().toISOString()
                 };
                 setMessages(prev => [...prev, assistantMsg]);
@@ -1924,7 +1932,7 @@ export default function App() {
           conversation_id: targetConvId!,
           role: 'assistant',
           content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
-          model: selectedModel,
+          model: effectiveChatModel,
           created_at: new Date().toISOString()
         }]);
         setStreamingContent('');

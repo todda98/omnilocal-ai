@@ -121,6 +121,21 @@ def _build_api_headers(base_url: str, api_key: str) -> Dict[str, str]:
     return headers
 
 
+def _is_local_gguf_id(model_name: str) -> bool:
+    """Riconosce ID o percorsi di modelli GGUF locali da non inoltrare a Strata/API."""
+    low = (model_name or "").strip().lower()
+    if not low:
+        return False
+    return (
+        ".gguf" in low
+        or "\\" in model_name
+        or "models--" in low
+        or "-gguf" in low
+        or "-ud-q" in low
+        or low.startswith("lfm2.5-")
+    )
+
+
 def resolve_active_llm_target(
     settings_dict: Dict[str, Any],
     llama_manager,
@@ -136,6 +151,9 @@ def resolve_active_llm_target(
     if provider not in ("local", "strata", "api"):
         provider = "local"
 
+    req_clean = (requested_model or "").strip()
+    req_non_local = "" if _is_local_gguf_id(req_clean) else req_clean
+
     if provider == "strata":
         manual_url = (settings_dict.get("strata_url") or "").strip()
         manual_key = (settings_dict.get("strata_api_key") or "").strip()
@@ -146,10 +164,16 @@ def resolve_active_llm_target(
         raw_url = manual_url or (inst["api_url"] if inst else "http://127.0.0.1:18500")
         v1_url = _normalize_v1_url(raw_url)
         api_key = manual_key or (inst["api_key"] if inst else "")
+        discovered_models = set(inst.get("models") or []) if inst else set()
+        valid_req = (
+            req_non_local
+            if (req_non_local and (req_non_local in discovered_models or not discovered_models))
+            else ""
+        )
         model_id = (
-            (requested_model if requested_model and not requested_model.lower().endswith(".gguf") else "")
-            or manual_model
-            or (inst["model_id"] if inst else "qwen4-35b-a3b-balanced")
+            valid_req
+            if (valid_req and valid_req in discovered_models)
+            else (manual_model or (inst["model_id"] if inst else "") or valid_req or "qwen4-35b-a3b-balanced")
         )
         return {
             "provider": "strata",
@@ -168,7 +192,7 @@ def resolve_active_llm_target(
         api_key = (settings_dict.get("api_key") or "").strip()
         preset_name = (settings_dict.get("api_provider_preset") or "openrouter").strip()
         model_id = (
-            (requested_model if requested_model and not requested_model.lower().endswith(".gguf") else "")
+            req_non_local
             or (settings_dict.get("api_model") or "").strip()
             or "qwen/qwen3-32b"
         )

@@ -1057,7 +1057,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         )
 
     history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
-    llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req.model or conv["model"])
+    active_provider_name = (global_settings.get("llm_provider") or "local").strip().lower()
+    req_model_for_target = req.model if active_provider_name != "local" else (req.model or conv["model"])
+    llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req_model_for_target)
     model_id = llm_target["model_id"]
     chat_kwargs = {"preserve_thinking": False} if (reasoning_effort == "off" and llm_target["is_local_llama"]) else {}
 
@@ -1099,12 +1101,12 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 err_msg = llama_manager.status_message or "Motore LLM locale non pronto su GPU."
                 yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
                 yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
-                yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None, 'model': model_id})}\n\n"
                 return
         elif not llm_target["configured"]:
             err_msg = f"Provider '{llm_target['provider']}' non configurato o modello mancante nelle Impostazioni."
             yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None, 'model': model_id})}\n\n"
             return
 
         intent_mode = pc_agent.classify_intent(
@@ -1360,7 +1362,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     tool_events=collected_tool_events or None,
                     telemetry=response_telemetry,
                 )
-            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry, 'model': model_id})}\n\n"
 
             if memory_enabled and full_text and not is_worker_role():
                 asyncio.create_task(
