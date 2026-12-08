@@ -217,15 +217,15 @@ export function HeaderBar({
         </div>
 
         {/* CONTROLLI DESTRA HEADER */}
-        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 sm:flex-initial justify-end">
           {/* Mobile model & provider picker compact */}
-          <div className="relative sm:hidden min-w-0">
+          <div className="relative sm:hidden min-w-0 flex-1 max-w-[165px]">
             {activeTab === 'media' ? (
               <select
                 value={selectedImageModel}
                 onChange={e => setSelectedImageModel(e.target.value)}
                 disabled={isLoadingModel}
-                className="appearance-none bg-[#EFECE6] border border-[#D6D0C4] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-zinc-900 focus:outline-none max-w-[44vw] truncate"
+                className="w-full appearance-none bg-[#EFECE6] border border-[#D6D0C4] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-zinc-900 focus:outline-none truncate"
               >
                 {imageModels.map(m => (
                   <option key={m.id} value={m.id}>
@@ -261,7 +261,7 @@ export function HeaderBar({
                   }
                 }}
                 disabled={isLoadingModel}
-                className={`appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-semibold focus:outline-none max-w-[42vw] truncate ${
+                className={`w-full appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-semibold focus:outline-none truncate ${
                   settings.llm_provider === 'strata'
                     ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
                     : settings.llm_provider === 'api'

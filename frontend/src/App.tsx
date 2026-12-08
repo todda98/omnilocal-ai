@@ -359,7 +359,7 @@ export default function App() {
         onDeleteConversation={handleDeleteConversation}
       />
 
-      <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#F7F5F0] relative">
+      <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F7F5F0] relative">
         <HeaderBar
           activeTab={activeTab}
           setActiveTab={setActiveTab}

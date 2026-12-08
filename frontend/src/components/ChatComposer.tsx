@@ -122,7 +122,7 @@ export function ChatComposer({
           setSlashManualOpen(false);
           onSendMessage();
         }}
-        className="max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
+        className="w-full max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
       >
         <textarea
           ref={chatInputRef}
@@ -259,7 +259,7 @@ export function ChatComposer({
             <button
               type="button"
               onClick={onToggleDictation}
-              className={`flex h-9 w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
+              className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
                 isDictating
                   ? 'bg-red-600/15 text-red-700 border border-red-500/40 animate-pulse'
                   : 'bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700'
@@ -275,7 +275,7 @@ export function ChatComposer({
                 unlockSharedAudioSync();
                 onOpenVoiceLive();
               }}
-              className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/12 to-red-600/12 hover:from-blue-600/20 hover:to-red-600/20 border border-blue-600/30 text-blue-700 text-xs font-semibold shrink-0 transition-all cursor-pointer"
+              className="flex h-8 sm:h-9 px-2.5 sm:px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/12 to-red-600/12 hover:from-blue-600/20 hover:to-red-600/20 border border-blue-600/30 text-blue-700 text-xs font-semibold shrink-0 transition-all cursor-pointer"
               title="Apri Chat Vocale Live"
             >
               <AudioWaveform className="h-4 w-4" />
@@ -286,7 +286,7 @@ export function ChatComposer({
               <button
                 type="button"
                 onClick={onStopStreaming}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
                 title="Interrompi generazione"
               >
                 <Square className="h-4 w-4" />
@@ -295,7 +295,7 @@ export function ChatComposer({
               <button
                 type="submit"
                 disabled={!inputText.trim()}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                 title="Invia messaggio"
               >
                 <Send className="h-4 w-4" />
