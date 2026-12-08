@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { detectClientHardware } from './lib/webllm';
-import { VoiceLiveModal } from './VoiceLiveModal';
+import { VoiceLiveModal } from './components/VoiceLiveModal';
 import type { StreamingTtsQueue } from './lib/ttsPlayer';
 import type { GlobalSettings } from './types';
 import { copyTextUniversal } from './lib/clipboard';

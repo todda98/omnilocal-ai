@@ -11,7 +11,7 @@ import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync 
 import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
 import { createConversationApi, openChatStreamApi, type ApiUrlResolver } from '../lib/api';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
-import type { VoiceLiveTurnResult } from '../VoiceLiveModal';
+import type { VoiceLiveTurnResult } from '../hooks/useVoiceLiveSession';
 
 export function useChat(deps: {
   getApi: ApiUrlResolver;
