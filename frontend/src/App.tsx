@@ -1059,6 +1059,17 @@ export default function App() {
     }
   };
 
+  const getEffectiveChatModel = () => {
+    const prov = settings.llm_provider || 'local';
+    if (prov === 'strata') {
+      return strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced';
+    }
+    if (prov === 'api') {
+      return settings.api_model || selectedModel;
+    }
+    return selectedModel;
+  };
+
   // Carica dettaglio conversazione
   const loadConversation = async (id: string) => {
     try {
@@ -1067,7 +1078,9 @@ export default function App() {
         const data = await res.json();
         setActiveConvId(id);
         setMessages(data.messages || []);
-        if (data.model) setSelectedModel(data.model);
+        if (data.model && (settings.llm_provider || 'local') === 'local') {
+          setSelectedModel(data.model);
+        }
         setSidebarOpen(false);
       }
     } catch (e) {
@@ -1081,7 +1094,7 @@ export default function App() {
       const res = await fetch(getApi('/api/conversations'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+        body: JSON.stringify({ title: 'Nuova Chat', model: getEffectiveChatModel() })
       });
       if (res.ok) {
         const newConv = await res.json();
@@ -1456,7 +1469,7 @@ export default function App() {
       const res = await fetch(getApi('/api/conversations'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Nuova Chat', model: selectedModel })
+        body: JSON.stringify({ title: 'Nuova Chat', model: getEffectiveChatModel() })
       });
       if (res.ok) {
         const newConv = await res.json();
@@ -1490,7 +1503,7 @@ export default function App() {
         reasoning_content: result.reasoningText || null,
         tool_events: result.toolEvents,
         telemetry: result.telemetry || null,
-        model: selectedModel,
+        model: getEffectiveChatModel(),
         created_at: nowIso,
       },
     ]);
@@ -1601,13 +1614,7 @@ export default function App() {
       setSpeakingMsgId(null);
     }
 
-    const activeProvider = settings.llm_provider || 'local';
-    const effectiveChatModel =
-      activeProvider === 'strata'
-        ? (strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced')
-        : activeProvider === 'api'
-          ? (settings.api_model || selectedModel)
-          : selectedModel;
+    const effectiveChatModel = getEffectiveChatModel();
 
     let targetConvId = activeConvId;
     if (!targetConvId) {
@@ -2950,28 +2957,76 @@ export default function App() {
 
             {/* CONTROLLI DESTRA HEADER */}
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* Mobile model picker compact */}
+              {/* Mobile model & provider picker compact */}
               <div className="relative sm:hidden">
-                <select
-                  value={activeTab === 'media' ? selectedImageModel : selectedModel}
-                  onChange={e => {
-                    const val = e.target.value;
-                    if (activeTab === 'media') {
-                      setSelectedImageModel(val);
-                    } else {
-                      setSelectedModel(val);
-                      if (deviceTarget === 'server') handleLoadModelToGpu(val);
+                {activeTab === 'media' ? (
+                  <select
+                    value={selectedImageModel}
+                    onChange={e => setSelectedImageModel(e.target.value)}
+                    disabled={isLoadingModel}
+                    className="appearance-none bg-[#1e1f20] border border-white/[0.08] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-[#e3e3e3] focus:outline-none max-w-[140px] truncate"
+                  >
+                    {imageModels.map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name.split('(')[0].trim()}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={
+                      settings.llm_provider === 'strata'
+                        ? '__provider__:strata'
+                        : settings.llm_provider === 'api'
+                          ? '__provider__:api'
+                          : selectedModel
                     }
-                  }}
-                  disabled={isLoadingModel}
-                  className="appearance-none bg-[#1e1f20] border border-white/[0.08] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-[#e3e3e3] focus:outline-none max-w-[125px] truncate"
-                >
-                  {(activeTab === 'media' ? imageModels : (deviceTarget === 'device' ? deviceModels : models)).map(m => (
-                    <option key={m.id} value={m.id}>
-                      {m.name.split('(')[0].trim()}
-                    </option>
-                  ))}
-                </select>
+                    onChange={async e => {
+                      const val = e.target.value;
+                      if (val === '__provider__:strata') {
+                        await handleActivateProvider('strata', { unload_gpu: true });
+                      } else if (val === '__provider__:api') {
+                        if (settings.api_model) {
+                          await handleActivateProvider('api', { unload_gpu: true });
+                        } else {
+                          setActiveTab('settings');
+                        }
+                      } else {
+                        if ((settings.llm_provider || 'local') !== 'local') {
+                          await handleActivateProvider('local', { unload_gpu: false });
+                        }
+                        setSelectedModel(val);
+                        if (deviceTarget === 'server') handleLoadModelToGpu(val);
+                      }
+                    }}
+                    disabled={isLoadingModel}
+                    className={`appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium focus:outline-none max-w-[165px] truncate ${
+                      settings.llm_provider === 'strata'
+                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                        : settings.llm_provider === 'api'
+                          ? 'bg-sky-500/15 border-sky-500/35 text-sky-200'
+                          : 'bg-[#1e1f20] border-white/[0.08] text-[#e3e3e3]'
+                    }`}
+                  >
+                    <optgroup label="Provider / API">
+                      <option value="__provider__:strata">
+                        Strata{strataInstances.length ? ' ●' : ''} · {strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced'}
+                      </option>
+                      <option value="__provider__:api">
+                        {settings.api_model
+                          ? `${(settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase())} · ${settings.api_model}`
+                          : 'Configura API esterna...'}
+                      </option>
+                    </optgroup>
+                    <optgroup label="GPU / Dispositivo Locale">
+                      {(deviceTarget === 'device' ? deviceModels : models).map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.name.split('(')[0].trim()} {m.active ? '●' : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                )}
                 <ChevronDown className="absolute right-2 top-2 h-3 w-3 pointer-events-none text-[#9aa0a6]" />
               </div>
 
@@ -3640,7 +3695,7 @@ export default function App() {
                               </button>
                             )}
                             {msg.model && (
-                              <span className="hidden sm:inline text-[#8e918f]/70 font-mono text-[10px]">
+                              <span className="text-[#8e918f]/75 font-mono text-[10px] truncate max-w-[140px] sm:max-w-none">
                                 {msg.model.split('\\').pop()?.replace('.gguf', '')}
                               </span>
                             )}
