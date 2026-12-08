@@ -70,7 +70,7 @@ export function MessageBubble({
               </div>
             )}
 
-            <div className="prose prose-invert max-w-none break-words text-[15px] leading-7 text-[#e3e3e3] select-text">
+            <div className="prose prose-invert max-w-none break-words [overflow-wrap:anywhere] text-[15px] leading-7 text-[#e3e3e3] select-text">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
@@ -106,7 +106,7 @@ export function MessageBubble({
                       );
                     }
                     return (
-                      <code className="bg-[#282a2c] px-1.5 py-0.5 rounded-md text-[#c2e7ff] font-mono text-[13px]" {...props}>
+                      <code className="bg-[#282a2c] px-1.5 py-0.5 rounded-md text-[#c2e7ff] font-mono text-[13px] break-all sm:break-words" {...props}>
                         {children}
                       </code>
                     );

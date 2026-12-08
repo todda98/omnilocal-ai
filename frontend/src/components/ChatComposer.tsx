@@ -48,7 +48,7 @@ export function ChatComposer({
   onStopStreaming,
 }: ChatComposerProps) {
   return (
-    <div className="safe-bottom-padding px-3 sm:px-6 pt-2 pb-4 bg-[#131314] relative">
+    <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#131314] relative">
       {(() => {
         const trimmed = inputText.trimStart();
         const autoSlash =
@@ -122,7 +122,7 @@ export function ChatComposer({
           setSlashManualOpen(false);
           onSendMessage();
         }}
-        className="max-w-3xl mx-auto bg-[#1e1f20] rounded-[28px] border border-white/[0.08] px-4 pt-3 pb-2.5 focus-within:border-white/20 transition-colors shadow-xl"
+        className="max-w-3xl mx-auto bg-[#1e1f20] rounded-[24px] sm:rounded-[28px] border border-white/[0.08] px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-white/20 transition-colors shadow-xl"
       >
         <textarea
           ref={chatInputRef}
@@ -182,20 +182,20 @@ export function ChatComposer({
               onSendMessage();
             }
           }}
-          placeholder="Chiedi a OmniLocal (o digita / per gli agenti)..."
+          placeholder="Chiedi a OmniLocal (o / per agenti)..."
           rows={1}
           className="w-full bg-transparent border-0 text-[15px] text-[#e3e3e3] placeholder-[#8e918f] focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
 
-        <div className="flex items-center justify-between gap-2 pt-2">
-          <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 sm:pt-2">
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto">
             <button
               type="button"
               onClick={() => {
                 setSlashManualOpen(v => !v);
                 setSlashActiveIdx(0);
               }}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 slashManualOpen || inputText.trimStart().startsWith('/')
                   ? 'bg-[#004a77]/65 text-[#c2e7ff]'
                   : 'text-[#c4c7c5] hover:bg-[#282a2c]'
@@ -209,7 +209,7 @@ export function ChatComposer({
             <button
               type="button"
               onClick={() => quickToggleSetting({ agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 settings.agent_mode !== 'off'
                   ? settings.agent_access_level === 'full'
                     ? 'bg-amber-500/15 text-amber-300'
@@ -228,7 +228,7 @@ export function ChatComposer({
             <button
               type="button"
               onClick={() => quickToggleSetting({ web_search: settings.web_search === 'on' ? 'off' : 'on' })}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 settings.web_search === 'on'
                   ? 'bg-[#004a77]/55 text-[#c2e7ff]'
                   : 'text-[#8e918f] hover:bg-[#282a2c]'
@@ -241,13 +241,13 @@ export function ChatComposer({
             <button
               type="button"
               onClick={onToggleAutoVoice}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 autoVoiceReply ? 'bg-purple-500/20 text-purple-300' : 'text-[#8e918f] hover:bg-[#282a2c]'
               }`}
               title="Leggi automaticamente ad alta voce le risposte AI"
             >
               {autoVoiceReply ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-              <span>Voce</span>
+              <span className="hidden sm:inline">Voce</span>
             </button>
 
             <span className="hidden sm:inline text-[11px] font-mono text-[#8e918f] px-1.5">
@@ -255,7 +255,7 @@ export function ChatComposer({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onToggleDictation}
@@ -304,7 +304,7 @@ export function ChatComposer({
           </div>
         </div>
       </form>
-      <div className="text-center text-[10px] text-[#8e918f] mt-2">
+      <div className="text-center text-[10px] leading-tight text-[#8e918f] mt-1.5 px-2">
         OmniLocal può commettere errori: controlla i comandi critici e gli output di sistema.
       </div>
     </div>

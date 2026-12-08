@@ -46,9 +46,9 @@ html, body, #root {
 
 /* Safe area padding classes */
 .safe-top-padding {
-  padding-top: max(env(safe-area-inset-top, 0px), 36px);
+  padding-top: max(env(safe-area-inset-top, 0px), 8px);
 }
 
 .safe-bottom-padding {
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
 }

@@ -56,9 +56,9 @@ export function HeaderBar({
   onUnloadGpuAll,
 }: HeaderBarProps) {
   return (
-    <header className="safe-top-padding flex flex-col justify-end px-3 sm:px-5 pb-2 bg-[#131314]/95 backdrop-blur-md z-10 border-b border-white/[0.05]">
-      <div className="flex items-center justify-between w-full h-11 gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+    <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-[#131314]/95 backdrop-blur-md z-10 border-b border-white/[0.05]">
+      <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             onClick={() => setSidebarOpen(true)}
             className="p-2 rounded-full text-[#c4c7c5] hover:text-[#e3e3e3] hover:bg-[#282a2c] active:scale-95 transition-all md:hidden shrink-0"
@@ -68,7 +68,11 @@ export function HeaderBar({
           </button>
           <div className="flex items-center gap-2 min-w-0">
             <GeminiSparkle size="sm" />
-            <span className="text-base font-medium text-[#e3e3e3] tracking-tight truncate">
+            <span
+              className={`text-base font-medium text-[#e3e3e3] tracking-tight truncate ${
+                activeTab === 'chat' ? 'hidden sm:inline' : ''
+              }`}
+            >
               {activeTab === 'chat' && 'OmniLocal'}
               {activeTab === 'media' && 'Media Studio'}
               {activeTab === 'projects' && 'Workspace'}
@@ -213,15 +217,15 @@ export function HeaderBar({
         </div>
 
         {/* CONTROLLI DESTRA HEADER */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0">
           {/* Mobile model & provider picker compact */}
-          <div className="relative sm:hidden">
+          <div className="relative sm:hidden min-w-0">
             {activeTab === 'media' ? (
               <select
                 value={selectedImageModel}
                 onChange={e => setSelectedImageModel(e.target.value)}
                 disabled={isLoadingModel}
-                className="appearance-none bg-[#1e1f20] border border-white/[0.08] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-[#e3e3e3] focus:outline-none max-w-[140px] truncate"
+                className="appearance-none bg-[#1e1f20] border border-white/[0.08] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-[#e3e3e3] focus:outline-none max-w-[44vw] truncate"
               >
                 {imageModels.map(m => (
                   <option key={m.id} value={m.id}>
@@ -257,7 +261,7 @@ export function HeaderBar({
                   }
                 }}
                 disabled={isLoadingModel}
-                className={`appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium focus:outline-none max-w-[165px] truncate ${
+                className={`appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium focus:outline-none max-w-[42vw] truncate ${
                   settings.llm_provider === 'strata'
                     ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
                     : settings.llm_provider === 'api'
@@ -292,7 +296,7 @@ export function HeaderBar({
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] text-[11px] text-[#c4c7c5] transition-colors cursor-pointer"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] border border-white/[0.07] text-[10px] sm:text-[11px] text-[#c4c7c5] transition-colors cursor-pointer shrink-0"
             title="Configura finestra di contesto, temperatura e modello"
           >
             <span
