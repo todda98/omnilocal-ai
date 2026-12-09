@@ -1,4 +1,5 @@
 import { Globe, RefreshCw, Server } from 'lucide-react';
+import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL } from '../lib/server';
 import type { ServerStatus } from '../types';
 
 interface OfflineBannerProps {
@@ -10,6 +11,11 @@ interface OfflineBannerProps {
 
 export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect }: OfflineBannerProps) {
   if (serverOnline) return null;
+
+  const tsUrl = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : DEFAULT_TAILSCALE_URL;
+  const tsLabel = status?.tailscale_ip || DEFAULT_TAILSCALE_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
+  const lanUrl = status?.lan_ip ? `http://${status.lan_ip}:8000` : DEFAULT_LAN_URL;
+  const lanLabel = status?.lan_ip || DEFAULT_LAN_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
 
   return (
     <div
@@ -27,26 +33,22 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect }:
       </div>
 
       <div className="flex items-center gap-1.5 flex-wrap justify-end">
-        {status?.tailscale_ip && (
-          <button
-            type="button"
-            onClick={() => onAutoDetect(`http://${status.tailscale_ip}:8000`)}
-            className="px-2.5 py-1 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-700 border border-blue-600/25 text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
-          >
-            <Globe className="h-3 w-3 text-blue-600" />
-            <span>Tailscale ({status.tailscale_ip})</span>
-          </button>
-        )}
-        {status?.lan_ip && (
-          <button
-            type="button"
-            onClick={() => onAutoDetect(`http://${status.lan_ip}:8000`)}
-            className="px-2.5 py-1 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 border border-[#D6D0C4] text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
-          >
-            <Server className="h-3 w-3 text-zinc-600" />
-            <span>LAN ({status.lan_ip})</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => onAutoDetect(tsUrl)}
+          className="px-2.5 py-1 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-700 border border-blue-600/25 text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+        >
+          <Globe className="h-3 w-3 text-blue-600" />
+          <span>Tailscale ({tsLabel})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onAutoDetect(lanUrl)}
+          className="px-2.5 py-1 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 border border-[#D6D0C4] text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+        >
+          <Server className="h-3 w-3 text-zinc-600" />
+          <span>LAN ({lanLabel})</span>
+        </button>
         <button
           type="button"
           onClick={() => onAutoDetect()}

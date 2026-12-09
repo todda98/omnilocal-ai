@@ -976,6 +976,20 @@ def _tool_ocr_image(path: str) -> str:
     return f"Testo estratto via OCR da `{path}`:\n{txt}"
 
 
+def _tool_vision_describe(path: str, question: str = "") -> str:
+    try:
+        resolved = _resolve_path(path)
+        if not resolved.is_file():
+            return f"File immagine non trovato: {path}"
+        import vision_sidecar
+        desc = vision_sidecar.describe_image_sync(str(resolved), question=question)
+        if not desc:
+            return f"Vision Sidecar non disponibile o impossibile analizzare visivamente: {path}"
+        return f"Analisi visiva (Qwen3-VL) di `{path}`:\n{desc}"
+    except Exception as exc:
+        return f"Errore analisi visiva di `{path}`: {exc}"
+
+
 def _tool_fetch_url_sync(url: str) -> str:
     target = (url or "").strip()
     if not (target.startswith("http://") or target.startswith("https://")):
@@ -1272,6 +1286,21 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "Path to the image file (e.g. 'scratch/_uploads/...png')."}
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "vision_describe",
+            "description": "Visually inspect and describe any photo, landscape, chart, diagram, object, or UI image using the local Qwen3-VL-2B Vision Sidecar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path to the image file (e.g. 'scratch/_uploads/...jpg')."},
+                    "question": {"type": "string", "description": "Optional specific visual question about the image."},
                 },
                 "required": ["path"],
             },
@@ -1592,6 +1621,8 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
         )
     if name == "ocr_image":
         return await asyncio.to_thread(_tool_ocr_image, str(args.get("path", "")))
+    if name == "vision_describe":
+        return await asyncio.to_thread(_tool_vision_describe, str(args.get("path", "")), str(args.get("question", "")))
     if name == "save_memory":
         def _do_save():
             res = memory_manager.store_memory(
@@ -1931,10 +1962,21 @@ async def stream_agent_chat(
                         if attempt == 0 and "exceed_context_size_error" in err_msg:
                             retry_after_compact = True
                         elif attempt == 0 and resp.status_code in (400, 422) and has_multimodal:
+                            import vision_sidecar
                             for m in working_messages:
                                 if isinstance(m.get("content"), list):
                                     parts_txt = [str(p.get("text", "")) for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"]
-                                    m["content"] = ("\n".join(parts_txt).strip() + "\n[Nota: questo engine LLM non supporta input pixel vision diretto — usa il TESTO ESTRATTO VIA OCR sopra se presente.]").strip()
+                                    joined_txt = "\n".join(parts_txt).strip()
+                                    if "[ANALISI VISIVA IMMAGINE" not in joined_txt and vision_sidecar.is_vision_sidecar_available():
+                                        rel_matches = re.findall(r"\(salvata nel workspace:\s*`([^`]+)`\)", joined_txt)
+                                        vis_notes = []
+                                        for rm in rel_matches[:4]:
+                                            vd = await asyncio.to_thread(vision_sidecar.describe_image_sync, rm, joined_txt[:300])
+                                            if vd:
+                                                vis_notes.append(f"[ANALISI VISIVA IMMAGINE (Qwen3-VL) per `{rm}`]:\n{vd}")
+                                        if vis_notes:
+                                            joined_txt += "\n\n" + "\n\n".join(vis_notes)
+                                    m["content"] = (joined_txt + "\n[Nota: questo engine LLM è solo testo — usa l'ANALISI VISIVA IMMAGINE e l'OCR sopra o il tool `vision_describe`.]").strip()
                             retry_after_compact = True
                         else:
                             yield {"type": "content", "text": f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"}

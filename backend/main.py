@@ -1528,18 +1528,32 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if text_attachment_blocks:
             enriched_user_message = enriched_user_message + "\n\n" + "\n\n".join(text_attachment_blocks)
         if uploaded_image_entries:
+            is_known_text_only = bool(
+                llm_target.get("is_strata")
+                or (llm_target.get("is_local_llama") and not (llama_manager.current_model_info or {}).get("mmproj"))
+            )
+            import vision_sidecar
+            use_sidecar_now = is_known_text_only and vision_sidecar.is_vision_sidecar_available()
             img_blocks = []
             for img in uploaded_image_entries:
                 line = f"- {img['name']}" + (f" (salvata nel workspace: `{img['rel_path']}`)" if img["rel_path"] else "")
+                if use_sidecar_now and img.get("rel_path"):
+                    vdesc = await asyncio.to_thread(vision_sidecar.describe_image_sync, img["rel_path"], effective_prompt)
+                    if vdesc:
+                        img["vision_desc"] = vdesc
+                        line += f"\n[ANALISI VISIVA IMMAGINE (Qwen3-VL)]:\n{vdesc}"
                 if img.get("ocr_text"):
                     line += f"\n[TESTO ESTRATTO DALL'IMMAGINE (OCR)]:\n{img['ocr_text']}"
                 img_blocks.append(line)
             paths_note = "\n\n".join(img_blocks)
             enriched_user_message = enriched_user_message + f"\n\n[IMMAGINI ALLEGATE DALL'UTENTE]:\n{paths_note}"
-            user_payload_content: Any = [{"type": "text", "text": enriched_user_message}]
-            for img in uploaded_image_entries:
-                user_payload_content.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
-            llm_messages.append({"role": "user", "content": user_payload_content})
+            if is_known_text_only:
+                llm_messages.append({"role": "user", "content": enriched_user_message})
+            else:
+                user_payload_content: Any = [{"type": "text", "text": enriched_user_message}]
+                for img in uploaded_image_entries:
+                    user_payload_content.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
+                llm_messages.append({"role": "user", "content": user_payload_content})
         else:
             llm_messages.append({"role": "user", "content": enriched_user_message})
 
@@ -1627,10 +1641,20 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     response = await stream_ctx.__aenter__()
                     if response.status_code in (400, 422) and isinstance(llm_messages[-1].get("content"), list):
                         await stream_ctx.__aexit__(None, None, None)
+                        import vision_sidecar
+                        extra_vis_blocks = []
+                        if vision_sidecar.is_vision_sidecar_available():
+                            for img in uploaded_image_entries:
+                                if not img.get("vision_desc") and img.get("rel_path"):
+                                    vdesc = await asyncio.to_thread(vision_sidecar.describe_image_sync, img["rel_path"], effective_prompt)
+                                    if vdesc:
+                                        img["vision_desc"] = vdesc
+                                        extra_vis_blocks.append(f"[ANALISI VISIVA IMMAGINE (Qwen3-VL) per {img['name']}]:\n{vdesc}")
+                        extra_vis_str = ("\n\n" + "\n\n".join(extra_vis_blocks)) if extra_vis_blocks else ""
                         fallback_msgs = list(llm_messages)
                         fallback_msgs[-1] = {
                             "role": "user",
-                            "content": enriched_user_message + "\n[Nota di sistema: il modello attivo è solo testo e non supporta input vision diretti. Analizza comunque l'immagine usando il blocco `[TESTO ESTRATTO DALL'IMMAGINE (OCR)]` già fornito sopra (o il tool `ocr_image` se in modalità agente) senza dire che non puoi leggere screenshot.]",
+                            "content": enriched_user_message + extra_vis_str + "\n[Nota di sistema: il modello attivo è solo testo — usa l'ANALISI VISIVA IMMAGINE (Qwen3-VL) e/o il TESTO ESTRATTO DALL'IMMAGINE (OCR) forniti sopra per rispondere con precisione su foto, paesaggi, oggetti e schermate.]",
                         }
                         payload["messages"] = fallback_msgs
                         stream_ctx = client.stream(

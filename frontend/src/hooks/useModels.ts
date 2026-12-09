@@ -5,6 +5,7 @@ import {
   type ClientHardwareInfo,
 } from '../lib/webllm';
 import type { ApiUrlResolver } from '../lib/api';
+import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL, isCapacitorNative } from '../lib/server';
 
 export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
@@ -308,21 +309,25 @@ export function useModels(deps: {
         clearTimeout(timeout);
         if (res.ok) {
           const data = await res.json();
-          setServerUrl(manualTarget);
-          localStorage.setItem('omnilocal_server_url', manualTarget);
-          setStatus(data);
-          setServerOnline(true);
-          fetchModels();
-          onDiscovered?.();
-          return manualTarget;
+          if (data && (data.engine_online !== undefined || data.status)) {
+            setServerUrl(manualTarget);
+            localStorage.setItem('omnilocal_server_url', manualTarget);
+            setStatus(data);
+            setServerOnline(true);
+            fetchModels();
+            onDiscovered?.();
+            return manualTarget;
+          }
         }
       } catch {
         console.warn('Target manuale non raggiungibile:', manualTarget);
       }
     }
 
+    const nativeApp = isCapacitorNative();
     const currentOrigin =
       typeof window !== 'undefined' &&
+      !nativeApp &&
       window.location.protocol.startsWith('http') &&
       window.location.port !== '5173' &&
       window.location.port !== '4173'
@@ -331,21 +336,34 @@ export function useModels(deps: {
 
     const tailscaleCandidate = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : '';
     const lanCandidate = status?.lan_ip ? `http://${status.lan_ip}:8000` : '';
+    const safeServerUrl = nativeApp && /^https?:\/\/localhost(:\d+)?$/i.test(serverUrl) ? '' : serverUrl;
 
     const candidates = Array.from(
-      new Set([currentOrigin, serverUrl, tailscaleCandidate, lanCandidate, 'http://127.0.0.1:8000', 'http://10.0.2.2:8000']),
+      new Set([
+        currentOrigin,
+        safeServerUrl,
+        tailscaleCandidate,
+        lanCandidate,
+        DEFAULT_TAILSCALE_URL,
+        DEFAULT_LAN_URL,
+        'http://100.122.252.89',
+        'http://127.0.0.1:8000',
+        'http://10.0.2.2:8000',
+      ]),
     ).filter(Boolean);
 
     const probe = async (url: string): Promise<string> => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 1800);
+      const timeout = setTimeout(() => controller.abort(), 2400);
       try {
         const res = await fetch(`${url.replace(/\/+$/, '')}/api/status`, { signal: controller.signal });
         clearTimeout(timeout);
         if (res.ok) {
           const data = await res.json();
-          setStatus(data);
-          return url;
+          if (data && (data.engine_online !== undefined || data.status)) {
+            setStatus(data);
+            return url;
+          }
         }
       } catch {}
       clearTimeout(timeout);

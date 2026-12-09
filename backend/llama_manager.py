@@ -238,6 +238,29 @@ class LlamaServerManager:
         return main_model, mmproj
 
     @staticmethod
+    def _find_matching_mmproj(model_path: str, explicit_mmproj: Optional[str] = None) -> Optional[str]:
+        """Abbina un file mmproj solo se compatibile con il modello GGUF selezionato."""
+        if explicit_mmproj and os.path.isfile(explicit_mmproj):
+            m_name = Path(model_path).name.lower()
+            mm_name = Path(explicit_mmproj).name.lower()
+            if Path(model_path).parent == Path(explicit_mmproj).parent:
+                return explicit_mmproj
+            if ("qwen3.8" in m_name and "qwen3.8" in mm_name) or ("qwen3-vl" in m_name and "qwen3-vl" in mm_name) or ("qwen2-vl" in m_name and "qwen2-vl" in mm_name) or ("inkling" in m_name and "inkling" in mm_name):
+                return explicit_mmproj
+        p = Path(model_path)
+        m_low = p.name.lower()
+        # Evita di abbinare mmproj Qwen a modelli non-vision (es. LFM2.5)
+        if "lfm" in m_low:
+            return None
+        try:
+            for cand in p.parent.glob("*mmproj*.gguf"):
+                if cand.is_file():
+                    return str(cand)
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
     def _estimate_model_bundle_mb(model_path: str) -> int:
         """Stima la dimensione totale su disco del GGUF (inclusi split shard ed eventuali tabelle engram)."""
         p = Path(model_path)
@@ -464,6 +487,11 @@ class LlamaServerManager:
                     continue
 
         # Stop pulito di eventuali istanze precedenti solo se cambia modello o il processo precedente è morto
+        try:
+            from vision_sidecar import stop_vision_sidecar
+            stop_vision_sidecar()
+        except Exception:
+            pass
         self.stop_model()
 
         # Seleziona una porta sicuramente libera (evita conflitti con altri server su 8080)
@@ -502,11 +530,14 @@ class LlamaServerManager:
             "--host", "127.0.0.1",
             "--port", str(self.port),
             "-fa", "off",
-            "--no-mmproj"
         ]
 
-        # if mmproj_path and os.path.isfile(mmproj_path):
-        #     cmd.extend(["--mmproj", str(mmproj_path)])
+        matched_mmproj = self._find_matching_mmproj(model_path, mmproj_path)
+        if matched_mmproj and os.path.isfile(matched_mmproj):
+            cmd.extend(["--mmproj", str(matched_mmproj)])
+        else:
+            cmd.append("--no-mmproj")
+        mmproj_path = matched_mmproj
 
         stem = Path(model_path).stem
         if "qwen3.8" in str(model_path).lower() or len(stem) > 32:
@@ -617,13 +648,19 @@ class LlamaServerManager:
                     pass
             self.proc = None
         
-        # Uccidi eventuali processi orfani
+        # Uccidi eventuali processi orfani (senza toccare il Vision Sidecar su porta 8089)
         if sys.platform == "win32":
             try:
+                ps_kill = (
+                    f"Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | "
+                    f"Where-Object {{ $_.CommandLine -notmatch '--port\\s+8089' }} | "
+                    f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+                )
                 subprocess.run(
-                    ["taskkill", "/F", "/IM", "llama-server.exe"],
+                    ["powershell", "-NoProfile", "-Command", ps_kill],
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
                 )
             except Exception:
                 pass
