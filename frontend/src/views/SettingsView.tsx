@@ -9,6 +9,7 @@ import {
   Globe,
   HardDrive,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   Plus,
   RefreshCw,
@@ -32,6 +33,7 @@ import type {
 } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import type { ApiUrlResolver } from '../lib/api';
+import { getApiToken, setApiToken } from '../lib/token';
 import { AgentPermissionControls } from '../components/AgentPermissionControls';
 import { MeshPanel } from '../MeshPanel';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
@@ -214,6 +216,9 @@ export function SettingsView(props: SettingsViewProps) {
     onDeleteMemory,
     onClearMemories,
   } = props;
+
+  const [apiTokenDraft, setApiTokenDraft] = React.useState(getApiToken());
+  const [apiTokenSaved, setApiTokenSaved] = React.useState(false);
 
   return (
     <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-4xl mx-auto w-full space-y-6">
@@ -926,6 +931,35 @@ export function SettingsView(props: SettingsViewProps) {
               <RefreshCw className="h-3.5 w-3.5 text-amber-700" />
               <span>⚡ Auto-Detect</span>
             </button>
+          </div>
+
+          <div className="pt-3 border-t border-[#E2DDD4] space-y-1.5">
+            <label className="text-[11px] font-semibold text-zinc-700 flex items-center gap-1.5">
+              <KeyRound className="h-3.5 w-3.5 text-amber-700" />
+              Token API (opzionale — richiesto se il server ha un token configurato)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={apiTokenDraft}
+                onChange={e => { setApiTokenDraft(e.target.value); setApiTokenSaved(false); }}
+                placeholder="Incolla qui il token del server PC"
+                autoComplete="off"
+                className="flex-1 bg-white border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => { setApiToken(apiTokenDraft); setApiTokenSaved(true); }}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs text-white font-semibold cursor-pointer shrink-0"
+              >
+                Salva
+              </button>
+            </div>
+            <p className="text-[10px] text-zinc-500">
+              {apiTokenSaved
+                ? '✓ Token salvato su questo dispositivo: verrà inviato come header X-OmniLocal-Token alle API.'
+                : 'Il token resta solo su questo dispositivo. Senza token il server deve essere esposto in locale (127.0.0.1) o su LAN fidata.'}
+            </p>
           </div>
         </div>
 

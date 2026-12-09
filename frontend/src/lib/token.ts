@@ -1,0 +1,71 @@
+/**
+ * Token API per OmniLocal.
+ *
+ * Il token è una stringa segreta scelta dall'utente (es. generata con
+ * [guid]::NewGuid().ToString('N') su PowerShell) e configurata sul server
+ * tramite OMNILOCAL_API_TOKEN o il campo "api_token" di config.json.
+ *
+ * Qui viene salvato in localStorage (solo sul dispositivo) e allegato
+ * automaticamente a ogni richiesta /api/ tramite il wrapper fetch globale
+ * installato all'avvio dell'app (installApiTokenFetch). così la web UI — e
+ * l'APK, che è un wrapper Capacitor della stessa UI — possono autenticarsi
+ * verso un server protetto.
+ */
+const TOKEN_KEY = 'omnilocal_api_token';
+
+export function getApiToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setApiToken(token: string): void {
+  try {
+    const trimmed = token.trim();
+    if (trimmed) {
+      localStorage.setItem(TOKEN_KEY, trimmed);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // storage non disponibile (es. modalità privata): il token non viene persistito
+  }
+}
+
+let installed = false;
+
+/**
+ * Installa una sola volta un wrapper di window.fetch che aggiunge
+ * l'header X-OmniLocal-Token a tutte le richieste verso percorsi /api/.
+ * Senza token configurato le richieste restano identiche (compatibilità
+ * con server non protetti, incluso l'accesso locale quotidiano).
+ */
+export function installApiTokenFetch(): void {
+  if (installed || typeof window === 'undefined') return;
+  installed = true;
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    try {
+      const token = getApiToken();
+      if (!token) return originalFetch(input, init);
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : (input as Request).url;
+      if (!url.includes('/api/')) return originalFetch(input, init);
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      if (!headers.has('X-OmniLocal-Token')) {
+        headers.set('X-OmniLocal-Token', token);
+      }
+      return originalFetch(input, { ...init, headers });
+    } catch {
+      return originalFetch(input, init);
+    }
+  };
+}
