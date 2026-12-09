@@ -92,8 +92,8 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   const hasReplyForPending = loopMessages.some(
     m => m.role === 'supervisor_reply' && m.id.toUpperCase() === expectedReplyId.toUpperCase(),
   );
-  const ageSec = snapshot?.updated_ts && fetchedAtSec > 0 ? Math.max(0, fetchedAtSec - snapshot.updated_ts) : 0;
-  const isFresh = isStreaming || ageSec < 900;
+  const ageSec = snapshot?.updated_ts && fetchedAtSec > 0 ? Math.max(0, fetchedAtSec - snapshot.updated_ts) : 999999;
+  const isFresh = ageSec < 900;
   const isWaitingSupervisor = statusUpper.startsWith('WAITING_') && !hasReplyForPending && isFresh;
   const isRunning = isFresh && (statusUpper === 'RUNNING' || (statusUpper.startsWith('WAITING_') && hasReplyForPending));
   const isActive = isWaitingSupervisor || isRunning;

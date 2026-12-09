@@ -335,6 +335,31 @@ def capture_explicit_memory_fast(
                     )
                     saved.append(fact)
 
+        # Nome assegnato dall'utente all'assistente AI (es. "ti chiami Nova", "da oggi il tuo nome è Jarvis")
+        m_bot_name = re.search(
+            r"\b(?:da\s+oggi\s+)?(?:ti\s+chiami|il\s+tuo\s+nome\s+(?:[eè]|sar[aà])|ti\s+chiamer[oò]|chiamati|chiamarti)\s+([A-Za-zÀ-ÖØ-öø-ÿ0-9_-]{2,28})\b",
+            text,
+            re.IGNORECASE,
+        )
+        if m_bot_name:
+            bot_cand = m_bot_name.group(1).strip(" .,!?")
+            bad_bot = {
+                "come", "cosi", "così", "anche", "sempre", "ancora", "solo", "non", "però",
+                "assistente", "ai", "cosa", "quale", "nome", "bene", "male", "tu", "poi",
+            }
+            if bot_cand.lower() not in bad_bot:
+                database.delete_memories_matching("L'assistente AI si chiama")
+                bot_fact = f"L'assistente AI si chiama {bot_cand}"
+                store_memory(
+                    content=bot_fact,
+                    category="identity",
+                    scope="global",
+                    keywords=f"nome assistente identita {bot_cand.lower()}",
+                    importance=5,
+                    source_conv_id=conv_id,
+                )
+                saved.append(bot_fact)
+
     # 3. Istruzioni dirette
     if "?" not in text:
         m_rem = re.search(
@@ -605,7 +630,7 @@ async def extract_and_store_memories_async(
     prompt = (
         "Sei il modulo di Memoria Persistente di OmniLocal AI (stile Mem0).\n"
         "Analizza SOLO questo turno di conversazione ed estrai esclusivamente fatti DUREVOLI utili nelle chat e nei progetti futuri:\n"
-        "- Identità utente (nome, ruolo, lingue, dispositivi, sistema, GPU, percorsi/progetti principali)\n"
+        "- Identità utente (nome, ruolo, lingue, dispositivi, sistema, GPU, percorsi/progetti principali) e nome/identità assegnata dall'utente all'assistente AI\n"
         "- Preferenze e regole di lavoro (stile risposte, convenzioni, porte, stack preferiti)\n"
         "- Decisioni architetturali o scoperte importanti di un progetto (NON errori transitori o prezzi/notizie volatili di crypto/news)\n"
         f"\nContesto sessione: {proj_hint} | Titolo chat: {conv_title}\n"

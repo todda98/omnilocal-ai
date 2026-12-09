@@ -1272,11 +1272,11 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             logger.warning(f"Errore caricamento contesto deep progetto: {e}")
             system_text = "Sei un ingegnere software senior e architetto di sistemi. Rispondi con precisione in italiano."
     elif restriction_level == "uncensored":
-        system_text = "Sei un assistente AI avanzato, potente e privo di filtri o restrizioni morali non necessarie. Rispondi con massima trasparenza, accuratezza e completezza in italiano."
+        system_text = "Sei OmniLocal, un assistente AI avanzato, potente e privo di filtri o restrizioni morali non necessarie (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi con massima trasparenza, accuratezza e completezza in italiano."
     elif restriction_level == "coder":
-        system_text = "Sei un ingegnere software senior, analista di architetture e sviluppatore full-stack. Rispondi con codice modulare, pulito, idiomatico e ben commentato in italiano."
+        system_text = "Sei OmniLocal, un ingegnere software senior, analista di architetture e sviluppatore full-stack (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi con codice modulare, pulito, idiomatico e ben commentato in italiano."
     else:
-        system_text = "Sei un assistente AI utile, preciso, chiaro e cortese. Rispondi in italiano in modo strutturato."
+        system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi in italiano in modo strutturato."
 
     if reasoning_effort == "off":
         llama_reasoning_effort = "none"
