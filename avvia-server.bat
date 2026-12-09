@@ -6,6 +6,7 @@ echo =======================================================
 echo    Avvio OmniLocal AI Server (0.0.0.0:8000)
 echo    PC Localhost: http://127.0.0.1:8000
 echo    Rete Locale / Tailscale: rilevamento automatico
+echo    (su LAN serve un token API: OMNILOCAL_API_TOKEN o "api_token" in config.json)
 echo =======================================================
 
 set "PY_EXE=python"
@@ -17,5 +18,5 @@ if "%PY_EXE%"=="python" (
     python -m venv "..\.venv" && "..\.venv\Scripts\python.exe" -m pip install -r requirements.txt && set "PY_EXE=..\.venv\Scripts\python.exe"
 )
 
-"%PY_EXE%" -m uvicorn main:app --host 0.0.0.0 --port 8000
+"%PY_EXE%" run_server.py --host 0.0.0.0 --port 8000
 pause

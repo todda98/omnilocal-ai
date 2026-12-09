@@ -3,6 +3,7 @@
   "version": "2.5.0",
   "server_host": "0.0.0.0",
   "server_port": 8000,
+  "api_token": null,
   "llama_server_url": "http://127.0.0.1:8080",
   "llama_server_bin": null,
   "python_executable": "python",

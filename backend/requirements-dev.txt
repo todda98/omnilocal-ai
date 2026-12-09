@@ -1,0 +1,2 @@
+# Dipendenze di sviluppo (non necessarie per eseguire il server)
+pytest>=8.0

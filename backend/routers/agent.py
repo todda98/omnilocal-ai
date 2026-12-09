@@ -1,0 +1,75 @@
+"""Router: agente PC (capability, comandi, task in background) e loop supervisore."""
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+import pc_agent
+import supervisor_loop
+from database import get_settings
+from worker_security import is_worker_role
+
+router = APIRouter()
+
+@router.get("/api/agent/capabilities")
+def api_get_agent_capabilities():
+    settings = get_settings()
+    shell_info = pc_agent.get_host_shell_info()
+    return {
+        "os": shell_info["os"],
+        "release": shell_info["release"],
+        "arch": shell_info["arch"],
+        "shell": shell_info["shell"],
+        "workspace_root": str(pc_agent.DEFAULT_CWD),
+        "home_dir": str(Path.home()),
+        "agent_mode": settings.get("agent_mode", "on"),
+        "agent_access_level": settings.get("agent_access_level", "full"),
+        "worker_blocked": is_worker_role(),
+        "tools": [t["function"]["name"] for t in pc_agent.AGENT_TOOLS],
+        "commands": pc_agent.get_slash_commands(),
+    }
+
+@router.get("/api/agent/commands")
+def api_get_agent_commands():
+    return {"commands": pc_agent.get_slash_commands()}
+
+
+@router.get("/api/agent/tasks")
+def api_get_agent_tasks():
+    return {"tasks": pc_agent.list_background_tasks()}
+
+
+@router.post("/api/agent/tasks/{task_id}/kill")
+def api_kill_agent_task(task_id: str):
+    try:
+        return {"success": True, "task": pc_agent.kill_background_task(task_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+class LoopReplyRequest(BaseModel):
+    help_id: str = "H1"
+    reply_text: str
+    loop_id: Optional[str] = None
+
+
+@router.get("/api/loop/latest")
+def api_get_latest_loop(loop_id: Optional[str] = None):
+    return supervisor_loop.get_latest_loop_snapshot(loop_id=loop_id)
+
+
+@router.post("/api/loop/reply")
+def api_submit_loop_reply(req: LoopReplyRequest):
+    try:
+        return supervisor_loop.submit_loop_reply(
+            help_id=req.help_id,
+            reply_text=req.reply_text,
+            loop_id=req.loop_id,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+

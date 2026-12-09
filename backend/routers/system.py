@@ -1,0 +1,328 @@
+"""Router: stato server, impostazioni, provider LLM, config di sistema, rete, ricerca web e APK."""
+import asyncio
+import os
+import re
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+import llm_providers
+import memory_manager
+import projects_manager
+from llama_manager import llama_manager
+from config import load_config, save_config, scan_discovered_models
+from database import get_settings, save_settings
+from llama_bootstrap import get_llama_engine_status
+from media_bootstrap import get_media_engine_status
+from qwen_omni_engine import is_model_downloaded as is_omni_model_downloaded
+from qwen_omni_engine import qwen_omni_manager
+from search import (
+    build_contextual_search_query,
+    clean_search_query,
+    search_web,
+    should_search_web,
+)
+from server_core import (
+    ALLOWED_CONFIG_KEYS,
+    _sanitize_settings_for_client,
+    get_configured_api_token,
+    get_gpu_status,
+)
+
+router = APIRouter()
+
+@router.get("/api/system/gpu")
+async def api_get_gpu_telemetry():
+    return llama_manager.get_gpu_telemetry()
+
+class SettingsUpdateRequest(BaseModel):
+    temperature: float = 0.7
+    max_tokens: int = 4096
+    context_window: int = 51200
+    reasoning_effort: str = "medium" # "off", "low", "medium", "high"
+    web_search: str = "off"          # "on", "off"
+    agent_mode: str = "on"           # "on", "off"
+    agent_access_level: str = "full"     # "full", "standard"
+    memory_enabled: str = "on"       # "on", "off"
+    tts_voice: str = "edge:it-IT-IsabellaNeural"
+    voice_language: str = "it"
+    voice_engine: str = "pipeline"   # "pipeline" | "qwen_omni"
+    omni_model: str = "Qwen/Qwen2.5-Omni-3B"
+    omni_speaker: str = "edge:it-IT-IsabellaNeural"
+    autoload_on_startup: str = "off" # "off" | "on"
+    llm_provider: str = "local"      # "local" | "strata" | "api"
+    api_provider_preset: str = "openrouter"
+    api_base_url: str = "https://openrouter.ai/api/v1"
+    api_key: Optional[str] = None
+    api_model: str = ""
+    strata_url: str = ""
+    strata_api_key: Optional[str] = None
+    strata_model: str = ""
+    restriction_level: str = "uncensored" # "uncensored", "helpful", "coder"
+    default_chat_model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
+    default_image_model: Optional[str] = "unsloth/Qwen-Image-2.1"
+    default_device_target: Optional[str] = "server"
+    loop_supervisor_mode: str = "openrouter"
+    loop_worker_provider: str = "auto"
+    loop_max_corrections: int = 2
+
+@router.get("/api/status")
+async def get_status():
+    gpu = get_gpu_status()
+    cfg = get_settings()
+    target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
+    engine_online = False
+    active_model = "Nessuno carico (GPU a riposo)"
+    context_size = 0
+
+    if target["is_local_llama"]:
+        try:
+            async with httpx.AsyncClient(timeout=1.5) as client:
+                resp = await client.get(f"{llama_manager.server_url}/v1/models")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    engine_online = True
+                    models = data.get("data", [])
+                    if models:
+                        active_model = models[0].get("id", "LLM")
+                        context_size = models[0].get("meta", {}).get("n_ctx", 0)
+        except Exception:
+            pass
+    elif target["provider"] == "strata":
+        instances = llm_providers.detect_strata_instances()
+        if instances or target["configured"]:
+            probe = await llm_providers.probe_provider_models(
+                target["v1_url"],
+                target["headers"].get("Authorization", "").replace("Bearer ", ""),
+                timeout_s=1.8,
+            )
+            engine_online = bool(probe.get("online"))
+            if engine_online:
+                m_list = probe.get("models") or []
+                chosen_id = target["model_id"] or (m_list[0]["id"] if m_list else "strata")
+                active_model = f"Strata · {chosen_id}"
+                context_size = (m_list[0].get("context_length") if m_list else 0) or 262144
+            else:
+                active_model = f"Strata Offline ({target['v1_url']})"
+    else:
+        engine_online = bool(target.get("online_hint"))
+        active_model = target["label"] if target["configured"] else "API non configurata"
+        context_size = int(cfg.get("context_window", 51200) or 51200)
+
+    strata_summary = [
+        {k: v for k, v in inst.items() if k != "api_key"}
+        for inst in llm_providers.detect_strata_instances()
+    ]
+
+    return {
+        "status": "online",
+        "engine_online": engine_online,
+        "active_model": active_model,
+        "context_size": context_size,
+        "llm_provider": target["provider"],
+        "provider_label": target["label"],
+        "supports_vision": target.get("supports_vision"),
+        "autoload_on_startup": cfg.get("autoload_on_startup", "off"),
+        "strata_instances": strata_summary,
+        "gpu": gpu,
+        "server_host": "0.0.0.0",
+        "tailscale_ip": projects_manager.detect_tailscale_ip(),
+        "tailscale_dns": projects_manager.detect_tailscale_dns(),
+        "https_configured": bool(projects_manager.get_https_cert_paths()),
+        "lan_ip": projects_manager.detect_lan_ip(),
+        "auth_required": bool(get_configured_api_token()),
+        "llama_engine": get_llama_engine_status(),
+        "media_engine": get_media_engine_status(),
+    }
+
+@router.get("/api/settings")
+def api_get_settings():
+    return _sanitize_settings_for_client(get_settings())
+
+
+@router.post("/api/settings")
+async def api_save_settings(req: SettingsUpdateRequest):
+    prev = get_settings()
+    prev_ctx = int(prev.get("context_window", 51200) or 51200)
+    payload = req.dict()
+    if payload.get("api_key") in (None, "__KEEP__"):
+        payload["api_key"] = prev.get("api_key", "")
+    if payload.get("strata_api_key") in (None, "__KEEP__"):
+        payload["strata_api_key"] = prev.get("strata_api_key", "")
+    save_settings(payload)
+    new_ctx = int(req.context_window or 51200)
+    if (
+        (req.llm_provider or "local") == "local"
+        and new_ctx != prev_ctx
+        and llama_manager.current_model_info
+        and abs(int(llama_manager.current_model_info.get("ctx_size") or 0) - new_ctx) > 256
+    ):
+        cur_path = llama_manager.current_model_info.get("path")
+        cur_mmproj = llama_manager.current_model_info.get("mmproj")
+        if cur_path and os.path.isfile(cur_path):
+            asyncio.create_task(
+                asyncio.to_thread(
+                    llama_manager.start_model,
+                    cur_path,
+                    cur_mmproj,
+                    new_ctx,
+                    99,
+                )
+            )
+    return {"success": True, "settings": _sanitize_settings_for_client(get_settings())}
+
+
+class ProviderTestRequest(BaseModel):
+    provider: str = "api"
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+
+
+class ProviderSelectRequest(BaseModel):
+    llm_provider: str
+    model_id: Optional[str] = None
+    api_provider_preset: Optional[str] = None
+    api_base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    strata_url: Optional[str] = None
+    strata_api_key: Optional[str] = None
+    unload_gpu: bool = False
+
+
+@router.get("/api/providers/status")
+async def api_providers_status():
+    cfg = get_settings()
+    strata_raw = llm_providers.detect_strata_instances()
+    strata_safe = [{k: v for k, v in inst.items() if k != "api_key"} for inst in strata_raw]
+    target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
+    return {
+        "presets": llm_providers.API_PROVIDER_PRESETS,
+        "strata_instances": strata_safe,
+        "active_provider": target["provider"],
+        "active_label": target["label"],
+        "autoload_on_startup": cfg.get("autoload_on_startup", "off"),
+        "settings": _sanitize_settings_for_client(cfg),
+    }
+
+
+@router.post("/api/providers/test")
+async def api_providers_test(req: ProviderTestRequest):
+    cfg = get_settings()
+    prov = (req.provider or "api").strip().lower()
+    if prov == "strata":
+        instances = llm_providers.detect_strata_instances()
+        inst = instances[0] if instances else None
+        url = (req.base_url or cfg.get("strata_url") or (inst["v1_url"] if inst else "http://127.0.0.1:18500/v1")).strip()
+        key = (req.api_key if req.api_key not in (None, "", "__KEEP__") else (cfg.get("strata_api_key") or (inst["api_key"] if inst else ""))).strip()
+    else:
+        url = (req.base_url or cfg.get("api_base_url") or "https://openrouter.ai/api/v1").strip()
+        key = (req.api_key if req.api_key not in (None, "", "__KEEP__") else (cfg.get("api_key") or "")).strip()
+    return await llm_providers.probe_provider_models(url, key, timeout_s=8.0)
+
+
+@router.post("/api/providers/select")
+async def api_providers_select(req: ProviderSelectRequest):
+    prov = (req.llm_provider or "local").strip().lower()
+    if prov not in ("local", "strata", "api"):
+        raise HTTPException(status_code=400, detail="Provider non valido")
+
+    updates: Dict[str, Any] = {"llm_provider": prov}
+    if prov == "api":
+        if req.api_provider_preset is not None:
+            updates["api_provider_preset"] = req.api_provider_preset
+        if req.api_base_url is not None:
+            updates["api_base_url"] = req.api_base_url
+        if req.api_key is not None and req.api_key != "__KEEP__":
+            updates["api_key"] = req.api_key
+        if req.model_id:
+            updates["api_model"] = req.model_id
+    elif prov == "strata":
+        if req.strata_url is not None:
+            updates["strata_url"] = req.strata_url
+        if req.strata_api_key is not None and req.strata_api_key != "__KEEP__":
+            updates["strata_api_key"] = req.strata_api_key
+        if req.model_id:
+            updates["strata_model"] = req.model_id
+    elif req.model_id:
+        updates["default_chat_model"] = req.model_id
+
+    save_settings(updates)
+    if req.unload_gpu or prov in ("strata", "api"):
+        llama_manager.stop_model()
+        qwen_omni_manager.unload_if_active()
+        try:
+            from qwen3_tts_engine import qwen3_tts_manager
+            qwen3_tts_manager.unload()
+        except Exception:
+            pass
+
+    target = llm_providers.resolve_active_llm_target(get_settings(), llama_manager)
+    return {
+        "success": True,
+        "active_provider": target["provider"],
+        "active_label": target["label"],
+        "settings": _sanitize_settings_for_client(get_settings()),
+    }
+
+@router.get("/api/system/config")
+def api_get_system_config():
+    """Restituisce la configurazione di sistema e i percorsi modelli (redigendo eventuali secret)."""
+    cfg = dict(load_config())
+    if "api_token" in cfg and cfg["api_token"]:
+        cfg["api_token"] = "***"
+    return cfg
+
+@router.post("/api/system/config")
+def api_save_system_config(req: Dict[str, Any]):
+    """Aggiorna esclusivamente le impostazioni sicure (cartelle modelli, device, search)."""
+    cur = load_config()
+    filtered = {k: v for k, v in req.items() if k in ALLOWED_CONFIG_KEYS}
+    if not filtered:
+        raise HTTPException(status_code=400, detail="Nessun campo modificabile valido specificato.")
+    cur.update(filtered)
+    save_config(cur)
+    safe_cfg = dict(cur)
+    if safe_cfg.get("api_token"):
+        safe_cfg["api_token"] = "***"
+    return {"success": True, "config": safe_cfg}
+
+@router.get("/api/system/models-scan")
+def api_scan_system_models():
+    """Scansiona tutti i percorsi e restituisce i modelli trovati sul computer."""
+    return scan_discovered_models()
+
+@router.get("/api/search")
+def api_search_web(q: str):
+    """Esegue una ricerca web in tempo reale e restituisce i risultati formattati."""
+    snippets = search_web(q, max_results=5)
+    return {"query": q, "results": snippets}
+
+# --- SEZIONE PROGETTI & WORKSPACE MULTI-DISPOSITIVO ---
+
+@router.get("/api/system/network")
+def api_get_system_network():
+    """Restituisce le coordinate di rete per connettere altri dispositivi (LAN / Tailscale)."""
+    return projects_manager.get_network_device_status()
+
+# --- SEZIONE COMMUNITY MESH RELAY, WORKER ISOLATO & COMPUTE POINTS (PHASE 6 STEP 1) ---
+
+APK_FILE_PATH = Path(__file__).parent.parent / "omnilocal-ai.apk"
+if not APK_FILE_PATH.is_file():
+    APK_FILE_PATH = Path(__file__).parent.parent / "unsloth-phone.apk"
+
+@router.get("/api/download-apk")
+@router.get("/omnilocal-ai.apk")
+def api_download_apk():
+    if APK_FILE_PATH.is_file():
+        return FileResponse(
+            str(APK_FILE_PATH),
+            filename="omnilocal-ai.apk",
+            media_type="application/vnd.android.package-archive"
+        )
+    raise HTTPException(status_code=404, detail="File APK non trovato.")
+
+# Monta la cartella frontend se compilata

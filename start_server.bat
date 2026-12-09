@@ -20,7 +20,8 @@ if "%PY_EXE%"=="python" (
 
 echo [1/2] Rilevamento ambiente Python... (%PY_EXE%)
 echo [2/2] Avvio OmniLocal Server su http://0.0.0.0:8000 ...
+echo         (se il server e su LAN serve un token API: OMNILOCAL_API_TOKEN o "api_token" in config.json)
 echo.
 
-"%PY_EXE%" -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+"%PY_EXE%" run_server.py --host 0.0.0.0 --port 8000 --reload
 pause

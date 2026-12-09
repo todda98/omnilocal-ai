@@ -1,0 +1,239 @@
+"""Router: gestione modelli LLM (attivo/load/unload/list), catalogo GGUF, download e engine."""
+import asyncio
+import logging
+import os
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from llama_manager import llama_manager
+from config import get_python_executable, load_config, scan_discovered_models
+from database import get_settings, save_settings
+from model_hub import search_hf_models
+from llama_bootstrap import (
+    download_gguf_model,
+    get_gguf_catalog_with_status,
+    get_gguf_download_status,
+    get_llama_engine_status,
+    install_llama_server,
+)
+from media_bootstrap import get_media_engine_status, install_media_engine
+from media_engine import evict_media_for_chat
+from qwen_omni_engine import qwen_omni_manager
+from server_core import ensure_llama_server, get_gpu_status
+
+logger = logging.getLogger("unsloth_phone")
+router = APIRouter()
+
+class LoadModelRequest(BaseModel):
+    model_id: str
+    model_path: Optional[str] = None
+    ctx_size: Optional[int] = None
+
+@router.get("/api/models/active")
+async def api_get_active_model():
+    return llama_manager.get_status()
+
+@router.post("/api/models/load")
+async def api_load_model(req: LoadModelRequest):
+    """Carica o commuta dinamicamente un modello nella VRAM della GPU."""
+    save_settings({"llm_provider": "local"})
+    qwen_omni_manager.unload_if_active()
+    evict_media_for_chat()
+    
+    target_path = None
+    target_mmproj = None
+    
+    if req.model_path and os.path.isfile(req.model_path):
+        target_path = req.model_path
+    else:
+        # Cerca tra i modelli scoperti sul disco
+        scanned = scan_discovered_models()
+        req_lower = req.model_id.lower()
+        for m in scanned.get("llm_models", []):
+            p_lower = m["path"].lower()
+            n_lower = m["name"].lower()
+            if req.model_id == m["path"] or req.model_id == m["name"] or req_lower in p_lower or req_lower in n_lower:
+                target_path = m["path"]
+                break
+        
+        if not target_path:
+            target_path, target_mmproj = llama_manager.find_flagship_model()
+
+    if not target_path or not os.path.isfile(target_path):
+        raise HTTPException(status_code=404, detail=f"File del modello {req.model_id} non trovato sul filesystem.")
+
+    # Se è un modello Qwen e non abbiamo un mmproj esplicito, cerchiamo se c'è un mmproj abbinato
+    if not target_mmproj and "qwen" in target_path.lower():
+        _, target_mmproj = llama_manager.find_flagship_model()
+
+    success = llama_manager.start_model(
+        model_path=target_path,
+        mmproj_path=target_mmproj,
+        ctx_size=req.ctx_size,
+        n_gpu_layers=99
+    )
+
+    if not success:
+        raise HTTPException(status_code=500, detail=llama_manager.status_message)
+
+    return {
+        "success": True,
+        "status": llama_manager.status,
+        "message": llama_manager.status_message,
+        "model_name": Path(target_path).stem,
+        "model_path": target_path
+    }
+
+@router.post("/api/models/unload")
+async def api_unload_model():
+    llama_manager.stop_model()
+    qwen_omni_manager.unload_if_active()
+    try:
+        from qwen3_tts_engine import qwen3_tts_manager
+        qwen3_tts_manager.unload()
+    except Exception:
+        pass
+    return {"success": True, "message": "Tutti i modelli OmniLocal scaricati dalla VRAM della GPU"}
+
+
+@router.get("/api/models")
+async def list_available_models():
+    models = []
+    active_path = None
+    is_healthy = llama_manager.check_health()
+    if is_healthy and llama_manager.current_model_info:
+        active_path = llama_manager.current_model_info.get("path")
+
+    # 1. Modello di punta LLM attivo o raccomandato (LFM 2.5 24B o modello primario)
+    has_lfm = False
+    try:
+        scanned = scan_discovered_models()
+        for lm in scanned.get("llm_models", []):
+            name = lm.get("name", "")
+            path = lm.get("path", "")
+            lower_name = name.lower()
+            if any(k in lower_name for k in ("mmproj", "dflash", "dspark", "flux", "wan2.", "wan2_", "umt5", "t5xxl")):
+                continue
+            
+            clean_name = name.replace(".gguf", "")
+            is_active = is_healthy and (active_path == path or (active_path and Path(active_path).name == name))
+            is_lfm = "lfm" in lower_name
+            if is_lfm:
+                has_lfm = True
+
+            cfg_ctx = int(get_settings().get("context_window", 51200) or 51200)
+            models.append({
+                "id": path,
+                "name": f"{clean_name} ({lm.get('size_gb', 0)} GB)",
+                "type": "llm_gguf",
+                "active": is_active,
+                "vram_mb": int(lm.get("size_gb", 4) * 1024),
+                "context_tokens": cfg_ctx,
+                "recommended": is_lfm or is_active
+            })
+        models.sort(key=lambda m: (bool(m.get("active")), bool(m.get("recommended")), "lfm" in m["name"].lower()), reverse=True)
+    except Exception as e:
+        logger.warning(f"Errore scansione GGUF: {e}")
+
+    # 2. Modelli mobile / edge pre-configurati per dispositivi portatili
+    models.append({
+        "id": "gemma-2-4b-it.gguf",
+        "name": "Gemma 2 4B Mobile (Ottimizzato On-Device / RAM)",
+        "type": "llm_mobile",
+        "active": False,
+        "vram_mb": 3800,
+        "context_tokens": 8192,
+        "recommended": False
+    })
+    models.append({
+        "id": "qwen2.5-3b-instruct.gguf",
+        "name": "Qwen 2.5 3B Mobile (Ultra-Veloce Offline)",
+        "type": "llm_mobile",
+        "active": False,
+        "vram_mb": 2400,
+        "context_tokens": 8192,
+        "recommended": False
+    })
+
+    return {
+        "models": models,
+        "gpu": llama_manager.get_gpu_telemetry(),
+        "active_model": llama_manager.get_status()
+    }
+
+class DownloadGgufRequest(BaseModel):
+    model_id: str
+    repo_id: Optional[str] = None
+    filename: Optional[str] = None
+    size_gb: Optional[float] = None
+
+@router.get("/api/models/discover")
+async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recommended"):
+    """Cerca i modelli piu scaricati su Hugging Face Hub e valuta il fit sul tuo hardware."""
+    if kind not in ("llm", "image"):
+        raise HTTPException(status_code=400, detail="Parametro kind deve essere 'llm' o 'image'.")
+    gpu = get_gpu_status()
+    cap_gb = max(4.0, (gpu.get("memory_total_mb") or 8192) / 1024.0)
+    hw_name = gpu.get("name") or "Host System"
+    try:
+        return await asyncio.to_thread(
+            search_hf_models,
+            kind=kind,
+            query=q,
+            sort=sort,
+            hw_capacity_gb=cap_gb,
+            hw_name=hw_name,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Errore ricerca Hugging Face Hub: {e}")
+
+@router.get("/api/models/catalog")
+def api_gguf_catalog():
+    """Catalogo LLM GGUF starter scaricabili con stato locale."""
+    return {"catalog": get_gguf_catalog_with_status(), "download": get_gguf_download_status()}
+
+@router.get("/api/models/download/status")
+def api_gguf_download_status():
+    return get_gguf_download_status()
+
+@router.post("/api/models/download")
+async def api_download_gguf(req: DownloadGgufRequest):
+    cur = get_gguf_download_status()
+    if cur.get("status") == "downloading":
+        return {"started": False, "status": cur}
+    asyncio.create_task(
+        asyncio.to_thread(download_gguf_model, req.model_id, req.repo_id, req.filename, req.size_gb)
+    )
+    return {"started": True, "status": get_gguf_download_status()}
+
+@router.get("/api/engines/llama/status")
+def api_llama_engine_status():
+    """Restituisce lo stato dell'eseguibile llama-server e dell'eventuale installazione automatica."""
+    return get_llama_engine_status()
+
+@router.post("/api/engines/llama/install")
+async def api_install_llama_engine(force: bool = False):
+    """Scarica e installa automaticamente i binari ufficiali di llama.cpp in ./bin/."""
+    status = get_llama_engine_status()
+    if status.get("status") in ("checking", "downloading", "extracting"):
+        return {"started": False, "status": status}
+    asyncio.create_task(asyncio.to_thread(install_llama_server, force))
+    return {"started": True, "status": get_llama_engine_status()}
+
+@router.get("/api/engines/media/status")
+def api_media_engine_status():
+    """Restituisce lo stato del Media Engine standalone PyTorch CUDA + Diffusers."""
+    return get_media_engine_status()
+
+@router.post("/api/engines/media/install")
+async def api_install_media_engine(force: bool = False):
+    """Installa automaticamente PyTorch CUDA + Diffusers in ./engines/media_venv."""
+    status = get_media_engine_status()
+    if status.get("status") in ("checking", "creating_env", "installing_torch", "installing_diffusers", "verifying"):
+        return {"started": False, "status": status}
+    asyncio.create_task(asyncio.to_thread(install_media_engine, force))
+    return {"started": True, "status": get_media_engine_status()}
+

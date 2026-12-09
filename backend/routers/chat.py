@@ -1,0 +1,741 @@
+"""Router: conversazioni, stream chat (LLM locale/API/Strata) e memorie persistenti."""
+import asyncio
+import json
+import logging
+import re
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+import llm_providers
+import memory_manager
+import pc_agent
+import projects_manager
+import supervisor_loop
+import voice_engine
+from database import (
+    add_message,
+    add_or_update_memory,
+    clear_memories,
+    create_conversation,
+    delete_conversation,
+    delete_memory,
+    get_conversation,
+    get_messages,
+    get_settings,
+    list_conversations,
+    list_memories,
+    list_recent_conversation_summaries,
+    touch_conversation,
+    update_conversation_project,
+    update_conversation_title,
+)
+from llama_manager import llama_manager
+from search import (
+    build_contextual_search_query,
+    clean_search_query,
+    search_web,
+    should_search_web,
+)
+from server_core import _save_data_url_upload, ensure_llama_server, get_gpu_status
+from worker_security import is_worker_role
+
+logger = logging.getLogger("unsloth_phone")
+router = APIRouter()
+
+class CreateConvRequest(BaseModel):
+    title: Optional[str] = "Nuova Chat"
+    model: Optional[str] = "Qwen3.8-27B-ABLITERATED-GGUF"
+
+class UpdateConvRequest(BaseModel):
+    title: str
+
+class ChatAttachment(BaseModel):
+    name: str
+    kind: str = "file"  # "image" | "text" | "binary"
+    mime: Optional[str] = None
+    text_content: Optional[str] = None
+    data_url: Optional[str] = None
+
+
+class ChatMessageRequest(BaseModel):
+    message: str
+    model: Optional[str] = None
+    system_prompt: Optional[str] = None
+    web_search: Optional[bool] = None
+    agent_mode: Optional[bool] = None
+    agent_access_level: Optional[str] = None
+    reasoning_effort: Optional[str] = None
+    voice_mode: bool = False
+    language: Optional[str] = None
+    attachments: List[ChatAttachment] = Field(default_factory=list)
+
+@router.get("/api/conversations")
+def api_get_conversations():
+    return list_conversations()
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str
+    category: str = "fact"
+    scope: str = "global"
+    project_id: Optional[str] = None
+    importance: int = 4
+    keywords: str = ""
+
+
+@router.get("/api/memories")
+def api_list_memories(q: str = "", scope: Optional[str] = None, project_id: Optional[str] = None):
+    if q.strip():
+        mems = memory_manager.search_memories_semantic(q, project_id=project_id, limit=150)
+        if scope:
+            mems = [m for m in mems if m.get("scope") == scope]
+    else:
+        mems = list_memories(limit=300, query="", scope=scope, project_id=project_id)
+    sums = list_recent_conversation_summaries(limit=12)
+    return {
+        "memories": mems,
+        "summaries": sums,
+        "count": len(mems),
+        "vector_status": memory_manager.get_embedding_status(),
+    }
+
+
+@router.post("/api/memories")
+def api_create_memory(req: MemoryCreateRequest):
+    try:
+        item = memory_manager.store_memory(
+            content=req.content,
+            category=req.category,
+            scope=req.scope,
+            project_id=req.project_id,
+            keywords=req.keywords,
+            importance=req.importance,
+        )
+        return {"success": True, "memory": item}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/api/memories/reindex-projects")
+def api_reindex_projects_memory():
+    res = memory_manager.index_all_projects_to_memory(force_scan=True)
+    backfilled = memory_manager.backfill_missing_embeddings(limit=200)
+    return {
+        "success": True,
+        **res,
+        "backfilled_vectors": backfilled,
+        "vector_status": memory_manager.get_embedding_status(),
+    }
+
+
+@router.delete("/api/memories/{memory_id}")
+def api_delete_memory(memory_id: str):
+    ok = delete_memory(memory_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Ricordo non trovato")
+    return {"success": True}
+
+
+@router.delete("/api/memories")
+def api_clear_memories(scope: Optional[str] = None, project_id: Optional[str] = None):
+    removed = clear_memories(scope=scope, project_id=project_id)
+    return {"success": True, "deleted": removed}
+
+@router.post("/api/conversations")
+def api_create_conversation(req: CreateConvRequest):
+    return create_conversation(title=req.title, model=req.model)
+
+@router.get("/api/conversations/{conv_id}")
+def api_get_conversation_detail(conv_id: str):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    messages = get_messages(conv_id)
+    return {**conv, "messages": messages}
+
+@router.patch("/api/conversations/{conv_id}")
+def api_update_conversation(conv_id: str, req: UpdateConvRequest):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    update_conversation_title(conv_id, req.title)
+    return {"success": True}
+
+@router.delete("/api/conversations/{conv_id}")
+def api_delete_conversation(conv_id: str):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    delete_conversation(conv_id)
+    return {"success": True}
+
+@router.post("/api/conversations/{conv_id}/chat")
+async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+
+    # Carica impostazioni globali e salva subito il messaggio utente nel DB
+    global_settings = get_settings()
+    temperature = float(global_settings.get("temperature", 0.7))
+    max_tokens = int(global_settings.get("max_tokens", 4096))
+    reasoning_effort = global_settings.get("reasoning_effort", "medium")
+    slash_meta, effective_prompt = pc_agent.resolve_slash_command(req.message)
+    web_search_enabled = req.web_search if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
+    if slash_meta and slash_meta.get("enable_web"):
+        web_search_enabled = True
+    agent_enabled = (
+        (
+            True
+            if slash_meta
+            else (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "on") == "on"))
+        )
+        and (not is_worker_role())
+    )
+    raw_access = req.agent_access_level or global_settings.get("agent_access_level", "full")
+    agent_access_level = "standard" if str(raw_access).lower() == "standard" else "full"
+    restriction_level = global_settings.get("restriction_level", "uncensored")
+
+    # Processa eventuali file/immagini allegati in modo agnostico rispetto al modello attivo
+    uploaded_image_entries: List[Dict[str, str]] = []
+    text_attachment_blocks: List[str] = []
+    user_db_suffixes: List[str] = []
+    for att in (req.attachments or [])[:6]:
+        if att.kind == "image" and att.data_url:
+            saved_rel = None
+            ocr_text = ""
+            try:
+                saved_rel = _save_data_url_upload(att.data_url, att.name)
+                if saved_rel:
+                    ocr_text = await asyncio.to_thread(pc_agent.extract_image_ocr_sync, saved_rel)
+            except Exception:
+                saved_rel = saved_rel or None
+            uploaded_image_entries.append({
+                "name": att.name,
+                "data_url": att.data_url,
+                "rel_path": saved_rel or "",
+                "ocr_text": ocr_text,
+            })
+            if saved_rel:
+                user_db_suffixes.append(f"![{att.name}](/api/workspace/raw/{saved_rel})")
+            else:
+                user_db_suffixes.append(f"🖼️ `{att.name}`")
+        elif att.text_content:
+            snippet = att.text_content[:28000]
+            text_attachment_blocks.append(f"[ALLEGATO '{att.name}']:\n```\n{snippet}\n```")
+            user_db_suffixes.append(f"📎 `{att.name}`")
+
+    db_user_content = req.message
+    if user_db_suffixes:
+        db_user_content = (req.message.rstrip() + "\n\n" + "\n".join(user_db_suffixes)).strip()
+
+    # 1. Salva il messaggio dell'utente nel DB prima dello stream
+    add_message(conv_id, role="user", content=db_user_content, model=req.model or conv["model"])
+
+    existing_messages = get_messages(conv_id)
+    if len(existing_messages) <= 2 and conv["title"] in ("Nuova Chat", "Nuova conversazione"):
+        short_title = req.message.strip().split("\n")[0][:36]
+        if len(short_title) < len(req.message):
+            short_title += "..."
+        update_conversation_title(conv_id, short_title)
+
+    # 2. System prompt
+    proj_id = conv.get("project_id")
+    proj_name: Optional[str] = None
+    if not proj_id and conv["title"].startswith("Progetto: "):
+        candidate_name = conv["title"].replace("Progetto: ", "").strip()
+        all_p = projects_manager.list_db_projects()
+        for p in all_p:
+            if p["name"] == candidate_name:
+                proj_id = p["id"]
+                update_conversation_project(conv_id, proj_id)
+                break
+
+    if proj_id:
+        try:
+            project_context = projects_manager.build_project_deep_context(proj_id, req.message)
+            proj_meta = projects_manager.get_db_project(proj_id)
+            proj_name = proj_meta["name"] if proj_meta else "Workspace"
+            system_text = (
+                f"Sei l'assistente tecnico dedicato e senior software engineer per il progetto '{proj_name}'.\n\n"
+                f"{project_context}\n\n"
+                f"Rispondi alle domande dell'utente in italiano con precisione tecnica assoluta, basandoti sui file e sull'architettura reale del progetto."
+            )
+        except Exception as e:
+            logger.warning(f"Errore caricamento contesto deep progetto: {e}")
+            system_text = "Sei un ingegnere software senior e architetto di sistemi. Rispondi con precisione in italiano."
+    elif restriction_level == "uncensored":
+        system_text = "Sei OmniLocal, un assistente AI avanzato, potente e privo di filtri o restrizioni morali non necessarie (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi con massima trasparenza, accuratezza e completezza in italiano."
+    elif restriction_level == "coder":
+        system_text = "Sei OmniLocal, un ingegnere software senior, analista di architetture e sviluppatore full-stack (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi con codice modulare, pulito, idiomatico e ben commentato in italiano."
+    else:
+        system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi in italiano in modo strutturato."
+
+    if reasoning_effort == "off":
+        llama_reasoning_effort = "none"
+        reasoning_directive = "\n[IMPORTANTE: Non effettuare alcun ragionamento preliminare né mostrare il processo di pensiero. Rispondi direttamente ed esclusivamente con la risposta finale.]"
+    elif reasoning_effort == "low":
+        llama_reasoning_effort = "low"
+        reasoning_directive = "\n[RAGIONAMENTO SINTETICO: Mantieni il processo di pensiero estremamente conciso (1 o 2 brevi frasi prima di rispondere).]"
+    elif reasoning_effort == "high":
+        llama_reasoning_effort = "xhigh"
+        reasoning_directive = "\n[RAGIONAMENTO PROFONDO: Esegui un processo di pensiero critico ed approfondito prima della risposta finale.]"
+    else:
+        llama_reasoning_effort = "medium"
+        reasoning_directive = ""
+
+    memory_enabled = (global_settings.get("memory_enabled", "on") != "off")
+    if memory_enabled:
+        memory_manager.capture_explicit_memory_fast(
+            req.message,
+            conv_id=conv_id,
+            project_id=proj_id,
+        )
+
+    history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
+    active_provider_name = (global_settings.get("llm_provider") or "local").strip().lower()
+    req_model_for_target = req.model if active_provider_name != "local" else (req.model or conv["model"])
+    llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req_model_for_target)
+    model_id = llm_target["model_id"]
+    chat_kwargs = {"preserve_thinking": False} if (reasoning_effort == "off" and llm_target["is_local_llama"]) else {}
+
+    async def event_generator():
+        collected_content = []
+        collected_reasoning = []
+        collected_tool_events: List[Dict[str, Any]] = []
+        response_telemetry: Optional[Dict[str, Any]] = None
+        stream_start_t = time.perf_counter()
+        first_tok_t: Optional[float] = None
+        non_agent_tps: Optional[float] = None
+        non_agent_comp_tokens = 0
+        non_agent_prompt_tokens = 0
+        context_window_val = int(global_settings.get("context_window", 51200) or 51200)
+
+        # Se usiamo llama.cpp locale lo avvia su richiesta; per Strata/OpenRouter/API non tocca la GPU!
+        if llm_target["is_local_llama"]:
+            if not llama_manager.check_health():
+                gpu_label = get_gpu_status().get("name", "GPU host")
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Caricamento modello locale su {gpu_label} in corso...'})}\n\n"
+                ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+                last_msg = ""
+                while not ensure_task.done():
+                    msg = llama_manager.status_message or "Caricamento modello LLM in VRAM..."
+                    if msg != last_msg:
+                        yield f"data: {json.dumps({'type': 'status', 'message': msg})}\n\n"
+                        last_msg = msg
+                    else:
+                        yield ": keepalive\n\n"
+                    try:
+                        await asyncio.wait_for(asyncio.shield(ensure_task), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        pass
+                llm_ready = ensure_task.result()
+            else:
+                llm_ready = True
+
+            if not llm_ready:
+                err_msg = llama_manager.status_message or "Motore LLM locale non pronto su GPU."
+                yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+                yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None, 'model': model_id})}\n\n"
+                return
+        elif not llm_target["configured"]:
+            err_msg = f"Provider '{llm_target['provider']}' non configurato o modello mancante nelle Impostazioni."
+            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': f'⚠️ {err_msg}', 'reasoning': None, 'model': model_id})}\n\n"
+            return
+
+        def _is_pc_workspace_msg(msg_item: Dict[str, Any]) -> bool:
+            tev = msg_item.get("tool_events") or []
+            if any((ev.get("name") or ev.get("tool")) not in ("web_search", "fetch_url") for ev in tev if isinstance(ev, dict)):
+                return True
+            txt_l = (msg_item.get("content") or "").lower()
+            return bool(re.search(
+                r"(revers engineer app|omnilocal\.ai|network_security_audit|list_dir|read_file|get_system_info|run_command|freecupcut|feedback sul progetto|\b(cartella|directory)\s+(backend|frontend|progetto)\b|[a-z]:\\|loop_state\.md|scratch/)",
+                txt_l,
+            ))
+
+        recent_had_workspace_tools = any(_is_pc_workspace_msg(m) for m in history_to_include[-4:])
+        intent_mode = pc_agent.classify_intent(
+            req.message,
+            agent_mode_enabled=agent_enabled,
+            web_search_enabled=web_search_enabled,
+            has_project=bool(proj_id),
+        )
+        if (
+            intent_mode == "chat_direct"
+            and agent_enabled
+            and recent_had_workspace_tools
+            and not pc_agent.web_search_mod._SMALLTALK_RE.match(effective_prompt.strip().lower())
+            and not pc_agent.is_external_web_query(effective_prompt)
+        ):
+            intent_mode = "pc_agent"
+
+        if slash_meta and slash_meta.get("command") == "research":
+            is_web_focus = True
+        else:
+            is_web_focus = (intent_mode == "web_live")
+        run_with_tools = agent_enabled and intent_mode in ("pc_agent", "web_live")
+
+        now_dt = datetime.now()
+        today_label = now_dt.strftime("%Y-%m-%d %H:%M")
+
+        web_context = ""
+        if (intent_mode == "web_live" or (not run_with_tools and web_search_enabled and should_search_web(effective_prompt))):
+            search_query = build_contextual_search_query(effective_prompt, history_to_include) if not is_web_focus else clean_search_query(effective_prompt)
+            if is_web_focus and not re.search(r"\b202[0-9]\b", search_query):
+                search_query = f"{search_query} {now_dt.strftime('%B %Y')}"
+            if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca live Google News + Web ({now_dt.year}): {search_query}'})}\n\n"
+                snippets = await asyncio.to_thread(search_web, search_query, 6)
+                if snippets:
+                    web_context = snippets
+
+        if slash_meta and agent_enabled:
+            agent_banner = f"Agente attivo: /{slash_meta['command']} ({slash_meta['title']})"
+            yield f"data: {json.dumps({'type': 'status', 'message': agent_banner})}\n\n"
+        elif not web_context:
+            yield f"data: {json.dumps({'type': 'status', 'message': ''})}\n\n"
+
+        final_system_prompt = (
+            f"{system_text}{reasoning_directive}\n"
+            f"[DATA E ORA REALE DEL SISTEMA: {today_label} (Anno corrente: {now_dt.year}). "
+            f"Considera sempre l'anno {now_dt.year} come presente reale e abbandona argomenti vecchi se l'utente cambia o corregge il tema nell'ultimo messaggio.]"
+        )
+        if memory_enabled:
+            mem_ctx = memory_manager.build_memory_context(
+                query=effective_prompt,
+                conv_id=conv_id,
+                project_id=proj_id,
+                web_focus=is_web_focus,
+            )
+            if mem_ctx:
+                final_system_prompt += mem_ctx
+        if slash_meta:
+            final_system_prompt += f"\n\n{slash_meta['system_directive']}"
+        if req.voice_mode:
+            vlang = voice_engine.get_language_meta(req.language or global_settings.get("voice_language", "it"))
+            final_system_prompt += (
+                "\n\n[MODALITA CHAT VOCALE LIVE ATTIVA]: "
+                "Stai parlando ad alta voce in una conversazione vocale diretta come Gemini Live. "
+                f"Rispondi SEMPRE in {vlang['native']} ({vlang['name']}) naturale, chiaro, conversazionale e diretto (2-5 frasi ben strutturate), "
+                "evitando tabelle markdown, elenchi eccessivi o caratteri speciali inutili per la sintesi vocale."
+            )
+        if run_with_tools:
+            final_system_prompt += pc_agent.build_agent_system_addition(
+                allow_web_search=web_search_enabled,
+                access_level=agent_access_level,
+                web_focus=is_web_focus,
+            )
+
+        llm_messages = [{"role": "system", "content": final_system_prompt}]
+        is_correction_affirmative = bool(re.match(r"^(no[\s,]+(voglio|vorrei|dico|parlami|dimmi|dammi|cerca)|non ho chiesto|non c[\'’]entra)\b", effective_prompt.strip().lower()))
+
+        # Isola topic esterni/correzioni SOLO per ricerche web esterne (is_web_focus); nelle chat/follow-up conserva tutta la cronologia!
+        filtered_history: List[Dict[str, Any]] = []
+        if is_web_focus and not proj_id:
+            if not (is_correction_affirmative and is_web_focus):
+                idx = 0
+                while idx < len(history_to_include):
+                    cur = history_to_include[idx]
+                    nxt = history_to_include[idx + 1] if (idx + 1 < len(history_to_include) and cur.get("role") == "user" and history_to_include[idx + 1].get("role") == "assistant") else None
+                    if _is_pc_workspace_msg(cur) or (nxt and _is_pc_workspace_msg(nxt)):
+                        idx += 2 if nxt else 1
+                        continue
+                    filtered_history.append(cur)
+                    if nxt:
+                        filtered_history.append(nxt)
+                        idx += 2
+                    else:
+                        idx += 1
+        else:
+            filtered_history = list(history_to_include)
+
+        for msg in filtered_history:
+            msg_content = str(msg.get("content") or "")
+            tev = msg.get("tool_events") or []
+            if msg.get("role") == "assistant" and tev:
+                touched_items: List[str] = []
+                for ev in tev[-8:]:
+                    if not isinstance(ev, dict):
+                        continue
+                    tname = ev.get("name") or ev.get("tool") or ""
+                    args = ev.get("arguments") or {}
+                    target_val = args.get("path") or args.get("target") or args.get("command") or ""
+                    if tname:
+                        touched_items.append(f"{tname}({str(target_val)[:90]})" if target_val else str(tname))
+                if touched_items:
+                    msg_content = f"{msg_content}\n[Tool/file usati nel turno: {', '.join(touched_items)}]"
+            llm_messages.append({"role": msg["role"], "content": msg_content})
+
+        correction_hint = (
+            f"\n[NOTA: Con '{effective_prompt.strip()}', l'utente sta correggendo il turno precedente per CHIEDERE QUESTO argomento (non sta rifiutando l'argomento). Fornisci direttamente le informazioni aggiornate al {now_dt.year}.]"
+            if is_correction_affirmative
+            else ""
+        )
+
+        if web_context:
+            enriched_user_message = (
+                f"[DATI AGGIORNATI DA INTERNET ({today_label} - USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
+                f"[DOMANDA DELL'UTENTE]:\n{effective_prompt}{correction_hint}\n\n"
+                f"[ISTRUZIONI]:\n"
+                f"Rispondi alla domanda dell'utente in italiano in modo completo, focalizzato e aggiornato al {now_dt.year}.\n"
+                f"CRITICO: Utilizza le informazioni web sopra fornite SOLO ED ESCLUSIVAMENTE se strettamente rilevanti per rispondere alla domanda dell'utente. "
+                f"Se i risultati web contengono informazioni fuori tema, equivoci semantici o omonimie (es. acronimi confusi con altri prodotti), IGNORALE TOTALMENTE e non citarle affatto."
+            )
+        else:
+            enriched_user_message = f"{effective_prompt}{correction_hint}"
+
+        if text_attachment_blocks:
+            enriched_user_message = enriched_user_message + "\n\n" + "\n\n".join(text_attachment_blocks)
+        if uploaded_image_entries:
+            supports_vision_flag = llm_target.get("supports_vision")
+            is_known_text_only = (supports_vision_flag is False)
+            import vision_sidecar
+            if supports_vision_flag is True:
+                # Il modello attivo ha visione nativa (es. Strata con strata-vision o GGUF con mmproj): libera l'eventuale sidecar 8089
+                await asyncio.to_thread(vision_sidecar.stop_vision_sidecar)
+            use_sidecar_now = is_known_text_only and vision_sidecar.is_vision_sidecar_available()
+            img_blocks = []
+            for img in uploaded_image_entries:
+                line = f"- {img['name']}" + (f" (salvata nel workspace: `{img['rel_path']}`)" if img["rel_path"] else "")
+                if use_sidecar_now and img.get("rel_path"):
+                    vdesc = await asyncio.to_thread(vision_sidecar.describe_image_sync, img["rel_path"], effective_prompt)
+                    if vdesc:
+                        img["vision_desc"] = vdesc
+                        line += f"\n[ANALISI VISIVA IMMAGINE (Qwen3-VL)]:\n{vdesc}"
+                if img.get("ocr_text"):
+                    line += f"\n[TESTO ESTRATTO DALL'IMMAGINE (OCR)]:\n{img['ocr_text']}"
+                img_blocks.append(line)
+            paths_note = "\n\n".join(img_blocks)
+            enriched_user_message = enriched_user_message + f"\n\n[IMMAGINI ALLEGATE DALL'UTENTE]:\n{paths_note}"
+            if is_known_text_only:
+                llm_messages.append({"role": "user", "content": enriched_user_message})
+            else:
+                user_payload_content: Any = [{"type": "text", "text": enriched_user_message}]
+                for img in uploaded_image_entries:
+                    user_payload_content.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
+                llm_messages.append({"role": "user", "content": user_payload_content})
+        else:
+            llm_messages.append({"role": "user", "content": enriched_user_message})
+
+        try:
+            if slash_meta and slash_meta.get("command") == "loop":
+                inline_sup_mode, loop_goal = supervisor_loop.parse_loop_prompt(effective_prompt)
+                async for ev in supervisor_loop.run_supervised_loop(
+                    goal=loop_goal,
+                    settings=global_settings,
+                    llama_manager=llama_manager,
+                    supervisor_mode=inline_sup_mode,
+                    access_level=agent_access_level,
+                    allow_web_search=web_search_enabled,
+                    context_window=context_window_val,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
+                ):
+                    ev_type = ev.get("type")
+                    if ev_type == "status":
+                        yield f"data: {json.dumps(ev)}\n\n"
+                    elif ev_type == "reasoning":
+                        if reasoning_effort != "off" and ev.get("text"):
+                            collected_reasoning.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "content":
+                        if ev.get("text"):
+                            collected_content.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
+                        yield f"data: {json.dumps(ev)}\n\n"
+                    elif ev_type == "agent_done":
+                        collected_tool_events = ev.get("tool_events") or []
+                        response_telemetry = ev.get("telemetry")
+            elif run_with_tools:
+                async for ev in pc_agent.stream_agent_chat(
+                    server_url=llm_target["v1_url"],
+                    model_id=model_id,
+                    messages=llm_messages,
+                    temperature=temperature,
+                    max_tokens=max(max_tokens, 8192) if context_window_val >= 24576 else max_tokens,
+                    reasoning_effort=llama_reasoning_effort if (reasoning_effort != "off" and llm_target["is_local_llama"]) else None,
+                    allow_web_search=web_search_enabled,
+                    access_level=agent_access_level,
+                    context_window=context_window_val,
+                    max_steps=pc_agent.MAX_AGENT_STEPS,
+                    web_focus=is_web_focus,
+                    extra_headers=llm_target["headers"],
+                ):
+                    ev_type = ev.get("type")
+                    if ev_type == "reasoning":
+                        if reasoning_effort != "off" and ev.get("text"):
+                            collected_reasoning.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "content":
+                        if ev.get("text"):
+                            collected_content.append(ev["text"])
+                            yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
+                        yield f"data: {json.dumps(ev)}\n\n"
+                    elif ev_type == "agent_done":
+                        collected_tool_events = ev.get("tool_events") or []
+                        response_telemetry = ev.get("telemetry")
+            else:
+                payload: Dict[str, Any] = {
+                    "model": model_id,
+                    "messages": llm_messages,
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                }
+                if llm_target["is_local_llama"]:
+                    payload["reasoning_effort"] = llama_reasoning_effort
+                if chat_kwargs:
+                    payload["chat_template_kwargs"] = chat_kwargs
+
+                async with httpx.AsyncClient(timeout=180.0) as client:
+                    stream_ctx = client.stream(
+                        "POST",
+                        f"{llm_target['v1_url']}/chat/completions",
+                        json=payload,
+                        headers=llm_target["headers"],
+                    )
+                    response = await stream_ctx.__aenter__()
+                    if response.status_code in (400, 422) and isinstance(llm_messages[-1].get("content"), list):
+                        await stream_ctx.__aexit__(None, None, None)
+                        import vision_sidecar
+                        extra_vis_blocks = []
+                        if vision_sidecar.is_vision_sidecar_available():
+                            for img in uploaded_image_entries:
+                                if not img.get("vision_desc") and img.get("rel_path"):
+                                    vdesc = await asyncio.to_thread(vision_sidecar.describe_image_sync, img["rel_path"], effective_prompt)
+                                    if vdesc:
+                                        img["vision_desc"] = vdesc
+                                        extra_vis_blocks.append(f"[ANALISI VISIVA IMMAGINE (Qwen3-VL) per {img['name']}]:\n{vdesc}")
+                        extra_vis_str = ("\n\n" + "\n\n".join(extra_vis_blocks)) if extra_vis_blocks else ""
+                        fallback_msgs = list(llm_messages)
+                        fallback_msgs[-1] = {
+                            "role": "user",
+                            "content": enriched_user_message + extra_vis_str + "\n[Nota di sistema: il modello attivo è solo testo — usa l'ANALISI VISIVA IMMAGINE (Qwen3-VL) e/o il TESTO ESTRATTO DALL'IMMAGINE (OCR) forniti sopra per rispondere con precisione su foto, paesaggi, oggetti e schermate.]",
+                        }
+                        payload["messages"] = fallback_msgs
+                        stream_ctx = client.stream(
+                            "POST",
+                            f"{llm_target['v1_url']}/chat/completions",
+                            json=payload,
+                            headers=llm_target["headers"],
+                        )
+                        response = await stream_ctx.__aenter__()
+                    try:
+                        if response.status_code != 200:
+                            err_text = await response.aread()
+                            yield f"data: {json.dumps({'type': 'error', 'error': f'HTTP {response.status_code}: {err_text.decode()}'})}\n\n"
+                            return
+
+                        async for line in response.aiter_lines():
+                            if not line:
+                                continue
+                            if line.startswith("data: "):
+                                raw_data = line[6:].strip()
+                                if raw_data == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(raw_data)
+                                    timings = chunk.get("timings")
+                                    if isinstance(timings, dict):
+                                        if timings.get("predicted_n"):
+                                            non_agent_comp_tokens = int(timings["predicted_n"])
+                                        if timings.get("prompt_n"):
+                                            non_agent_prompt_tokens = int(timings["prompt_n"])
+                                        if timings.get("predicted_per_second"):
+                                            non_agent_tps = round(float(timings["predicted_per_second"]), 1)
+                                    usage = chunk.get("usage")
+                                    if isinstance(usage, dict):
+                                        if usage.get("completion_tokens") and non_agent_comp_tokens == 0:
+                                            non_agent_comp_tokens = int(usage["completion_tokens"])
+                                        if usage.get("prompt_tokens") and non_agent_prompt_tokens == 0:
+                                            non_agent_prompt_tokens = int(usage["prompt_tokens"])
+
+                                    choices = chunk.get("choices", [])
+                                    if choices:
+                                        delta = choices[0].get("delta", {})
+                                        if reasoning_effort != "off":
+                                            reasoning_piece = delta.get("reasoning_content")
+                                            if reasoning_piece:
+                                                if first_tok_t is None:
+                                                    first_tok_t = round(time.perf_counter() - stream_start_t, 2)
+                                                collected_reasoning.append(reasoning_piece)
+                                                yield f"data: {json.dumps({'type': 'reasoning', 'delta': reasoning_piece})}\n\n"
+
+                                        content_piece = delta.get("content")
+                                        if content_piece:
+                                            if first_tok_t is None:
+                                                first_tok_t = round(time.perf_counter() - stream_start_t, 2)
+                                            collected_content.append(content_piece)
+                                            yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
+                                except Exception:
+                                    pass
+                    finally:
+                        await stream_ctx.__aexit__(None, None, None)
+
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+
+        finally:
+            full_text = "".join(collected_content).strip()
+            if reasoning_effort == "off":
+                full_text = re.sub(r'<think>.*?</think>', '', full_text, flags=re.DOTALL).strip()
+                full_reasoning = None
+            else:
+                full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
+
+            if response_telemetry is None:
+                dur_s = round(max(0.05, time.perf_counter() - stream_start_t), 2)
+                if non_agent_comp_tokens == 0:
+                    est_chars = len(full_text) + len(full_reasoning or "")
+                    non_agent_comp_tokens = max(1, est_chars // 4) if est_chars else 0
+                tps_val = non_agent_tps if non_agent_tps is not None else round(non_agent_comp_tokens / max(0.1, dur_s), 1)
+                response_telemetry = {
+                    "duration_s": dur_s,
+                    "ttft_s": first_tok_t,
+                    "completion_tokens": non_agent_comp_tokens,
+                    "prompt_tokens": non_agent_prompt_tokens,
+                    "tokens_per_sec": tps_val,
+                }
+
+            if full_text or full_reasoning or collected_tool_events:
+                add_message(
+                    conv_id,
+                    role="assistant",
+                    content=full_text,
+                    reasoning_content=full_reasoning,
+                    model=model_id,
+                    tool_events=collected_tool_events or None,
+                    telemetry=response_telemetry,
+                )
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry, 'model': model_id})}\n\n"
+
+            if memory_enabled and full_text and not is_worker_role():
+                asyncio.create_task(
+                    memory_manager.extract_and_store_memories_async(
+                        conv_id=conv_id,
+                        conv_title=conv.get("title") or "Chat",
+                        project_id=proj_id,
+                        project_name=proj_name,
+                        user_message=req.message,
+                        assistant_message=full_text,
+                        server_url=llama_manager.server_url,
+                        model_id=model_id,
+                    )
+                )
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+# --- SEZIONE MEDIA & GENERAZIONE IMMAGINI (MULTI-MODELLO: QWEN-IMAGE 2.1, FLUX, KREA) ---
+

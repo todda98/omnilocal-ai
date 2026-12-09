@@ -39,6 +39,20 @@ def ensure_tailscale_certs() -> dict | None:
     return None
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _has_api_token() -> bool:
+    """Token presente via env OMNILOCAL_API_TOKEN o chiave 'api_token' in config.json?"""
+    if os.environ.get("OMNILOCAL_API_TOKEN", "").strip():
+        return True
+    try:
+        from config import load_config
+        return bool(str(load_config().get("api_token") or "").strip())
+    except Exception:
+        return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="OmniLocal AI Launcher")
     parser.add_argument("--host", default="0.0.0.0")
@@ -46,6 +60,30 @@ def main() -> None:
     parser.add_argument("--https", action="store_true", help="Abilita HTTPS via Tailscale cert / ./certs/")
     parser.add_argument("--reload", action="store_true")
     args = parser.parse_args()
+
+    # Sicurezza: se il server è esposto su LAN/Tailscale (host non-localhost) il token API
+    # è obbligatorio, altrimenti le restano aperte a chi raggiunge la porta.
+    # Override esplicito: OMNILOCAL_INSECURE_LAN=1 (sconsigliato).
+    if args.host not in LOCAL_HOSTS and not _has_api_token():
+        if os.environ.get("OMNILOCAL_INSECURE_LAN", "").strip() == "1":
+            print(
+                "[SICUREZZA] ATTENZIONE: il server è esposto su "
+                f"{args.host} SENZA token API (OMNILOCAL_INSECURE_LAN=1). "
+                "Chiunque sulla rete può usare chat, modelli e workspace.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "[SICUREZZA] Rifiuto di avviare: host "
+                f"'{args.host}' non è localhost e nessun token API è configurato.\n"
+                "  Opzioni:\n"
+                "    1) imposta un token:  $env:OMNILOCAL_API_TOKEN = 'una-stringa-segreta'\n"
+                "       oppure aggiungi \"api_token\": \"...\" in backend/config.json\n"
+                "    2) usa --host 127.0.0.1 per restare in locale\n"
+                "    3) override consapevole: $env:OMNILOCAL_INSECURE_LAN = '1'",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
     certs = ensure_tailscale_certs() if args.https else get_https_cert_paths()
     kwargs = {"host": args.host, "port": args.port, "reload": args.reload}

@@ -1,0 +1,165 @@
+"""Router: generazione immagini diffusion, galleria, LoRA e prompt enhancement."""
+import logging
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from media_engine import (
+    AVAILABLE_IMAGE_MODELS,
+    MEDIA_DIR,
+    cancel_media_job,
+    get_gallery_list,
+    get_job_status,
+    get_models_with_cache_status,
+    list_available_loras,
+    register_custom_image_model,
+    remove_gallery_item,
+    start_image_generation,
+)
+from prompt_enhancer import ENHANCER_SYSTEM_PROMPT, strip_reasoning
+from server_core import get_active_llama_url
+
+logger = logging.getLogger("unsloth_phone")
+router = APIRouter()
+
+class ImageGenerateRequest(BaseModel):
+    prompt: str
+    model_id: Optional[str] = "FLUX.2-klein-9B"
+    aspect_ratio: Optional[str] = "1:1"
+    steps: Optional[int] = None
+    guidance: Optional[float] = None
+    seed: Optional[int] = None
+    input_image: Optional[str] = None
+    denoise: Optional[float] = None
+    lora: Optional[str] = None
+    lora_scale: Optional[float] = None
+
+@router.get("/api/media/models")
+def api_get_media_models():
+    """Elenco modelli di generazione immagini disponibili con stato cache locale."""
+    return {"models": get_models_with_cache_status()}
+
+class CustomImageModelRequest(BaseModel):
+    repo_id: str
+    est_gb: Optional[float] = 7.0
+    arch: Optional[str] = "Diffusers"
+    is_turbo: Optional[bool] = False
+
+@router.post("/api/media/custom-models")
+def api_register_custom_image_model(req: CustomImageModelRequest):
+    if not req.repo_id or "/" not in req.repo_id:
+        raise HTTPException(status_code=400, detail="Specifica un repository HF valido (es. org/modello).")
+    return register_custom_image_model(
+        repo_id=req.repo_id,
+        est_gb=req.est_gb or 7.0,
+        arch=req.arch or "Diffusers",
+        is_turbo=bool(req.is_turbo),
+    )
+
+@router.get("/api/media/loras")
+def api_get_media_loras():
+    """Elenco file LoRA (.safetensors) scoperti localmente."""
+    return {"loras": list_available_loras()}
+
+@router.get("/api/media/status")
+def api_get_media_status():
+    """Stato in tempo reale della generazione o swap VRAM."""
+    return get_job_status()
+
+class EnhancePromptRequest(BaseModel):
+    prompt: str
+    target_model: Optional[str] = "generic"
+
+@router.post("/api/media/enhance-prompt")
+async def api_enhance_prompt(req: EnhancePromptRequest):
+    """Espande e arricchisce un prompt semplice usando il server LLM locale (zero dipendenze ComfyUI)."""
+    if not req.prompt or not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
+
+    try:
+        llama_url = await get_active_llama_url()
+        payload = {
+            "messages": [
+                {"role": "system", "content": ENHANCER_SYSTEM_PROMPT},
+                {"role": "user", "content": f"TARGET ENGINE: {req.target_model or 'qwen-image-2.1'}\nIDEA:\n{req.prompt.strip()}"},
+            ],
+            "temperature": 0.4,
+            "max_tokens": 220,
+            "stream": False,
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(f"{llama_url}/v1/chat/completions", json=payload)
+            if resp.status_code == 200:
+                raw = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+                cleaned = strip_reasoning(raw)
+                if cleaned:
+                    return {"success": True, "enhanced_prompt": cleaned}
+    except Exception as e:
+        logger.debug(f"Enhance prompt via LLM non riuscito, uso fallback: {e}")
+
+    return {
+        "success": True,
+        "enhanced_prompt": f"A photograph of {req.prompt.strip()}, natural lighting, 35mm lens, crisp focus, rich surface textures, balanced composition"
+    }
+
+@router.post("/api/media/cancel")
+def api_cancel_media():
+    """Annulla la generazione o il download in corso e resetta lo stato."""
+    return cancel_media_job()
+
+@router.post("/api/media/generate")
+async def api_generate_image(req: ImageGenerateRequest):
+    """Avvia la generazione o modifica di un'immagine con il modello selezionato."""
+    if not req.prompt or not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
+    res = await start_image_generation(
+        prompt=req.prompt.strip(),
+        model_id=req.model_id or "FLUX.2-klein-9B",
+        aspect_ratio=req.aspect_ratio or "1:1",
+        steps=req.steps,
+        guidance=req.guidance,
+        seed=req.seed,
+        input_image=req.input_image,
+        denoise=req.denoise,
+        lora=req.lora,
+        lora_scale=req.lora_scale,
+    )
+    return res
+
+@router.get("/api/media/gallery")
+def api_get_media_gallery():
+    """Recupera la galleria delle immagini generate localmente."""
+    return {"images": get_gallery_list()}
+
+@router.delete("/api/media/gallery/{img_id}")
+def api_delete_media_image(img_id: str):
+    """Cancella un'immagine dalla galleria locale."""
+    success = remove_gallery_item(img_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Immagine non trovata.")
+    return {"success": True}
+
+@router.get("/api/media/file/{filename}")
+def api_serve_media_file(filename: str):
+    """Serve il file immagine generato o di input in modo sicuro contro path traversal."""
+    safe_name = os.path.basename(filename)
+    if not safe_name or safe_name != filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Nome file non valido.")
+
+    media_root = MEDIA_DIR.resolve()
+    file_path = (MEDIA_DIR / safe_name).resolve()
+    if not file_path.is_file():
+        file_path = (MEDIA_DIR / "inputs" / safe_name).resolve()
+    try:
+        file_path.relative_to(media_root)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Accesso al percorso negato.")
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File immagine non trovato.")
+    return FileResponse(str(file_path))
+
