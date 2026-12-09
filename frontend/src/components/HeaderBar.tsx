@@ -128,9 +128,9 @@ export function HeaderBar({
                         ? 'bg-emerald-600/15 text-emerald-800 font-semibold'
                         : 'text-zinc-600 hover:text-zinc-900'
                     }`}
-                    title={strataInstances.length ? `Strata rilevato (${strataInstances[0].model_id})` : 'Usa server API Strata locale'}
+                    title={strataInstances.length ? `Strata rilevato (${strataInstances[0].model_id})${strataInstances[0].supports_vision ? ' · Vision nativa attiva' : ''}` : 'Usa server API Strata locale'}
                   >
-                    Strata{strataInstances.length ? ' ●' : ''}
+                    Strata{strataInstances.length ? ' ●' : ''}{strataInstances[0]?.supports_vision ? ' 👁️' : ''}
                   </button>
                   <button
                     type="button"

@@ -50,11 +50,44 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+def _extract_flag_int(args_list: List[Any], flag_names: Tuple[str, ...]) -> Optional[int]:
+    a = [str(x) for x in (args_list or [])]
+    for flag in flag_names:
+        if flag in a:
+            idx = a.index(flag)
+            if idx + 1 < len(a):
+                try:
+                    return int(a[idx + 1])
+                except ValueError:
+                    pass
+    return None
+
+
 def detect_strata_instances() -> List[Dict[str, Any]]:
     """Rileva automaticamente le istanze Strata attive e le configurazioni native locali su Windows."""
     home = Path.home()
-    ready_dir = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local")) / "Strata" / "runtime"
+    local_app_data = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+    ready_dir = local_app_data / "Strata" / "runtime"
+    procs_dir = local_app_data / "Strata" / "procs"
     instances_dir = home / ".strata" / "data" / "native-instances"
+
+    vision_parent_pids = set()
+    engine_cmds_by_parent: Dict[int, List[str]] = {}
+    if procs_dir.is_dir():
+        for pf in glob.glob(str(procs_dir / "*.json")):
+            try:
+                pdata = json.loads(Path(pf).read_text(encoding="utf-8", errors="ignore"))
+                ppid = int(pdata.get("pid") or 0)
+                if not _pid_alive(ppid):
+                    continue
+                role = str(pdata.get("role") or "").strip().lower()
+                parent_pid = int((pdata.get("parent") or {}).get("pid") or 0)
+                if role == "vision" and parent_pid > 0:
+                    vision_parent_pids.add(parent_pid)
+                elif role == "engine" and parent_pid > 0:
+                    engine_cmds_by_parent[parent_pid] = [str(x) for x in (pdata.get("cmd") or [])]
+            except Exception:
+                pass
 
     native_by_port: Dict[int, Dict[str, Any]] = {}
     native_by_model: Dict[str, Dict[str, Any]] = {}
@@ -92,6 +125,18 @@ def detect_strata_instances() -> List[Dict[str, Any]]:
                     continue
                 seen_urls.add(api_url)
                 cfg = native_by_port.get(port) or native_by_model.get(model_id) or {}
+                eng_cmd = engine_cmds_by_parent.get(pid) or []
+                cfg_args = [str(x) for x in (cfg.get("args") or [])]
+                parsed_ctx = (
+                    _extract_flag_int(eng_cmd, ("--max-context", "--max-ctx"))
+                    or _extract_flag_int(cfg_args, ("--max-context", "--max-ctx"))
+                    or (262144 if "--max-ctx" in cfg_args else 65536)
+                )
+                has_native_vision = (
+                    (pid in vision_parent_pids)
+                    or ("--vision" in eng_cmd)
+                    or ("--vision" in cfg_args and bool(cfg.get("vision")))
+                )
                 discovered.append({
                     "api_url": api_url,
                     "v1_url": _normalize_v1_url(api_url),
@@ -102,7 +147,8 @@ def detect_strata_instances() -> List[Dict[str, Any]]:
                     "api_state": api_state or "ready",
                     "model_state": str(rdata.get("model_state") or "ready"),
                     "api_key": str(cfg.get("api_key") or "").strip(),
-                    "max_ctx": 262144 if "--max-ctx" in (cfg.get("args") or []) else 65536,
+                    "max_ctx": parsed_ctx,
+                    "supports_vision": bool(has_native_vision),
                     "alive": True,
                 })
             except Exception:
@@ -182,6 +228,7 @@ def resolve_active_llm_target(
             "headers": _build_api_headers(v1_url, api_key),
             "model_id": model_id,
             "label": f"Strata · {model_id}",
+            "supports_vision": bool(inst and inst.get("supports_vision")),
             "configured": bool(v1_url and (inst or manual_url)),
             "online_hint": bool(inst and inst.get("alive")),
         }
@@ -203,6 +250,7 @@ def resolve_active_llm_target(
             "headers": _build_api_headers(v1_url, api_key),
             "model_id": model_id,
             "label": f"{preset_name.capitalize()} · {model_id}",
+            "supports_vision": None,
             "configured": bool(v1_url and model_id),
             "online_hint": bool(v1_url and model_id and (api_key or "127.0.0.1" in v1_url or "localhost" in v1_url)),
         }
@@ -216,6 +264,7 @@ def resolve_active_llm_target(
         "headers": {"Content-Type": "application/json"},
         "model_id": (requested_model or settings_dict.get("default_chat_model") or "local-model").strip(),
         "label": "Locale GPU (llama.cpp)",
+        "supports_vision": bool((llama_manager.current_model_info or {}).get("mmproj")) if llama_manager.check_health() else None,
         "configured": True,
         "online_hint": False,
     }

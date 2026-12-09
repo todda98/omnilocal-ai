@@ -108,6 +108,7 @@ export interface StrataInstance {
   api_state: string;
   model_state: string;
   max_ctx: number;
+  supports_vision?: boolean;
   alive: boolean;
 }
 
@@ -119,6 +120,7 @@ export interface ServerStatus {
   gpu: GpuStatus;
   llm_provider?: 'local' | 'strata' | 'api';
   provider_label?: string;
+  supports_vision?: boolean | null;
   autoload_on_startup?: 'on' | 'off';
   strata_instances?: StrataInstance[];
   tailscale_ip: string | null;

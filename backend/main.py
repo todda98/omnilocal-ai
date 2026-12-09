@@ -388,6 +388,7 @@ async def get_status():
         "context_size": context_size,
         "llm_provider": target["provider"],
         "provider_label": target["label"],
+        "supports_vision": target.get("supports_vision"),
         "autoload_on_startup": cfg.get("autoload_on_startup", "off"),
         "strata_instances": strata_summary,
         "gpu": gpu,
@@ -1528,11 +1529,12 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if text_attachment_blocks:
             enriched_user_message = enriched_user_message + "\n\n" + "\n\n".join(text_attachment_blocks)
         if uploaded_image_entries:
-            is_known_text_only = bool(
-                llm_target.get("is_strata")
-                or (llm_target.get("is_local_llama") and not (llama_manager.current_model_info or {}).get("mmproj"))
-            )
+            supports_vision_flag = llm_target.get("supports_vision")
+            is_known_text_only = (supports_vision_flag is False)
             import vision_sidecar
+            if supports_vision_flag is True:
+                # Il modello attivo ha visione nativa (es. Strata con strata-vision o GGUF con mmproj): libera l'eventuale sidecar 8089
+                await asyncio.to_thread(vision_sidecar.stop_vision_sidecar)
             use_sidecar_now = is_known_text_only and vision_sidecar.is_vision_sidecar_available()
             img_blocks = []
             for img in uploaded_image_entries:
