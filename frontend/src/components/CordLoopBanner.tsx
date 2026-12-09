@@ -9,6 +9,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
 
 export interface CordLoopMessage {
@@ -54,6 +55,8 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
   const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
+  const [fetchedAtSec, setFetchedAtSec] = useState<number>(0);
+  const [dismissedLoopId, setDismissedLoopId] = useState<string | null>(null);
 
   const resolveUrl = useCallback(
     (path: string) => (getApi ? getApi(path) : path),
@@ -67,10 +70,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
       if (!res.ok) return;
       const data: CordLoopSnapshot = await res.json();
       setSnapshot(data);
-      const st = (data.status || '').toUpperCase();
-      if (st.startsWith('WAITING_') || st === 'RUNNING') {
-        setExpanded(true);
-      }
+      setFetchedAtSec(Date.now() / 1000);
     } catch {
       // ignora errori di rete transitori durante polling
     } finally {
@@ -92,8 +92,10 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   const hasReplyForPending = loopMessages.some(
     m => m.role === 'supervisor_reply' && m.id.toUpperCase() === expectedReplyId.toUpperCase(),
   );
-  const isWaitingSupervisor = statusUpper.startsWith('WAITING_') && !hasReplyForPending;
-  const isRunning = statusUpper === 'RUNNING' || (statusUpper.startsWith('WAITING_') && hasReplyForPending);
+  const ageSec = snapshot?.updated_ts && fetchedAtSec > 0 ? Math.max(0, fetchedAtSec - snapshot.updated_ts) : 0;
+  const isFresh = isStreaming || ageSec < 900;
+  const isWaitingSupervisor = statusUpper.startsWith('WAITING_') && !hasReplyForPending && isFresh;
+  const isRunning = isFresh && (statusUpper === 'RUNNING' || (statusUpper.startsWith('WAITING_') && hasReplyForPending));
   const isActive = isWaitingSupervisor || isRunning;
 
   useEffect(() => {
@@ -105,7 +107,8 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   }, [isStreaming, isActive, fetchLatest]);
 
   if (!snapshot?.has_loop) return null;
-  if (!hasLoopInChat && !isActive && loopMessages.length === 0) {
+  if (dismissedLoopId && snapshot.loop_id === dismissedLoopId && !isStreaming) return null;
+  if (!hasLoopInChat && !isActive) {
     return null;
   }
 
@@ -143,40 +146,43 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
   let badgeLabel = 'Completato';
   if (isWaitingSupervisor) {
     badgeClass = 'bg-amber-50 text-amber-800 border-amber-200';
-    badgeLabel = `In attesa Supervisore (${snapshot.pending_help_id || 'H?'})`;
+    badgeLabel = `Attesa ${snapshot.pending_help_id || 'H?'}`;
   } else if (isRunning) {
     badgeClass = 'bg-blue-50 text-blue-700 border-blue-200';
-    badgeLabel = 'Worker in esecuzione';
+    badgeLabel = 'Worker attivo';
+  } else if (statusUpper.startsWith('WAITING_')) {
+    badgeClass = 'bg-zinc-100 text-zinc-700 border-zinc-300';
+    badgeLabel = 'In pausa';
   } else if (statusUpper.startsWith('BLOCKED')) {
     badgeClass = 'bg-red-50 text-red-700 border-red-200';
-    badgeLabel = 'Bloccato (Max correzioni)';
+    badgeLabel = 'Bloccato';
   }
 
   return (
-    <div className="px-3 sm:px-6 pt-1 pb-1 shrink-0">
-      <div className="max-w-3xl mx-auto rounded-2xl bg-white border border-[#E2DDD4] shadow-2xs overflow-hidden">
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-[#FBF9F5] border-b border-[#EFECE6]">
+    <div className="relative px-3 sm:px-6 pt-0.5 pb-1 shrink-0 z-20">
+      <div className="max-w-3xl mx-auto rounded-xl bg-white border border-[#E2DDD4] shadow-2xs overflow-hidden">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#FBF9F5]">
           <button
             type="button"
             onClick={() => setExpanded(v => !v)}
-            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
           >
             <MessageSquare className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-            <span className="text-xs font-semibold text-zinc-900 truncate">
-              Cord.md Loop
+            <span className="text-[11.5px] font-semibold text-zinc-900 truncate">
+              Cord.md
             </span>
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium shrink-0 ${badgeClass}`}>
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-medium shrink-0 ${badgeClass}`}>
               {isRunning && <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />}
               {isWaitingSupervisor && <Clock className="h-2.5 w-2.5" />}
-              {!isActive && !statusUpper.startsWith('BLOCKED') && <CheckCircle2 className="h-2.5 w-2.5" />}
+              {!isActive && !statusUpper.startsWith('BLOCKED') && !statusUpper.startsWith('WAITING_') && <CheckCircle2 className="h-2.5 w-2.5" />}
               {statusUpper.startsWith('BLOCKED') && <ShieldAlert className="h-2.5 w-2.5" />}
               <span>{badgeLabel}</span>
             </span>
             <span className="hidden sm:inline text-[11px] text-zinc-500 truncate">
-              Round {snapshot.worker_rounds ?? 0} · Help {loopMessages.filter(m => m.role === 'worker_help').length} · Reply {loopMessages.filter(m => m.role === 'supervisor_reply').length}
+              R{snapshot.worker_rounds ?? 0} · H{loopMessages.filter(m => m.role === 'worker_help').length}/R{loopMessages.filter(m => m.role === 'supervisor_reply').length}
             </span>
           </button>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => void fetchLatest(true)}
@@ -193,11 +199,26 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
             >
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
+            {!isStreaming && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(false);
+                  setDismissedLoopId(snapshot.loop_id || 'dismissed');
+                }}
+                title="Nascondi barra loop"
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
+      </div>
 
-        {expanded && (
-          <div className="p-3.5 space-y-3 text-xs text-zinc-700 max-h-80 overflow-y-auto bg-white">
+      {expanded && (
+        <div className="absolute left-3 right-3 sm:left-6 sm:right-6 top-full mt-1 z-30">
+          <div className="max-w-3xl mx-auto p-3.5 space-y-3 text-xs text-zinc-700 max-h-[55vh] overflow-y-auto bg-white rounded-2xl border border-[#E2DDD4] shadow-xl">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl p-2.5">
               <div className="truncate">
                 <span className="text-zinc-500">Worker:</span>{' '}
@@ -295,8 +316,8 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
               </div>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
