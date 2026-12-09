@@ -618,6 +618,34 @@ def _resolve_workspace_safe(raw_path: str) -> tuple[Path, str]:
     root = pc_agent.DEFAULT_CWD.resolve()
     cand = Path(cleaned)
     target = cand.resolve() if cand.is_absolute() else (root / cleaned.lstrip("/")).resolve()
+    if (not target.exists() or not target.is_file()) and "/" not in cleaned.lstrip("/"):
+        req_name = Path(cleaned).name
+        req_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(req_name).stem).strip("_").lower()
+        req_ext = Path(req_name).suffix.lower()
+        if req_stem:
+            search_dirs = [root / "scratch" / "_uploads", root / "scratch" / "_previews"]
+            matches = []
+            for sdir in search_dirs:
+                if sdir.exists() and sdir.is_dir():
+                    for f in sdir.iterdir():
+                        if not f.is_file():
+                            continue
+                        if req_ext and f.suffix.lower() != req_ext:
+                            continue
+                        tail_stem = re.sub(r"^\d{8}_\d{6}_\d+_", "", f.stem).lower()
+                        if (
+                            f.name.lower() == req_name.lower()
+                            or tail_stem == req_stem
+                            or (len(tail_stem) >= 16 and req_stem.startswith(tail_stem))
+                            or (len(req_stem) >= 16 and tail_stem.startswith(req_stem[:32]))
+                        ):
+                            try:
+                                matches.append((f.stat().st_mtime, f))
+                            except OSError:
+                                matches.append((0.0, f))
+            if matches:
+                matches.sort(key=lambda x: x[0], reverse=True)
+                target = matches[0][1].resolve()
     try:
         rel = target.relative_to(root).as_posix()
     except ValueError:
@@ -650,7 +678,7 @@ def _save_data_url_upload(data_url: str, orig_name: str) -> Optional[str]:
     mime_t, b64_payload = m.group(1).lower(), m.group(2)
     ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/svg+xml": ".svg"}
     ext = ext_map.get(mime_t, ".png")
-    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(orig_name or "image").stem)[:36].strip("_") or "upload"
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(orig_name or "image").stem)[:64].strip("_") or "upload"
     ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:20]
     up_dir = pc_agent.DEFAULT_CWD / "scratch" / "_uploads"
     up_dir.mkdir(parents=True, exist_ok=True)
@@ -1214,14 +1242,18 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     for att in (req.attachments or [])[:6]:
         if att.kind == "image" and att.data_url:
             saved_rel = None
+            ocr_text = ""
             try:
                 saved_rel = _save_data_url_upload(att.data_url, att.name)
+                if saved_rel:
+                    ocr_text = await asyncio.to_thread(pc_agent.extract_image_ocr_sync, saved_rel)
             except Exception:
-                saved_rel = None
+                saved_rel = saved_rel or None
             uploaded_image_entries.append({
                 "name": att.name,
                 "data_url": att.data_url,
                 "rel_path": saved_rel or "",
+                "ocr_text": ocr_text,
             })
             if saved_rel:
                 user_db_suffixes.append(f"![{att.name}](/api/workspace/raw/{saved_rel})")
@@ -1496,10 +1528,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         if text_attachment_blocks:
             enriched_user_message = enriched_user_message + "\n\n" + "\n\n".join(text_attachment_blocks)
         if uploaded_image_entries:
-            paths_note = "\n".join(
-                f"- {img['name']}" + (f" (salvata nel workspace: `{img['rel_path']}`)" if img["rel_path"] else "")
-                for img in uploaded_image_entries
-            )
+            img_blocks = []
+            for img in uploaded_image_entries:
+                line = f"- {img['name']}" + (f" (salvata nel workspace: `{img['rel_path']}`)" if img["rel_path"] else "")
+                if img.get("ocr_text"):
+                    line += f"\n[TESTO ESTRATTO DALL'IMMAGINE (OCR)]:\n{img['ocr_text']}"
+                img_blocks.append(line)
+            paths_note = "\n\n".join(img_blocks)
             enriched_user_message = enriched_user_message + f"\n\n[IMMAGINI ALLEGATE DALL'UTENTE]:\n{paths_note}"
             user_payload_content: Any = [{"type": "text", "text": enriched_user_message}]
             for img in uploaded_image_entries:
@@ -1595,7 +1630,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         fallback_msgs = list(llm_messages)
                         fallback_msgs[-1] = {
                             "role": "user",
-                            "content": enriched_user_message + "\n[Nota: immagine allegata non supportata in input vision dal modello attivo]",
+                            "content": enriched_user_message + "\n[Nota di sistema: il modello attivo è solo testo e non supporta input vision diretti. Analizza comunque l'immagine usando il blocco `[TESTO ESTRATTO DALL'IMMAGINE (OCR)]` già fornito sopra (o il tool `ocr_image` se in modalità agente) senza dire che non puoi leggere screenshot.]",
                         }
                         payload["messages"] = fallback_msgs
                         stream_ctx = client.stream(

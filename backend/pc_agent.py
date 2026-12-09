@@ -926,6 +926,56 @@ def _tool_browser_inspect_sync(
     return json.dumps(out, ensure_ascii=False, indent=2)
 
 
+def extract_image_ocr_sync(image_path: str) -> str:
+    """Estrae testo da uno screenshot/immagine tramite Windows.Media.Ocr nativo (0 MB VRAM)."""
+    raw_p = (image_path or "").strip().strip('"').strip("'")
+    if not raw_p:
+        return ""
+    resolved = _resolve_path(raw_p)
+    if not resolved.exists() or not resolved.is_file():
+        return ""
+    if not IS_WINDOWS:
+        return ""
+    ps_script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime\n"
+        "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]\n"
+        "function Await($WinRtTask, $ResultType) { $m = $asTaskGeneric.MakeGenericMethod($ResultType); $t = $m.Invoke($null, @($WinRtTask)); $t.Wait(-1) | Out-Null; $t.Result }\n"
+        "[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null\n"
+        "[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null\n"
+        "[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null\n"
+        "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:OMNI_OCR_IMG)) ([Windows.Storage.StorageFile])\n"
+        "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])\n"
+        "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])\n"
+        "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])\n"
+        "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()\n"
+        "$ocr = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])\n"
+        "($ocr.Lines | ForEach-Object { $_.Text }) -join \"`n\"\n"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=12,
+            env={**os.environ, "OMNI_OCR_IMG": str(resolved)},
+        )
+        if res.returncode == 0:
+            return _truncate((res.stdout or "").strip(), 4500)
+    except Exception:
+        pass
+    return ""
+
+
+def _tool_ocr_image(path: str) -> str:
+    txt = extract_image_ocr_sync(path)
+    if not txt:
+        return f"Nessun testo leggibile trovato o OCR non disponibile per: {path}"
+    return f"Testo estratto via OCR da `{path}`:\n{txt}"
+
+
 def _tool_fetch_url_sync(url: str) -> str:
     target = (url or "").strip()
     if not (target.startswith("http://") or target.startswith("https://")):
@@ -1210,6 +1260,20 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                     "save_screenshot": {"type": "boolean", "description": "Save a PNG screenshot under scratch/_previews/ (default true)."},
                 },
                 "required": ["target"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ocr_image",
+            "description": "Extract readable text from an image/screenshot file (PNG/JPG/WebP) using zero-VRAM system OCR.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path to the image file (e.g. 'scratch/_uploads/...png')."}
+                },
+                "required": ["path"],
             },
         },
     },
@@ -1526,6 +1590,8 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
             args.get("wait_ms", 1200),
             bool(args.get("save_screenshot", True)),
         )
+    if name == "ocr_image":
+        return await asyncio.to_thread(_tool_ocr_image, str(args.get("path", "")))
     if name == "save_memory":
         def _do_save():
             res = memory_manager.store_memory(
@@ -1868,7 +1934,7 @@ async def stream_agent_chat(
                             for m in working_messages:
                                 if isinstance(m.get("content"), list):
                                     parts_txt = [str(p.get("text", "")) for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"]
-                                    m["content"] = ("\n".join(parts_txt).strip() + "\n[Nota: immagine allegata non supportata in input vision da questo modello solo-testo]").strip()
+                                    m["content"] = ("\n".join(parts_txt).strip() + "\n[Nota: questo engine LLM non supporta input pixel vision diretto — usa il TESTO ESTRATTO VIA OCR sopra se presente.]").strip()
                             retry_after_compact = True
                         else:
                             yield {"type": "content", "text": f"\n[Errore Agent LLM ({resp.status_code})]: {err_msg}"}

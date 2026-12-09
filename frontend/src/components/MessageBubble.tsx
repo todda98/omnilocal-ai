@@ -9,6 +9,20 @@ import { ToolTraceList } from './ToolTraceList';
 const WORKSPACE_FILE_RE =
   /^(?:file:\/\/\/|[a-zA-Z]:[/\\]|scratch\/|backend\/|frontend\/|agent-loop\/|chrome-extension\/)?[^\s"'<>]+?\.(html?|png|jpe?g|webp|gif|svg|py|tsx?|jsx?|css|json|md|txt|csv|sql|yaml|yml|sh|ps1)$/i;
 
+function safeMarkdownUrlTransform(url: string): string {
+  const trimmed = (url || '').trim();
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
 interface MessageBubbleProps {
   msg: Message;
   settings: GlobalSettings;
@@ -45,6 +59,7 @@ export function MessageBubble({
         <div className="max-w-[85%] md:max-w-[75%] rounded-3xl rounded-br-md px-5 py-3 text-[15px] leading-relaxed bg-[#18181B] text-white shadow-xs select-text prose prose-invert max-w-none [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mt-2">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
+            urlTransform={safeMarkdownUrlTransform}
             components={{
               img({ src, alt }: any) {
                 const url = resolveUrl(String(src || ''));
@@ -100,6 +115,7 @@ export function MessageBubble({
             <div className="prose prose-zinc max-w-none break-words [overflow-wrap:anywhere] text-[15px] leading-7 text-zinc-900 select-text">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
+                urlTransform={safeMarkdownUrlTransform}
                 components={{
                   code({ inline, className, children, ...props }: any) {
                     const match = /language-(\w+)/.exec(className || '');
