@@ -1,90 +1,219 @@
-# OmniLocal AI
+# ⚡ OmniLocal AI
 
-Studio di AI ibrido: inferenza LLM locale (llama.cpp + GPU NVIDIA), generazione
-immagini, voce, modalità agent e workspace progetti — con web UI, app Android
-(APK) ed estensione Chrome, tutti collegati a un unico server Python/FastAPI.
+<p align="center">
+  <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19">
+  <img src="https://img.shields.io/badge/Android-Capacitor%208-3DDC84.svg" alt="Capacitor Android">
+  <img src="https://img.shields.io/badge/Engine-llama.cpp%20Auto--Bootstrap-orange.svg" alt="llama.cpp Auto-Bootstrap">
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome">
+  <a href="https://star-history.com/#todda98/omnilocal-ai&Date"><img src="https://img.shields.io/github/stars/todda98/omnilocal-ai?style=social" alt="GitHub Stars"></a>
+</p>
 
-## Requisiti
+<p align="center">
+  <strong>Turn your workstation GPU into your private mobile AI workstation.</strong><br>
+  Chat with large GGUF vision models, generate quantized DiT images without node graphs, search the live web with conversation context, and browse/chat with local codebases — all from your phone over LAN or Tailscale VPN.
+</p>
 
-- Windows 10/11 con **Python 3.10+** (testato con 3.12)
-- GPU NVIDIA per l'inferenza locale (facoltativa: configurabili anche provider
-  API esterni o Strata)
-- Node.js 20+ **solo** se vuoi modificare/ricompilare la UI o l'APK
+---
 
-## Avvio rapido
+## 🌟 Why OmniLocal AI?
 
-1. Doppio click su **`avvia-server.bat`** — al primo avvio crea il `.venv`
-   locale e installa le dipendenze da `backend/requirements.txt`.
-2. Apri **http://127.0.0.1:8000** nel browser.
+Most self-hosted AI tools force you to juggle separate apps and terminal commands:
+- **Chat UIs** rarely integrate headless high-res image synthesis with automatic GPU memory arbitration.
+- **Image UIs (ComfyUI / A1111)** give you complex node graphs that are painful to use on a smartphone screen.
+- **LLM Runners** often require installing external runtimes (like Ollama) or manually compiling `llama.cpp` and matching CUDA DLLs.
 
-Variante per sviluppo: `start_server.bat` è identico ma avvia il server con
-`--reload` (riavvio automatico a ogni modifica al codice backend).
+**OmniLocal AI unifies them into one mobile-first, self-hosted suite:**
 
-## Esposizione in rete e token API
+| Capability | Cloud AI | Separate Desktop Tools | ⚡ OmniLocal AI |
+| :--- | :---: | :---: | :---: |
+| **100% Private & Self-Hosted** | ❌ | ✅ | ✅ **No cloud telemetry** |
+| **Zero-Setup LLM Runtime** | N/A | Manual Ollama / build | ✅ **Auto-downloads `llama.cpp` CUDA/CPU binaries** |
+| **Mobile-First UI & Android APK** | ✅ | Rarely | ✅ **PWA + Capacitor Android + LAN/Tailscale discovery** |
+| **Single-GPU VRAM Arbiter** | N/A | Manual OOM juggling | ✅ **Auto-evicts LLM for Diffusion & pre-warms chat** |
+| **Headless Image Generation** | ✅ | Complex Node Graphs | ✅ **Pure Diffusers (`FLUX.2`, `Z-Image`, `Qwen 2.1 INT8`, `SDXL`, LoRA)** |
+| **HF Hub Live Discovery** | ❌ | Manual downloads | ✅ **Trending search + real HW fit recommender** |
+| **On-Device WebGPU + Local Code Chat** | ❌ | Desktop IDEs only | ✅ **`@mlc-ai/web-llm` on mobile + sandboxed explorer** |
 
-Il server viene avviato su `0.0.0.0:8000`. Da qui tre scenari:
+---
 
-| Scenario | Come | Quando |
-|---|---|---|
-| **Solo locale** (consigliato se usi il PC da solo) | Dalla cartella `backend`: `..\.venv\Scripts\python.exe run_server.py --host 127.0.0.1 --port 8000` | Nessun token necessario, il server non è raggiungibile dalla rete |
-| **LAN / Tailscale con token** (consigliato per telefono) | Imposta un token (vedi sotto) e avviano con `avvia-server.bat` | UI web, APK ed estensione inviano il token alle API |
-| **LAN aperta senza token** | Imposta `OMNILOCAL_INSECURE_LAN=1` prima dell'avvio (viene mostrato un warning) | Solo reti fidate; il server parte comunque |
+## 📐 Architecture Overview
 
-Senza token configurato, un avvio su `0.0.0.0` viene **rifiutato** con
-istruzioni a schermo: è il guard anti-esposizione accidentale.
+```mermaid
+flowchart TD
+    subgraph Client ["📱 Mobile & Web Client (React 19 + Tailwind v4 + Capacitor Android)"]
+        UI["Chat & Vision • Media Studio • Projects • Settings"]
+        Net["Dynamic LAN / Tailscale Auto-Discovery"]
+        UI --> Net
+    end
 
-### Generare e configurare il token
+    subgraph Server ["🖥️ Self-Hosted FastAPI Server (:8000)"]
+        API["FastAPI REST + SSE Stream + Optional Bearer Auth"]
+        Arbiter["GPU VRAM Arbiter (Auto Evict / Swap)"]
+        Bootstrap["llama.cpp Auto-Bootstrapper (GitHub Releases)"]
+        LlamaMgr["llama-server Process Manager (GGUF + mmproj Vision)"]
+        DiffEngine["Standalone Pure-Diffusers Engine (PyTorch CUDA + bitsandbytes)"]
+        MediaBoot["PyTorch CUDA + Diffusers Auto-Bootstrapper"]
+        Search["Contextual DuckDuckGo Search Engine"]
+        Proj["Sandboxed Local Projects Explorer"]
 
-```powershell
-[guid]::NewGuid().ToString('N')   # → esempio: 9f2c4a1b7e3d4c8fa6b5d0e21c9a8f73
+        API --> Arbiter
+        API --> Search
+        API --> Proj
+        Arbiter --> LlamaMgr
+        Bootstrap --> LlamaMgr
+        Arbiter --> DiffEngine
+        MediaBoot --> DiffEngine
+    end
+
+    Net -- "HTTP / SSE (LAN or Encrypted Tailscale)" --> API
 ```
 
-Poi impostalo **una** delle due vie sul server:
+---
 
-- variabile d'ambiente `OMNILOCAL_API_TOKEN`, oppure
-- `"api_token": "..."` in `backend/config.json` (copia da
-  `backend/config.example.json`; il file è gitignored, non finisce su GitHub).
+## ✨ Key Features
 
-Lo **stesso token** va poi incollato nei client:
+### 🤖 1. Zero-Install `llama.cpp` Engine & Hot Model Swapping
+- **Automatic First-Run Bootstrap:** If `llama-server` is missing, OmniLocal AI automatically fetches the matching `ggml-org/llama.cpp` CUDA or CPU release archive (including CUDA runtime libraries on Windows) into `./bin/` — no Ollama or manual builds required.
+- **Vision & Reasoning Support:** Auto-discovers `.gguf` models and `mmproj` vision projectors across Hugging Face Hub cache, `MODELS_DIR`, and local `./models/`.
+- **Dynamic Port & GPU Telemetry:** Live VRAM usage, temperature, utilization, and active model status right in the mobile header.
 
-- **Web UI**: Impostazioni → "Indirizzo Endpoint Server PC" → campo *Token API* → Salva (resta solo sul dispositivo).
-- **APK Android**: stesso campo nelle impostazioni dell'app.
-- **Estensione Chrome**: ha il proprio campo token nel sidepanel.
+### 🎨 2. 100% Standalone Diffusers Engine & GPU VRAM Arbiter
+- **Zero ComfyUI / Zero Node Graphs:** Generate and edit images via pure Hugging Face **Diffusers** (`FLUX.2 Klein 9B`, `Z-Image-Turbo`, `Qwen-Image 2.1 / Turbo INT8 ConvRot`, `SDXL-Turbo`, `Realistic-Vision V5.1`), plus automatic architecture detection for arbitrary `.safetensors` checkpoints (`diffusers` header scan) and optional `.safetensors` **LoRA** loading.
+- **Universal Low-VRAM Adaptation:** Automatic PyTorch CUDA + Diffusers + `comfy-kitchen` installation into `./engines/media_venv/`, streaming CUDA loading on `18+ GB` GPUs and `bitsandbytes` 4-bit NF4 + CPU offload on `<18 GB` GPUs.
+- **Smart Single-GPU Arbitration:** Automatically unloads the active LLM for image jobs, pre-warms chat in the background afterward, and streams SSE status heartbeats so mobile browsers never time out during VRAM swaps.
 
-## Collegare il telefono (APK)
+### 🔍 3. Live Hugging Face Hub Discovery & Hardware Fit
+- Built-in trending search bar (`/api/models/discover`) for both **GGUF** chat models and **Diffusers** image models, scoring each candidate against your live GPU VRAM / system RAM (`Optimal`, `Tight / Offload`, `Too Heavy`) with 1-click download.
+- Starter GGUF auto-download on fresh clones when no local `.gguf` exists.
 
-1. Dal browser del PC (o del telefono sulla stessa rete) apri
-   `http://<IP-PC>:8000/api/download-apk` e scarica l'APK.
-2. Sul telefono installa l'APK (consenti "origini sconosciute" se richiesto).
-3. nell'app: Impostazioni → indirizzo server (`http://<IP-PC>:8000`, oppure
-   l'IP Tailscale se sei fuori casa) → incolla il token → Salva.
+### 🌐 3. Contextual Live Web Search (Zero API Keys)
+- Built-in privacy-first DuckDuckGo web search that extracts real titles, clean URLs, and snippets.
+- **Follow-Up Awareness:** Automatically resolves follow-up pronouns and references from conversation history before searching (so asking *"Are there videos of them?"* after discussing a topic searches with the full subject context).
 
-## Configurazione
+### 📂 4. Local Codebase & Projects Assistant
+- Register local development workspaces and browse directory trees, inspect code files, and ask questions about your repository directly from your phone — protected with strict `Path.relative_to()` traversal guards and system-path allow/deny rules.
 
-Copia `backend/config.example.json` in `backend/config.json` e modifica i
-campi (percorso modelli, database, dispositivo, porte…). `config.json` è
-escluso dal versioning.
+### 📱 5. Built for Mobile, WebGPU & Tailscale
+- **Dynamic Network Discovery & Tailscale HTTPS:** Automatically detects LAN IP, Tailscale IP, and MagicDNS domain (`run_server.py --https` issues/uses Tailscale TLS certificates so browsers unlock **WebGPU** and high-entropy client hints on mobile).
+- **On-Device WebGPU (`@mlc-ai/web-llm`) & Android Native Bridge:** Run compact chat models directly in the phone browser/WebView (`Android` & `Hybrid` modes), while Capacitor `MainActivity` exposes real device model and RAM telemetry.
+- **Optional API Token Lock:** Protect remote access with token authentication. Set the secret via `OMNILOCAL_API_TOKEN` (env) or `"api_token"` in `backend/config.json`; clients send it as `Authorization: Bearer <token>` or `X-OmniLocal-Token`. The web UI and the Android APK include a built-in *Token API* field (Settings → Server Connection); the Chrome extension has its own. Binding to a non-localhost host without a token is refused at startup unless `OMNILOCAL_INSECURE_LAN=1` is set explicitly.
 
-## Sviluppo
+---
 
-- **Test backend**: `cd backend` → `..\.venv\Scripts\python.exe -m pytest`
-  (25 test: auth, sandbox workspace, API). Dipendenze dev in
-  `backend/requirements-dev.txt`.
-- **Frontend**: `cd frontend` → `npm install`, `npm run dev` (Vite con
-  hot-reload) oppure `npm run build` (la dist viene servita dal backend).
-- **Ricostruire l'APK**: dopo `npm run build` → `npm exec cap sync android`,
-  poi `cd android` → `.\gradlew.bat assembleDebug`; l'APK è in
-  `app\build\outputs\apk\debug\app-debug.apk` (da copiare in root come
-  `omnilocal-ai.apk`, che il server serve via `/api/download-apk`).
-- **Struttura backend**: `main.py` è il composition root (app, middleware,
-  CORS, startup); le rotte sono in `routers/` (system, models, chat, media,
-  projects, voice, agent, mesh); helper condivisi in `server_core.py`.
+## 🚀 Quickstart
 
-## Note di sicurezza
+### Prerequisites
+- **Python 3.10+**
+- **NVIDIA GPU with CUDA** (or CPU/Metal for LLM-only mode)
+- **Node.js 18+** *(only needed if modifying the frontend or building the Android APK)*
+- **For Image Generation:** Completely standalone — on first use (or in Settings), OmniLocal AI creates `./engines/media_venv/` and automatically installs the matching **PyTorch CUDA + Hugging Face Diffusers + Transformers + Accelerate** stack (`cu128` / `cu126` based on your GPU architecture). Zero ComfyUI installation required.
 
-- CORS same-origin di default (più regex per le estensioni browser); per lo
-  sviluppo cross-origin usa `OMNILOCAL_CORS_ORIGINS` (elenco separato da virgole).
-- Il token è confrontato in constant-time; le rotte `/api/status`,
-  `/api/mesh/status` e `/api/download-apk` sono escluse dall'autenticazione.
-- Non committare mai `backend/config.json`, database o certificati: sono
-  già coperti dal `.gitignore`.
+### 1. Clone & Configure
+```bash
+git clone https://github.com/todda98/omnilocal-ai.git
+cd omnilocal-ai
+```
+
+Optional environment variables:
+```bash
+# Protect your server when exposed on LAN/Tailscale
+export OMNILOCAL_API_TOKEN="your-secret-token"
+
+# Point to custom model folders / Hugging Face cache
+export MODELS_DIR="/path/to/your/models"
+```
+
+> **Network guard:** binding to `0.0.0.0` (or any LAN/Tailscale IP) **without a token is refused at startup**. Set `OMNILOCAL_API_TOKEN` / `api_token`, or run local-only with `--host 127.0.0.1`. Temporary bypass on a trusted network: `OMNILOCAL_INSECURE_LAN=1`. Generate a strong token with `[guid]::NewGuid().ToString('N')` (PowerShell) or `openssl rand -hex 16`.
+
+### 2. Install Backend Dependencies & Launch
+**Windows (1-click):**
+```cmd
+avvia-server.bat        # or start_server.bat (same, with --reload for development)
+```
+
+**Linux / macOS / Manual:**
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+### 3. Open the App
+- **Desktop / Local Browser:** `http://127.0.0.1:8000`
+- **Phone (LAN or Tailscale):** `http://<your-lan-or-tailscale-ip>:8000` — download the APK from `http://<your-pc>:8000/api/download-apk`, then set the server address **and the same API token** in the app's settings.
+- **HTTPS (for mobile WebGPU / Client Hints):** run `start_standalone.bat --https` (or `python backend/run_server.py --https`) when Tailscale MagicDNS certs are enabled.
+- On first launch, if `llama-server` or a `.gguf` model isn't already on your system, OmniLocal AI bootstraps them automatically.
+- **Tests:** `cd backend && pip install -r requirements-dev.txt && python -m pytest` (auth middleware, workspace sandbox, API round-trips).
+
+---
+
+## 📁 Repository Structure
+
+```text
+omnilocal-ai/
+├── backend/
+│   ├── main.py              # Composition root: app, CORS, auth middleware, startup, SPA mount
+│   ├── server_core.py       # Shared helpers: config/token, GPU telemetry, workspace sandbox
+│   ├── routers/             # Domain routers: system, models, chat, media, projects, voice, agent, mesh
+│   ├── tests/               # pytest suite: auth, sandbox, API (25 tests)
+│   ├── run_server.py        # Portable HTTP / Tailscale HTTPS launcher (LAN token guard)
+│   ├── config.py            # Portable hardware, Python & model directory auto-discovery
+│   ├── model_hub.py         # Hugging Face Hub live search & hardware fit scorer
+│   ├── llama_bootstrap.py   # Automatic llama.cpp binary + GGUF catalog downloader
+│   ├── media_bootstrap.py   # Automatic PyTorch CUDA + Diffusers + ConvRot venv installer & header scanner
+│   ├── llama_manager.py     # llama-server lifecycle, warm-attach & multi-platform telemetry
+│   ├── media_engine.py      # Async job queue, LoRA scan, gallery & LLM↔Diffusion VRAM arbiter
+│   ├── direct_engine.py     # Pure Diffusers CUDA runner (FLUX.2, Z-Image, Qwen 2.1 INT8, SDXL, SD1.5)
+│   ├── search.py            # Contextual DuckDuckGo search + follow-up query builder
+│   ├── projects_manager.py  # Sandboxed codebase browser & dynamic LAN/Tailscale/DNS detection
+│   ├── prompt_enhancer.py   # Local LLM photography prompt expander
+│   ├── database.py          # SQLite persistence (chats, settings, media gallery, projects)
+│   └── requirements.txt
+├── frontend/
+│   ├── src/                 # React 19 + WebLLM WebGPU + ModelDiscoverBar + Tailwind v4
+│   ├── android/             # Capacitor 8 Android project with OmniLocalDevice bridge
+│   └── package.json
+├── start_server.bat         # Windows launcher (with --reload)
+├── avvia-server.bat         # Windows production launcher
+├── start_standalone.bat     # Standalone HTTP/HTTPS launcher
+├── omnilocal_watchdog.ps1   # Windows auto-restart watchdog
+├── CHANGELOG.md
+└── LICENSE
+```
+
+---
+
+## 🗺️ Roadmap
+
+- [x] Automatic `llama.cpp` binary & CUDA runtime bootstrapper + starter GGUF auto-download
+- [x] Standalone PyTorch CUDA + Diffusers engine (zero ComfyUI) with universal `.safetensors` detection, ConvRot INT8, LoRA UI, and 4-bit low-VRAM fallback
+- [x] Live Hugging Face Hub trending search & hardware fit recommender (`/api/models/discover`)
+- [x] On-device WebGPU inference (`@mlc-ai/web-llm`) + Capacitor Android hardware telemetry bridge (`OmniLocalDevice`)
+- [x] Contextual DuckDuckGo live web search with multi-turn follow-up resolution
+- [x] Dynamic LAN, Tailscale VPN, MagicDNS HTTPS, and sandboxed codebase workspace explorer
+- [x] **Closed Community GPU Mesh & Compute Points** (`OMNILOCAL_ROLE=worker`, X25519 E2EE reverse tunnel relay)
+- [x] Modular backend split (8 domain routers + shared core), pytest suite, restrictive CORS defaults & LAN token guard
+- [ ] **OpenAI-Compatible API Gateway & Burst Fallback** (`/v1/chat/completions`, `/v1/images/generations`)
+- [ ] **Docker & Docker Compose** image for 1-command headless deployment
+
+---
+
+## 🤝 Contributing
+
+Contributions, issues, and feature requests are welcome!
+- Check [issues](https://github.com/todda98/omnilocal-ai/issues) or open a PR.
+- If you find OmniLocal AI useful, **give it a star ⭐** — it helps the project grow and reach more self-hosted AI builders!
+
+---
+
+## 📄 License
+
+Distributed under the **MIT License**. See [LICENSE](LICENSE) for more details.
+
+<p align="center">
+  Crafted with ❤️ by <a href="https://github.com/todda98">Matteo Todaro (todda98)</a>
+</p>
