@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   Cpu,
+  DatabaseBackup,
   Download,
   FolderGit2,
   Globe,
@@ -152,6 +153,7 @@ const SETTINGS_SECTIONS: { id: string; label: string; keywords: string }[] = [
   { id: 'sec-agent', label: 'Agent loop (Cord.md)', keywords: 'agent worker supervisore loop permessi cord' },
   { id: 'sec-voce', label: 'Lingua e voce AI', keywords: 'voce tts stt lingua voice omni audio microfono' },
   { id: 'sec-memoria', label: 'Memoria persistente globale', keywords: 'memorie memory vettoriale reindex progetto' },
+  { id: 'sec-backup', label: 'Backup e ripristino dati', keywords: 'backup restore esporta importa zip database salvataggio ripristino dati copia sicurezza' },
 ];
 
 export function SettingsView(props: SettingsViewProps) {
@@ -258,6 +260,62 @@ export function SettingsView(props: SettingsViewProps) {
   const [showPairingQr, setShowPairingQr] = React.useState(false);
   const [showPairingScan, setShowPairingScan] = React.useState(false);
   const [pairingMsg, setPairingMsg] = React.useState<string | null>(null);
+
+  // --- backup & ripristino ---
+  const [backupBusy, setBackupBusy] = React.useState<'idle' | 'exporting' | 'restoring'>('idle');
+  const [backupMsg, setBackupMsg] = React.useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
+  const backupFileInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleExportBackup = async () => {
+    setBackupBusy('exporting');
+    setBackupMsg(null);
+    try {
+      const res = await fetch(getApi('/api/backup/export'));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `omnilocal-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupMsg({ kind: 'ok', text: '✓ Backup esportato.' });
+    } catch (e) {
+      setBackupMsg({ kind: 'bad', text: `✗ Export fallito: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setBackupBusy('idle');
+    }
+  };
+
+  const handleRestoreBackup = async (file: File) => {
+    const ok = window.confirm(
+      'Ripristinare il database da questo backup?\n\nLe conversazioni attuali verranno sostituite. Un backup di sicurezza (.bak) del database attuale viene creato automaticamente.'
+    );
+    if (!ok) return;
+    setBackupBusy('restoring');
+    setBackupMsg(null);
+    try {
+      const res = await fetch(getApi('/api/backup/restore'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip' },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+      setBackupMsg({
+        kind: 'ok',
+        text: data?.restored_config
+          ? '✓ Ripristino completo. Configurazione ripristinata: aggiorna il token API se cambiato e ricarica la pagina.'
+          : '✓ Ripristino completo.',
+      });
+    } catch (e) {
+      setBackupMsg({ kind: 'bad', text: `✗ Ripristino fallito: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setBackupBusy('idle');
+    }
+  };
 
   // --- test connessione server + token (sezione Token API) ---
   const [connTest, setConnTest] = React.useState<{
@@ -1917,6 +1975,56 @@ export function SettingsView(props: SettingsViewProps) {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* BACKUP E RIPRISTINO DATI */}
+        <div id="sec-backup" className="pt-3 border-t border-[#E2DDD4] space-y-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+              <DatabaseBackup className="h-4 w-4 text-blue-700" />
+              Backup & Ripristino Dati
+            </div>
+            <p className="text-[11px] text-zinc-600">
+              Esporta database e configurazione in un file .zip, o ripristina un backup precedente.
+              Il ripristino crea automaticamente un backup di sicurezza (.bak) del database attuale.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              disabled={backupBusy !== 'idle'}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-40 text-xs font-medium text-white transition-colors cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{backupBusy === 'exporting' ? 'Esportazione...' : 'Esporta backup (.zip)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => backupFileInputRef.current?.click()}
+              disabled={backupBusy !== 'idle'}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <Upload className="h-3.5 w-3.5 text-emerald-700" />
+              <span>{backupBusy === 'restoring' ? 'Ripristino...' : 'Ripristina da backup'}</span>
+            </button>
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".zip,application/zip"
+              className="hidden"
+              onChange={e => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void handleRestoreBackup(f);
+              }}
+            />
+            {backupMsg && (
+              <span className={`text-[11px] font-semibold ${backupMsg.kind === 'ok' ? 'text-emerald-700' : 'text-red-700'}`}>
+                {backupMsg.text}
+              </span>
+            )}
           </div>
         </div>
 
