@@ -10,6 +10,8 @@ import asyncio
 import hmac
 import logging
 import os
+import time
+from collections import deque
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -74,6 +76,39 @@ async def api_token_auth_middleware(request: Request, call_next):
         if not provided or not hmac.compare_digest(provided, token):
             return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})
     return await call_next(request)
+
+
+# --- Diagnostica richieste (ring buffer) ---------------------------------------
+# Ultimi 100 hit (metodo, path, stato, origine, client, UA) per debugging da
+# remoto senza log di stdout: GET /api/diag/requests (protetto dal token).
+# Registrato come middleware DOPO quello di auth (Starlette: l'ultimo aggiunto
+# e' il piu' esterno) cosi' cattura anche i 401/403.
+_REQ_DIAG: "deque[dict]" = deque(maxlen=100)
+
+
+@app.middleware("http")
+async def request_diag_middleware(request: Request, call_next):
+    response = await call_next(request)
+    try:
+        _REQ_DIAG.appendleft(
+            {
+                "t": round(time.time(), 1),
+                "m": request.method,
+                "p": request.url.path[:90],
+                "s": response.status_code,
+                "o": (request.headers.get("origin") or "-")[:40],
+                "c": request.client.host if request.client else "-",
+                "ua": (request.headers.get("user-agent") or "-")[:60],
+            }
+        )
+    except Exception:
+        pass
+    return response
+
+
+@app.get("/api/diag/requests")
+async def diag_requests():
+    return {"requests": list(_REQ_DIAG)}
 
 
 if not is_worker_role():
