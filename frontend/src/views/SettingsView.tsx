@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -12,6 +13,7 @@ import {
   KeyRound,
   Layers,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Server,
@@ -36,6 +38,8 @@ import type { ClientHardwareInfo } from '../lib/webllm';
 import type { ApiUrlResolver } from '../lib/api';
 import { getApiToken, setApiToken } from '../lib/token';
 import { AgentPermissionControls } from '../components/AgentPermissionControls';
+import { PairingQr } from '../components/PairingQr';
+import { PairingScan, type PairingPayload } from '../components/PairingScan';
 import { MeshPanel } from '../MeshPanel';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
 
@@ -249,6 +253,11 @@ export function SettingsView(props: SettingsViewProps) {
       s => s.label.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q),
     );
   }, [settingsQuery]);
+
+  // --- pairing QR (mostra/scansiona) ---
+  const [showPairingQr, setShowPairingQr] = React.useState(false);
+  const [showPairingScan, setShowPairingScan] = React.useState(false);
+  const [pairingMsg, setPairingMsg] = React.useState<string | null>(null);
 
   // --- test connessione server + token (sezione Token API) ---
   const [connTest, setConnTest] = React.useState<{
@@ -1052,6 +1061,27 @@ export function SettingsView(props: SettingsViewProps) {
               <RefreshCw className="h-3.5 w-3.5 text-amber-700" />
               <span>⚡ Auto-Detect</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowPairingQr(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              title="Mostra un QR con indirizzo e token da scansionare con il telefono"
+            >
+              <QrCode className="h-3.5 w-3.5 text-blue-700" />
+              <span>QR pairing</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPairingScan(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              title="Scansiona il QR mostrato sul PC per configurare questo dispositivo"
+            >
+              <Camera className="h-3.5 w-3.5 text-emerald-700" />
+              <span>Scansiona QR</span>
+            </button>
+            {pairingMsg && (
+              <span className="text-[11px] text-emerald-700 font-semibold">{pairingMsg}</span>
+            )}
           </div>
 
           <div className="pt-3 border-t border-[#E2DDD4] space-y-1.5">
@@ -1903,6 +1933,25 @@ export function SettingsView(props: SettingsViewProps) {
           </button>
         </div>
       </div>
+
+      {/* MODALI PAIRING QR */}
+      <PairingQr open={showPairingQr} onClose={() => setShowPairingQr(false)} serverUrl={serverUrl} />
+      <PairingScan
+        open={showPairingScan}
+        onClose={() => setShowPairingScan(false)}
+        onPaired={(p: PairingPayload) => {
+          setServerUrl(p.url);
+          if (p.token) {
+            setApiToken(p.token);
+            setApiTokenDraft(p.token);
+            setApiTokenSaved(true);
+          }
+          setPairingMsg(p.token ? '✓ Pairing riuscito: server e token configurati.' : '✓ Pairing riuscito: indirizzo server configurato.');
+          window.setTimeout(() => setPairingMsg(null), 6000);
+          setShowPairingScan(false);
+          onAutoDetectServer(p.url);
+        }}
+      />
     </div>
   );
 }
