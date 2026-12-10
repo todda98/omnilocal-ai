@@ -10,8 +10,13 @@ const config: CapacitorConfig = {
     allowNavigation: ['*']
   },
   plugins: {
+    // CapacitorHttp DISABILITATO: intercettava fetch/XHR e li mandava sullo stack
+    // HTTP nativo Android, che su alcuni dispositivi falliva in modo intermittente
+    // ("server non raggiungibile" a dispetto di Chrome/Tailscale funzionanti).
+    // Con enabled:false tutte le richieste passano dal network dello WebView,
+    // identico al browser (che funziona). Nessun codice usa l'API del plugin.
     CapacitorHttp: {
-      enabled: true
+      enabled: false
     }
   }
 };

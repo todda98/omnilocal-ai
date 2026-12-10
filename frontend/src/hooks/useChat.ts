@@ -209,6 +209,8 @@ export function useChat(deps: {
       }
     } catch (e) {
       console.error('Errore load conversazione:', e);
+      // Feedback visibile: senza, il tap sembrava "non aprire niente".
+      alert('Impossibile aprire la chat: connessione al server fallita. Controlla la connessione e riprova.');
     }
   };
 

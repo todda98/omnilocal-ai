@@ -5,6 +5,13 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.3] - 2026-12-10
+### 📱 Fix rete nativa: fetch via WebView, niente più "server non raggiungibile" intermittente
+
+#### Corretto
+- **CapacitorHttp disabilitato (`frontend/capacitor.config.ts`):** il plugin intercettava tutte le fetch/XHR dell'app e le instradava sullo stack HTTP nativo Android, che su alcuni dispositivi falliva in modo intermittente (richieste che non arrivavano mai al server, card rossa "Server non raggiungibile" anche con Tailscale e browser funzionanti). Con `enabled: false` le richieste passano dal network dello WebView — lo stesso stack del browser, che funziona. Nessun codice usa l'API del plugin.
+- **Feedback quando una chat non si apre (`frontend/src/hooks/useChat.ts`):** il fallimento di `loadConversation` ora mostra un avviso a schermo invece di fallire in silenzio nel console.
+
 ## [2.6.2] - 2026-12-10
 ### 💬 Chat sul progetto con un click + CORS per l'app nativa
 
