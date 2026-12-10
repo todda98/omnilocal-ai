@@ -33,6 +33,8 @@ _WORKER_BLOCKED_PREFIXES = (
     "/api/media/gallery",
     "/api/media/file",
     "/api/settings",
+    "/api/backup",
+    "/v1/",
 )
 
 _SAFE_MEDIA_ALLOWLIST = {

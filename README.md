@@ -100,6 +100,12 @@ flowchart TD
 - **On-Device WebGPU (`@mlc-ai/web-llm`) & Android Native Bridge:** Run compact chat models directly in the phone browser/WebView (`Android` & `Hybrid` modes), while Capacitor `MainActivity` exposes real device model and RAM telemetry.
 - **Optional API Token Lock:** Protect remote access with token authentication. Set the secret via `OMNILOCAL_API_TOKEN` (env) or `"api_token"` in `backend/config.json`; clients send it as `Authorization: Bearer <token>` or `X-OmniLocal-Token`. The web UI and the Android APK include a built-in *Token API* field (Settings → Server Connection); the Chrome extension has its own. Binding to a non-localhost host without a token is refused at startup unless `OMNILOCAL_INSECURE_LAN=1` is set explicitly.
 
+### 🔌 6. OpenAI-Compatible API Gateway
+- **Drop-in `/v1` endpoints:** `GET /v1/models` and `POST /v1/chat/completions` (streaming SSE and JSON) proxy to your active engine — local llama.cpp, Strata, or any external OpenAI-compatible provider. Point any OpenAI SDK app at `http://<host>:8000/v1` with your API token and it just works. Errors follow the OpenAI error envelope (`{"error": {message, type}}`).
+
+### 💾 7. One-Click Backup & Restore
+- **Portable zip backup:** `Settings → Backup` exports conversations, settings and config as a single verified zip (`GET /api/backup/export`) and restores it with integrity checks, path-traversal protection and automatic `.bak` safety copies (`POST /api/backup/restore`). Perfect for migrating between machines.
+
 ---
 
 ## 🚀 Quickstart
@@ -158,8 +164,8 @@ omnilocal-ai/
 ├── backend/
 │   ├── main.py              # Composition root: app, CORS, auth middleware, startup, SPA mount
 │   ├── server_core.py       # Shared helpers: config/token, GPU telemetry, workspace sandbox
-│   ├── routers/             # Domain routers: system, models, chat, media, projects, voice, agent, mesh
-│   ├── tests/               # pytest suite: auth, sandbox, API (25 tests)
+│   ├── routers/             # Domain routers: system, models, chat, media, projects, voice, agent, mesh, backup, openai_gateway
+│   ├── tests/               # pytest suite: auth, sandbox, API, backup, OpenAI gateway (40 tests)
 │   ├── run_server.py        # Portable HTTP / Tailscale HTTPS launcher (LAN token guard)
 │   ├── config.py            # Portable hardware, Python & model directory auto-discovery
 │   ├── model_hub.py         # Hugging Face Hub live search & hardware fit scorer
@@ -196,8 +202,10 @@ omnilocal-ai/
 - [x] Contextual DuckDuckGo live web search with multi-turn follow-up resolution
 - [x] Dynamic LAN, Tailscale VPN, MagicDNS HTTPS, and sandboxed codebase workspace explorer
 - [x] **Closed Community GPU Mesh & Compute Points** (`OMNILOCAL_ROLE=worker`, X25519 E2EE reverse tunnel relay)
-- [x] Modular backend split (8 domain routers + shared core), pytest suite, restrictive CORS defaults & LAN token guard
-- [ ] **OpenAI-Compatible API Gateway & Burst Fallback** (`/v1/chat/completions`, `/v1/images/generations`)
+- [x] Modular backend split (domain routers + shared core), pytest suite, restrictive CORS defaults & LAN token guard
+- [x] **OpenAI-Compatible Chat Gateway** (`/v1/models`, `/v1/chat/completions` — streaming SSE & JSON, drop-in for any OpenAI SDK)
+- [x] **One-click portable backup & restore** (verified zip, integrity checks, safety copies)
+- [ ] **OpenAI image generation gateway** (`/v1/images/generations`) & burst fallback
 - [ ] **Docker & Docker Compose** image for 1-command headless deployment
 
 ---

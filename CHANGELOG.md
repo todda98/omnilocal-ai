@@ -5,6 +5,25 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.0] - 2026-12-10
+### 🔌 Gateway OpenAI-compatibile, Backup Portatile, Pairing QR & Chat Avanzata
+
+#### Aggiunto
+- **Gateway API OpenAI-compatibile (`backend/routers/openai_gateway.py`):**
+  - `GET /v1/models` e `POST /v1/chat/completions` (streaming SSE e JSON) che inoltrano al target LLM attivo (llama.cpp locale, Strata o provider API esterno) nello stesso formato: qualsiasi app OpenAI SDK funziona come drop-in replacement.
+  - Auth con `Authorization: Bearer <token>` o `X-OmniLocal-Token`; errori nel formato OpenAI (`{"error": {message, type}}`); rotte bloccate in modalità worker della mesh.
+- **Backup e ripristino portatile (`backend/routers/backup.py`, sezione Settings):**
+  - `GET /api/backup/export`: zip portabile con database, config e manifest; `POST /api/backup/restore`: verifica integrità SQLite, protezione da path-traversal, limiti dimensionali, copia di sicurezza `.bak` e swap atomico.
+- **Pairing senza digitazione (Settings → Server):** QR code da scansionare (`qrcode`) e scansione da immagine con `jsQR` per configurare automaticamente URL + token dell'API su un nuovo dispositivo.
+- **Chat avanzata:** eliminazione, rigenerazione e modifica dei messaggi, export della conversazione; polling dello stato voce in `useAuthGuard` (401 → sessione non valida).
+- **Settings:** barra di ricerca sezioni e test di connessione al server.
+- **Igiene repo pubblica:** CI GitHub Actions (pytest + build frontend), template issue/PR, `CONTRIBUTING.md`.
+
+#### Sicurezza
+- Modalità worker della mesh: blocco anche `/api/backup` e `/v1/*` oltre alla allowlist esistente.
+
+---
+
 ## [2.5.0] - 2026-12-01
 ### 🔍 Ricerca Live Hugging Face Hub, Fit Hardware Reale, WebGPU On-Device & LoRA
 
