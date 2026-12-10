@@ -211,6 +211,26 @@ def api_delete_message(conv_id: str, msg_id: str):
     return {"success": True, "deleted": deleted}
 
 @router.post("/api/conversations/{conv_id}/chat")
+# --- Difesa da output degenerati (loop di ripetizione del modello) ---
+_DEGENERATE_REP_RE = re.compile(r"(.{16,200}?)\1{2,}", re.DOTALL)
+
+def _trim_degenerate_output(text: str) -> str:
+    """Se il modello entra in loop (stesso frammento ripetuto 3+ volte) o
+    riverbera il footer interno "[Tool/file usati nel turno:…", tronca
+    l'output e aggiunge un avviso leggibile invece di spazzatura."""
+    if not text:
+        return text
+    out = text
+    marker = "[Tool/file usati nel turno:"
+    if marker in out:
+        out = out.split(marker)[0].rstrip()
+    m = _DEGENERATE_REP_RE.search(out)
+    if m:
+        out = out[: m.start()].rstrip()
+    if out != text:
+        out += "\n\n_(risposta interrotta: il modello è entrato in un loop di ripetizione — riprova, o scegli un modello più grande)_"
+    return out
+
 async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     conv = get_conversation(conv_id)
     if not conv:
@@ -724,6 +744,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         finally:
             full_text = "".join(collected_content).strip()
+            full_text = _trim_degenerate_output(full_text)
             if reasoning_effort == "off":
                 full_text = re.sub(r'<think>.*?</think>', '', full_text, flags=re.DOTALL).strip()
                 full_reasoning = None
