@@ -34,18 +34,15 @@ logger = logging.getLogger("unsloth_phone")
 app = FastAPI(title="OmniLocal AI Server", version="2.0.0")
 
 # --- CORS ---------------------------------------------------------------------
-# Default: same-origin only (il frontend è servito dallo stesso server, quindi
-# nessuna richiesta cross-origin necessaria). Estensioni browser allowlistate
-# via regex. Per lo dev locale (es. Vite su :5173) usare:
-#   OMNILOCAL_CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
-_cors_origins = [o.strip() for o in os.environ.get("OMNILOCAL_CORS_ORIGINS", "").split(",") if o.strip()]
-# Il WebView Capacitor (APK Android/iOS) carica la bundle da localhost: senza queste
-# origini le fetch dell'app nativa verso il server fallirebbero preflight/CORS anche
-# con token valido (sintomo: "server non raggiungibile" a dispetto di Test riuscita).
-# Rischio accettato: sono origini locali del dispositivo; l'API resta protetta dal token.
-for _cap_origin in ("http://localhost", "http://127.0.0.1", "capacitor://localhost"):
-    if _cap_origin not in _cors_origins:
-        _cors_origins.append(_cap_origin)
+# Default: wildcard. Il frontend web è same-origin, ma l'app nativa Capacitor
+# carica la bundle da un'origine locale del dispositivo (http://localhost, ecc.)
+# e con allowlist strette le sue fetch verso il server fallivano il preflight
+# ("server non raggiungibile" a dispetto di Test connessione riuscito). Con
+# token API obbligatorio su LAN/Tailscale il rischio è accettato: un sito
+# esterno non può leggere le rotte protette (senza token riceve 401) e quelle
+# pubbliche (/api/status, download APK) sono già aperte per progetto.
+# Override più restrittivo: OMNILOCAL_CORS_ORIGINS="http://localhost:5173,..."
+_cors_origins = [o.strip() for o in os.environ.get("OMNILOCAL_CORS_ORIGINS", "").split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
