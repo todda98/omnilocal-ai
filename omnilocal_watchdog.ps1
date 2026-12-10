@@ -1,4 +1,4 @@
-﻿# OmniLocal AI - 24/7 Persistent Background Watchdog
+# OmniLocal AI - 24/7 Persistent Background Watchdog
 # Mantiene attivo OmniLocal AI Studio (FastAPI + llama-server) dinamicamente su qualsiasi host
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -38,7 +38,7 @@ function Test-Port($port) {
 
 function Check-OmniLocal {
     $port8000Ok = Test-Port 8000
-    $uvicornProcs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'main:app' }
+    $uvicornProcs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'main:app|run_server\.py' }
 
     if (-not $port8000Ok) {
         if ($uvicornProcs) {
@@ -49,9 +49,9 @@ function Check-OmniLocal {
             Start-Sleep -Seconds 2
         }
 
-        Write-Log "[watchdog] Avvio OmniLocal Server (uvicorn main:app) con $pythonExe..."
+        Write-Log "[watchdog] Avvio OmniLocal Server (run_server.py, con guard token) con $pythonExe..."
         Start-Process -FilePath $pythonExe `
-            -ArgumentList @("-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000") `
+            -ArgumentList @("run_server.py", "--host", "0.0.0.0", "--port", "8000") `
             -WorkingDirectory $projectRoot `
             -RedirectStandardOutput $outLog `
             -RedirectStandardError $errLog `
