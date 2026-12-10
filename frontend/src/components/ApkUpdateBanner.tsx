@@ -33,7 +33,15 @@ export function ApkUpdateBanner() {
   useEffect(() => {
     check();
     const interval = setInterval(check, 30 * 60 * 1000);
-    return () => clearInterval(interval);
+    // Ricontrolla appena l'app torna in primo piano (apri/riapri l'app).
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [check]);
 
   if (!isNativeApp() || !isApkUpdateAvailable(info)) return null;

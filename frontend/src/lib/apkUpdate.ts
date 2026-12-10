@@ -13,8 +13,12 @@ export const APP_BUILD_TS: number =
   typeof __APP_BUILD_TS__ !== 'undefined' ? __APP_BUILD_TS__ : 0;
 
 /** L'APK viene pubblicato sul server poco dopo la build del frontend che
- *  incorpora; oltre questa soglia consideriamo l'APK davvero più nuovo. */
-const SKEW_MS = 10 * 60 * 1000;
+ *  incorpora; oltre questa soglia consideriamo l'APK davvero più nuovo.
+ *  3 minuti: abbastanza da non mostrare il banner subito dopo aver
+ *  installato l'ultima versione, abbastanza presto da avvisare al primo
+ *  rilascio successivo (prima era 10 min e le rebuild ravvicinate non
+ *  facevano mai comparire il banner). */
+const SKEW_MS = 3 * 60 * 1000;
 
 export interface ApkVersionInfo {
   apk_mtime: number;

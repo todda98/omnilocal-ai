@@ -5,6 +5,14 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.5] - 2026-12-10
+### 🔔 Banner aggiornamento app più reattivo
+
+#### Corretto
+- **Soglia skew 10→3 minuti** (`frontend/src/lib/apkUpdate.ts`): con build ravvicinate l'mtime dell'APK sul server superava a malapena i 10 minuti e il banner "Nuova versione disponibile" non compariva quasi mai. Con 3 minuti compare al primo rilascio successivo.
+- **Ricontrollo al ritorno in primo piano** (`frontend/src/components/ApkUpdateBanner.tsx`): l'app ricontrolla la versione appena riaperta/riportata in foreground, oltre all'intervallo di 30 minuti.
+- Nota: Android non consente l'installazione silenziosa di APK (requisito di sicurezza di sistema); l'app rileva e propone, il tap finale "Installa" resta utente.
+
 ## [2.6.4] - 2026-12-10
 ### 🔗 Chat ↔ Progetto (stile Strata) + sidebar raggruppata
 
