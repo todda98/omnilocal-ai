@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { FileTreeItem, NetworkDeviceInfo, ProjectItem } from '../types';
+import { isNativeApp } from '../lib/apkUpdate';
 
 export function useProjects(
   serverUrl: string,
@@ -47,6 +48,15 @@ export function useProjects(
   const inflightRef = useRef<AbortController | null>(null);
 
   const fetchProjects = async (rescan = false) => {
+    // Sul client nativo "localhost" indica il telefono stesso, non il PC server:
+    // evitiamo la chiamata inutile e mostriamo un'istruzione chiara.
+    if (isNativeApp() && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(serverUrl)) {
+      setProjectsLoading(false);
+      setProjectsError(
+        'Indirizzo server non valido su questo dispositivo: "localhost" indica il telefono, non il PC. Apri Impostazioni → Connessione server e inserisci l\'indirizzo del PC (Tailscale 100.x.x.x oppure LAN 192.168.x.x).',
+      );
+      return;
+    }
     // Annulla eventuali richieste pendenti: niente scan "in loop" o spinner infiniti.
     inflightRef.current?.abort();
     const ctrl = new AbortController();

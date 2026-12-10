@@ -286,7 +286,8 @@ export default function App() {
     } else if (activeTab === 'settings') {
       fetchMemories();
     }
-  }, [activeTab]);
+    // serverUrl nei deps: changing address re-fetches the projects list immediately
+  }, [activeTab, serverUrl]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -571,6 +572,7 @@ export default function App() {
             projectsError={projectState.projectsError}
             newProjectToken={projectState.newProjectToken}
             setNewProjectToken={projectState.setNewProjectToken}
+            onOpenServerSettings={() => setActiveTab('settings')}
             onConnectProjectSubmit={projectState.handleConnectProjectSubmit}
             selectedProject={projectState.selectedProject}
             setSelectedProject={projectState.setSelectedProject}

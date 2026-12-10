@@ -15,6 +15,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
   Star,
   Trash2,
@@ -50,6 +51,7 @@ interface ProjectsViewProps {
   projectsError: string | null;
   newProjectToken: string;
   setNewProjectToken: (v: string) => void;
+  onOpenServerSettings: () => void;
   onConnectProjectSubmit: (e: React.FormEvent) => void;
   selectedProject: ProjectItem | null;
   setSelectedProject: (p: ProjectItem | null) => void;
@@ -104,6 +106,7 @@ export function ProjectsView(props: ProjectsViewProps) {
     projectsError,
     newProjectToken,
     setNewProjectToken,
+    onOpenServerSettings,
     onConnectProjectSubmit,
     selectedProject,
     setSelectedProject,
@@ -307,14 +310,24 @@ export function ProjectsView(props: ProjectsViewProps) {
           <AlertCircle className="h-10 w-10 text-red-600" />
           <h4 className="text-sm font-semibold text-zinc-700">Impossibile caricare i progetti</h4>
           <p className="text-xs text-red-700 max-w-md">{projectsError}</p>
-          <button
-            type="button"
-            onClick={() => onFetchProjects(false)}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-colors"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Riprova
-          </button>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => onFetchProjects(false)}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-colors"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Riprova
+            </button>
+            <button
+              type="button"
+              onClick={onOpenServerSettings}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#E2DDD4] hover:bg-[#EFECE6] text-zinc-700 text-xs font-semibold transition-colors"
+            >
+              <Server className="h-3.5 w-3.5" />
+              Apri impostazioni server
+            </button>
+          </div>
         </div>
       ) : projects.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-dashed border-[#E2DDD4] bg-white text-center space-y-3">
