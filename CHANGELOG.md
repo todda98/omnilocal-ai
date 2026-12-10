@@ -17,6 +17,7 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 - **Pairing senza digitazione (Settings → Server):** QR code da scansionare (`qrcode`) e scansione da immagine con `jsQR` per configurare automaticamente URL + token dell'API su un nuovo dispositivo.
 - **Chat avanzata:** eliminazione, rigenerazione e modifica dei messaggi, export della conversazione; polling dello stato voce in `useAuthGuard` (401 → sessione non valida).
 - **Settings:** barra di ricerca sezioni e test di connessione al server.
+- **PWA installabile (`frontend/public/sw.js`, `manifest.json`):** service worker con shell cache offline (navigazioni network-first, asset hash cache-first, API mai intercettate), icone PNG 192/512 + maskable, manifest completo con id/scope e tema chiaro coerente.
 - **Igiene repo pubblica:** CI GitHub Actions (pytest + build frontend), template issue/PR, `CONTRIBUTING.md`.
 
 #### Sicurezza
