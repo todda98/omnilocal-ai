@@ -15,6 +15,7 @@ import android.provider.Settings;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -32,6 +33,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+    // File chooser per <input type="file"> (tasto allegato in chat, immagini, pairing):
+    // senza onShowFileChooser il WebView ignora il tap e il tasto "non fa niente".
+    private ValueCallback<Uri[]> mFilePathCallback;
+    private static final int FILE_CHOOSER_REQUEST = 4103;
+
     public class OmniLocalDeviceBridge {
         @JavascriptInterface
         public String getDeviceInfo() {
@@ -210,6 +216,34 @@ public class MainActivity extends BridgeActivity {
                     public void onPermissionRequest(final PermissionRequest request) {
                         runOnUiThread(() -> request.grant(request.getResources()));
                     }
+
+                    @Override
+                    public boolean onShowFileChooser(final WebView view, final ValueCallback<Uri[]> callback, final FileChooserParams params) {
+                        if (mFilePathCallback != null) {
+                            mFilePathCallback.onReceiveValue(null);
+                        }
+                        mFilePathCallback = callback;
+                        try {
+                            Intent contentSelectionIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                            contentSelectionIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                            String mime = "*/*";
+                            String[] accepts = params.getAcceptTypes();
+                            if (accepts != null && accepts.length > 0 && accepts[0] != null && !accepts[0].isEmpty()) {
+                                mime = accepts[0];
+                            }
+                            contentSelectionIntent.setType(mime);
+                            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                contentSelectionIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                            }
+                            Intent chooser = Intent.createChooser(contentSelectionIntent, "Scegli file");
+                            startActivityForResult(chooser, FILE_CHOOSER_REQUEST);
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                            mFilePathCallback = null;
+                            return false;
+                        }
+                        return true;
+                    }
                 });
 
                 // Abilita il download dei file (es. APK) aprendo il download manager / browser di sistema
@@ -229,5 +263,29 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int n = data.getClipData().getItemCount();
+                    results = new Uri[n];
+                    for (int i = 0; i < n; i++) {
+                        results[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                } else if (data.getDataString() != null) {
+                    results = new Uri[]{ Uri.parse(data.getDataString()) };
+                }
+            }
+            if (mFilePathCallback != null) {
+                mFilePathCallback.onReceiveValue(results);
+                mFilePathCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 }

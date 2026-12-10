@@ -5,6 +5,12 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.7] - 2026-12-10
+### 📎 Tasto allegato funzionante su Android
+
+#### Corretto
+- **File chooser nativo nel WebView** (`MainActivity.java`): mancava `onShowFileChooser`, quindi il tap sul tasto allegato (e su qualsiasi `<input type="file">`) non apriva nulla. Ora apre il selettore file di Android (foto, documenti, file) con supporto a più file contemporaneamente.
+
 ## [2.6.6] - 2026-12-10
 ### 🎤 Microfono e modalità voce su Android ora chiedono il permesso
 
