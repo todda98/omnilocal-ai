@@ -210,7 +210,6 @@ def api_delete_message(conv_id: str, msg_id: str):
         raise HTTPException(status_code=404, detail="Messaggio non trovato")
     return {"success": True, "deleted": deleted}
 
-@router.post("/api/conversations/{conv_id}/chat")
 # --- Difesa da output degenerati (loop di ripetizione del modello) ---
 _DEGENERATE_REP_RE = re.compile(r"(.{16,200}?)\1{2,}", re.DOTALL)
 
@@ -231,6 +230,7 @@ def _trim_degenerate_output(text: str) -> str:
         out += "\n\n_(risposta interrotta: il modello è entrato in un loop di ripetizione — riprova, o scegli un modello più grande)_"
     return out
 
+@router.post("/api/conversations/{conv_id}/chat")
 async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     conv = get_conversation(conv_id)
     if not conv:
