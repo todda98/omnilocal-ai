@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Circle, Eye, ListChecks, RefreshCw, Server, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
@@ -13,6 +13,9 @@ import { WorkspacePreviewDrawer } from '../components/WorkspacePreviewDrawer';
 
 interface ChatViewProps {
   getApi?: (path: string) => string;
+  activeConvId?: string | null;
+  activeProjectName?: string | null;
+  onProjectLinked?: () => void;
   deviceTarget: 'server' | 'device' | 'hybrid';
   setDeviceTarget: (t: 'server' | 'device' | 'hybrid') => void;
   models: ModelItem[];
@@ -71,6 +74,9 @@ interface ChatViewProps {
 export function ChatView(props: ChatViewProps) {
   const {
     getApi,
+    activeConvId,
+    activeProjectName,
+    onProjectLinked,
     deviceTarget,
     setDeviceTarget,
     models,
@@ -128,6 +134,34 @@ export function ChatView(props: ChatViewProps) {
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
+
+  // --- Collegamento chat ↔ progetto (stile Strata: workspace su ogni chat) ---
+  const [projPickerOpen, setProjPickerOpen] = useState(false);
+  const [projOptions, setProjOptions] = useState<{ id: string; name: string }[]>([]);
+
+  useEffect(() => {
+    if (!projPickerOpen || !getApi) return;
+    fetch(getApi('/api/projects'))
+      .then(r => (r.ok ? r.json() : { projects: [] }))
+      .then(d => setProjOptions(d.projects || []))
+      .catch(() => setProjOptions([]));
+  }, [projPickerOpen, getApi]);
+
+  const linkProject = async (projectId: string | null) => {
+    setProjPickerOpen(false);
+    if (!activeConvId || !getApi) return;
+    try {
+      const res = await fetch(getApi(`/api/conversations/${activeConvId}/project`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project_id: projectId }),
+      });
+      if (!res.ok) throw new Error('link failed');
+      onProjectLinked?.();
+    } catch {
+      alert('Impossibile collegare il progetto: connessione al server fallita. Riprova.');
+    }
+  };
   const [bgTasks, setBgTasks] = useState<BackgroundTaskItem[]>([]);
 
   const openPreview = (path: string) => {
@@ -234,6 +268,52 @@ export function ChatView(props: ChatViewProps) {
           <Eye className="h-3 w-3 text-blue-600" />
           <span className="hidden sm:inline">Anteprima</span>
         </button>
+
+        {/* CHIP PROGETTO + SELETTORE (collega una chat a un progetto) */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setProjPickerOpen(v => !v)}
+            className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+              activeProjectName
+                ? 'bg-amber-600/12 text-amber-800 border-amber-600/30'
+                : 'bg-white text-zinc-700 border-[#E2DDD4] hover:bg-[#EFECE6]'
+            }`}
+            title={activeProjectName
+              ? `Chat collegata al progetto ${activeProjectName}`
+              : 'Collega un progetto a questa chat per fargli domande su quel codice'}
+          >
+            <FolderGit2 className="h-3 w-3 text-amber-600" />
+            <span className="hidden sm:inline truncate max-w-[110px]">{activeProjectName || 'Progetto'}</span>
+          </button>
+          {projPickerOpen && (
+            <div className="absolute right-0 mt-1 z-30 w-56 max-h-64 overflow-y-auto rounded-xl border border-[#E2DDD4] bg-white shadow-lg py-1">
+              <button
+                type="button"
+                onClick={() => linkProject(null)}
+                className="w-full text-left px-3 py-1.5 text-xs text-zinc-600 hover:bg-[#EFECE6] cursor-pointer"
+              >
+                ✕ Nessun progetto
+              </button>
+              {projOptions.map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => linkProject(p.id)}
+                  className="w-full text-left px-3 py-1.5 text-xs text-zinc-700 hover:bg-[#EFECE6] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FolderGit2 className="h-3 w-3 text-amber-600 shrink-0" />
+                  <span className="truncate">{p.name}</span>
+                </button>
+              ))}
+              {projOptions.length === 0 && (
+                <p className="px-3 py-2 text-[11px] text-zinc-400 italic">
+                  Nessun progetto: aggiungili dalla scheda Progetti.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <CordLoopBanner

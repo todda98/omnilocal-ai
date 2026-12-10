@@ -168,6 +168,24 @@ def api_update_conversation(conv_id: str, req: UpdateConvRequest):
     update_conversation_title(conv_id, req.title)
     return {"success": True}
 
+class SetConvProjectRequest(BaseModel):
+    project_id: Optional[str] = None
+
+@router.put("/api/conversations/{conv_id}/project")
+def api_set_conversation_project(conv_id: str, req: SetConvProjectRequest):
+    """Collega (o scollega, con project_id=None) una conversazione a un progetto.
+
+    La chat erediterà il contesto del progetto al prossimo messaggio:
+    il ramo /chat legge project_id e inietta build_project_deep_context.
+    """
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    if req.project_id and not projects_manager.get_db_project(req.project_id):
+        raise HTTPException(status_code=404, detail="Progetto non trovato")
+    update_conversation_project(conv_id, req.project_id)
+    return {"success": True, "project_id": req.project_id}
+
 @router.delete("/api/conversations/{conv_id}")
 def api_delete_conversation(conv_id: str):
     conv = get_conversation(conv_id)

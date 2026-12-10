@@ -432,6 +432,9 @@ export default function App() {
         {activeTab === 'chat' && (
           <ChatView
             getApi={getApi}
+            activeConvId={activeConvId}
+            activeProjectName={conversations.find(c => c.id === activeConvId)?.project_name ?? null}
+            onProjectLinked={() => { void fetchConversations(); }}
             deviceTarget={deviceTarget}
             setDeviceTarget={setDeviceTarget}
             models={models}

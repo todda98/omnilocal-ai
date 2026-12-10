@@ -265,66 +265,103 @@ export function Sidebar({
           </button>
         </div>
 
-        {/* CRONOLOGIA CHAT */}
+        {/* CRONOLOGIA CHAT (raggruppata per progetto, stile Strata) */}
         <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
-          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            {t('history')}
-          </div>
-          {conversations.map(conv => (
-            <div
-              key={conv.id}
-              onClick={() => onLoadConversation(conv.id)}
-              className={`group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-sm cursor-pointer transition-colors ${
-                activeConvId === conv.id
-                  ? 'bg-[#EFECE6] text-zinc-900 font-semibold'
-                  : 'text-zinc-600 hover:bg-[#EFECE6]/70 hover:text-zinc-900'
-              }`}
-            >
-              <div className="flex items-center gap-2 overflow-hidden pr-6">
-                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-700" />
-                {editingTitleId === conv.id ? (
-                  <input
-                    type="text"
-                    value={editTitleValue}
-                    onChange={e => setEditTitleValue(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && onSaveTitle(conv.id)}
-                    onBlur={() => onSaveTitle(conv.id)}
-                    autoFocus
-                    className="w-full bg-white px-1 py-0.5 text-xs text-zinc-900 rounded-sm border border-blue-600 outline-none"
-                    onClick={e => e.stopPropagation()}
-                  />
-                ) : (
-                  <span className="truncate text-xs">{conv.title}</span>
-                )}
-              </div>
+          {(() => {
+            const groups: { id: string; name: string; convs: Conversation[] }[] = [];
+            const plain: Conversation[] = [];
+            for (const conv of conversations) {
+              if (conv.project_id) {
+                let g = groups.find(x => x.id === conv.project_id);
+                if (!g) {
+                  g = {
+                    id: conv.project_id,
+                    name: conv.project_name ||
+                      (conv.title.startsWith('Progetto: ') ? conv.title.slice(9) : conv.title),
+                    convs: [],
+                  };
+                  groups.push(g);
+                }
+                g.convs.push(conv);
+              } else {
+                plain.push(conv);
+              }
+            }
+            const renderConv = (conv: Conversation) => (
+              <div
+                key={conv.id}
+                onClick={() => onLoadConversation(conv.id)}
+                className={`group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-sm cursor-pointer transition-colors ${
+                  activeConvId === conv.id
+                    ? 'bg-[#EFECE6] text-zinc-900 font-semibold'
+                    : 'text-zinc-600 hover:bg-[#EFECE6]/70 hover:text-zinc-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 overflow-hidden pr-6">
+                  {conv.project_id
+                    ? <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    : <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-700" />}
+                  {editingTitleId === conv.id ? (
+                    <input
+                      type="text"
+                      value={editTitleValue}
+                      onChange={e => setEditTitleValue(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && onSaveTitle(conv.id)}
+                      onBlur={() => onSaveTitle(conv.id)}
+                      autoFocus
+                      className="w-full bg-white px-1 py-0.5 text-xs text-zinc-900 rounded-sm border border-blue-600 outline-none"
+                      onClick={e => e.stopPropagation()}
+                    />
+                  ) : (
+                    <span className="truncate text-xs">{conv.title}</span>
+                  )}
+                </div>
 
-              <div className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button
-                  onClick={e => {
-                    e.stopPropagation();
-                    setEditingTitleId(conv.id);
-                    setEditTitleValue(conv.title);
-                  }}
-                  className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-[#E5E0D6] rounded-sm"
-                  title={t('rename')}
-                >
-                  <Edit2 className="h-3 w-3" />
-                </button>
-                <button
-                  onClick={e => onDeleteConversation(conv.id, e)}
-                  className="p-1 text-zinc-500 hover:text-red-600 hover:bg-[#E5E0D6] rounded-sm"
-                  title={t('delete')}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
+                <div className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      setEditingTitleId(conv.id);
+                      setEditTitleValue(conv.title);
+                    }}
+                    className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-[#E5E0D6] rounded-sm"
+                    title={t('rename')}
+                  >
+                    <Edit2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    onClick={e => onDeleteConversation(conv.id, e)}
+                    className="p-1 text-zinc-500 hover:text-red-600 hover:bg-[#E5E0D6] rounded-sm"
+                    title={t('delete')}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
-          {conversations.length === 0 && (
-            <p className="px-3 py-4 text-center text-xs text-zinc-400 italic">
-              {t('noChats')}
-            </p>
-          )}
+            );
+            return (
+              <>
+                {groups.map(g => (
+                  <React.Fragment key={g.id}>
+                    <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1">
+                      <FolderGit2 className="h-3 w-3 text-amber-600 shrink-0" />
+                      <span className="truncate">{g.name}</span>
+                    </div>
+                    {g.convs.map(renderConv)}
+                  </React.Fragment>
+                ))}
+                <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  {t('history')}
+                </div>
+                {plain.map(renderConv)}
+                {conversations.length === 0 && (
+                  <p className="px-3 py-4 text-center text-xs text-zinc-400 italic">
+                    {t('noChats')}
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* FOOTER DISPOSITIVO */}

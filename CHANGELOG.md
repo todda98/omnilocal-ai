@@ -5,6 +5,14 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.4] - 2026-12-10
+### 🔗 Chat ↔ Progetto (stile Strata) + sidebar raggruppata
+
+#### Aggiunto
+- **Collega un progetto a una chat anywhere**: chip "📁 Progetto" nella barra della chat apre un selettore con tutti i progetti (e "Nessun progetto" per scollegare). Nuovo endpoint `PUT /api/conversations/{id}/project` (`backend/routers/chat.py`): al messaggio successivo la chat eredita il contesto completo del progetto via `build_project_deep_context`.
+- **Sidebar raggruppata per progetto** (`frontend/src/components/Sidebar.tsx`): le chat collegate a un progetto stanno sotto l'intestazione del progetto (icona cartella ambra), come i workspace di Strata; il resto sotto "Cronologia".
+- `list_conversations`/`get_conversation` (`backend/database.py`) fanno LEFT JOIN su `projects` e restituiscono `project_name`.
+
 ## [2.6.3] - 2026-12-10
 ### 📱 Fix rete nativa: fetch via WebView, niente più "server non raggiungibile" intermittente
 

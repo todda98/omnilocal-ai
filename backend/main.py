@@ -79,11 +79,11 @@ async def api_token_auth_middleware(request: Request, call_next):
 
 
 # --- Diagnostica richieste (ring buffer) ---------------------------------------
-# Ultimi 100 hit (metodo, path, stato, origine, client, UA) per debugging da
+# Ultimi 1000 hit (metodo, path, stato, origine, client, UA) per debugging da
 # remoto senza log di stdout: GET /api/diag/requests (protetto dal token).
 # Registrato come middleware DOPO quello di auth (Starlette: l'ultimo aggiunto
 # e' il piu' esterno) cosi' cattura anche i 401/403.
-_REQ_DIAG: "deque[dict]" = deque(maxlen=100)
+_REQ_DIAG: "deque[dict]" = deque(maxlen=1000)
 
 
 @app.middleware("http")

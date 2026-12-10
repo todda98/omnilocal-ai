@@ -9,6 +9,8 @@ export interface Conversation {
   model: string;
   created_at: string;
   updated_at: string;
+  project_id?: string | null;
+  project_name?: string | null;
 }
 
 export interface ToolEvent {

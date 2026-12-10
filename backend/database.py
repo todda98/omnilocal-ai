@@ -175,9 +175,11 @@ def list_conversations() -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT id, title, model, project_id, created_at, updated_at
-            FROM conversations
-            ORDER BY updated_at DESC
+            SELECT c.id, c.title, c.model, c.project_id, p.name AS project_name,
+                   c.created_at, c.updated_at
+            FROM conversations c
+            LEFT JOIN projects p ON p.id = c.project_id
+            ORDER BY c.updated_at DESC
         """)
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
@@ -185,7 +187,13 @@ def list_conversations() -> List[Dict[str, Any]]:
 def get_conversation(conv_id: str) -> Optional[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT id, title, model, project_id, created_at, updated_at FROM conversations WHERE id = ?", (conv_id,))
+        cursor.execute("""
+        SELECT c.id, c.title, c.model, c.project_id, p.name AS project_name,
+               c.created_at, c.updated_at
+        FROM conversations c
+        LEFT JOIN projects p ON p.id = c.project_id
+        WHERE c.id = ?
+    """, (conv_id,))
         row = cursor.fetchone()
         if not row:
             return None
