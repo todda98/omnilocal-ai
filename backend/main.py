@@ -97,8 +97,10 @@ async def request_diag_middleware(request: Request, call_next):
                 "p": request.url.path[:90],
                 "s": response.status_code,
                 "o": (request.headers.get("origin") or "-")[:40],
+                "r": (request.headers.get("referer") or "-")[:60],
+                "n": response.headers.get("content-length") or "-",
                 "c": request.client.host if request.client else "-",
-                "ua": (request.headers.get("user-agent") or "-")[:60],
+                "ua": (request.headers.get("user-agent") or "-")[:120],
             }
         )
     except Exception:
