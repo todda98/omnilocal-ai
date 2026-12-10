@@ -83,6 +83,7 @@ flowchart TD
 - **Zero ComfyUI / Zero Node Graphs:** Generate and edit images via pure Hugging Face **Diffusers** (`FLUX.2 Klein 9B`, `Z-Image-Turbo`, `Qwen-Image 2.1 / Turbo INT8 ConvRot`, `SDXL-Turbo`, `Realistic-Vision V5.1`), plus automatic architecture detection for arbitrary `.safetensors` checkpoints (`diffusers` header scan) and optional `.safetensors` **LoRA** loading.
 - **Universal Low-VRAM Adaptation:** Automatic PyTorch CUDA + Diffusers + `comfy-kitchen` installation into `./engines/media_venv/`, streaming CUDA loading on `18+ GB` GPUs and `bitsandbytes` 4-bit NF4 + CPU offload on `<18 GB` GPUs.
 - **Smart Single-GPU Arbitration:** Automatically unloads the active LLM for image jobs, pre-warms chat in the background afterward, and streams SSE status heartbeats so mobile browsers never time out during VRAM swaps.
+- **Gallery Search & Compare:** the local gallery has a prompt/model search bar and a compare mode — pick any two generations and see them side by side with a parameter table (model, steps, CFG, seed, size, prompt); differing values are highlighted.
 
 ### 🔍 3. Live Hugging Face Hub Discovery & Hardware Fit
 - Built-in trending search bar (`/api/models/discover`) for both **GGUF** chat models and **Diffusers** image models, scoring each candidate against your live GPU VRAM / system RAM (`Optimal`, `Tight / Offload`, `Too Heavy`) with 1-click download.

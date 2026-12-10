@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   ChevronDown,
+  Columns2,
   Copy,
   Cpu,
   Download,
   Image as ImageIcon,
   Layers,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -129,6 +131,36 @@ export function MediaStudioView(props: MediaStudioViewProps) {
     onCancelMedia,
     onDeleteGalleryItem,
   } = props;
+
+  // --- Galleria: ricerca + modalità confronto ---
+  const [galleryQuery, setGalleryQuery] = useState('');
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [showCompare, setShowCompare] = useState(false);
+
+  const filteredGallery = gallery.filter(g => {
+    const q = galleryQuery.trim().toLowerCase();
+    if (!q) return true;
+    return g.prompt.toLowerCase().includes(q) || (g.model_name || '').toLowerCase().includes(q);
+  });
+  const compareItems = compareIds
+    .map(id => gallery.find(g => g.id === id))
+    .filter((g): g is GalleryItem => Boolean(g));
+
+  const toggleCompare = (id: string) => {
+    setCompareIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : prev.length >= 2 ? [prev[1], id] : [...prev, id],
+    );
+  };
+
+  const compareRows = (a: GalleryItem, b: GalleryItem) => [
+    { label: 'Modello', a: a.model_name || '—', b: b.model_name || '—', changed: (a.model_name || '') !== (b.model_name || '') },
+    { label: 'Passi', a: String(a.steps), b: String(b.steps), changed: a.steps !== b.steps },
+    { label: 'CFG', a: String(a.guidance), b: String(b.guidance), changed: a.guidance !== b.guidance },
+    { label: 'Seed', a: String(a.seed ?? '—'), b: String(b.seed ?? '—'), changed: a.seed !== b.seed },
+    { label: 'Dimensioni', a: `${a.width}×${a.height}`, b: `${b.width}×${b.height}`, changed: a.width !== b.width || a.height !== b.height },
+    { label: 'Prompt', a: a.prompt, b: b.prompt, changed: a.prompt !== b.prompt },
+  ];
 
   return (
     <div className="flex-1 p-4 sm:p-6 overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
@@ -696,14 +728,40 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             <h3 className="text-base font-semibold text-zinc-900">Galleria Locale</h3>
             <span className="text-xs text-zinc-600 bg-[#EFECE6] px-2 py-0.5 rounded-full">{gallery.length} creazioni</span>
           </div>
-          <button
-            onClick={onFetchGallery}
-            disabled={loadingGallery}
-            className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6] transition-colors"
-            title="Aggiorna galleria"
-          >
-            <RefreshCw className={`h-4 w-4 ${loadingGallery ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+              <input
+                value={galleryQuery}
+                onChange={e => setGalleryQuery(e.target.value)}
+                placeholder="Cerca prompt o modello..."
+                className="pl-7 pr-2 py-1.5 rounded-lg border border-[#E2DDD4] bg-[#F7F5F0] text-xs text-zinc-800 placeholder:text-zinc-500 focus:outline-none focus:border-blue-600/60 w-36 sm:w-52"
+              />
+            </div>
+            <button
+              onClick={() => { setCompareMode(v => !v); setCompareIds([]); setShowCompare(false); }}
+              className={`p-1.5 rounded-lg transition-colors ${compareMode ? 'bg-blue-600 text-white' : 'text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6]'}`}
+              title="Modalità confronto: seleziona 2 immagini"
+            >
+              <Columns2 className="h-4 w-4" />
+            </button>
+            {compareItems.length === 2 && (
+              <button
+                onClick={() => setShowCompare(true)}
+                className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-md"
+              >
+                Confronta (2)
+              </button>
+            )}
+            <button
+              onClick={onFetchGallery}
+              disabled={loadingGallery}
+              className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6] transition-colors"
+              title="Aggiorna galleria"
+            >
+              <RefreshCw className={`h-4 w-4 ${loadingGallery ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         {gallery.length === 0 ? (
@@ -716,15 +774,31 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               Scrivi un prompt sopra e sperimenta con Qwen-Image 2.1 o FLUX per iniziare la tua collezione.
             </p>
           </div>
+        ) : filteredGallery.length === 0 ? (
+          <div className="py-10 text-center">
+            <p className="text-xs text-zinc-600">Nessuna immagine corrisponde alla ricerca.</p>
+          </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            {gallery.map(item => (
+            {compareMode && (
+              <div className="sm:col-span-full text-[11px] text-blue-700 bg-blue-600/10 border border-blue-600/30 rounded-lg px-3 py-2">
+                Modalità confronto attiva: tocca 2 immagini per confrontarle (la terza selezione sostituisce la prima).
+              </div>
+            )}
+            {filteredGallery.map(item => {
+              const isSel = compareIds.includes(item.id);
+              return (
               <div
                 key={item.id}
-                onClick={() => setSelectedGalleryItem(item)}
-                className="group relative rounded-xl overflow-hidden border border-[#E2DDD4] bg-[#F7F5F0] hover:border-blue-600/50 cursor-pointer transition-all duration-200 shadow-md flex flex-col"
+                onClick={() => (compareMode ? toggleCompare(item.id) : setSelectedGalleryItem(item))}
+                className={`group relative rounded-xl overflow-hidden border bg-[#F7F5F0] hover:border-blue-600/50 cursor-pointer transition-all duration-200 shadow-md flex flex-col ${isSel ? 'border-blue-600 ring-2 ring-blue-600' : 'border-[#E2DDD4]'}`}
               >
                 <div className="aspect-square w-full bg-white overflow-hidden relative">
+                  {compareMode && isSel && (
+                    <span className="absolute top-2 left-2 z-10 h-6 w-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shadow-md">
+                      {compareIds.indexOf(item.id) + 1}
+                    </span>
+                  )}
                   <img
                     src={getApi(item.url)}
                     alt={item.prompt}
@@ -781,7 +855,8 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   </div>
                 </div>
               </div>
-            ))}
+            );
+            })}
           </div>
         )}
       </div>
@@ -862,6 +937,70 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   </a>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE CONFRONTO 2 IMMAGINI */}
+      {showCompare && compareItems.length === 2 && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setShowCompare(false)}
+        >
+          <div
+            className="relative max-w-5xl w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92dvh]"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-[#E2DDD4] flex items-center justify-between bg-white">
+              <div className="flex items-center gap-2">
+                <Columns2 className="h-5 w-5 text-blue-700" />
+                <h3 className="text-base font-semibold text-zinc-900">Confronto Immagini</h3>
+              </div>
+              <button
+                onClick={() => setShowCompare(false)}
+                className="p-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {compareItems.map(it => (
+                  <div key={it.id} className="space-y-2">
+                    <div className="rounded-xl overflow-hidden border border-[#E2DDD4] bg-black/60">
+                      <img
+                        src={getApi(it.url)}
+                        alt={it.prompt}
+                        className="w-full max-h-[38dvh] object-contain"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                      <span className="px-1.5 py-0.5 rounded bg-blue-600/10 text-blue-700 border border-blue-600/30 font-semibold">
+                        {it.model_name || 'Diffuser'}
+                      </span>
+                      <span>{new Date(it.created_at).toLocaleString()}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-xl border border-[#E2DDD4] bg-white divide-y divide-[#E2DDD4] overflow-hidden">
+                {compareRows(compareItems[0], compareItems[1]).map(row => (
+                  <div
+                    key={row.label}
+                    className={`grid grid-cols-[90px_1fr_1fr] gap-2 px-3 py-2 text-[11px] ${row.changed ? 'bg-amber-500/10' : ''}`}
+                  >
+                    <span className="font-semibold text-zinc-600 uppercase text-[10px] pt-0.5">{row.label}</span>
+                    <span className="text-zinc-800 break-words whitespace-pre-wrap">{row.a}</span>
+                    <span className={`break-words whitespace-pre-wrap ${row.changed ? 'text-amber-800 font-medium' : 'text-zinc-800'}`}>
+                      {row.b}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-zinc-500">Le righe evidenziate in ambra indicano i parametri diversi tra le due immagini.</p>
             </div>
           </div>
         </div>

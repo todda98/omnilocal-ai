@@ -19,6 +19,7 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 - **Settings:** barra di ricerca sezioni e test di connessione al server.
 - **PWA installabile (`frontend/public/sw.js`, `manifest.json`):** service worker con shell cache offline (navigazioni network-first, asset hash cache-first, API mai intercettate), icone PNG 192/512 + maskable, manifest completo con id/scope e tema chiaro coerente.
 - **Notifiche Android (`@capacitor/local-notifications`, `frontend/src/lib/notifications.ts`):** notifica di completamento per generazioni Media Studio e risposte chat quando l'APK è in background; permesso richiesto all'avvio della generazione, icona status `ic_stat_omnilocal`.
+- **Media Studio — ricerca e confronto (`frontend/src/views/MediaStudioView.tsx`):** barra di ricerca nella galleria (prompt o modello) e modalità confronto: seleziona 2 immagini, modale affiancata con tabella dei parametri e differenze evidenziate in ambra.
 - **Igiene repo pubblica:** CI GitHub Actions (pytest + build frontend), template issue/PR, `CONTRIBUTING.md`.
 
 #### Sicurezza
