@@ -130,6 +130,7 @@ class ProjectConnectRequest(BaseModel):
     path_or_url: str
     name: Optional[str] = None
     device_origin: Optional[str] = None
+    token: Optional[str] = None  # PAT GitHub opzionale per repo privati (non persistito)
 
 @router.get("/api/projects")
 def api_list_projects(rescan: bool = False):
@@ -164,7 +165,8 @@ def api_connect_project(req: ProjectConnectRequest):
         proj = projects_manager.register_custom_project(
             path_or_url=req.path_or_url,
             custom_name=req.name,
-            device_origin=req.device_origin
+            device_origin=req.device_origin,
+            token=req.token
         )
         try:
             memory_manager.index_all_projects_to_memory(force_scan=False)

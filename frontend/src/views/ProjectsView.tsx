@@ -47,6 +47,9 @@ interface ProjectsViewProps {
   connectingProject: boolean;
   connectError: string | null;
   setConnectError: (e: string | null) => void;
+  projectsError: string | null;
+  newProjectToken: string;
+  setNewProjectToken: (v: string) => void;
   onConnectProjectSubmit: (e: React.FormEvent) => void;
   selectedProject: ProjectItem | null;
   setSelectedProject: (p: ProjectItem | null) => void;
@@ -98,6 +101,9 @@ export function ProjectsView(props: ProjectsViewProps) {
     connectingProject,
     connectError,
     setConnectError,
+    projectsError,
+    newProjectToken,
+    setNewProjectToken,
     onConnectProjectSubmit,
     selectedProject,
     setSelectedProject,
@@ -295,6 +301,20 @@ export function ProjectsView(props: ProjectsViewProps) {
           <RefreshCw className="h-8 w-8 text-blue-700 animate-spin" />
           <p className="text-sm font-medium text-zinc-700">Scansione e indicizzazione progetti in corso...</p>
           <p className="text-xs text-zinc-500">Rilevamento stack tecnologico, branch Git e file di configurazione.</p>
+        </div>
+      ) : projectsError && projects.length === 0 ? (
+        <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-red-200 bg-red-50/60 text-center space-y-3">
+          <AlertCircle className="h-10 w-10 text-red-600" />
+          <h4 className="text-sm font-semibold text-zinc-700">Impossibile caricare i progetti</h4>
+          <p className="text-xs text-red-700 max-w-md">{projectsError}</p>
+          <button
+            type="button"
+            onClick={() => onFetchProjects(false)}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-md transition-colors"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Riprova
+          </button>
         </div>
       ) : projects.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-dashed border-[#E2DDD4] bg-white text-center space-y-3">
@@ -686,6 +706,20 @@ export function ProjectsView(props: ProjectsViewProps) {
                   placeholder="Viene dedotto automaticamente se lasciato vuoto"
                   className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3.5 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-700">Token GitHub (opzionale — solo per repo privati)</label>
+                <input
+                  type="password"
+                  value={newProjectToken}
+                  onChange={e => setNewProjectToken(e.target.value)}
+                  placeholder="ghp_… / github_pat_… (non viene salvato)"
+                  className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3.5 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600 font-mono"
+                />
+                <span className="text-[10px] text-zinc-500">
+                  I repo Git vengono clonati in <span className="font-mono">~/OmniLocalProjects</span> sul PC server; il token serve solo per i repository privati e non viene memorizzato.
+                </span>
               </div>
 
               <div className="space-y-1.5">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { FileTreeItem, NetworkDeviceInfo, ProjectItem } from '../types';
 
 export function useProjects(
@@ -20,8 +20,10 @@ export function useProjects(
   const [newProjectPath, setNewProjectPath] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectDevice, setNewProjectDevice] = useState('Workstation V100');
+  const [newProjectToken, setNewProjectToken] = useState('');
   const [connectingProject, setConnectingProject] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
 
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [fileTree, setFileTree] = useState<FileTreeItem[]>([]);
@@ -42,21 +44,40 @@ export function useProjects(
     setExpandedFolders(prev => ({ ...prev, [folderPath]: !prev[folderPath] }));
   };
 
+  const inflightRef = useRef<AbortController | null>(null);
+
   const fetchProjects = async (rescan = false) => {
+    // Annulla eventuali richieste pendenti: niente scan "in loop" o spinner infiniti.
+    inflightRef.current?.abort();
+    const ctrl = new AbortController();
+    inflightRef.current = ctrl;
+    const timeout = setTimeout(() => ctrl.abort(), 10000);
     setProjectsLoading(true);
+    setProjectsError(null);
     try {
-      const res = await fetch(`${serverUrl}/api/projects?rescan=${rescan ? 'true' : 'false'}`);
+      const res = await fetch(`${serverUrl}/api/projects?rescan=${rescan ? 'true' : 'false'}`, { signal: ctrl.signal });
+      if (inflightRef.current !== ctrl) return;
       if (res.ok) {
         const data = await res.json();
         setProjects(data.projects || []);
         if (data.network) {
           setNetworkInfo(data.network);
         }
+      } else {
+        setProjectsError(
+          res.status === 401
+            ? 'Token non valido o mancante: aggiornalo nelle Impostazioni.'
+            : `Il server ha risposto ${res.status}.`,
+        );
       }
-    } catch (e) {
-      console.error('Errore caricamento progetti:', e);
+    } catch {
+      if (inflightRef.current !== ctrl) return;
+      setProjectsError(
+        `Server non raggiungibile (${serverUrl.replace(/\/+$/, '')}). Controlla l'indirizzo o la connessione.`,
+      );
     } finally {
-      setProjectsLoading(false);
+      clearTimeout(timeout);
+      if (inflightRef.current === ctrl) setProjectsLoading(false);
     }
   };
 
@@ -102,6 +123,7 @@ export function useProjects(
           path_or_url: newProjectPath.trim(),
           name: newProjectName.trim() || undefined,
           device_origin: newProjectDevice.trim() || undefined,
+          token: newProjectToken.trim() || undefined,
         }),
       });
       if (!res.ok) {
@@ -111,6 +133,7 @@ export function useProjects(
       setConnectModalOpen(false);
       setNewProjectPath('');
       setNewProjectName('');
+      setNewProjectToken('');
       fetchProjects(false);
     } catch (err: any) {
       setConnectError(err.message || 'Errore di connessione al progetto');
@@ -190,9 +213,12 @@ export function useProjects(
     setNewProjectName,
     newProjectDevice,
     setNewProjectDevice,
+    newProjectToken,
+    setNewProjectToken,
     connectingProject,
     connectError,
     setConnectError,
+    projectsError,
     selectedProject,
     setSelectedProject,
     fileTree,

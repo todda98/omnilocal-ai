@@ -5,9 +5,11 @@ locali, condivisi su rete e remoti (LAN / Tailscale / Git) su N dispositivi.
 """
 
 import os
+import re
 import sys
 import json
 import uuid
+import shutil
 import socket
 import logging
 import subprocess
@@ -52,6 +54,44 @@ def _detect_default_project_dirs() -> List[Path]:
 
 
 DEFAULT_PROJECT_DIRS = _detect_default_project_dirs()
+
+# Cartella gestita dove vengono clonati/aggiornati i repo Git collegati
+# dall'interfaccia (evita di sovrapporsi alle directory scansionate).
+GIT_CLONES_DIR = Path(os.environ.get("OMNILOCAL_GIT_DIR", str(Path.home() / "OmniLocalProjects")))
+
+def _git_auth_url(url: str, token: Optional[str]) -> str:
+    """Inietta un token GitHub (PAT) in un URL https per repo privati."""
+    if token and url.startswith("https://"):
+        return url.replace("https://", f"https://x-access-token:{token}@", 1)
+    return url
+
+def clone_or_update_git_repo(url: str, name: str, token: Optional[str] = None) -> Path:
+    """Clona un repo Git remoto in GIT_CLONES_DIR (o aggiorna se già presente).
+    Il token (se fornito) viene usato solo per l'operazione e non persistito."""
+    GIT_CLONES_DIR.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "repo"
+    dest = GIT_CLONES_DIR / safe
+    auth_url = _git_auth_url(url, token)
+    if dest.exists() and (dest / ".git").exists():
+        proc = subprocess.run(
+            ["git", "-C", str(dest), "pull", "--ff-only"],
+            capture_output=True, text=True, timeout=120,
+        )
+        if proc.returncode != 0:
+            logger.warning(f"git pull non riuscito per {dest}: {proc.stderr.strip()[:200]}")
+        return dest
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    proc = subprocess.run(
+        ["git", "clone", auth_url, str(dest)],
+        capture_output=True, text=True, timeout=300,
+    )
+    if proc.returncode != 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        err = (proc.stderr or proc.stdout or "").strip()
+        err = re.sub(r"https://[^@]*@", "https://", err)  # non leakare il token negli errori
+        raise RuntimeError(f"git clone fallito: {err[:300] or 'errore sconosciuto'}")
+    return dest
 
 IGNORED_DIRS = {
     "node_modules", ".git", "venv", ".venv", "dist", "build", ".next",
@@ -355,24 +395,28 @@ def scan_and_sync_projects() -> List[Dict[str, Any]]:
 
     return enriched
 
-def register_custom_project(path_or_url: str, custom_name: Optional[str] = None, device_origin: Optional[str] = None) -> Dict[str, Any]:
-    """Collega manualmente un progetto (percorso su disco, share di rete o repo Git)."""
+def register_custom_project(path_or_url: str, custom_name: Optional[str] = None, device_origin: Optional[str] = None, token: Optional[str] = None) -> Dict[str, Any]:
+    """Collega manualmente un progetto (percorso su disco, share di rete o repo Git).
+    I repo Git vengono clonati in GIT_CLONES_DIR così explorer, file e chat funzionano."""
     init_db()
     clean_target = path_or_url.strip()
 
     # Se è un URL Git
     if clean_target.startswith(("http://", "https://", "git@")) or clean_target.endswith(".git"):
         name = custom_name or clean_target.split("/")[-1].replace(".git", "")
+        dest = clone_or_update_git_repo(clean_target, name, token)
         p_id = str(uuid.uuid5(uuid.NAMESPACE_URL, clean_target.lower()))
+        git_info = get_git_details(dest)
         item = upsert_project(
             project_id=p_id,
             name=name,
-            path=clean_target,
+            path=str(dest),
             project_type="git",
             device_origin=device_origin or "Repository Remoto (Git)",
-            description=f"Repository Git remoto: {clean_target}",
+            description=f"Repository Git clonato in {dest} — {clean_target}",
             tech_stack=["Git", "Cloud"],
             git_url=clean_target,
+            git_branch=(git_info or {}).get("branch"),
             is_favorite=1
         )
         return item

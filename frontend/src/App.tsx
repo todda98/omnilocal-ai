@@ -568,6 +568,9 @@ export default function App() {
             connectingProject={projectState.connectingProject}
             connectError={projectState.connectError}
             setConnectError={projectState.setConnectError}
+            projectsError={projectState.projectsError}
+            newProjectToken={projectState.newProjectToken}
+            setNewProjectToken={projectState.setNewProjectToken}
             onConnectProjectSubmit={projectState.handleConnectProjectSubmit}
             selectedProject={projectState.selectedProject}
             setSelectedProject={projectState.setSelectedProject}

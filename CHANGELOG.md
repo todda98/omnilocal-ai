@@ -5,6 +5,14 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.1] - 2026-12-10
+### 📁 Progetti: scan affidabile e clone Git reale
+
+#### Corretto
+- **Scan Progetti senza loop / spinner infinito (`frontend/src/hooks/useProjects.ts`, `ProjectsView.tsx`):** ogni richiesta `/api/projects` ha timeout di 10 s con `AbortController` e annulla la richiesta precedente; nuovo stato `projectsError` con card d'errore e pulsante "Riprova" quando il server non risponde, risponde 401 o restituisce un errore — niente più spinner che gira all'infinito.
+- **Repo Git realmente funzionanti (`backend/projects_manager.py`):** i URL Git collegati da "Collega Progetto" non sono più solo metadati (prima l'explorer falliva perché il percorso non era una cartella): ora vengono clonati in `~/OmniLocalProjects` (override `OMNILOCAL_GIT_DIR`) e ai reconnect successivi viene eseguito `git pull --ff-only`; il progetto punta al clone locale, così explorer, lettura file, chat e branch Git funzionano.
+- **Token GitHub opzionale (`backend/routers/projects.py`, modal di connessione):** campo token (PAT) per repository privati, usato solo per clone/pull tramite URL effimero `https://x-access-token:<token>@…` e mai persistito; gli errori di git oscurano il token.
+
 ## [2.6.0] - 2026-12-10
 ### 🔌 Gateway OpenAI-compatibile, Backup Portatile, Pairing QR & Chat Avanzata
 
