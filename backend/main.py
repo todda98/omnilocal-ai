@@ -39,6 +39,13 @@ app = FastAPI(title="OmniLocal AI Server", version="2.0.0")
 # via regex. Per lo dev locale (es. Vite su :5173) usare:
 #   OMNILOCAL_CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
 _cors_origins = [o.strip() for o in os.environ.get("OMNILOCAL_CORS_ORIGINS", "").split(",") if o.strip()]
+# Il WebView Capacitor (APK Android/iOS) carica la bundle da localhost: senza queste
+# origini le fetch dell'app nativa verso il server fallirebbero preflight/CORS anche
+# con token valido (sintomo: "server non raggiungibile" a dispetto di Test riuscita).
+# Rischio accettato: sono origini locali del dispositivo; l'API resta protetta dal token.
+for _cap_origin in ("http://localhost", "http://127.0.0.1", "capacitor://localhost"):
+    if _cap_origin not in _cors_origins:
+        _cors_origins.append(_cap_origin)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
