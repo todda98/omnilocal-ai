@@ -21,6 +21,7 @@ import {
   Trash2,
   Upload,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -130,6 +131,25 @@ interface SettingsViewProps {
   onClearMemories: () => void;
 }
 
+/** Sezioni delle impostazioni usate dalla ricerca rapida (anchor + keyword). */
+const SETTINGS_SECTIONS: { id: string; label: string; keywords: string }[] = [
+  { id: 'sec-apk', label: 'Download e aggiornamento APK', keywords: 'apk android install update scarica' },
+  { id: 'sec-hardware', label: 'Hardware e acceleratore neurale', keywords: 'gpu cpu compute device smartphone npu' },
+  { id: 'sec-modelli', label: 'Selezione modelli e caricamento', keywords: 'modelli llm gguf caricamento default' },
+  { id: 'sec-ibrido', label: 'Target architettura ibrida', keywords: 'ibrido server device target architettura' },
+  { id: 'sec-ondevice', label: 'Modelli locali on-device', keywords: 'on-device locale smartphone quantizzazione q4' },
+  { id: 'sec-discovery', label: 'Auto-discovery e scansione dischi', keywords: 'scan discovery vae diffusion text encoder trovati' },
+  { id: 'sec-server', label: 'Connessione server e Token API', keywords: 'server url token api lan tailscale 401 connessione autodetect' },
+  { id: 'sec-llama', label: 'Motore llama.cpp', keywords: 'llama bootstrapper runtime gguf context window' },
+  { id: 'sec-media', label: 'Motore media (diffusion)', keywords: 'immagini image diffusion cuda pytorch media studio' },
+  { id: 'sec-mesh', label: 'GPU Mesh community', keywords: 'mesh gpu peer community-shared' },
+  { id: 'sec-inferenza', label: 'Parametri di inferenza', keywords: 'inferenza temperatura max token parametri sampling' },
+  { id: 'sec-provider', label: 'Provider API e modelli cloud', keywords: 'provider strata api key cloud modelli openai' },
+  { id: 'sec-agent', label: 'Agent loop (Cord.md)', keywords: 'agent worker supervisore loop permessi cord' },
+  { id: 'sec-voce', label: 'Lingua e voce AI', keywords: 'voce tts stt lingua voice omni audio microfono' },
+  { id: 'sec-memoria', label: 'Memoria persistente globale', keywords: 'memorie memory vettoriale reindex progetto' },
+];
+
 export function SettingsView(props: SettingsViewProps) {
   const {
     getApi,
@@ -220,6 +240,64 @@ export function SettingsView(props: SettingsViewProps) {
   const [apiTokenDraft, setApiTokenDraft] = React.useState(getApiToken());
   const [apiTokenSaved, setApiTokenSaved] = React.useState(false);
 
+  // --- ricerca rapido nelle sezioni impostazioni ---
+  const [settingsQuery, setSettingsQuery] = React.useState('');
+  const matchedSections = React.useMemo(() => {
+    const q = settingsQuery.trim().toLowerCase();
+    if (!q) return [];
+    return SETTINGS_SECTIONS.filter(
+      s => s.label.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q),
+    );
+  }, [settingsQuery]);
+
+  // --- test connessione server + token (sezione Token API) ---
+  const [connTest, setConnTest] = React.useState<{
+    state: 'idle' | 'testing' | 'ok' | 'bad-token' | 'unreachable';
+    msg: string;
+  }>({ state: 'idle', msg: '' });
+  const runConnectionTest = async () => {
+    setConnTest({ state: 'testing', msg: '' });
+    const base = (serverUrl || '').replace(/\/+$/, '');
+    if (!base) {
+      setConnTest({ state: 'unreachable', msg: 'URL del server non configurato.' });
+      return;
+    }
+    try {
+      const st = await fetch(`${base}/api/status`, { cache: 'no-store' });
+      if (!st.ok) {
+        setConnTest({ state: 'unreachable', msg: `Il server ha risposto con stato inatteso (${st.status}).` });
+        return;
+      }
+    } catch {
+      setConnTest({ state: 'unreachable', msg: 'Server non raggiungibile: controlla URL, rete o che il server sia avviato.' });
+      return;
+    }
+    // Il wrapper fetch allega il token salvato; qui testiamo esplicitamente il
+    // draft (quello che l'utente sta per salvare) con fallback al token salvato.
+    const tokenToTest = apiTokenDraft.trim() || getApiToken();
+    if (!tokenToTest) {
+      setConnTest({ state: 'ok', msg: 'Server raggiungibile e senza token: le API rispondono liberamente (valido solo in locale o LAN fidata).' });
+      return;
+    }
+    try {
+      const pr = await fetch(`${base}/api/conversations`, {
+        cache: 'no-store',
+        headers: { 'X-OmniLocal-Token': tokenToTest },
+      });
+      if (pr.status === 401) {
+        setConnTest({ state: 'bad-token', msg: 'Server raggiungibile ma il token NON è valido (401). Verifica il campo "api_token" in backend/config.json del server.' });
+        return;
+      }
+      if (!pr.ok) {
+        setConnTest({ state: 'bad-token', msg: `Token inviato ma il server ha risposto ${pr.status}.` });
+        return;
+      }
+      setConnTest({ state: 'ok', msg: 'Connessione OK: server raggiungibile e token valido.' });
+    } catch {
+      setConnTest({ state: 'unreachable', msg: 'Server raggiungibile ma la richiesta autenticata è fallita.' });
+    }
+  };
+
   return (
     <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-4xl mx-auto w-full space-y-6">
       <div className="rounded-2xl border border-[#E2DDD4] bg-white p-6 space-y-5 shadow-lg backdrop-blur-sm">
@@ -260,8 +338,51 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
         </div>
 
+        {/* RICERCA RAPIDA SEZIONI IMPOSTAZIONI */}
+        <div className="relative">
+          <div className="flex items-center gap-2 rounded-xl border border-[#E2DDD4] bg-[#F7F5F0] px-3 py-2">
+            <Search className="h-4 w-4 text-zinc-500 shrink-0" />
+            <input
+              value={settingsQuery}
+              onChange={e => setSettingsQuery(e.target.value)}
+              placeholder="Cerca nelle impostazioni (es. token, voce, gpu, memoria...)"
+              className="w-full bg-transparent border-0 text-sm text-zinc-900 placeholder-zinc-400 outline-none"
+            />
+            {settingsQuery && (
+              <button
+                type="button"
+                onClick={() => setSettingsQuery('')}
+                className="text-zinc-400 hover:text-zinc-700 cursor-pointer shrink-0"
+                title="Svuota ricerca"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          {settingsQuery.trim() && (
+            <div className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl border border-[#E2DDD4] bg-white shadow-xl overflow-hidden">
+              {matchedSections.length === 0 ? (
+                <div className="px-3.5 py-2.5 text-xs text-zinc-500">
+                  Nessuna sezione trovata per &quot;{settingsQuery}&quot;
+                </div>
+              ) : (
+                matchedSections.map(s => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#EFECE6] cursor-pointer border-b border-[#EFECE6] last:border-b-0"
+                  >
+                    {s.label}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
         {/* BANNER DIRETTO AGGIORNAMENTO APK */}
-        <div className="rounded-xl bg-blue-50/80 border border-blue-500/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+        <div id="sec-apk" className="rounded-xl bg-blue-50/80 border border-blue-500/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
           <div className="space-y-0.5">
             <span className="font-semibold text-blue-700 flex items-center gap-1.5">
               <Download className="h-4 w-4 text-blue-700" />
@@ -292,7 +413,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
-        <div className="rounded-2xl border border-[#E2DDD4] bg-gradient-to-br from-white via-[#F7F5F0] to-[#EFECE6] p-5 space-y-4 shadow-xl backdrop-blur-xl">
+        <div id="sec-hardware" className="rounded-2xl border border-[#E2DDD4] bg-gradient-to-br from-white via-[#F7F5F0] to-[#EFECE6] p-5 space-y-4 shadow-xl backdrop-blur-xl">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DDD4] pb-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-blue-700 border border-blue-600/20 shadow-inner">
@@ -464,7 +585,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 1: SELEZIONE MODELLI & CARICAMENTO ISTANTANEO */}
-        <div className="space-y-4 p-5 rounded-2xl bg-white border border-[#E2DDD4] shadow-lg backdrop-blur-xl">
+        <div id="sec-modelli" className="space-y-4 p-5 rounded-2xl bg-white border border-[#E2DDD4] shadow-lg backdrop-blur-xl">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DDD4] pb-3">
             <div>
               <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
@@ -646,7 +767,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
-        <div className="space-y-2 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-ibrido" className="space-y-2 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
           <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
             <Smartphone className="h-4 w-4 text-blue-700" />
             Target Architettura Ibrida (Edge vs Server):
@@ -703,7 +824,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE */}
-        <div className="space-y-4 p-5 rounded-2xl bg-white border border-emerald-500/30 shadow-xl backdrop-blur-xl">
+        <div id="sec-ondevice" className="space-y-4 p-5 rounded-2xl bg-white border border-emerald-500/30 shadow-xl backdrop-blur-xl">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DDD4] pb-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
@@ -830,7 +951,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
-        <div className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-discovery" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
               <HardDrive className="h-4 w-4 text-indigo-700" />
@@ -870,7 +991,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 4: CONNESSIONE SERVER */}
-        <div className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-server" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
               <Server className="h-4 w-4 text-emerald-700" />
@@ -954,7 +1075,30 @@ export function SettingsView(props: SettingsViewProps) {
               >
                 Salva
               </button>
+              <button
+                type="button"
+                onClick={runConnectionTest}
+                disabled={connTest.state === 'testing'}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
+                title="Verifica che il server risponda e che il token (quello sopra, o quello salvato) sia accettato"
+              >
+                <Zap className="h-3.5 w-3.5 text-amber-700" />
+                {connTest.state === 'testing' ? 'Test in corso...' : 'Test connessione'}
+              </button>
             </div>
+            {connTest.state !== 'idle' && connTest.state !== 'testing' && (
+              <div
+                className={`text-[11px] px-3 py-2 rounded-lg border ${
+                  connTest.state === 'ok'
+                    ? 'bg-emerald-50 border-emerald-500/30 text-emerald-800'
+                    : connTest.state === 'bad-token'
+                      ? 'bg-red-50 border-red-500/30 text-red-800'
+                      : 'bg-amber-50 border-amber-500/30 text-amber-800'
+                }`}
+              >
+                {connTest.msg}
+              </div>
+            )}
             <p className="text-[10px] text-zinc-500">
               {apiTokenSaved
                 ? '✓ Token salvato su questo dispositivo: verrà inviato come header X-OmniLocal-Token alle API.'
@@ -964,7 +1108,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD MOTORE LLAMA.CPP BOOTSTRAPPER */}
-        <div className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-llama" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
           <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-2">
             <div className="flex items-center gap-2">
               <Cpu className="h-4 w-4 text-emerald-700" />
@@ -1095,7 +1239,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
-        <div className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-media" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
           <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-2">
             <div className="flex items-center gap-2">
               <ImageIcon className="h-4 w-4 text-blue-700" />
@@ -1139,10 +1283,12 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD COMMUNITY GPU MESH */}
-        <MeshPanel getApi={getApi} />
+        <div id="sec-mesh">
+          <MeshPanel getApi={getApi} />
+        </div>
 
         {/* CARD 5: PARAMETRI DI INFERENZA, PROVIDER, VOCE & MEMORIA */}
-        <div className="space-y-4 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-inferenza" className="space-y-4 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
           <div className="flex justify-between items-center text-xs font-semibold text-zinc-800 border-b border-[#E2DDD4] pb-2">
             <span>Parametri di Inferenza & Creatività</span>
             <span className="text-blue-700 font-mono">T° {settings.temperature}</span>
@@ -1238,7 +1384,7 @@ export function SettingsView(props: SettingsViewProps) {
           />
 
           {/* MOTORE LLM, GPU A RIPOSO & PROVIDER API */}
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-3">
+          <div id="sec-provider" className="pt-3 border-t border-[#E2DDD4] space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Server className="h-4 w-4 text-sky-700" />
@@ -1475,7 +1621,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {/* AGENT LOOP SUPERVISIONATO (CORD.MD: WORKER + SUPERVISORE) */}
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-2.5">
+          <div id="sec-agent" className="pt-3 border-t border-[#E2DDD4] space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <RefreshCw className="h-4 w-4 text-blue-700" />
@@ -1541,7 +1687,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {/* LINGUA & VOCE AI MULTILINGUA */}
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-2.5">
+          <div id="sec-voce" className="pt-3 border-t border-[#E2DDD4] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Volume2 className="h-4 w-4 text-blue-700" />
@@ -1616,7 +1762,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {/* MEMORIA PERSISTENTE GLOBALE */}
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-3">
+          <div id="sec-memoria" className="pt-3 border-t border-[#E2DDD4] space-y-3">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
