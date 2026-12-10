@@ -21,6 +21,7 @@ import {
 import type { GalleryItem, GlobalSettings, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 import { copyTextUniversal } from '../lib/clipboard';
+import { useI18n } from '../lib/i18n';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
 
 interface MediaStudioViewProps {
@@ -132,6 +133,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
     onDeleteGalleryItem,
   } = props;
 
+  const { t } = useI18n();
   // --- Galleria: ricerca + modalità confronto ---
   const [galleryQuery, setGalleryQuery] = useState('');
   const [compareMode, setCompareMode] = useState(false);
@@ -154,16 +156,16 @@ export function MediaStudioView(props: MediaStudioViewProps) {
   };
 
   const compareRows = (a: GalleryItem, b: GalleryItem) => [
-    { label: 'Modello', a: a.model_name || '—', b: b.model_name || '—', changed: (a.model_name || '') !== (b.model_name || '') },
-    { label: 'Passi', a: String(a.steps), b: String(b.steps), changed: a.steps !== b.steps },
-    { label: 'CFG', a: String(a.guidance), b: String(b.guidance), changed: a.guidance !== b.guidance },
-    { label: 'Seed', a: String(a.seed ?? '—'), b: String(b.seed ?? '—'), changed: a.seed !== b.seed },
-    { label: 'Dimensioni', a: `${a.width}×${a.height}`, b: `${b.width}×${b.height}`, changed: a.width !== b.width || a.height !== b.height },
-    { label: 'Prompt', a: a.prompt, b: b.prompt, changed: a.prompt !== b.prompt },
+    { label: t('paramModel'), a: a.model_name || '—', b: b.model_name || '—', changed: (a.model_name || '') !== (b.model_name || '') },
+    { label: t('paramSteps'), a: String(a.steps), b: String(b.steps), changed: a.steps !== b.steps },
+    { label: t('paramCfg'), a: String(a.guidance), b: String(b.guidance), changed: a.guidance !== b.guidance },
+    { label: t('paramSeed'), a: String(a.seed ?? '—'), b: String(b.seed ?? '—'), changed: a.seed !== b.seed },
+    { label: t('paramSize'), a: `${a.width}×${a.height}`, b: `${b.width}×${b.height}`, changed: a.width !== b.width || a.height !== b.height },
+    { label: t('paramPrompt'), a: a.prompt, b: b.prompt, changed: a.prompt !== b.prompt },
   ];
 
   return (
-    <div className="flex-1 p-4 sm:p-6 overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
+    <div className="flex-1 p-4 sm:p-6 safe-bottom-padding overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
       {/* CARD 1: SELETTORE MODELLO DI IMMAGINE */}
       <div className="rounded-2xl border border-[#E2DDD4] bg-white p-5 space-y-4 shadow-lg backdrop-blur-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E2DDD4] pb-3">
@@ -725,8 +727,8 @@ export function MediaStudioView(props: MediaStudioViewProps) {
         <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-3">
           <div className="flex items-center gap-2">
             <Layers className="h-5 w-5 text-blue-700" />
-            <h3 className="text-base font-semibold text-zinc-900">Galleria Locale</h3>
-            <span className="text-xs text-zinc-600 bg-[#EFECE6] px-2 py-0.5 rounded-full">{gallery.length} creazioni</span>
+            <h3 className="text-base font-semibold text-zinc-900">{t('gallery')}</h3>
+            <span className="text-xs text-zinc-600 bg-[#EFECE6] px-2 py-0.5 rounded-full">{gallery.length} {t('creations')}</span>
           </div>
           <div className="flex items-center gap-2">
             <div className="relative">
@@ -734,14 +736,14 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               <input
                 value={galleryQuery}
                 onChange={e => setGalleryQuery(e.target.value)}
-                placeholder="Cerca prompt o modello..."
+                placeholder={t('searchGallery')}
                 className="pl-7 pr-2 py-1.5 rounded-lg border border-[#E2DDD4] bg-[#F7F5F0] text-xs text-zinc-800 placeholder:text-zinc-500 focus:outline-none focus:border-blue-600/60 w-36 sm:w-52"
               />
             </div>
             <button
               onClick={() => { setCompareMode(v => !v); setCompareIds([]); setShowCompare(false); }}
               className={`p-1.5 rounded-lg transition-colors ${compareMode ? 'bg-blue-600 text-white' : 'text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6]'}`}
-              title="Modalità confronto: seleziona 2 immagini"
+              title={t('compareToggle')}
             >
               <Columns2 className="h-4 w-4" />
             </button>
@@ -750,14 +752,14 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                 onClick={() => setShowCompare(true)}
                 className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-md"
               >
-                Confronta (2)
+                {t('compareBtn')}
               </button>
             )}
             <button
               onClick={onFetchGallery}
               disabled={loadingGallery}
               className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6] transition-colors"
-              title="Aggiorna galleria"
+              title={t('refreshGallery')}
             >
               <RefreshCw className={`h-4 w-4 ${loadingGallery ? 'animate-spin' : ''}`} />
             </button>
@@ -769,20 +771,20 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             <div className="flex justify-center">
               <ImageIcon className="h-10 w-10 text-zinc-600" />
             </div>
-            <p className="text-xs text-zinc-600">Nessuna immagine generata ancora.</p>
+            <p className="text-xs text-zinc-600">{t('noImages')}</p>
             <p className="text-[11px] text-zinc-500">
               Scrivi un prompt sopra e sperimenta con Qwen-Image 2.1 o FLUX per iniziare la tua collezione.
             </p>
           </div>
         ) : filteredGallery.length === 0 ? (
           <div className="py-10 text-center">
-            <p className="text-xs text-zinc-600">Nessuna immagine corrisponde alla ricerca.</p>
+            <p className="text-xs text-zinc-600">{t('noSearchResults')}</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             {compareMode && (
               <div className="sm:col-span-full text-[11px] text-blue-700 bg-blue-600/10 border border-blue-600/30 rounded-lg px-3 py-2">
-                Modalità confronto attiva: tocca 2 immagini per confrontarle (la terza selezione sostituisce la prima).
+                {t('compareHint')}
               </div>
             )}
             {filteredGallery.map(item => {
@@ -955,7 +957,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             <div className="p-4 border-b border-[#E2DDD4] flex items-center justify-between bg-white">
               <div className="flex items-center gap-2">
                 <Columns2 className="h-5 w-5 text-blue-700" />
-                <h3 className="text-base font-semibold text-zinc-900">Confronto Immagini</h3>
+                <h3 className="text-base font-semibold text-zinc-900">{t('compareTitle')}</h3>
               </div>
               <button
                 onClick={() => setShowCompare(false)}
@@ -1000,7 +1002,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   </div>
                 ))}
               </div>
-              <p className="text-[10px] text-zinc-500">Le righe evidenziate in ambra indicano i parametri diversi tra le due immagini.</p>
+              <p className="text-[10px] text-zinc-500">{t('diffLegend')}</p>
             </div>
           </div>
         </div>

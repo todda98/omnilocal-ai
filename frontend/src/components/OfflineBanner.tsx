@@ -1,5 +1,6 @@
 import { Globe, RefreshCw, Server } from 'lucide-react';
 import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL } from '../lib/server';
+import { useI18n } from '../lib/i18n';
 import type { ServerStatus } from '../types';
 
 interface OfflineBannerProps {
@@ -12,6 +13,7 @@ interface OfflineBannerProps {
 }
 
 export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, authFailed, onOpenSettings }: OfflineBannerProps) {
+  const { t } = useI18n();
   if (!serverOnline) {
     const tsUrl = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : DEFAULT_TAILSCALE_URL;
     const tsLabel = status?.tailscale_ip || DEFAULT_TAILSCALE_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
@@ -29,7 +31,7 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, a
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-600"></span>
           </span>
           <span className="font-medium text-[11px] sm:text-xs">
-            Server non connesso <span className="text-zinc-500">({serverUrl.replace('http://', '')})</span>
+            {t('serverOffline')} <span className="text-zinc-500">({serverUrl.replace('http://', '')})</span>
           </span>
         </div>
 
@@ -54,7 +56,7 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, a
             type="button"
             onClick={() => onAutoDetect()}
             className="p-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 text-[10px] font-semibold transition-all cursor-pointer"
-            title="Riprova auto-detect"
+            title={t('retryDetect')}
           >
             <RefreshCw className="h-3 w-3" />
           </button>
@@ -84,7 +86,7 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, a
             onClick={onOpenSettings}
             className="px-2.5 py-1 rounded-xl bg-red-600/10 hover:bg-red-600/20 text-red-700 border border-red-600/25 text-[10px] font-semibold transition-all cursor-pointer"
           >
-            Apri impostazioni e incolla il token
+            {t('authFix')}
           </button>
         )}
       </div>

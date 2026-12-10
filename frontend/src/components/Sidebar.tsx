@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Conversation, GlobalSettings, ModelItem, ServerStatus } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
+import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
 
 interface SidebarProps {
@@ -74,6 +75,7 @@ export function Sidebar({
   onSaveTitle,
   onDeleteConversation,
 }: SidebarProps) {
+  const { t, lang, setLang } = useI18n();
   return (
     <>
       {/* SIDEBAR OVERLAY MOBILE */}
@@ -100,7 +102,7 @@ export function Sidebar({
               <div>
                 <h1 className="font-semibold text-sm tracking-tight text-zinc-900">OmniLocal</h1>
                 <p className="text-[11px] text-zinc-500">
-                  {status?.context_size ? `${Math.round(status.context_size / 1024)}K ctx` : `${Math.round((settings.context_window || 51200) / 1024)}K ctx`} • Locale & Privato
+                  {status?.context_size ? `${Math.round(status.context_size / 1024)}K ctx` : `${Math.round((settings.context_window || 51200) / 1024)}K ctx`} • {t('tagLocal')}
                 </p>
               </div>
             </div>
@@ -210,7 +212,7 @@ export function Sidebar({
             }`}
           >
             <MessageSquare className="h-4 w-4" />
-            Chat
+            {t('navChat')}
           </button>
           <button
             onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
@@ -221,7 +223,7 @@ export function Sidebar({
             }`}
           >
             <ImageIcon className="h-4 w-4" />
-            Media Studio
+            {t('navMedia')}
           </button>
           <button
             onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
@@ -232,7 +234,7 @@ export function Sidebar({
             }`}
           >
             <FolderGit2 className="h-4 w-4" />
-            Progetti & Agente
+            {t('navProjects')}
           </button>
           <button
             onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
@@ -244,7 +246,7 @@ export function Sidebar({
           >
             <span className="flex items-center gap-3">
               <Settings className="h-4 w-4" />
-              Impostazioni
+              {t('navSettings')}
             </span>
             <span className="text-[10px] text-blue-700 bg-blue-600/10 px-2 py-0.5 rounded-full font-mono">
               {Math.round((settings.context_window || 51200) / 1024)}K
@@ -259,14 +261,14 @@ export function Sidebar({
             className="w-full flex items-center justify-center gap-2 rounded-full bg-[#18181B] hover:bg-zinc-800 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            Nuova chat
+            {t('newChat')}
           </button>
         </div>
 
         {/* CRONOLOGIA CHAT */}
         <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
           <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Cronologia
+            {t('history')}
           </div>
           {conversations.map(conv => (
             <div
@@ -304,14 +306,14 @@ export function Sidebar({
                     setEditTitleValue(conv.title);
                   }}
                   className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-[#E5E0D6] rounded-sm"
-                  title="Rinomina"
+                  title={t('rename')}
                 >
                   <Edit2 className="h-3 w-3" />
                 </button>
                 <button
                   onClick={e => onDeleteConversation(conv.id, e)}
                   className="p-1 text-zinc-500 hover:text-red-600 hover:bg-[#E5E0D6] rounded-sm"
-                  title="Elimina"
+                  title={t('delete')}
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -320,7 +322,7 @@ export function Sidebar({
           ))}
           {conversations.length === 0 && (
             <p className="px-3 py-4 text-center text-xs text-zinc-400 italic">
-              Nessuna chat recente
+              {t('noChats')}
             </p>
           )}
         </div>
@@ -331,16 +333,26 @@ export function Sidebar({
             {deviceTarget === 'device' ? (
               <>
                 <Smartphone className="h-3.5 w-3.5 text-blue-600" />
-                <span className="text-blue-700 font-medium">{clientDevice.short} Locale (~{phoneRam.modelGb} GB RAM)</span>
+                <span className="text-blue-700 font-medium">{clientDevice.short} {t('localDevice')} (~{phoneRam.modelGb} GB RAM)</span>
               </>
             ) : (
               <>
                 <Server className="h-3.5 w-3.5 text-emerald-600" />
-                <span>{serverGpuName} Online</span>
+                <span>{serverGpuName} {t('online')}</span>
               </>
             )}
           </span>
-          <span className="text-zinc-400">v2.3.0</span>
+          <span className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setLang(lang === 'it' ? 'en' : 'it')}
+              className="px-1.5 py-0.5 rounded-full border border-[#E2DDD4] hover:bg-[#EFECE6] font-mono font-semibold text-[10px] text-zinc-600 cursor-pointer"
+              title={lang === 'it' ? 'Passa a English' : 'Passa a Italiano'}
+            >
+              {lang === 'it' ? 'IT' : 'EN'}
+            </button>
+            <span className="text-zinc-400">v2.6.0</span>
+          </span>
         </div>
       </aside>
     </>

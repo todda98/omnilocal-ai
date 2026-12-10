@@ -23,17 +23,27 @@ allprojects {
         mavenCentral()
     }
     afterEvaluate { project ->
+        // Capacitor LocalNotifications compila con toolchain Kotlin 21: allineiamo
+        // anche il lato Java di quel modulo, il resto del progetto resta su 17.
+        def isNotificationPlugin = project.name == 'capacitor-local-notifications'
+        def jv = isNotificationPlugin ? JavaVersion.VERSION_21 : JavaVersion.VERSION_17
         if (project.hasProperty("android")) {
             project.android {
                 compileOptions {
-                    sourceCompatibility JavaVersion.VERSION_17
-                    targetCompatibility JavaVersion.VERSION_17
+                    sourceCompatibility jv
+                    targetCompatibility jv
                 }
             }
         }
+        if (isNotificationPlugin) {
+            def javaExt = project.extensions.findByName('java')
+            if (javaExt != null) {
+                javaExt.toolchain.languageVersion.set(javaExt.toolchain.languageVersion.get().class.of(21))
+            }
+        }
         project.tasks.withType(JavaCompile) {
-            sourceCompatibility = "17"
-            targetCompatibility = "17"
+            sourceCompatibility = jv.toString()
+            targetCompatibility = jv.toString()
         }
     }
 }

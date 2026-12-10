@@ -1,5 +1,6 @@
 import { ChevronDown, Menu, Settings } from 'lucide-react';
 import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
+import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
 
 interface HeaderBarProps {
@@ -55,6 +56,7 @@ export function HeaderBar({
   onLoadModelToGpu,
   onUnloadGpuAll,
 }: HeaderBarProps) {
+  const { t } = useI18n();
   return (
     <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#E2DDD4]">
       <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
@@ -62,7 +64,7 @@ export function HeaderBar({
           <button
             onClick={() => setSidebarOpen(true)}
             className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] active:scale-95 transition-all md:hidden shrink-0"
-            title="Apri menu"
+            title={t('openMenu')}
           >
             <Menu className="h-5 w-5" />
           </button>
@@ -76,7 +78,7 @@ export function HeaderBar({
               {activeTab === 'chat' && 'OmniLocal'}
               {activeTab === 'media' && 'Media Studio'}
               {activeTab === 'projects' && 'Workspace'}
-              {activeTab === 'settings' && 'Impostazioni'}
+              {activeTab === 'settings' && t('navSettings')}
             </span>
           </div>
 
@@ -196,7 +198,7 @@ export function HeaderBar({
                         className="px-2 py-1 rounded-full bg-[#EFECE6] hover:bg-red-50 border border-red-300 text-[10px] font-medium text-red-700 cursor-pointer"
                         title="Scarica subito tutti i modelli dalla VRAM della GPU"
                       >
-                        Scarica GPU
+                        {t('unloadGpu')}
                       </button>
                     )}
                   </div>

@@ -21,6 +21,9 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 - **Notifiche Android (`@capacitor/local-notifications`, `frontend/src/lib/notifications.ts`):** notifica di completamento per generazioni Media Studio e risposte chat quando l'APK è in background; permesso richiesto all'avvio della generazione, icona status `ic_stat_omnilocal`.
 - **Media Studio — ricerca e confronto (`frontend/src/views/MediaStudioView.tsx`):** barra di ricerca nella galleria (prompt o modello) e modalità confronto: seleziona 2 immagini, modale affiancata con tabella dei parametri e differenze evidenziate in ambra.
 - **Igiene repo pubblica:** CI GitHub Actions (pytest + build frontend), template issue/PR, `CONTRIBUTING.md`.
+- **i18n IT/EN (`frontend/src/lib/i18n.tsx`):** base linguistica con context React e persistenza (`omnilocal-lang`, default da lingua del browser); toggle IT/EN nel footer della sidebar. Tradotte shell di navigazione, composer chat, banner offline e Media Studio (galleria + confronto); migrazione incrementale di Settings/Progetti.
+- **Mobile polish:** regole CSS globali (`overscroll-behavior: none`, tap highlight trasparente, selezione testo ri-abilitata negli input) e safe-area inferiore in Media Studio.
+- **Android:** eccezione Gradle per il modulo `:capacitor-local-notifications` (toolchain Java/Kotlin 21) mantenendo l'app a 17; allinea javac e kotlinc del plugin.
 
 #### Sicurezza
 - Modalità worker della mesh: blocco anche `/api/backup` e `/v1/*` oltre alla allowlist esistente.

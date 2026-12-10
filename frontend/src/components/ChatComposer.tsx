@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { AudioWaveform, FileDown, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
+import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
 
 interface ChatComposerProps {
@@ -63,6 +64,7 @@ export function ChatComposer({
   onExportChat,
   canExportChat = false,
 }: ChatComposerProps) {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
@@ -91,7 +93,7 @@ export function ChatComposer({
             <div className="flex items-center justify-between px-4 py-2 border-b border-[#E2DDD4] text-[11px] text-zinc-700">
               <span className="flex items-center gap-2 font-medium">
                 <GeminiSparkle size="sm" />
-                Agenti & Workflow Rapidi (`/`)
+                {t('agentsLabel')}
               </span>
               <button
                 type="button"
@@ -286,7 +288,7 @@ export function ChatComposer({
               onSendMessage();
             }
           }}
-          placeholder="Chiedi a OmniLocal (o / per agenti)..."
+          placeholder={t('composerPlaceholder')}
           rows={1}
           className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
@@ -432,7 +434,7 @@ export function ChatComposer({
         </div>
       </form>
       <div className="text-center text-[10px] leading-tight text-zinc-500 mt-1.5 px-2">
-        OmniLocal può commettere errori: controlla i comandi critici e gli output di sistema.
+        {t('composerDisclaimer')}
       </div>
     </div>
   );
