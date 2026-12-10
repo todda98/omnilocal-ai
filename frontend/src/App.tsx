@@ -13,6 +13,7 @@ import { useVoice } from './hooks/useVoice';
 import { useChat } from './hooks/useChat';
 import { useProjects } from './hooks/useProjects';
 import { OfflineBanner } from './components/OfflineBanner';
+import { ApkUpdateBanner } from './components/ApkUpdateBanner';
 import { Sidebar } from './components/Sidebar';
 import { HeaderBar } from './components/HeaderBar';
 import { SettingsModal } from './components/SettingsModal';
@@ -337,6 +338,7 @@ export default function App() {
         authFailed={authFailed}
         onOpenSettings={() => setActiveTab('settings')}
       />
+      <ApkUpdateBanner />
 
       <Sidebar
         sidebarOpen={sidebarOpen}

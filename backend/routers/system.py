@@ -2,6 +2,7 @@
 import asyncio
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -324,5 +325,18 @@ def api_download_apk():
             media_type="application/vnd.android.package-archive"
         )
     raise HTTPException(status_code=404, detail="File APK non trovato.")
+
+@router.get("/api/version")
+def api_version():
+    """Metadati del pacchetto APK servito: il client nativo confronta `apk_mtime`
+    con il timestamp di build incorporato nel suo bundle (__APP_BUILD_TS__) per
+    rilevare in automatico un aggiornamento, senza download manuale."""
+    if not APK_FILE_PATH.is_file():
+        return {"apk_mtime": 0, "apk_size": 0, "server_time": int(time.time())}
+    return {
+        "apk_mtime": int(os.path.getmtime(APK_FILE_PATH)),
+        "apk_size": os.path.getsize(APK_FILE_PATH),
+        "server_time": int(time.time()),
+    }
 
 # Monta la cartella frontend se compilata

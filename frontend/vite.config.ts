@@ -5,6 +5,11 @@ import tailwindcss from '@tailwindcss/vite'
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
+  // Timestamp di build incorporato nel bundle: il client nativo lo confronta
+  // con /api/version (apk_mtime del server) per rilevare aggiornamenti APK.
+  define: {
+    __APP_BUILD_TS__: JSON.stringify(Date.now()),
+  },
   plugins: [
     react(),
     tailwindcss(),

@@ -24,6 +24,7 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 - **i18n IT/EN (`frontend/src/lib/i18n.tsx`):** base linguistica con context React e persistenza (`omnilocal-lang`, default da lingua del browser); toggle IT/EN nel footer della sidebar. Tradotte shell di navigazione, composer chat, banner offline e Media Studio (galleria + confronto); migrazione incrementale di Settings/Progetti.
 - **Mobile polish:** regole CSS globali (`overscroll-behavior: none`, tap highlight trasparente, selezione testo ri-abilitata negli input) e safe-area inferiore in Media Studio.
 - **Android:** eccezione Gradle per il modulo `:capacitor-local-notifications` (toolchain Java/Kotlin 21) mantenendo l'app a 17; allinea javac e kotlinc del plugin.
+- **Aggiornamento APK in-app (`GET /api/version`, `frontend/src/lib/apkUpdate.ts`, `ApkUpdateBanner`):** il bundle incorpora il timestamp di build (`__APP_BUILD_TS__` via `define` Vite); l'app nativa confronta con l'mtime dell'APK servito dal server e, se più nuovo, mostra un banner con tasto "Aggiorna ora" che avvia il download e l'installer di Android — niente più download manuale ricorrente. Banner chiudibile per versione (persistito in localStorage), controllo ogni 30 minuti.
 
 #### Sicurezza
 - Modalità worker della mesh: blocco anche `/api/backup` e `/v1/*` oltre alla allowlist esistente.
