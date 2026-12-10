@@ -187,14 +187,25 @@ export function useProjects(
 
   const handleStartProjectChat = async (proj: ProjectItem) => {
     try {
-      const res = await fetch(`${serverUrl}/api/projects/${proj.id}/chat`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        await callbacks.fetchConversations();
-        callbacks.loadConversation(data.conversation_id);
-        callbacks.setActiveTab('chat');
-        setSelectedProject(null);
+      // Riapre la chat del progetto se esiste già (niente conversazioni duplicate
+      // a ogni click); altrimenti la crea. GET assente sui server vecchi: fallback 404.
+      let convId: string | null = null;
+      try {
+        const res = await fetch(`${serverUrl}/api/projects/${proj.id}/chat`);
+        if (res.ok) convId = (await res.json()).conversation_id || null;
+      } catch {
+        /* server vecchio o irraggiungibile: si prova la POST */
       }
+      if (!convId) {
+        const res = await fetch(`${serverUrl}/api/projects/${proj.id}/chat`, { method: 'POST' });
+        if (!res.ok) return;
+        convId = (await res.json()).conversation_id;
+      }
+      if (!convId) return;
+      await callbacks.fetchConversations();
+      callbacks.loadConversation(convId);
+      callbacks.setActiveTab('chat');
+      setSelectedProject(null);
     } catch (err) {
       console.error('Errore avvio chat con contesto progetto:', err);
     }

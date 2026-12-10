@@ -12,7 +12,7 @@ from pydantic import BaseModel
 import memory_manager
 import pc_agent
 import projects_manager
-from database import add_message, create_conversation
+from database import add_message, create_conversation, list_conversations
 from server_core import (
     _BLOCKED_WS_PARTS,
     _classify_workspace_kind,
@@ -240,4 +240,16 @@ def api_start_project_chat(project_id: str):
         "project": proj,
         "context_summary": context_summary
     }
+
+@router.get("/api/projects/{project_id}/chat")
+def api_get_project_chat(project_id: str):
+    """Riutilizza l'ultima conversazione del progetto (evita chat duplicate a ogni click);
+    se non esiste, conversation_id=None e il frontend creerà al volo con la POST."""
+    proj = projects_manager.get_db_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Progetto non trovato")
+    for conv in list_conversations():
+        if conv.get("project_id") == project_id:
+            return {"conversation_id": conv["id"], "title": conv["title"], "project": proj, "existing": True}
+    return {"conversation_id": None, "title": None, "project": proj, "existing": False}
 

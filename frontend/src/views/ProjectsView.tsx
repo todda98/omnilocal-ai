@@ -367,7 +367,9 @@ export function ProjectsView(props: ProjectsViewProps) {
               return (
                 <div
                   key={project.id}
-                  className="group relative rounded-2xl border border-[#E2DDD4] bg-white hover:bg-white hover:border-blue-600/40 p-4 transition-all duration-200 shadow-md hover:shadow-purple-950/20 flex flex-col justify-between space-y-3"
+                  onClick={() => onStartProjectChat(project)}
+                  title="Apri la chat AI su questo progetto"
+                  className="group relative rounded-2xl border border-[#E2DDD4] bg-white hover:bg-white hover:border-blue-600/40 p-4 transition-all duration-200 shadow-md hover:shadow-purple-950/20 flex flex-col justify-between space-y-3 cursor-pointer"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
@@ -460,7 +462,10 @@ export function ProjectsView(props: ProjectsViewProps) {
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => onOpenProjectExplorer(project)}
+                        onClick={e => {
+                          e.stopPropagation();
+                          onOpenProjectExplorer(project);
+                        }}
                         className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
                         title="Esplora cartelle e file di codice sorgente"
                       >
@@ -470,7 +475,10 @@ export function ProjectsView(props: ProjectsViewProps) {
 
                       <button
                         type="button"
-                        onClick={() => onStartProjectChat(project)}
+                        onClick={e => {
+                          e.stopPropagation();
+                          onStartProjectChat(project);
+                        }}
                         className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#2563EB]/90 hover:bg-[#2563EB] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
                         title="Apri una sessione chat con l'Agente AI su questo progetto"
                       >

@@ -5,6 +5,17 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.2] - 2026-12-10
+### 💬 Chat sul progetto con un click + CORS per l'app nativa
+
+#### Aggiunto
+- **Click sul progetto apre la chat AI (`ProjectsView.tsx`, `useProjects.ts`):** la card del progetto ora è intera cliccabile e apre una sessione di chat con l'agente che riceve il contesto reale del progetto (file, architettura, stack) a ogni messaggio; "Esplora Codice" resta l'azione secondaria.
+- **Chat riusata, niente duplicati (`backend/routers/projects.py`):** nuovo `GET /api/projects/{id}/chat` che restituisce l'ultima conversazione del progetto; il frontend la riapre invece di crearne una nuova a ogni click (fallback alla creazione solo se non esiste).
+
+#### Corretto
+- **CORS wildcard di default (`backend/main.py`):** il WebView Capacitor carica la bundle da `http://localhost` e le sue fetch verso il server fallivano il preflight ("server non raggiungibile" a dispetto di Test connessione riuscito). Default `Access-Control-Allow-Origin: *` — le rotte restano protette dal token; override con `OMNILOCAL_CORS_ORIGINS`.
+- **Diagnostica richieste (`backend/main.py`):** ring buffer degli ultimi 100 hit (metodo, path, stato, origin, referer, UA, client) esposto su `GET /api/diag/requests` (protetto da token) per debugging da remoto.
+
 ## [2.6.1] - 2026-12-10
 ### 📁 Progetti: scan affidabile e clone Git reale
 
