@@ -3,6 +3,8 @@
  * Estratti da App.tsx (Fase 1 refactor) — logica identica, zero cambi di comportamento.
  */
 
+import { getApiToken } from './token';
+
 export const DEFAULT_TAILSCALE_URL = 'http://100.122.252.89:8000';
 export const DEFAULT_LAN_URL = 'http://192.168.1.13:8000';
 
@@ -56,4 +58,16 @@ export const makeGetApi = (serverUrl: string) => (path: string): string => {
     return path;
   }
   return `${serverUrl.replace(/\/+$/, '')}${path}`;
+};
+
+/**
+ * Allega il token API come query parameter (`?token=`): serve per le risorse
+ * referenziate da tag <img>/<a> che non possono inviare l'header
+ * X-OmniLocal-Token (es. /api/media/file/*). Il backend accetta il token via
+ * query SOLO per le rotte di file multimediali; altrove viene ignorato.
+ */
+export const withApiToken = (url: string): string => {
+  const token = getApiToken();
+  if (!token) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
 };

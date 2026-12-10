@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { GlobalSettings, Message } from '../types';
+import { withApiToken } from '../lib/server';
 import { GeminiSparkle } from './GeminiSparkle';
 import { ToolTraceList } from './ToolTraceList';
 
@@ -60,7 +61,11 @@ export function MessageBubble({
   onEdit,
   onDelete,
 }: MessageBubbleProps) {
-  const resolveUrl = (p: string) => (getApi && p.startsWith('/') ? getApi(p) : p);
+  const resolveUrl = (p: string) => {
+    if (!getApi || !p.startsWith('/')) return p;
+    const url = getApi(p);
+    return p.startsWith('/api/media/') ? withApiToken(url) : url;
+  };
   return (
     <div className={`max-w-3xl mx-auto w-full flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
       {msg.role === 'user' ? (

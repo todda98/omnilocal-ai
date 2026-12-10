@@ -28,6 +28,9 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 #### Sicurezza
 - Modalità worker della mesh: blocco anche `/api/backup` e `/v1/*` oltre alla allowlist esistente.
 
+#### Corretto
+- **Immagini della galleria non visibili (401):** i tag `<img>`/`<a>` non possono inviare l'header `X-OmniLocal-Token`; il middleware accetta ora il token anche come query parameter `?token=` **solo** per `/api/media/file/*`, e il frontend lo allega alle URL delle immagini (galleria, confronto, lightbox, download, immagini in chat).
+
 ---
 
 ## [2.5.0] - 2026-12-01

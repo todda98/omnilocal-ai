@@ -63,6 +63,10 @@ async def api_token_auth_middleware(request: Request, call_next):
         auth_header = request.headers.get("Authorization", "")
         bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
         provided = bearer or request.headers.get("X-OmniLocal-Token", "").strip()
+        if not provided and path.startswith("/api/media/file/"):
+            # I tag <img>/<a> non possono inviare header: per i file multimediali
+            # si accetta il token anche come query parameter (?token=...).
+            provided = request.query_params.get("token", "").strip()
         if not provided or not hmac.compare_digest(provided, token):
             return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})
     return await call_next(request)

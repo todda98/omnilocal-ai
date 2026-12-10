@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { GalleryItem, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 import { ensureNotificationPermission, notifyCompletion } from '../lib/notifications';
+import { withApiToken } from '../lib/server';
 
 export function useMediaStudio(
   getApi: ApiUrlResolver,
@@ -138,7 +139,7 @@ export function useMediaStudio(
   };
 
   const applyImageAsReference = (item: GalleryItem) => {
-    setInputImage(getApi(item.url));
+    setInputImage(withApiToken(getApi(item.url)));
     setInputImageName(item.filename);
     setSelectedGalleryItem(null);
     setActiveTab('media');

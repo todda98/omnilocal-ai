@@ -21,6 +21,7 @@ import {
 import type { GalleryItem, GlobalSettings, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 import { copyTextUniversal } from '../lib/clipboard';
+import { withApiToken } from '../lib/server';
 import { useI18n } from '../lib/i18n';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
 
@@ -802,7 +803,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     </span>
                   )}
                   <img
-                    src={getApi(item.url)}
+                    src={withApiToken(getApi(item.url))}
                     alt={item.prompt}
                     loading="lazy"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -819,7 +820,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                       <Wand2 className="h-3 w-3" /> Modifica
                     </button>
                     <a
-                      href={getApi(item.url)}
+                      href={withApiToken(getApi(item.url))}
                       download={item.filename}
                       onClick={e => e.stopPropagation()}
                       className="p-1.5 rounded-lg bg-[#EFECE6] text-zinc-900 hover:bg-[#2563EB] transition-colors"
@@ -892,7 +893,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
 
             <div className="flex-1 overflow-auto flex items-center justify-center p-4 bg-black/50">
               <img
-                src={getApi(selectedGalleryItem.url)}
+                src={withApiToken(getApi(selectedGalleryItem.url))}
                 alt={selectedGalleryItem.prompt}
                 className="max-h-[60dvh] max-w-full rounded-lg object-contain shadow-2xl"
               />
@@ -930,7 +931,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     Copia Prompt
                   </button>
                   <a
-                    href={getApi(selectedGalleryItem.url)}
+                    href={withApiToken(getApi(selectedGalleryItem.url))}
                     download={selectedGalleryItem.filename}
                     className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-xs text-white font-medium flex items-center gap-1.5 transition-colors shadow-md"
                   >
@@ -973,7 +974,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   <div key={it.id} className="space-y-2">
                     <div className="rounded-xl overflow-hidden border border-[#E2DDD4] bg-black/60">
                       <img
-                        src={getApi(it.url)}
+                        src={withApiToken(getApi(it.url))}
                         alt={it.prompt}
                         className="w-full max-h-[38dvh] object-contain"
                       />
