@@ -723,6 +723,74 @@ export function useChat(deps: {
     }
   };
 
+  const deleteMessagesFromServer = useCallback(async (msgId: string): Promise<boolean> => {
+    if (msgId.startsWith('optimistic-')) {
+      const idx = messages.findIndex(m => m.id === msgId);
+      if (idx >= 0) setMessages(prev => prev.slice(0, idx));
+      return true;
+    }
+    if (!activeConvId) return false;
+    try {
+      const res = await fetch(getApi(`/api/conversations/${activeConvId}/messages/${msgId}`), { method: 'DELETE' });
+      if (!res.ok) return false;
+      const idx = messages.findIndex(m => m.id === msgId);
+      if (idx >= 0) setMessages(prev => prev.slice(0, idx));
+      fetchConversations();
+      return true;
+    } catch {
+      return false;
+    }
+  }, [activeConvId, messages, getApi, fetchConversations]);
+
+  const handleRegenerate = useCallback(async () => {
+    if (isStreaming || !activeConvId) return;
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') { lastUserIdx = i; break; }
+    }
+    if (lastUserIdx < 0) return;
+    const lastUser = messages[lastUserIdx];
+    if (!lastUser.content.trim()) return;
+    const ok = await deleteMessagesFromServer(lastUser.id);
+    if (!ok) return;
+    handleSendMessage(lastUser.content);
+  }, [isStreaming, activeConvId, messages, deleteMessagesFromServer, handleSendMessage]);
+
+  const handleEditMessage = useCallback(async (msg: Message) => {
+    if (isStreaming) return;
+    setInputText(msg.content);
+    chatInputRef.current?.focus();
+    await deleteMessagesFromServer(msg.id);
+  }, [isStreaming, deleteMessagesFromServer]);
+
+  const handleDeleteMessage = useCallback(async (msg: Message) => {
+    if (isStreaming) return;
+    await deleteMessagesFromServer(msg.id);
+  }, [isStreaming, deleteMessagesFromServer]);
+
+  const handleExportChat = useCallback(() => {
+    if (messages.length === 0) return;
+    const title = conversations.find(c => c.id === activeConvId)?.title || 'OmniLocal Chat';
+    const lines: string[] = [
+      `# ${title}`,
+      '',
+      `*Esportato da OmniLocal AI — ${new Date().toLocaleString('it-IT')}*`,
+      '',
+    ];
+    for (const m of messages) {
+      lines.push(`## ${m.role === 'user' ? 'Utente' : 'Assistente'}`, '', m.content, '');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title.replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'chat'}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [messages, conversations, activeConvId]);
+
   return {
     conversations,
     activeConvId,
@@ -766,5 +834,9 @@ export function useChat(deps: {
     handleVoiceTurnComplete,
     handleSendMessage,
     handleStopStreaming,
+    handleRegenerate,
+    handleEditMessage,
+    handleDeleteMessage,
+    handleExportChat,
   };
 }

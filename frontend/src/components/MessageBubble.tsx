@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Square, Volume2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Pencil, RefreshCw, Square, Trash2, Volume2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { GlobalSettings, Message } from '../types';
@@ -36,6 +36,10 @@ interface MessageBubbleProps {
   onSpeakText: (msgId: string, text: string) => void;
   getApi?: (path: string) => string;
   onPreviewPath?: (path: string) => void;
+  canRegenerate?: boolean;
+  onRegenerate?: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }
 
 export function MessageBubble({
@@ -51,31 +55,63 @@ export function MessageBubble({
   onSpeakText,
   getApi,
   onPreviewPath,
+  canRegenerate,
+  onRegenerate,
+  onEdit,
+  onDelete,
 }: MessageBubbleProps) {
   const resolveUrl = (p: string) => (getApi && p.startsWith('/') ? getApi(p) : p);
   return (
     <div className={`max-w-3xl mx-auto w-full flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
       {msg.role === 'user' ? (
-        <div className="max-w-[85%] md:max-w-[75%] rounded-3xl rounded-br-md px-5 py-3 text-[15px] leading-relaxed bg-[#18181B] text-white shadow-xs select-text prose prose-invert max-w-none [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mt-2">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            urlTransform={safeMarkdownUrlTransform}
-            components={{
-              img({ src, alt }: any) {
-                const url = resolveUrl(String(src || ''));
-                return (
-                  <img
-                    src={url}
-                    alt={alt || 'Immagine allegata'}
-                    onClick={() => onPreviewPath && src && onPreviewPath(String(src).replace(/^\/api\/workspace\/raw\//, ''))}
-                    className="max-h-56 rounded-xl border border-white/15 cursor-pointer"
-                  />
-                );
-              },
-            }}
-          >
-            {msg.content}
-          </ReactMarkdown>
+        <div className="max-w-[85%] md:max-w-[75%] flex flex-col items-end gap-1">
+          <div className="w-full rounded-3xl rounded-br-md px-5 py-3 text-[15px] leading-relaxed bg-[#18181B] text-white shadow-xs select-text prose prose-invert max-w-none [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mt-2">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              urlTransform={safeMarkdownUrlTransform}
+              components={{
+                img({ src, alt }: any) {
+                  const url = resolveUrl(String(src || ''));
+                  return (
+                    <img
+                      src={url}
+                      alt={alt || 'Immagine allegata'}
+                      onClick={() => onPreviewPath && src && onPreviewPath(String(src).replace(/^\/api\/workspace\/raw\//, ''))}
+                      className="max-h-56 rounded-xl border border-white/15 cursor-pointer"
+                    />
+                  );
+                },
+              }}
+            >
+              {msg.content}
+            </ReactMarkdown>
+          </div>
+          {(onEdit || onDelete) && (
+            <div className="flex items-center gap-1.5 pr-2">
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  className="flex items-center gap-1 px-2 py-1 rounded-full text-zinc-500 hover:bg-[#EFECE6] hover:text-zinc-900 transition-colors cursor-pointer"
+                  title="Modifica: rimette il testo nel campo di input ed elimina questo messaggio e i successivi"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span className="text-[11px]">Modifica</span>
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="flex items-center gap-1 px-2 py-1 rounded-full text-zinc-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
+                  title="Elimina questo messaggio e i successivi"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span className="text-[11px]">Elimina</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="w-full flex items-start gap-3 sm:gap-4 text-[15px] text-zinc-900">
@@ -254,6 +290,28 @@ export function MessageBubble({
                         <span>Ascolta</span>
                       </>
                     )}
+                  </button>
+                )}
+                {canRegenerate && onRegenerate && (
+                  <button
+                    type="button"
+                    onClick={onRegenerate}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-[#EFECE6] hover:text-zinc-900 transition-colors cursor-pointer"
+                    title="Rigenera la risposta (ripropone la tua ultima domanda)"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Rigenera</span>
+                  </button>
+                )}
+                {onDelete && (
+                  <button
+                    type="button"
+                    onClick={onDelete}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-zinc-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
+                    title="Elimina questo messaggio e i successivi"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Elimina</span>
                   </button>
                 )}
                 {msg.model && (

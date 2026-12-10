@@ -62,6 +62,10 @@ interface ChatViewProps {
   extensionClip?: ExtensionClipItem | null;
   onAttachExtensionClip?: () => void;
   onDismissExtensionClip?: () => void;
+  onRegenerate: () => void;
+  onEditMessage: (msg: Message) => void;
+  onDeleteMessage: (msg: Message) => void;
+  onExportChat: () => void;
 }
 
 export function ChatView(props: ChatViewProps) {
@@ -116,6 +120,10 @@ export function ChatView(props: ChatViewProps) {
     extensionClip,
     onAttachExtensionClip,
     onDismissExtensionClip,
+    onRegenerate,
+    onEditMessage,
+    onDeleteMessage,
+    onExportChat,
   } = props;
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -306,7 +314,7 @@ export function ChatView(props: ChatViewProps) {
           </div>
         )}
 
-        {messages.map(msg => (
+        {messages.map((msg, idx) => (
           <MessageBubble
             key={msg.id}
             msg={msg}
@@ -321,6 +329,10 @@ export function ChatView(props: ChatViewProps) {
             onSpeakText={onSpeakText}
             getApi={getApi}
             onPreviewPath={openPreview}
+            canRegenerate={msg.role === 'assistant' && idx === messages.length - 1 && !isStreaming}
+            onRegenerate={onRegenerate}
+            onEdit={msg.role === 'user' ? () => onEditMessage(msg) : undefined}
+            onDelete={() => onDeleteMessage(msg)}
           />
         ))}
 
@@ -436,6 +448,8 @@ export function ChatView(props: ChatViewProps) {
         extensionClip={extensionClip}
         onAttachExtensionClip={onAttachExtensionClip}
         onDismissExtensionClip={onDismissExtensionClip}
+        onExportChat={onExportChat}
+        canExportChat={messages.length > 0}
       />
 
       <WorkspacePreviewDrawer

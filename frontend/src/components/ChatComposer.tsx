@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { AudioWaveform, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { AudioWaveform, FileDown, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { GeminiSparkle } from './GeminiSparkle';
@@ -30,6 +30,8 @@ interface ChatComposerProps {
   extensionClip?: ExtensionClipItem | null;
   onAttachExtensionClip?: () => void;
   onDismissExtensionClip?: () => void;
+  onExportChat?: () => void;
+  canExportChat?: boolean;
 }
 
 export function ChatComposer({
@@ -58,6 +60,8 @@ export function ChatComposer({
   extensionClip,
   onAttachExtensionClip,
   onDismissExtensionClip,
+  onExportChat,
+  canExportChat = false,
 }: ChatComposerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
@@ -364,6 +368,18 @@ export function ChatComposer({
                 title="Allega file o immagine"
               >
                 <Paperclip className="h-4 w-4" />
+              </button>
+            )}
+
+            {onExportChat && (
+              <button
+                type="button"
+                onClick={onExportChat}
+                disabled={!canExportChat}
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                title="Esporta la chat corrente in Markdown (.md)"
+              >
+                <FileDown className="h-4 w-4" />
               </button>
             )}
 

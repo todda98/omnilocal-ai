@@ -7,6 +7,7 @@ import { copyTextUniversal } from './lib/clipboard';
 import { useSettings } from './hooks/useSettings';
 import { useMemories } from './hooks/useMemories';
 import { useModels, DEFAULT_SLASH_COMMANDS } from './hooks/useModels';
+import { useAuthGuard } from './hooks/useAuthGuard';
 import { useMediaStudio } from './hooks/useMediaStudio';
 import { useVoice } from './hooks/useVoice';
 import { useChat } from './hooks/useChat';
@@ -106,6 +107,8 @@ export default function App() {
     getEffectiveChatModel,
   } = modelState;
 
+  const authFailed = useAuthGuard(getApi);
+
   const mediaState = useMediaStudio(getApi, serverGpuName, setActiveTab);
   const {
     imageModels,
@@ -179,6 +182,10 @@ export default function App() {
     handleVoiceTurnComplete,
     handleSendMessage,
     handleStopStreaming,
+    handleRegenerate,
+    handleEditMessage,
+    handleDeleteMessage,
+    handleExportChat,
   } = chatState;
 
   const voiceState = useVoice({
@@ -327,6 +334,8 @@ export default function App() {
         serverUrl={serverUrl}
         status={status}
         onAutoDetect={autoDetectServer}
+        authFailed={authFailed}
+        onOpenSettings={() => setActiveTab('settings')}
       />
 
       <Sidebar
@@ -469,6 +478,10 @@ export default function App() {
             extensionClip={chatState.extensionClip}
             onAttachExtensionClip={chatState.attachExtensionClip}
             onDismissExtensionClip={chatState.dismissExtensionClip}
+            onRegenerate={handleRegenerate}
+            onEditMessage={handleEditMessage}
+            onDeleteMessage={handleDeleteMessage}
+            onExportChat={handleExportChat}
           />
         )}
 

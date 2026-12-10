@@ -239,6 +239,30 @@ def delete_conversation(conv_id: str):
         cursor.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
         conn.commit()
 
+def delete_messages_from(conv_id: str, msg_id: str) -> int:
+    """Elimina il messaggio indicato e tutti i successivi nella stessa conversazione.
+
+    Usato dalle azioni UI 'modifica' e 'rigenera': tronca la conversazione dal
+    messaggio indicato. Restituisce il numero di messaggi eliminati (0 se il
+    messaggio non appartiene alla conversazione).
+    """
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT created_at FROM messages WHERE id = ? AND conversation_id = ?",
+            (msg_id, conv_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return 0
+        cursor.execute(
+            "DELETE FROM messages WHERE conversation_id = ? AND created_at >= ?",
+            (conv_id, row["created_at"]),
+        )
+        deleted = cursor.rowcount
+        conn.commit()
+        return deleted
+
 def get_messages(conv_id: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()

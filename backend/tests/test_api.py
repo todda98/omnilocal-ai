@@ -47,3 +47,32 @@ def test_conversation_full_lifecycle(client, auth):
 
 def test_conversation_not_found(client, auth):
     assert client.get("/api/conversations/id-fantasma-12345", headers=auth).status_code == 404
+
+
+def test_delete_message_and_trailing_messages(client, auth):
+    from database import add_message
+
+    r = client.post("/api/conversations", json={"title": "pytest-msg-delete"}, headers=auth)
+    assert r.status_code == 200
+    conv_id = r.json()["id"]
+    try:
+        m1 = add_message(conv_id, "user", "ciao")
+        m2 = add_message(conv_id, "assistant", "ciao! come posso aiutarti?")
+        m3 = add_message(conv_id, "user", "seconda domanda")
+        # eliminando m2 devono sparire anche i messaggi successivi (m3)
+        dele = client.delete(f"/api/conversations/{conv_id}/messages/{m2['id']}", headers=auth)
+        assert dele.json()["success"] is True
+        assert dele.json()["deleted"] == 2
+        detail = client.get(f"/api/conversations/{conv_id}", headers=auth).json()
+        remaining = [m["id"] for m in detail["messages"]]
+        assert m1["id"] in remaining
+        assert m2["id"] not in remaining
+        assert m3["id"] not in remaining
+        # messaggio inesistente → 404
+        r404 = client.delete(f"/api/conversations/{conv_id}/messages/{m3['id']}", headers=auth)
+        assert r404.status_code == 404
+        # conversazione inesistente → 404
+        r404b = client.delete("/api/conversations/id-fantasma-12345/messages/xyz", headers=auth)
+        assert r404b.status_code == 404
+    finally:
+        client.delete(f"/api/conversations/{conv_id}", headers=auth)  # cleanup idempotente

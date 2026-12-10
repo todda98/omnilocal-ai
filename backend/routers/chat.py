@@ -24,6 +24,7 @@ from database import (
     clear_memories,
     create_conversation,
     delete_conversation,
+    delete_messages_from,
     delete_memory,
     get_conversation,
     get_messages,
@@ -174,6 +175,22 @@ def api_delete_conversation(conv_id: str):
         raise HTTPException(status_code=404, detail="Conversazione non trovata")
     delete_conversation(conv_id)
     return {"success": True}
+
+@router.delete("/api/conversations/{conv_id}/messages/{msg_id}")
+def api_delete_message(conv_id: str, msg_id: str):
+    """Elimina un messaggio e tutti i successivi nella conversazione.
+
+    Usato dalle azioni UI 'modifica' e 'rigenera': la UI tronca la
+    conversazione dal messaggio indicato e (per la rigenerazione) reinvia
+    l'ultimo messaggio utente.
+    """
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    deleted = delete_messages_from(conv_id, msg_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Messaggio non trovato")
+    return {"success": True, "deleted": deleted}
 
 @router.post("/api/conversations/{conv_id}/chat")
 async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
