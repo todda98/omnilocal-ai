@@ -5,6 +5,7 @@ import {
   unlockSharedAudioSync,
 } from '../lib/ttsPlayer';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
+import { ensureMicPermission } from '../lib/micPermission';
 
 export interface VoiceLiveTurnResult {
   userText: string;
@@ -319,6 +320,14 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
 
   const openMicAndListen = async () => {
     if (closedRef.current || mutedRef.current) return;
+    const micOk = await ensureMicPermission();
+    if (!micOk) {
+      updatePhase('blocked');
+      setStatusNote(
+        'Permesso microfono negato. Su Android: Impostazioni › App › OmniLocal AI › Autorizzazioni › Microfono, poi riprova.',
+      );
+      return;
+    }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       updatePhase('blocked');
       setStatusNote(

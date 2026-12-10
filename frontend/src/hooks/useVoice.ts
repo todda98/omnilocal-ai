@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { GlobalSettings } from '../types';
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
+import { ensureMicPermission } from '../lib/micPermission';
 import type { ApiUrlResolver } from '../lib/api';
 
 export function useVoice(deps: {
@@ -61,6 +62,11 @@ export function useVoice(deps: {
       dictationRecRef.current.stop();
       dictationRecRef.current = null;
       setIsDictating(false);
+      return;
+    }
+    const micOk = await ensureMicPermission();
+    if (!micOk) {
+      alert('Permesso microfono negato. Su Android: Impostazioni › App › OmniLocal AI › Autorizzazioni › Microfono, oppure tocca di nuovo il tasto e scegli "Consenti".');
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {

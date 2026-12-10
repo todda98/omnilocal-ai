@@ -5,6 +5,16 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.6] - 2026-12-10
+### 🎤 Microfono e modalità voce su Android ora chiedono il permesso
+
+#### Aggiunto
+- **Bridge nativo `hasMicPermission` / `requestMicPermission`** (`MainActivity.java`): al primo tap sul microfono l'app apre il dialog di Android per concede RECORD_AUDIO (prima falliva in silenzio perché il permesso runtime non veniva mai richiesto).
+- **`frontend/src/lib/micPermission.ts`**: controllo condiviso; la dettatura (`useVoice.ts`) e la modalità voce live (`useVoiceLiveSession.ts`) chiedono il permesso prima di aprire `getUserMedia`, e mostrano una nota in italiano se negato.
+
+#### Corretto
+- **Guardia anti-loop lato server** (`backend/routers/chat.py`, già attiva senza nuovo APK): se il modello entra in loop di ripetizione o riverbera testo interno, la risposta viene troncata con un avviso leggibile.
+
 ## [2.6.5] - 2026-12-10
 ### 🔔 Banner aggiornamento app più reattivo
 
