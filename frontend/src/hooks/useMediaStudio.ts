@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { GalleryItem, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
+import { ensureNotificationPermission, notifyCompletion } from '../lib/notifications';
 
 export function useMediaStudio(
   getApi: ApiUrlResolver,
@@ -32,6 +33,7 @@ export function useMediaStudio(
   const [selectedLora, setSelectedLora] = useState<string>('');
   const [loraScale, setLoraScale] = useState<number>(0.8);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaDoneNotifiedRef = useRef(false);
 
   const mergeScannedDiffusionModels = (diffusionModels: any[]) => {
     setImageModels(prev => {
@@ -102,6 +104,12 @@ export function useMediaStudio(
         setMediaJob(data);
         if (data.status === 'done') {
           fetchGallery();
+          if (!mediaDoneNotifiedRef.current) {
+            mediaDoneNotifiedRef.current = true;
+            void notifyCompletion('Immagine pronta', data.message || 'La generazione in Media Studio è completata.');
+          }
+        } else if (data.status !== 'idle') {
+          mediaDoneNotifiedRef.current = false;
         }
       }
     } catch (e) {
@@ -164,6 +172,7 @@ export function useMediaStudio(
 
   const handleGenerateImage = async () => {
     if (!imagePrompt.trim()) return;
+    void ensureNotificationPermission();
     try {
       const payload = {
         prompt: imagePrompt.trim(),

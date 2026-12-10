@@ -13,6 +13,7 @@
     "@capacitor/android": "^8.5.3",
     "@capacitor/cli": "^8.5.3",
     "@capacitor/core": "^8.5.3",
+    "@capacitor/local-notifications": "^8.3.1",
     "@mlc-ai/web-llm": "^0.2.89",
     "@tailwindcss/vite": "^4.3.3",
     "jsqr": "^1.4.0",

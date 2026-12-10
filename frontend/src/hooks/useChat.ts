@@ -14,6 +14,7 @@ import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync 
 import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
 import { createConversationApi, openChatStreamApi, type ApiUrlResolver } from '../lib/api';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
+import { notifyCompletion } from '../lib/notifications';
 import type { VoiceLiveTurnResult } from '../hooks/useVoiceLiveSession';
 
 export function useChat(deps: {
@@ -646,6 +647,7 @@ export function useChat(deps: {
           setStreamingStats(null);
           setWebSearchProgress('');
           fetchConversations();
+          void notifyCompletion('OmniLocal AI', 'La risposta del modello è pronta nella chat corrente.');
           if (liveAutoVoice && liveChatTtsRef.current) {
             const tail = ttsSentenceBuf.trim();
             ttsSentenceBuf = '';

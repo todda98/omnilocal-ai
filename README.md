@@ -99,6 +99,7 @@ flowchart TD
 - **Dynamic Network Discovery & Tailscale HTTPS:** Automatically detects LAN IP, Tailscale IP, and MagicDNS domain (`run_server.py --https` issues/uses Tailscale TLS certificates so browsers unlock **WebGPU** and high-entropy client hints on mobile).
 - **On-Device WebGPU (`@mlc-ai/web-llm`) & Android Native Bridge:** Run compact chat models directly in the phone browser/WebView (`Android` & `Hybrid` modes), while Capacitor `MainActivity` exposes real device model and RAM telemetry.
 - **Installable PWA:** full web manifest (icons 192/512 + maskable) and a service worker that caches the app shell for instant loads — API calls are never intercepted, so the live LLM stream always stays fresh.
+- **Android completion notifications:** when the APK is backgrounded, finished image generations and chat answers raise a native notification (Capacitor LocalNotifications, permission asked at generation start).
 - **Optional API Token Lock:** Protect remote access with token authentication. Set the secret via `OMNILOCAL_API_TOKEN` (env) or `"api_token"` in `backend/config.json`; clients send it as `Authorization: Bearer <token>` or `X-OmniLocal-Token`. The web UI and the Android APK include a built-in *Token API* field (Settings → Server Connection); the Chrome extension has its own. Binding to a non-localhost host without a token is refused at startup unless `OMNILOCAL_INSECURE_LAN=1` is set explicitly.
 
 ### 🔌 6. OpenAI-Compatible API Gateway
