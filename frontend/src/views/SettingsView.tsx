@@ -41,6 +41,14 @@ import { getApiToken, setApiToken } from '../lib/token';
 import { AgentPermissionControls } from '../components/AgentPermissionControls';
 import { PairingQr } from '../components/PairingQr';
 import { PairingScan, type PairingPayload } from '../components/PairingScan';
+import {
+  APP_BUILD_TS,
+  fetchApkVersion,
+  isApkUpdateAvailable,
+  isNativeApp,
+  startApkDownload,
+  type ApkVersionInfo,
+} from '../lib/apkUpdate';
 import { MeshPanel } from '../MeshPanel';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
 
@@ -264,6 +272,21 @@ export function SettingsView(props: SettingsViewProps) {
   // --- backup & ripristino ---
   const [backupBusy, setBackupBusy] = React.useState<'idle' | 'exporting' | 'restoring'>('idle');
   const [backupMsg, setBackupMsg] = React.useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
+
+  // Stato aggiornamento APK (banner automatico + card in questa sezione)
+  const [apkInfo, setApkInfo] = React.useState<ApkVersionInfo | null>(null);
+  const [apkChecking, setApkChecking] = React.useState(false);
+  const checkApkVersion = React.useCallback(async () => {
+    setApkChecking(true);
+    const info = await fetchApkVersion();
+    setApkInfo(info);
+    setApkChecking(false);
+  }, []);
+  React.useEffect(() => {
+    void checkApkVersion();
+    const t = setInterval(checkApkVersion, 30 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [checkApkVersion]);
   const backupFileInputRef = React.useRef<HTMLInputElement>(null);
 
   const handleExportBackup = async () => {
@@ -448,36 +471,83 @@ export function SettingsView(props: SettingsViewProps) {
           )}
         </div>
 
-        {/* BANNER DIRETTO AGGIORNAMENTO APK */}
-        <div id="sec-apk" className="rounded-xl bg-blue-50/80 border border-blue-500/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-          <div className="space-y-0.5">
-            <span className="font-semibold text-blue-700 flex items-center gap-1.5">
-              <Download className="h-4 w-4 text-blue-700" />
-              Link Diretto Download APK Server
-            </span>
-            <p className="text-[11px] text-zinc-600">
-              Se il download non si avvia, tocca &quot;Apri nel Browser&quot; o incolla l&apos;indirizzo nel browser del tuo dispositivo:
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onDownloadApk}
-              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-medium text-xs shadow-sm transition-colors cursor-pointer"
-            >
-              Apri nel Browser
-            </button>
-            <button
-              type="button"
-              onClick={() => onCopy(getApi('/omnilocal-ai.apk'), 'apk-link')}
-              className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] active:scale-95 text-zinc-700 font-mono text-xs flex items-center gap-1 transition-colors cursor-pointer"
-              title="Copia link download"
-            >
-              {copiedId === 'apk-link' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>Copia Link</span>
-            </button>
-          </div>
-        </div>
+        {/* AGGIORNAMENTO APP (APK) */}
+        {(() => {
+          const updateAvailable = isApkUpdateAvailable(apkInfo);
+          const native = isNativeApp();
+          const fmt = (ms: number) =>
+            new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+          return (
+            <div id="sec-apk" className="rounded-xl bg-blue-50/80 border border-blue-500/30 p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-blue-700 flex items-center gap-1.5">
+                  <Download className="h-4 w-4 text-blue-700" />
+                  Aggiornamento app (APK Android)
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                    apkInfo === null
+                      ? 'bg-amber-500/10 text-amber-700 border-amber-500/30'
+                      : updateAvailable
+                        ? 'bg-blue-500/10 text-blue-700 border-blue-500/30'
+                        : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30'
+                  }`}
+                >
+                  {apkInfo === null ? 'Server non raggiungibile' : updateAvailable ? 'Nuova versione disponibile' : 'Sei aggiornato'}
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-600">
+                {native
+                  ? 'L\'app nativa controlla in automatico (ogni 30 minuti) se il server ha un APK più nuovo e mostra un banner in alto con "Aggiorna ora". Qui trovi lo stato e il download manuale.'
+                  : 'Dal browser questa pagina mostra lo stesso stato; sul telefono l\'app controlla in automatico e avvisa con un banner quando esce una versione più nuova.'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <div className="bg-white/70 rounded-lg p-2 border border-[#E2DDD4]">
+                  <div className="text-zinc-500">Build installata in questa app</div>
+                  <div className="font-semibold text-zinc-800 font-mono">
+                    {APP_BUILD_TS ? fmt(APP_BUILD_TS) : 'n/d (browser)'}
+                  </div>
+                </div>
+                <div className="bg-white/70 rounded-lg p-2 border border-[#E2DDD4]">
+                  <div className="text-zinc-500">APK pubblicato sul server</div>
+                  <div className="font-semibold text-zinc-800 font-mono">
+                    {apkInfo ? `${fmt(apkInfo.apk_mtime * 1000)} · ${(apkInfo.apk_size / 1e6).toFixed(1)} MB` : '—'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => void checkApkVersion()}
+                  disabled={apkChecking}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${apkChecking ? 'animate-spin' : ''}`} />
+                  <span>Controlla ora</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (native ? startApkDownload() : onDownloadApk())}
+                  disabled={native && !updateAvailable}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-medium text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-40"
+                  title={native && !updateAvailable ? 'Nessuna versione più nuova sul server' : 'Scarica e installa l\'APK più recente'}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Aggiorna ora</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCopy(getApi('/omnilocal-ai.apk'), 'apk-link')}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] active:scale-95 text-zinc-700 font-mono text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Copia link download"
+                >
+                  {copiedId === 'apk-link' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>Copia Link</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
         <div id="sec-hardware" className="rounded-2xl border border-[#E2DDD4] bg-gradient-to-br from-white via-[#F7F5F0] to-[#EFECE6] p-5 space-y-4 shadow-xl backdrop-blur-xl">
