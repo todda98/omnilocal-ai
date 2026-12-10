@@ -33,6 +33,7 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 - **Tabelle Markdown illeggibili su mobile:** scroll orizzontale al posto di colonne schiacciate, celle con bordo/padding/larghezza minima e righe alternate; varianti per bubble scuri (`prose-invert`).
 - **Testo Markdown "attaccato":** installato e abilitato `@tailwindcss/typography` (`@plugin` in index.css) — le classi `prose` prima non facevano nulla e il preflight di Tailwind azzerava margini di paragrafi, liste e heading; ora spaziature, elenchi puntati e heading tornano corretti in chat.
 - **Mobile polish (Impostazioni + composer):** card header "Impostazioni & Modelli" in colonna su schermi stretti con pulsanti a larghezza piena; telemetria hardware a colonna singola sotto i 480px; righe azioni hardware e chip composer con wrap invece di scroll troncato; card di upload file full-width su mobile.
+- **Riga token su mobile:** "Test connessione" finiva fuori dallo schermo (riga `flex` non wrapping con `overflow:hidden` sul body); ora il campo token e i pulsanti vanno a capo e restano tutti premibili; "Salva" con verde più scuro per contrasto WCAG; toggle IT/EN più grande.
 
 ---
 
