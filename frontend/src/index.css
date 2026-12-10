@@ -60,3 +60,50 @@ input, textarea, [contenteditable="true"] {
 .safe-bottom-padding {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
 }
+
+/* Tabelle Markdown: su mobile scroll orizzontale invece di colonne schiacciate
+   che spezzano le parole a metà; celle con bordo, padding e larghezza minima. */
+.prose table {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.prose th,
+.prose td {
+  border: 1px solid #D6D0C4;
+  padding: 0.4rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+  min-width: 6.5rem;
+  overflow-wrap: break-word;
+}
+
+.prose th {
+  background: #EFECE6;
+  font-weight: 600;
+}
+
+.prose tbody tr:nth-child(even) {
+  background: rgba(239, 236, 230, 0.45);
+}
+
+/* Bubble scuri (testo invertito): bordi e header chiari adattati */
+.prose-invert th,
+.prose-invert td {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.prose-invert th {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.prose-invert tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.04);
+}
