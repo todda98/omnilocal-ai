@@ -31,6 +31,7 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 #### Corretto
 - **Immagini della galleria non visibili (401):** i tag `<img>`/`<a>` non possono inviare l'header `X-OmniLocal-Token`; il middleware accetta ora il token anche come query parameter `?token=` **solo** per `/api/media/file/*`, e il frontend lo allega alle URL delle immagini (galleria, confronto, lightbox, download, immagini in chat).
 - **Tabelle Markdown illeggibili su mobile:** scroll orizzontale al posto di colonne schiacciate, celle con bordo/padding/larghezza minima e righe alternate; varianti per bubble scuri (`prose-invert`).
+- **Testo Markdown "attaccato":** installato e abilitato `@tailwindcss/typography` (`@plugin` in index.css) — le classi `prose` prima non facevano nulla e il preflight di Tailwind azzerava margini di paragrafi, liste e heading; ora spaziature, elenchi puntati e heading tornano corretti in chat.
 
 ---
 
