@@ -368,9 +368,9 @@ export function SettingsView(props: SettingsViewProps) {
   return (
     <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-4xl mx-auto w-full space-y-6">
       <div className="rounded-2xl border border-[#E2DDD4] bg-white p-6 space-y-5 shadow-lg backdrop-blur-sm">
-        <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/10 text-blue-700 border border-blue-600/30">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-[#E2DDD4] pb-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-700 border border-blue-600/30">
               <Settings className="h-5 w-5" />
             </div>
             <div>
@@ -382,11 +382,11 @@ export function SettingsView(props: SettingsViewProps) {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={onDownloadApk}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold shadow-md transition-all cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold shadow-md transition-all cursor-pointer shrink-0"
               title="Scarica e installa l'ultimo APK direttamente dal server"
             >
               <Download className="h-4 w-4" />
@@ -397,7 +397,7 @@ export function SettingsView(props: SettingsViewProps) {
               type="button"
               onClick={() => onSaveGlobalSettings(settings)}
               disabled={savingSettings}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold shadow-md transition-all disabled:opacity-50 cursor-pointer"
+              className="flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold shadow-md transition-all disabled:opacity-50 cursor-pointer"
             >
               <Check className="h-4 w-4" />
               <span>{savingSettings ? 'Salvataggio...' : 'Salva Modifiche'}</span>
@@ -487,7 +487,7 @@ export function SettingsView(props: SettingsViewProps) {
                 {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-700" /> : <Cpu className="h-5 w-5" />}
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-zinc-900">
                     {deviceTarget === 'device' ? `Acceleratore On-Device • ${clientDevice.name}` : 'Acceleratore Neurale & Compute Engine'}
                   </h3>
@@ -510,7 +510,7 @@ export function SettingsView(props: SettingsViewProps) {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 bg-[#F7F5F0] p-1 rounded-xl border border-[#E2DDD4]">
                 <button
                   type="button"
@@ -564,7 +564,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-zinc-600">
                 <span>{deviceTarget === 'device' ? 'RAM Dispositivo' : 'VRAM Allocata'}</span>
@@ -922,8 +922,8 @@ export function SettingsView(props: SettingsViewProps) {
             onClick={() => localModelFileInputRef.current?.click()}
             className="p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-50/80 hover:bg-emerald-50/80 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left"
           >
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700">
+            <div className="flex w-full sm:w-auto items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700 shrink-0">
                 <Upload className="h-5 w-5" />
               </div>
               <div>

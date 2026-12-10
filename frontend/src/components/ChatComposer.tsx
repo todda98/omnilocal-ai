@@ -294,7 +294,7 @@ export function ChatComposer({
         />
 
         <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 sm:pt-2">
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto">
+          <div className="flex flex-1 flex-wrap items-center gap-1 sm:gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => {
