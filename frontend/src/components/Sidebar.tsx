@@ -346,7 +346,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => setLang(lang === 'it' ? 'en' : 'it')}
-              className="px-1.5 py-0.5 rounded-full border border-[#E2DDD4] hover:bg-[#EFECE6] font-mono font-semibold text-[10px] text-zinc-600 cursor-pointer"
+              className="px-2.5 py-1 rounded-full border border-[#E2DDD4] hover:bg-[#EFECE6] font-mono font-semibold text-[11px] text-zinc-600 cursor-pointer"
               title={lang === 'it' ? 'Passa a English' : 'Passa a Italiano'}
             >
               {lang === 'it' ? 'IT' : 'EN'}

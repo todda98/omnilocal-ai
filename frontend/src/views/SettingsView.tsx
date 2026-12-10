@@ -1147,19 +1147,19 @@ export function SettingsView(props: SettingsViewProps) {
               <KeyRound className="h-3.5 w-3.5 text-amber-700" />
               Token API (opzionale — richiesto se il server ha un token configurato)
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 type="password"
                 value={apiTokenDraft}
                 onChange={e => { setApiTokenDraft(e.target.value); setApiTokenSaved(false); }}
                 placeholder="Incolla qui il token del server PC"
                 autoComplete="off"
-                className="flex-1 bg-white border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
+                className="flex-1 min-w-[150px] bg-white border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
               />
               <button
                 type="button"
                 onClick={() => { setApiToken(apiTokenDraft); setApiTokenSaved(true); }}
-                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs text-white font-semibold cursor-pointer shrink-0"
+                className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-xs text-white font-semibold cursor-pointer shrink-0"
               >
                 Salva
               </button>
