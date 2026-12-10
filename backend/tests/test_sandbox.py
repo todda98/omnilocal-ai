@@ -1,4 +1,6 @@
 """Test della sandbox workspace: traversal, file sensibili, file mancanti."""
+import sys
+
 import pytest
 from fastapi import HTTPException
 
@@ -14,8 +16,12 @@ def test_relative_traversal_is_blocked():
 
 
 def test_absolute_path_outside_workspace_is_blocked():
+    # Su Windows un percorso con drive (C:\...) è assoluto e fuori workspace;
+    # su Linux/Mac lo stesso stringa NON è assoluta, quindi si usa un percorso
+    # POSIX realmente esterno (altrimenti verrebbe risolto come relativo).
+    outside = r"C:\Windows\win.ini" if sys.platform == "win32" else "/etc/passwd"
     with pytest.raises(HTTPException) as exc:
-        _resolve_workspace_safe(r"C:\Windows\win.ini")
+        _resolve_workspace_safe(outside)
     assert exc.value.status_code == 403
 
 
