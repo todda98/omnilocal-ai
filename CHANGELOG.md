@@ -5,6 +5,14 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.10] - 2026-12-11
+### 🧠 Scelta automatica del modello Qwen-Omni in base alla VRAM
+
+#### Aggiunto
+- **Scelta automatica del modello** (`backend/qwen_omni_engine.py`): prima di caricare, il sistema misura la memoria video libera con `nvidia-smi` e sceglie da solo il più grande Qwen-Omni che ci sta (7B → 3B → nessuno). Warmup, chat HTTP e turno WebSocket usano tutti lo stesso selettore.
+- **Messaggio italiano chiaro al posto del muro CUDA**: se nessun modello ci sta (es. Strata occupa ~24 GB della V100), il server risponde con una spiegazione ("liberi X GB, il 3B ne richiede ~12, chiudi Strata o usa le voci Neurali") invece dell'errore tecnico `CUDA out of memory`.
+- **Fallback automatico alle voci Neurali** (`frontend/src/hooks/useVoiceLiveSession.ts`): se Qwen-Omni non sta nella GPU, l'app voce passa da sola alla pipeline senza GPU (Whisper + TTS nel cloud) e lo spiega con una nota sullo schermo.
+
 ## [2.6.9] - 2026-12-11
 ### ⚡ Voce: token in streaming + interruzione (Fase 2)
 

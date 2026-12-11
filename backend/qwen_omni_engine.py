@@ -53,6 +53,69 @@ QWEN_OMNI_SPEAKERS: List[Dict[str, str]] = [
 ]
 
 
+OMNI_VRAM_MARGIN_GB = 0.8
+
+
+def get_free_vram_gb() -> Optional[float]:
+    """Memoria video libera (GB) su GPU 0, oppure None se nvidia-smi non risponde."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if out.returncode != 0:
+            return None
+        vals = [float(x.strip()) for x in out.stdout.strip().splitlines() if x.strip()]
+        return max(vals) / 1024.0 if vals else None
+    except Exception:
+        return None
+
+
+def omni_vram_requirement(model_id: str) -> float:
+    for entry in QWEN_OMNI_CATALOG:
+        if entry.get("id") == model_id:
+            return float(entry.get("vram_gb", 12.0))
+    return 12.0
+
+
+def pick_omni_model(requested: str) -> Dict[str, Any]:
+    """Sceglie da solo il più grande Qwen-Omni che sta nella VRAM libera.
+
+    Ritorna {"model": id_o_vuoto, "note": "", "free_gb": float_o_None}.
+    `model` vuoto significa che nessun modello ci sta: la `note` spiega
+    in italiano cosa fare (chiudere Strata o usare le voci Neurali).
+    """
+    requested = (requested or "").strip() or "Qwen/Qwen2.5-Omni-3B"
+    free = get_free_vram_gb()
+    if free is None:
+        return {"model": requested, "note": "", "free_gb": None}
+    if free >= omni_vram_requirement(requested) + OMNI_VRAM_MARGIN_GB:
+        return {"model": requested, "note": "", "free_gb": free}
+    for cand in sorted(QWEN_OMNI_CATALOG, key=lambda e: -float(e.get("vram_gb", 0))):
+        if free >= float(cand.get("vram_gb", 99)) + OMNI_VRAM_MARGIN_GB:
+            return {
+                "model": cand["id"],
+                "note": (
+                    f"VRAM libera {free:.1f} GB: il modello richiesto non ci sta, "
+                    f"uso {cand['name']} automaticamente."
+                ),
+                "free_gb": free,
+            }
+    smallest = min(QWEN_OMNI_CATALOG, key=lambda e: float(e.get("vram_gb", 99)))
+    return {
+        "model": "",
+        "note": (
+            f"Memoria video insufficiente per Qwen-Omni: liberi {free:.1f} GB, "
+            f"{smallest['name']} ne richiede ~{float(smallest.get('vram_gb', 12)):.0f}. "
+            "Chiudi il modello locale di Strata per usarlo, oppure l'app userà "
+            "automaticamente le voci Neurali senza GPU."
+        ),
+        "free_gb": free,
+    }
+
+
 def is_model_downloaded(repo_id: str) -> bool:
     return _is_snapshot_downloaded(repo_id)
 

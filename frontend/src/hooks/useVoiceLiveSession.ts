@@ -44,6 +44,8 @@ export interface OmniStatusInfo {
   error?: string | null;
   models?: Array<{ id: string; name: string; size_gb: number; vram_gb: number; downloaded?: boolean }>;
   speakers?: Array<{ id: string; name: string; gender: string; label: string }>;
+  free_vram_gb?: number | null;
+  auto_note?: string;
 }
 
 export type LivePhase = 'connecting' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'muted' | 'blocked' | 'error';
@@ -616,12 +618,26 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
   const processRecordedTurn = async (audioBlob: Blob, mime: string) => {
     if (closedRef.current) return;
 
-    if (voiceEngineRef.current === 'qwen_omni') {
+    const omniSt = omniStatusRef.current;
+    const omniFits =
+      !!omniSt?.loaded ||
+      (typeof omniSt?.free_vram_gb === 'number' && omniSt.free_vram_gb >= 12.3);
+    if (voiceEngineRef.current === 'qwen_omni' && !omniFits && omniSt) {
+      setStatusNote(
+        typeof omniSt.free_vram_gb === 'number'
+          ? `Qwen-Omni non sta nella GPU ora (liberi ${omniSt.free_vram_gb.toFixed(1)} GB): uso le voci Neurali senza GPU.`
+          : 'Qwen-Omni non disponibile: uso le voci Neurali senza GPU.',
+      );
+    } else if (voiceEngineRef.current === 'qwen_omni') {
       if (!omniStatusRef.current?.loaded) {
         const chosenOmni = omniModelRef.current || 'Qwen/Qwen2.5-Omni-3B';
         if (omniStatusRef.current?.state !== 'downloading' && omniStatusRef.current?.state !== 'loading') {
           fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(chosenOmni)}`), { method: 'POST' })
-            .then(r => (r.ok ? r.json() : null))
+            .then(async r =>
+              r.ok
+                ? r.json()
+                : { state: 'error', message: (await r.json().catch(() => ({})))?.detail || `Errore warmup ${r.status}` },
+            )
             .then(d => d && setOmniStatus(d))
             .catch(() => {});
         }
@@ -915,7 +931,11 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     if (voiceEngineRef.current === 'qwen_omni') {
       connectVoiceWs();
       fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(omniModelRef.current)}`), { method: 'POST' })
-        .then(r => (r.ok ? r.json() : null))
+        .then(async r =>
+          r.ok
+            ? r.json()
+            : { state: 'error', message: (await r.json().catch(() => ({})))?.detail || `Errore warmup ${r.status}` },
+        )
         .then(d => d && setOmniStatus(d))
         .catch(() => {});
     } else {
@@ -924,7 +944,23 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         .then(d => d && setSttInfo(d))
         .catch(() => {});
     }
-    fetch(apiBase('/api/voice/omni/status')).then(r => (r.ok ? r.json() : null)).then(d => d && setOmniStatus(d)).catch(() => {});
+    fetch(apiBase('/api/voice/omni/status'))
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!d) return;
+        setOmniStatus(d);
+        if (
+          voiceEngineRef.current === 'qwen_omni' &&
+          !d.loaded &&
+          typeof d.free_vram_gb === 'number' &&
+          d.free_vram_gb < 12.3
+        ) {
+          setStatusNote(
+            `Qwen-Omni non sta nella GPU ora (liberi ${d.free_vram_gb.toFixed(1)} GB): uso le voci Neurali senza GPU.`,
+          );
+        }
+      })
+      .catch(() => {});
     fetch(apiBase('/api/voice/voices'))
       .then(r => (r.ok ? r.json() : null))
       .then(d => {

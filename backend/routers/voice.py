@@ -23,7 +23,11 @@ from database import (
     touch_conversation,
 )
 from llama_manager import llama_manager
-from qwen_omni_engine import is_model_downloaded as is_omni_model_downloaded
+from qwen_omni_engine import (
+    get_free_vram_gb,
+    is_model_downloaded as is_omni_model_downloaded,
+    pick_omni_model,
+)
 from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_configured_api_token
 
@@ -146,15 +150,24 @@ async def api_voice_stt(request: Request, language: Optional[str] = None, mime: 
 
 @router.get("/api/voice/omni/status")
 def api_qwen_omni_status():
-    return qwen_omni_manager.get_status()
+    st = dict(qwen_omni_manager.get_status())
+    st["free_vram_gb"] = get_free_vram_gb()
+    return st
 
 
 @router.post("/api/voice/omni/warmup")
 async def api_qwen_omni_warmup(model: Optional[str] = None):
     chosen_model = (model or get_settings().get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
-    if model and chosen_model:
-        save_settings({"omni_model": chosen_model})
-    return await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
+    pick = pick_omni_model(chosen_model)
+    if not pick["model"]:
+        raise HTTPException(status_code=503, detail=pick["note"])
+    final_model = pick["model"]
+    if model and final_model:
+        save_settings({"omni_model": final_model})
+    res = await asyncio.to_thread(qwen_omni_manager.start_warmup, final_model, llama_manager)
+    if isinstance(res, dict) and pick["note"]:
+        res = {**res, "auto_note": pick["note"]}
+    return res
 
 
 @router.post("/api/voice/omni/unload")
@@ -208,9 +221,15 @@ async def api_qwen_omni_chat(
     st = qwen_omni_manager.get_status()
     if not st["loaded"]:
         chosen_model = (model_id or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+        pick = pick_omni_model(chosen_model)
+        if not pick["model"]:
+            raise HTTPException(status_code=503, detail=pick["note"])
         if st["state"] not in ("downloading", "loading"):
-            await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
-        raise HTTPException(status_code=503, detail=st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso...")
+            await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager)
+        detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso..."
+        if pick["note"]:
+            detail = f"{pick['note']} {detail}".strip()
+        raise HTTPException(status_code=503, detail=detail)
 
     history: List[Dict[str, Any]] = []
     cid = (conversation_id or "").strip() or None
@@ -322,9 +341,16 @@ async def _run_omni_ws_turn(
     st = qwen_omni_manager.get_status()
     if not st["loaded"]:
         chosen_model = model_in or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B"
+        pick = pick_omni_model(chosen_model)
+        if not pick["model"]:
+            await websocket.send_json({"type": "error", "detail": pick["note"]})
+            return
         if st["state"] not in ("downloading", "loading"):
-            await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
-        await websocket.send_json({"type": "error", "detail": st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso..."})
+            await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager)
+        detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso..."
+        if pick["note"]:
+            detail = f"{pick['note']} {detail}".strip()
+        await websocket.send_json({"type": "error", "detail": detail})
         return
 
     history: List[Dict[str, Any]] = []
