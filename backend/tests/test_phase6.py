@@ -1,0 +1,255 @@
+"""Test Fase 6: agenti personalizzati — scheduler, DB CRUD, API, runner."""
+from datetime import datetime, timedelta
+
+import pytest
+
+
+# --- 6.1 Logica scheduler (pure) ---------------------------------------------
+
+def test_parse_hhmm_valid():
+    import agent_scheduler
+
+    assert agent_scheduler.parse_hhmm("08:30") == timedelta(hours=8, minutes=30)
+
+
+def test_parse_hhmm_invalid():
+    import agent_scheduler
+
+    assert agent_scheduler.parse_hhmm("25:00") is None
+    assert agent_scheduler.parse_hhmm("abc") is None
+    assert agent_scheduler.parse_hhmm("") is None
+
+
+def test_compute_next_run_daily_before_time():
+    import agent_scheduler
+
+    agent = {"schedule": "daily", "schedule_time": "08:00", "enabled": 1}
+    now = datetime(2026, 1, 5, 7, 0)  # lunedì 07:00
+    nxt = agent_scheduler.compute_next_run(agent, now)
+    assert nxt == datetime(2026, 1, 5, 8, 0)
+
+
+def test_compute_next_run_daily_after_time():
+    import agent_scheduler
+
+    agent = {"schedule": "daily", "schedule_time": "08:00", "enabled": 1}
+    now = datetime(2026, 1, 5, 9, 30)
+    nxt = agent_scheduler.compute_next_run(agent, now)
+    assert nxt == datetime(2026, 1, 6, 8, 0)
+
+
+def test_compute_next_run_weekly():
+    import agent_scheduler
+
+    # schedule_day 4 = venerdì; ora: lunedì 2026-01-05 07:00
+    agent = {"schedule": "weekly", "schedule_time": "18:00", "schedule_day": 4, "enabled": 1}
+    now = datetime(2026, 1, 5, 7, 0)
+    nxt = agent_scheduler.compute_next_run(agent, now)
+    assert nxt == datetime(2026, 1, 9, 18, 0)  # venerdì stesso giorno
+
+
+def test_compute_next_run_off_or_disabled():
+    import agent_scheduler
+
+    assert agent_scheduler.compute_next_run({"schedule": "off", "enabled": 1}, datetime.now()) is None
+    assert agent_scheduler.compute_next_run({"schedule": "daily", "enabled": 0}, datetime.now()) is None
+
+
+def test_is_due_daily_not_run_yet():
+    import agent_scheduler
+
+    agent = {"schedule": "daily", "schedule_time": "08:00", "enabled": 1, "last_run_at": None}
+    now = datetime(2026, 1, 5, 8, 30)
+    assert agent_scheduler.is_due(agent, now) is True
+
+
+def test_is_due_daily_already_run_today():
+    import agent_scheduler
+
+    agent = {
+        "schedule": "daily",
+        "schedule_time": "08:00",
+        "enabled": 1,
+        "last_run_at": "2026-01-05T08:05:00",
+    }
+    now = datetime(2026, 1, 5, 20, 0)
+    assert agent_scheduler.is_due(agent, now) is False
+
+
+def test_is_due_daily_before_time():
+    import agent_scheduler
+
+    agent = {"schedule": "daily", "schedule_time": "08:00", "enabled": 1, "last_run_at": None}
+    now = datetime(2026, 1, 5, 7, 59)
+    assert agent_scheduler.is_due(agent, now) is False
+
+
+def test_is_due_weekly_right_day():
+    import agent_scheduler
+
+    agent = {
+        "schedule": "weekly",
+        "schedule_time": "09:00",
+        "schedule_day": 4,  # venerdì
+        "enabled": 1,
+        "last_run_at": "2026-01-02T09:00:00",  # venerdì precedente
+    }
+    now = datetime(2026, 1, 9, 9, 30)  # venerdì
+    assert agent_scheduler.is_due(agent, now) is True
+
+
+def test_is_due_weekly_wrong_day():
+    import agent_scheduler
+
+    agent = {"schedule": "weekly", "schedule_time": "09:00", "schedule_day": 4, "enabled": 1}
+    now = datetime(2026, 1, 6, 9, 30)  # martedì
+    assert agent_scheduler.is_due(agent, now) is False
+
+
+def test_due_agents_filters():
+    import agent_scheduler
+
+    now = datetime(2026, 1, 5, 8, 30)
+    agents = [
+        {"id": "a", "schedule": "daily", "schedule_time": "08:00", "enabled": 1, "last_run_at": None},
+        {"id": "b", "schedule": "off", "enabled": 1},
+        {"id": "c", "schedule": "daily", "schedule_time": "08:00", "enabled": 0, "last_run_at": None},
+    ]
+    due = agent_scheduler.due_agents(agents, now)
+    assert [a["id"] for a in due] == ["a"]
+
+
+# --- 6.2 DB: CRUD agenti + run ------------------------------------------------
+
+@pytest.fixture()
+def tmp_db(tmp_path, monkeypatch):
+    import database
+
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "agents_test.db")
+    database.init_db()
+    return database
+
+
+def test_agent_crud(tmp_db):
+    a = tmp_db.create_custom_agent("News", "Raccogli notizie", ["cerca notizie AI"], "daily", "08:00", 1, "standard")
+    assert a["name"] == "News"
+    assert a["tasks"] == ["cerca notizie AI"]
+    assert a["enabled"] == 1
+    lst = tmp_db.list_custom_agents()
+    assert len(lst) == 1
+    got = tmp_db.get_custom_agent(a["id"])
+    assert got["purpose"] == "Raccogli notizie"
+    ok = tmp_db.update_custom_agent(a["id"], {"enabled": False, "schedule_time": "09:15"})
+    assert ok
+    got = tmp_db.get_custom_agent(a["id"])
+    assert got["enabled"] == 0
+    assert got["schedule_time"] == "09:15"
+    assert tmp_db.delete_custom_agent(a["id"]) is True
+    assert tmp_db.list_custom_agents() == []
+
+
+def test_agent_update_rejects_unknown_fields(tmp_db):
+    a = tmp_db.create_custom_agent("X", "", [], "off", "08:00", 1, "standard")
+    assert tmp_db.update_custom_agent(a["id"], {"evil": 1}) is False
+
+
+def test_agent_runs_lifecycle_and_cascade(tmp_db):
+    a = tmp_db.create_custom_agent("X", "", [], "off", "08:00", 1, "standard")
+    run_id = tmp_db.start_agent_run(a["id"], "manual")
+    runs = tmp_db.list_agent_runs(agent_id=a["id"])
+    assert len(runs) == 1
+    assert runs[0]["status"] == "running"
+    tmp_db.finish_agent_run(run_id, "ok", "fatto")
+    runs = tmp_db.list_agent_runs(agent_id=a["id"])
+    assert runs[0]["status"] == "ok"
+    assert runs[0]["output"] == "fatto"
+    assert runs[0]["finished_at"]
+    # cascade: cancellando l'agente spariscono i run
+    tmp_db.delete_custom_agent(a["id"])
+    assert tmp_db.list_agent_runs() == []
+
+
+# --- 6.3 Runner: validazioni e sicurezza ---------------------------------------
+
+def test_run_unknown_agent(tmp_db):
+    import asyncio
+
+    import agent_runner
+
+    res = asyncio.run(agent_runner.run_custom_agent("non-esiste", trigger="manual"))
+    assert res["ok"] is False
+    assert "non trovato" in res["error"]
+
+
+def test_safe_allowlist_has_no_destructive_tools():
+    import agent_runner
+
+    destructive = {"write_file", "edit_file", "delete_path", "run_command", "delegate_subagent"}
+    assert not (destructive & set(agent_runner.SAFE_TOOL_ALLOWLIST))
+
+
+def test_build_system_prompt_contains_name_and_purpose(tmp_db):
+    import agent_runner
+
+    agent = {"name": "Assistente News", "purpose": "riassumere il tech"}
+    prompt = agent_runner.build_agent_system_prompt(agent, allow_web_search=True, access_level="standard")
+    assert "Assistente News" in prompt
+    assert "riassumere il tech" in prompt
+
+
+def test_tasks_to_message_numbered():
+    import agent_runner
+
+    agent = {"tasks": ["primo", "secondo"]}
+    msg = agent_runner._tasks_to_message(agent)
+    assert "1. primo" in msg
+    assert "2. secondo" in msg
+
+
+# --- 6.4 API: validazione e CRUD ------------------------------------------------
+
+def test_api_create_agent_invalid_schedule(client, auth):
+    r = client.post("/api/agents", json={"name": "X", "schedule": "monthly"}, headers=auth)
+    assert r.status_code == 400
+
+
+def test_api_create_agent_invalid_time(client, auth):
+    r = client.post("/api/agents", json={"name": "X", "schedule": "daily", "schedule_time": "99:99"}, headers=auth)
+    assert r.status_code == 400
+
+
+def test_api_create_agent_invalid_access(client, auth):
+    r = client.post("/api/agents", json={"name": "X", "access_level": "root"}, headers=auth)
+    assert r.status_code == 400
+
+
+def test_api_crud_cycle(client, auth):
+    r = client.post(
+        "/api/agents",
+        json={"name": "API Test", "purpose": "p", "tasks": ["t1"], "schedule": "weekly", "schedule_day": 2},
+        headers=auth,
+    )
+    assert r.status_code == 200
+    agent_id = r.json()["id"]
+    try:
+        r = client.get("/api/agents", headers=auth)
+        assert any(a["id"] == agent_id for a in r.json())
+        r = client.put(f"/api/agents/{agent_id}", json={"enabled": False}, headers=auth)
+        assert r.status_code == 200
+        assert r.json()["enabled"] == 0
+        r = client.get(f"/api/agents/runs?agent_id={agent_id}", headers=auth)
+        assert r.status_code == 200
+        r = client.delete(f"/api/agents/{agent_id}", headers=auth)
+        assert r.status_code == 200
+    finally:
+        client.delete(f"/api/agents/{agent_id}", headers=auth)
+
+
+def test_api_get_missing_agent_404(client, auth):
+    r = client.get("/api/agents/inesistente", headers=auth)
+    assert r.status_code == 404
+
+
+def test_api_run_missing_agent_404(client, auth):
+    r = client.post("/api/agents/inesistente/run", headers=auth)
+    assert r.status_code == 404

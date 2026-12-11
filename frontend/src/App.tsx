@@ -21,12 +21,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { ChatView } from './views/ChatView';
 import { MediaStudioView } from './views/MediaStudioView';
 import { ProjectsView } from './views/ProjectsView';
+import { AgentsView } from './views/AgentsView';
 import { SettingsView } from './views/SettingsView';
 
 export { DEFAULT_SLASH_COMMANDS };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'settings'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'agents' | 'settings'>('chat');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -604,6 +605,8 @@ export default function App() {
             onDiscussFileWithAI={projectState.handleDiscussFileWithAI}
           />
         )}
+
+        {activeTab === 'agents' && <AgentsView getApi={getApi} />}
 
         {activeTab === 'settings' && (
           <SettingsView

@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 import json
 import time
@@ -1432,6 +1432,7 @@ async def stream_agent_chat(
     stop_on_consecutive_errors: int = 2,
     extra_headers: Optional[Dict[str, str]] = None,
     skip_approval: bool = False,
+    tool_allowlist: Optional[List[str]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
@@ -1451,6 +1452,9 @@ async def stream_agent_chat(
             if (allow_web_search or t["function"]["name"] not in ("web_search", "fetch_url"))
             and (allow_subagents or t["function"]["name"] != "delegate_subagent")
         ]
+    if tool_allowlist:
+        allowed_set = set(tool_allowlist)
+        active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
 
     accumulated_final_text = ""
     accumulated_reasoning = ""

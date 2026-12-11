@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bot,
   Edit2,
   FolderGit2,
   Image as ImageIcon,
@@ -19,8 +20,8 @@ import { GeminiSparkle } from './GeminiSparkle';
 interface SidebarProps {
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeTab: 'chat' | 'media' | 'projects' | 'settings';
-  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'settings') => void;
+  activeTab: 'chat' | 'media' | 'projects' | 'agents' | 'settings';
+  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'agents' | 'settings') => void;
   status: ServerStatus | null;
   settings: GlobalSettings;
   serverOnline: boolean;
@@ -235,6 +236,17 @@ export function Sidebar({
           >
             <FolderGit2 className="h-4 w-4" />
             {t('navProjects')}
+          </button>
+          <button
+            onClick={() => { setActiveTab('agents'); setSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === 'agents'
+                ? 'bg-blue-600/12 text-blue-700 font-semibold'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+            }`}
+          >
+            <Bot className="h-4 w-4" />
+            {t('navAgents')}
           </button>
           <button
             onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}

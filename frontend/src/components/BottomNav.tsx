@@ -1,11 +1,12 @@
-import { FolderGit2, MessageSquare, Settings, Wand2 } from 'lucide-react';
+import { Bot, FolderGit2, MessageSquare, Settings, Wand2 } from 'lucide-react';
 
-type Tab = 'chat' | 'media' | 'projects' | 'settings';
+type Tab = 'chat' | 'media' | 'projects' | 'agents' | 'settings';
 
 const TABS: { id: Tab; label: string; Icon: typeof MessageSquare }[] = [
   { id: 'chat', label: 'Chat', Icon: MessageSquare },
   { id: 'media', label: 'Media', Icon: Wand2 },
   { id: 'projects', label: 'Workspace', Icon: FolderGit2 },
+  { id: 'agents', label: 'Agenti', Icon: Bot },
   { id: 'settings', label: 'Altro', Icon: Settings },
 ];
 

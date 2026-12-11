@@ -1,0 +1,130 @@
+"""Router Fase 6: agenti personalizzati (CRUD, esecuzione on-demand, storico)."""
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+import agent_runner
+import database
+from agent_scheduler import VALID_SCHEDULES
+
+router = APIRouter()
+
+
+class AgentCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    purpose: str = Field("", max_length=2000)
+    tasks: List[str] = Field(default_factory=list)
+    schedule: str = "off"
+    schedule_time: str = "08:00"
+    schedule_day: int = 1
+    access_level: str = "standard"
+
+
+class AgentUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=80)
+    purpose: Optional[str] = Field(None, max_length=2000)
+    tasks: Optional[List[str]] = None
+    schedule: Optional[str] = None
+    schedule_time: Optional[str] = None
+    schedule_day: Optional[int] = None
+    enabled: Optional[bool] = None
+    access_level: Optional[str] = None
+
+
+def _validate_payload(req: AgentCreateRequest) -> None:
+    if req.schedule not in VALID_SCHEDULES:
+        raise HTTPException(400, f"schedule non valida: {req.schedule}")
+    if req.access_level not in ("sandbox", "standard", "full"):
+        raise HTTPException(400, f"access_level non valido: {req.access_level}")
+    try:
+        h, m = req.schedule_time.split(":")
+        if not (0 <= int(h) <= 23 and 0 <= int(m) <= 59):
+            raise ValueError()
+    except Exception:
+        raise HTTPException(400, "schedule_time deve essere HH:MM")
+    if not (0 <= int(req.schedule_day) <= 6):
+        raise HTTPException(400, "schedule_day deve essere 0-6 (0=lunedì)")
+
+
+@router.get("/api/agents")
+def list_agents() -> List[Dict[str, Any]]:
+    return database.list_custom_agents()
+
+
+@router.post("/api/agents")
+def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
+    _validate_payload(req)
+    tasks = [t.strip() for t in req.tasks if t.strip()][:20]
+    return database.create_custom_agent(
+        name=req.name.strip(),
+        purpose=req.purpose.strip(),
+        tasks=tasks,
+        schedule=req.schedule,
+        schedule_time=req.schedule_time,
+        schedule_day=req.schedule_day,
+        access_level=req.access_level,
+    )
+
+
+@router.get("/api/agents/runs")
+def list_runs(agent_id: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
+    limit = max(1, min(int(limit), 100))
+    return database.list_agent_runs(agent_id=agent_id, limit=limit)
+
+
+@router.get("/api/agents/{agent_id}")
+def get_agent(agent_id: str) -> Dict[str, Any]:
+    agent = database.get_custom_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "agente non trovato")
+    return agent
+
+
+@router.put("/api/agents/{agent_id}")
+def update_agent(agent_id: str, req: AgentUpdateRequest) -> Dict[str, Any]:
+    agent = database.get_custom_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "agente non trovato")
+    fields: Dict[str, Any] = {}
+    data = req.model_dump(exclude_none=True)
+    if "schedule" in data and data["schedule"] not in VALID_SCHEDULES:
+        raise HTTPException(400, f"schedule non valida: {data['schedule']}")
+    if "access_level" in data and data["access_level"] not in ("sandbox", "standard", "full"):
+        raise HTTPException(400, f"access_level non valido: {data['access_level']}")
+    if "schedule_time" in data:
+        try:
+            h, m = str(data["schedule_time"]).split(":")
+            if not (0 <= int(h) <= 23 and 0 <= int(m) <= 59):
+                raise ValueError()
+        except Exception:
+            raise HTTPException(400, "schedule_time deve essere HH:MM")
+    if "schedule_day" in data and not (0 <= int(data["schedule_day"]) <= 6):
+        raise HTTPException(400, "schedule_day deve essere 0-6")
+    if "tasks" in data:
+        data["tasks"] = [str(t).strip() for t in (data["tasks"] or []) if str(t).strip()][:20]
+    if "name" in data:
+        data["name"] = str(data["name"]).strip()
+    if "enabled" in data:
+        data["enabled"] = bool(data["enabled"])
+    if data:
+        database.update_custom_agent(agent_id, data)
+    updated = database.get_custom_agent(agent_id)
+    if not updated:
+        raise HTTPException(404, "agente non trovato")
+    return updated
+
+
+@router.delete("/api/agents/{agent_id}")
+def delete_agent(agent_id: str) -> Dict[str, Any]:
+    if not database.delete_custom_agent(agent_id):
+        raise HTTPException(404, "agente non trovato")
+    return {"ok": True}
+
+
+@router.post("/api/agents/{agent_id}/run")
+async def run_agent(agent_id: str) -> Dict[str, Any]:
+    agent = database.get_custom_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "agente non trovato")
+    return await agent_runner.run_custom_agent(agent_id, trigger="manual")

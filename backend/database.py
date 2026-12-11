@@ -139,6 +139,35 @@ def init_db():
             DELETE FROM conversation_summaries
             WHERE conversation_id NOT IN (SELECT id FROM conversations)
         """)
+        # Fase 6: agenti personalizzati (nome, scopo, task ricorrenti) + storico esecuzioni
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS custom_agents (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                purpose TEXT NOT NULL DEFAULT '',
+                tasks TEXT NOT NULL DEFAULT '[]',
+                schedule TEXT NOT NULL DEFAULT 'off',
+                schedule_time TEXT NOT NULL DEFAULT '08:00',
+                schedule_day INTEGER NOT NULL DEFAULT 1,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                access_level TEXT NOT NULL DEFAULT 'standard',
+                last_run_at TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS agent_runs (
+                id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'running',
+                trigger TEXT NOT NULL DEFAULT 'manual',
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                output TEXT,
+                FOREIGN KEY (agent_id) REFERENCES custom_agents(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_agent ON agent_runs(agent_id)")
         # Valori predefiniti globali
         defaults = {
             "temperature": "0.7",
@@ -828,4 +857,114 @@ def list_recent_conversation_summaries(
         params.append(limit)
         cursor.execute(sql, params)
         return [dict(r) for r in cursor.fetchall()]
+
+
+# --- Fase 6: agenti personalizzati -------------------------------------------
+
+def list_custom_agents() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM custom_agents ORDER BY created_at").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["tasks"] = json.loads(d.get("tasks") or "[]")
+            except Exception:
+                d["tasks"] = []
+            out.append(d)
+        return out
+
+
+def get_custom_agent(agent_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        r = conn.execute("SELECT * FROM custom_agents WHERE id = ?", (agent_id,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        try:
+            d["tasks"] = json.loads(d.get("tasks") or "[]")
+        except Exception:
+            d["tasks"] = []
+        return d
+
+
+def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str,
+                        schedule_time: str, schedule_day: int, access_level: str) -> Dict[str, Any]:
+    agent_id = str(uuid.uuid4())
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO custom_agents (id, name, purpose, tasks, schedule, schedule_time,
+                                       schedule_day, enabled, access_level, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """,
+            (agent_id, name, purpose, json.dumps(tasks or [], ensure_ascii=False),
+             schedule, schedule_time, int(schedule_day), access_level, now),
+        )
+        conn.commit()
+    return get_custom_agent(agent_id) or {}
+
+
+def update_custom_agent(agent_id: str, fields: Dict[str, Any]) -> bool:
+    allowed = {"name", "purpose", "tasks", "schedule", "schedule_time", "schedule_day",
+               "enabled", "access_level", "last_run_at"}
+    sets, params = [], []
+    for k, v in fields.items():
+        if k not in allowed:
+            continue
+        if k == "tasks":
+            v = json.dumps(v or [], ensure_ascii=False)
+        if k == "enabled":
+            v = 1 if str(v) in ("1", "on", "true", "True") else 0
+        sets.append(f"{k} = ?")
+        params.append(v)
+    if not sets:
+        return False
+    params.append(agent_id)
+    with get_connection() as conn:
+        cur = conn.execute(f"UPDATE custom_agents SET {', '.join(sets)} WHERE id = ?", params)
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def delete_custom_agent(agent_id: str) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM custom_agents WHERE id = ?", (agent_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def start_agent_run(agent_id: str, trigger: str) -> str:
+    run_id = str(uuid.uuid4())
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO agent_runs (id, agent_id, status, trigger, started_at) VALUES (?, ?, 'running', ?, ?)",
+            (run_id, agent_id, trigger, datetime.utcnow().isoformat()),
+        )
+        conn.commit()
+    return run_id
+
+
+def finish_agent_run(run_id: str, status: str, output: str) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE agent_runs SET status = ?, finished_at = ?, output = ? WHERE id = ?",
+            (status, datetime.utcnow().isoformat(), (output or "")[:8000], run_id),
+        )
+        conn.commit()
+
+
+def list_agent_runs(agent_id: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        if agent_id:
+            rows = conn.execute(
+                "SELECT * FROM agent_runs WHERE agent_id = ? ORDER BY started_at DESC LIMIT ?",
+                (agent_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM agent_runs ORDER BY started_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
 

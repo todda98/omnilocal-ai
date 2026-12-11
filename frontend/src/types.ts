@@ -323,3 +323,29 @@ export interface FileTreeItem {
   extension?: string;
   children?: FileTreeItem[];
 }
+
+// --- Fase 6: agenti personalizzati -------------------------------------------
+
+export interface CustomAgent {
+  id: string;
+  name: string;
+  purpose: string;
+  tasks: string[];
+  schedule: 'off' | 'daily' | 'weekly';
+  schedule_time: string;
+  schedule_day: number;
+  enabled: number;
+  access_level: 'sandbox' | 'standard' | 'full';
+  last_run_at: string | null;
+  created_at: string;
+}
+
+export interface AgentRun {
+  id: string;
+  agent_id: string;
+  status: 'running' | 'ok' | 'error';
+  trigger: 'manual' | 'schedule';
+  started_at: string;
+  finished_at: string | null;
+  output: string | null;
+}

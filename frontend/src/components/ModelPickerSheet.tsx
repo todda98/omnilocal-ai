@@ -4,7 +4,7 @@ import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../typ
 interface Props {
   open: boolean;
   onClose: () => void;
-  activeTab: 'chat' | 'media' | 'projects' | 'settings';
+  activeTab: 'chat' | 'media' | 'projects' | 'agents' | 'settings';
   settings: GlobalSettings;
   strataInstances: NonNullable<ServerStatus['strata_instances']>;
   isLoadingModel: boolean;

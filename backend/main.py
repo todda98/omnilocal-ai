@@ -31,7 +31,7 @@ from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_configured_api_token
 from worker_security import is_route_allowed_in_worker_mode, is_worker_role
 
-from routers import agent, backup, chat, media, mesh, models, openai_gateway, projects, system, voice
+from routers import agent, agents, backup, chat, media, mesh, models, openai_gateway, projects, system, voice
 
 logger = logging.getLogger("omnilocal")
 
@@ -39,6 +39,7 @@ logger = logging.getLogger("omnilocal")
 # --- Lifespan (startup/shutdown moderno, al posto dei deprecated on_event) ----
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _agent_sched_task = None
     relay_env = os.environ.get("OMNILOCAL_RELAY_URL", "").strip()
     if relay_env:
         logger.info(f"Connessione automatica Mesh Worker al Relay {relay_env}...")
@@ -78,12 +79,20 @@ async def lifespan(_app: FastAPI):
         else:
             logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
         memory_manager.startup_memory_services()
+        # Fase 6: loop scheduler per agenti personalizzati (giornalieri/settimanali)
+        import agent_scheduler
+        _agent_sched_task = asyncio.create_task(agent_scheduler.scheduler_loop(interval_s=60))
     try:
         yield
     finally:
         # Shutdown pulito: disconnetti il worker mesh se attivo
         try:
             mesh_worker.stop()
+        except Exception:
+            pass
+        try:
+            if _agent_sched_task is not None:
+                _agent_sched_task.cancel()
         except Exception:
             pass
 
@@ -189,6 +198,7 @@ app.include_router(agent.router)
 app.include_router(mesh.router)
 app.include_router(backup.router)
 app.include_router(openai_gateway.router)
+app.include_router(agents.router)
 
 
 # --- Frontend statico (SPA) ------------------------------------------------------

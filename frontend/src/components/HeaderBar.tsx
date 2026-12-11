@@ -7,8 +7,8 @@ import { OmniLogo } from './OmniLogo';
 import { ModelPickerSheet } from './ModelPickerSheet';
 
 interface HeaderBarProps {
-  activeTab: 'chat' | 'media' | 'projects' | 'settings';
-  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'settings') => void;
+  activeTab: 'chat' | 'media' | 'projects' | 'agents' | 'settings';
+  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'agents' | 'settings') => void;
   setSidebarOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   settings: GlobalSettings;
@@ -97,6 +97,7 @@ export function HeaderBar({
               {activeTab === 'chat' && 'OmniLocal'}
               {activeTab === 'media' && 'Media Studio'}
               {activeTab === 'projects' && 'Workspace'}
+              {activeTab === 'agents' && t('navAgents')}
               {activeTab === 'settings' && t('navSettings')}
             </span>
           </div>
@@ -244,7 +245,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setModelSheetOpen(true)}
-              disabled={activeTab === 'projects' || activeTab === 'settings'}
+              disabled={activeTab === 'projects' || activeTab === 'agents' || activeTab === 'settings'}
               className={`w-full flex items-center justify-between gap-1 border rounded-full px-2.5 py-1 text-[11px] font-semibold focus:outline-none cursor-pointer disabled:opacity-50 ${
                 settings.llm_provider === 'strata'
                   ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
