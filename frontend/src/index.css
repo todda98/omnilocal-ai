@@ -1,8 +1,33 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
+  /* === Design token tema chiaro ("paper") === */
+  --ol-bg: #F7F5F0;
+  --ol-surface: #EFECE6;
+  --ol-surface-2: #E5E0D6;
+  --ol-surface-3: #FBF9F5;
+  --ol-border: #E2DDD4;
+  --ol-border-soft: #D6D0C4;
+  --ol-text: #18181B;
+  --ol-text-muted: #52525B;
+  --ol-text-faint: #71717A;
+}
+
+/* === Tema scuro "Obsidian Studio": stessi token, palette notturna === */
+.dark {
+  color-scheme: dark;
+  --ol-bg: #0E1013;
+  --ol-surface: #16191D;
+  --ol-surface-2: #1D2126;
+  --ol-surface-3: #121519;
+  --ol-border: #272C32;
+  --ol-border-soft: #363D45;
+  --ol-text: #E8E6E1;
+  --ol-text-muted: #A3A19B;
+  --ol-text-faint: #7D7B76;
 }
 
 html, body, #root {
@@ -11,8 +36,8 @@ html, body, #root {
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: #F7F5F0;
-  color: #18181B;
+  background-color: var(--ol-bg);
+  color: var(--ol-text);
   font-family: "Google Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   overflow: hidden;
   touch-action: manipulation;
@@ -108,3 +133,60 @@ input, textarea, [contenteditable="true"] {
 .prose-invert tbody tr:nth-child(even) {
   background: rgba(255, 255, 255, 0.04);
 }
+
+/* === Fase 4: remap della palette "paper" verso i token Obsidian ============
+   Le utility con valore letterale (bg-[#EFECE6], text-zinc-600, ...) vengono
+   riorientate quando <html> ha la classe .dark — cosi' tutto il tema scuro
+   funziona senza toccare i singoli componenti. */
+.dark .bg-\[\#F7F5F0\] { background-color: var(--ol-bg); }
+.dark .bg-\[\#FBF9F5\] { background-color: var(--ol-surface-3); }
+.dark .bg-\[\#EFECE6\] { background-color: var(--ol-surface); }
+.dark .bg-\[\#EFECE6\]\/70 { background-color: color-mix(in srgb, var(--ol-surface) 70%, transparent); }
+.dark .bg-\[\#E5E0D6\] { background-color: var(--ol-surface-2); }
+.dark .bg-\[\#E2DDD4\] { background-color: var(--ol-surface-2); }
+.dark .bg-\[\#D6D0C4\] { background-color: var(--ol-border-soft); }
+.dark .border-\[\#E2DDD4\] { border-color: var(--ol-border); }
+.dark .border-\[\#EFECE6\] { border-color: var(--ol-border); }
+.dark .border-\[\#D6D0C4\] { border-color: var(--ol-border-soft); }
+.dark .divide-\[\#EFECE6\] > * { border-color: var(--ol-border); }
+.dark .divide-\[\#E2DDD4\] > * { border-color: var(--ol-border); }
+.dark .text-\[\#18181B\] { color: var(--ol-text); }
+
+.dark .text-zinc-900,
+.dark .text-zinc-800,
+.dark .text-zinc-300,
+.dark .text-zinc-100 { color: var(--ol-text); }
+.dark .text-zinc-700,
+.dark .text-zinc-600 { color: var(--ol-text-muted); }
+.dark .text-zinc-500,
+.dark .text-zinc-400 { color: var(--ol-text-faint); }
+
+.dark .bg-white { background-color: var(--ol-surface-2); }
+.dark .bg-white\/95 { background-color: color-mix(in srgb, var(--ol-surface) 95%, transparent); }
+.dark .hover\:bg-white:hover { background-color: var(--ol-surface); }
+.dark .bg-zinc-100 { background-color: var(--ol-surface-2); }
+.dark .border-zinc-300 { border-color: var(--ol-border); }
+
+/* Tabelle markdown + scrollbar nel tema scuro */
+.dark .prose th,
+.dark .prose td { border-color: var(--ol-border); }
+.dark .prose th { background: var(--ol-surface); }
+.dark .prose tbody tr:nth-child(even) { background: color-mix(in srgb, var(--ol-surface) 45%, transparent); }
+.dark ::-webkit-scrollbar-thumb { background: var(--ol-border-soft); }
+.dark ::-webkit-scrollbar-thumb:hover { background: #4A525C; }
+
+/* === Bottom sheet mobile (Fase 4) ========================================== */
+@keyframes ol-sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+.ol-sheet { animation: ol-sheet-up 0.22s ease-out; }
+
+/* === Code highlighting (blocchi di codice nelle bolle) =====================
+   I blocchi di codice restano scuri in entrambi i temi (chrome dedicato),
+   quindi i token hanno direttamente la palette scura. */
+.tok-kw { color: #A78BFA; font-weight: 600; }
+.tok-str { color: #34D399; }
+.tok-num { color: #FBBF24; }
+.tok-com { color: #6B7280; font-style: italic; }
+.tok-fn { color: #60A5FA; }

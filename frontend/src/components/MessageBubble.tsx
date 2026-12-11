@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Pencil, RefreshCw, Square, Trash2, Volume2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { highlightCode } from '../lib/highlight';
 import remarkGfm from 'remark-gfm';
 import type { GlobalSettings, Message } from '../types';
 import { withApiToken } from '../lib/server';
@@ -184,7 +185,7 @@ export function MessageBubble({
                             </button>
                           </div>
                           <pre className="p-3.5 text-xs overflow-x-auto text-zinc-100 font-mono">
-                            <code>{children}</code>
+                            <code>{highlightCode(codeString)}</code>
                           </pre>
                         </div>
                       );

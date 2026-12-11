@@ -4,6 +4,9 @@ import './index.css'
 import App from './App.tsx'
 import { installApiTokenFetch, getApiToken, setApiToken } from './lib/token'
 import { I18nProvider } from './lib/i18n'
+import { initTheme } from './lib/theme'
+
+initTheme()
 
 installApiTokenFetch()
 

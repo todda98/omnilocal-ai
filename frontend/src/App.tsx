@@ -16,6 +16,7 @@ import { OfflineBanner } from './components/OfflineBanner';
 import { ApkUpdateBanner } from './components/ApkUpdateBanner';
 import { Sidebar } from './components/Sidebar';
 import { HeaderBar } from './components/HeaderBar';
+import { BottomNav } from './components/BottomNav';
 import { SettingsModal } from './components/SettingsModal';
 import { ChatView } from './views/ChatView';
 import { MediaStudioView } from './views/MediaStudioView';
@@ -373,7 +374,7 @@ export default function App() {
         onDeleteConversation={handleDeleteConversation}
       />
 
-      <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F7F5F0] relative">
+      <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F7F5F0] relative pb-14 md:pb-0">
         <HeaderBar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
@@ -718,6 +719,9 @@ export default function App() {
         tailscaleDns={status?.tailscale_dns}
         onTurnComplete={handleVoiceTurnComplete}
       />
+
+      {/* Fase 4: navigazione mobile a fondo schermo (solo < md) */}
+      <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
     </div>
   );
 }

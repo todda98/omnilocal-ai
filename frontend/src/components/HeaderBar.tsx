@@ -1,7 +1,10 @@
-import { ChevronDown, Menu, Settings } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, Menu, Moon, Settings, Sun } from 'lucide-react';
 import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
 import { useI18n } from '../lib/i18n';
-import { GeminiSparkle } from './GeminiSparkle';
+import { getTheme, toggleTheme } from '../lib/theme';
+import { OmniLogo } from './OmniLogo';
+import { ModelPickerSheet } from './ModelPickerSheet';
 
 interface HeaderBarProps {
   activeTab: 'chat' | 'media' | 'projects' | 'settings';
@@ -57,6 +60,22 @@ export function HeaderBar({
   onUnloadGpuAll,
 }: HeaderBarProps) {
   const { t } = useI18n();
+  const [dark, setDark] = useState(() => getTheme() === 'dark');
+  const [modelSheetOpen, setModelSheetOpen] = useState(false);
+
+  // Etichetta compatta del pill modello mobile
+  const mobileModelLabel =
+    activeTab === 'media'
+      ? (imageModels.find(m => m.id === selectedImageModel)?.name.split('(')[0].trim() || 'Immagine')
+      : settings.llm_provider === 'strata'
+        ? 'Strata'
+        : settings.llm_provider === 'api'
+          ? ((settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase()))
+          : ((deviceTarget === 'device' ? deviceModels : models).find(m => m.id === selectedModel)
+              ?.name.split('(')[0].trim() ||
+            status?.active_model ||
+            'Modello');
+
   return (
     <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#E2DDD4]">
       <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
@@ -69,7 +88,7 @@ export function HeaderBar({
             <Menu className="h-5 w-5" />
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <GeminiSparkle size="sm" />
+            <OmniLogo size={22} />
             <span
               className={`text-base font-semibold text-[#18181B] tracking-tight truncate ${
                 activeTab === 'chat' ? 'hidden sm:inline' : ''
@@ -220,79 +239,57 @@ export function HeaderBar({
 
         {/* CONTROLLI DESTRA HEADER */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 sm:flex-initial justify-end">
-          {/* Mobile model & provider picker compact */}
+          {/* Mobile model & provider picker (Fase 4: pill + bottom sheet) */}
           <div className="relative sm:hidden min-w-0 flex-1 max-w-[165px]">
-            {activeTab === 'media' ? (
-              <select
-                value={selectedImageModel}
-                onChange={e => setSelectedImageModel(e.target.value)}
-                disabled={isLoadingModel}
-                className="w-full appearance-none bg-[#EFECE6] border border-[#D6D0C4] rounded-full px-2.5 py-1 pr-6 text-[11px] font-medium text-zinc-900 focus:outline-none truncate"
-              >
-                {imageModels.map(m => (
-                  <option key={m.id} value={m.id}>
-                    {m.name.split('(')[0].trim()}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <select
-                value={
-                  settings.llm_provider === 'strata'
-                    ? '__provider__:strata'
-                    : settings.llm_provider === 'api'
-                      ? '__provider__:api'
-                      : selectedModel
-                }
-                onChange={async e => {
-                  const val = e.target.value;
-                  if (val === '__provider__:strata') {
-                    await onActivateProvider('strata', { unload_gpu: true });
-                  } else if (val === '__provider__:api') {
-                    if (settings.api_model) {
-                      await onActivateProvider('api', { unload_gpu: true });
-                    } else {
-                      setActiveTab('settings');
-                    }
-                  } else {
-                    if ((settings.llm_provider || 'local') !== 'local') {
-                      await onActivateProvider('local', { unload_gpu: false });
-                    }
-                    setSelectedModel(val);
-                    if (deviceTarget === 'server') onLoadModelToGpu(val);
-                  }
-                }}
-                disabled={isLoadingModel}
-                className={`w-full appearance-none border rounded-full px-2.5 py-1 pr-6 text-[11px] font-semibold focus:outline-none truncate ${
-                  settings.llm_provider === 'strata'
-                    ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
-                    : settings.llm_provider === 'api'
-                      ? 'bg-blue-600/10 border-blue-600/30 text-blue-800'
-                      : 'bg-[#EFECE6] border-[#D6D0C4] text-zinc-900'
-                }`}
-              >
-                <optgroup label="Provider / API">
-                  <option value="__provider__:strata">
-                    Strata{strataInstances.length ? ' ●' : ''} ·{' '}
-                    {strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced'}
-                  </option>
-                  <option value="__provider__:api">
-                    {settings.api_model
-                      ? `${(settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase())} · ${settings.api_model}`
-                      : 'Configura API esterna...'}
-                  </option>
-                </optgroup>
-                <optgroup label="GPU / Dispositivo Locale">
-                  {(deviceTarget === 'device' ? deviceModels : models).map(m => (
-                    <option key={m.id} value={m.id}>
-                      {m.name.split('(')[0].trim()} {m.active ? '●' : ''}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            )}
-            <ChevronDown className="absolute right-2 top-2 h-3 w-3 pointer-events-none text-zinc-500" />
+            <button
+              type="button"
+              onClick={() => setModelSheetOpen(true)}
+              disabled={activeTab === 'projects' || activeTab === 'settings'}
+              className={`w-full flex items-center justify-between gap-1 border rounded-full px-2.5 py-1 text-[11px] font-semibold focus:outline-none cursor-pointer disabled:opacity-50 ${
+                settings.llm_provider === 'strata'
+                  ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
+                  : settings.llm_provider === 'api'
+                    ? 'bg-blue-600/10 border-blue-600/30 text-blue-800'
+                    : 'bg-[#EFECE6] border-[#D6D0C4] text-zinc-900'
+              }`}
+              title="Scegli modello o provider"
+            >
+              <span className="truncate">{mobileModelLabel}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+            </button>
           </div>
+
+          <ModelPickerSheet
+            open={modelSheetOpen && (activeTab === 'chat' || activeTab === 'media')}
+            onClose={() => setModelSheetOpen(false)}
+            activeTab={activeTab}
+            settings={settings}
+            strataInstances={strataInstances}
+            isLoadingModel={isLoadingModel}
+            selectedModel={selectedModel}
+            models={models}
+            deviceModels={deviceModels}
+            deviceTarget={deviceTarget}
+            selectedImageModel={selectedImageModel}
+            imageModels={imageModels}
+            onSelectModel={async val => {
+              if ((settings.llm_provider || 'local') !== 'local') {
+                await onActivateProvider('local', { unload_gpu: false });
+              }
+              setSelectedModel(val);
+              if (deviceTarget === 'server') onLoadModelToGpu(val);
+            }}
+            onActivateProvider={onActivateProvider}
+            onSelectImageModel={id => {
+              setSelectedImageModel(id);
+              const found = imageModels.find(m => m.id === id);
+              if (found) {
+                setMediaSteps(found.default_steps);
+                setMediaGuidance(found.default_guidance);
+              }
+            }}
+            onOpenSettings={() => setActiveTab('settings')}
+          />
 
           {/* PILL STATO CONTESTO & HARDWARE */}
           <button
@@ -322,6 +319,16 @@ export function HeaderBar({
                 • {(gpuTelemetry.vram_used_mb / 1024).toFixed(1)}G
               </span>
             ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDark(toggleTheme() === 'dark')}
+            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors cursor-pointer shrink-0"
+            title={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+            aria-label={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+          >
+            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
 
           <button
