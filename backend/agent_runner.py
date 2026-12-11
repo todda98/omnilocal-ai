@@ -126,3 +126,64 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
         database.finish_agent_run(run_id, status, output)
         database.update_custom_agent(agent_id, {"last_run_at": datetime.utcnow().isoformat()})
     return {"ok": status == "ok", "run_id": run_id, "output": output[:4000]}
+
+
+# ---------------------------------------------------------------------------
+# Fase 6b: chat personale con l'agente (memoria conversazionale per agente)
+# ---------------------------------------------------------------------------
+
+_CHAT_HISTORY_LIMIT = 20  # messaggi di contesto (user+assistant)
+
+
+async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
+    """Scambia un messaggio nella chat personale dell'agente.
+
+    Usa la stessa allowlist read-only delle esecuzioni pianificate: la chat è
+    conversazionale e non gestisce approvazioni interattive. La conversazione
+    viene persistita in agent_messages e ricarlata a ogni turno.
+    """
+    agent = database.get_custom_agent(agent_id)
+    if not agent:
+        return {"ok": False, "error": "agente non trovato"}
+    user_message = (user_message or "").strip()
+    if not user_message:
+        return {"ok": False, "error": "messaggio vuoto"}
+    database.add_agent_message(agent_id, "user", user_message)
+    history = database.list_agent_messages(agent_id, limit=_CHAT_HISTORY_LIMIT)
+    try:
+        settings = database.get_settings()
+        target = llm_providers.resolve_active_llm_target(settings, llama_manager)
+        allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
+        access_level = "standard"
+        sys_msg = build_agent_system_prompt(agent, allow_web_search=allow_web, access_level=access_level)
+        messages: List[Dict[str, Any]] = [{"role": "system", "content": sys_msg}]
+        for m in history[:-1]:  # l'ultimo è il messaggio appena salvato
+            if m.get("role") in ("user", "assistant") and m.get("content"):
+                messages.append({"role": m["role"], "content": m["content"]})
+        chunks: List[str] = []
+        async for ev in pc_agent.stream_agent_chat(
+            server_url=target["v1_url"],
+            model_id=target["model_id"],
+            messages=messages,
+            temperature=0.4,
+            max_tokens=2048,
+            reasoning_effort=None,
+            allow_web_search=allow_web,
+            access_level=access_level,
+            context_window=int(settings.get("context_window") or 51200),
+            max_steps=8,
+            allow_subagents=False,
+            extra_headers=target["headers"],
+            skip_approval=True,
+            tool_allowlist=SAFE_TOOL_ALLOWLIST,
+        ):
+            if ev.get("type") == "content" and ev.get("text"):
+                chunks.append(str(ev["text"]))
+            elif ev.get("type") == "agent_done":
+                chunks = [str(ev.get("full_text") or "")]
+        reply = "".join(chunks).strip() or "(nessuna risposta)"
+        database.add_agent_message(agent_id, "assistant", reply)
+        return {"ok": True, "reply": reply[:8000]}
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Errore chat agente %s", agent_id)
+        return {"ok": False, "error": f"Errore chat: {exc}"}

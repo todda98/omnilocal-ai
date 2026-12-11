@@ -4,9 +4,11 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  MessageCircle,
   Pencil,
   Play,
   Plus,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -53,6 +55,13 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
     toggleEnabled,
     deleteAgent,
     runAgent,
+    chatAgentId,
+    chatMessages,
+    chatSending,
+    openChat,
+    closeChat,
+    sendChat,
+    clearChat,
   } = useAgents(getApi);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -61,6 +70,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
   const [saving, setSaving] = useState(false);
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [chatInput, setChatInput] = useState('');
 
   const openCreate = () => {
     setForm(EMPTY_AGENT_FORM);
@@ -106,7 +116,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
               I miei agenti
             </h1>
             <p className="text-sm text-zinc-500 mt-1">
-              Agenti personalizzati con scopo e task ricorrenti (es. giornalieri).
+              Agenti personalizzati con scopo, task ricorrenti e chat personale.
             </p>
           </div>
           <button
@@ -184,6 +194,14 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => void openChat(agent.id)}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-emerald-200 text-emerald-700 text-xs font-medium hover:bg-emerald-50 transition-colors cursor-pointer"
+                      title="Apri la chat con questo agente"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Chat
+                    </button>
                     <button
                       onClick={() => void runAgent(agent.id)}
                       disabled={runningId === agent.id}
@@ -433,6 +451,100 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                 {saving ? 'Salvo…' : 'Salva'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Chat personale dell'agente */}
+      {chatAgentId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg h-[80vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                  <MessageCircle className="h-4 w-4 text-emerald-600 shrink-0" />
+                  {agents.find(a => a.id === chatAgentId)?.name ?? 'Chat agente'}
+                </h2>
+                <p className="text-[11px] text-zinc-500 truncate">
+                  {agents.find(a => a.id === chatAgentId)?.purpose || 'Chat personale con memoria'}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => void clearChat()}
+                  className="px-2.5 py-1 rounded-full text-[11px] border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+                  title="Svuota la conversazione"
+                >
+                  Svuota
+                </button>
+                <button
+                  onClick={closeChat}
+                  className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+                  aria-label="Chiudi chat"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-zinc-50">
+              {chatMessages.length === 0 ? (
+                <p className="text-xs text-zinc-500 text-center py-8">
+                  Chiedi ciò che vuoi al tuo agente: ricorda il suo scopo e la conversazione precedente.
+                </p>
+              ) : (
+                chatMessages.map(m => (
+                  <div
+                    key={m.id}
+                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm whitespace-pre-wrap ${
+                        m.role === 'user'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white border border-zinc-200 text-zinc-800'
+                      }`}
+                    >
+                      {m.content}
+                    </div>
+                  </div>
+                ))
+              )}
+              {chatSending && (
+                <div className="flex justify-start">
+                  <div className="rounded-2xl px-3.5 py-2 text-sm bg-white border border-zinc-200 text-zinc-400">
+                    Sta scrivendo…
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form
+              className="flex items-center gap-2 px-4 py-3 border-t border-zinc-200 bg-white"
+              onSubmit={async e => {
+                e.preventDefault();
+                if (!chatInput.trim() || chatSending) return;
+                const text = chatInput;
+                setChatInput('');
+                await sendChat(text);
+              }}
+            >
+              <input
+                value={chatInput}
+                onChange={e => setChatInput(e.target.value)}
+                placeholder="Scrivi un messaggio…"
+                maxLength={8000}
+                className="flex-1 px-3.5 py-2 rounded-full border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={chatSending || !chatInput.trim()}
+                className="p-2.5 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
+                aria-label="Invia"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </form>
           </div>
         </div>
       )}

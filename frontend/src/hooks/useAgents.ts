@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AgentRun, CustomAgent } from '../types';
+import type { AgentMessage, AgentRun, CustomAgent } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 
 export interface AgentFormState {
@@ -28,6 +28,10 @@ export function useAgents(getApi: ApiUrlResolver) {
   const [loading, setLoading] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // Fase 6b: chat personale per agente
+  const [chatAgentId, setChatAgentId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<AgentMessage[]>([]);
+  const [chatSending, setChatSending] = useState(false);
 
   const fetchAgents = useCallback(async () => {
     setLoading(true);
@@ -112,6 +116,7 @@ export function useAgents(getApi: ApiUrlResolver) {
       if (res.ok) {
         setAgents(prev => prev.filter(a => a.id !== agentId));
         setRuns(prev => prev.filter(r => r.agent_id !== agentId));
+        setChatAgentId(prev => (prev === agentId ? null : prev));
       }
     } catch (e) {
       console.error('Errore eliminazione agente:', e);
@@ -137,6 +142,78 @@ export function useAgents(getApi: ApiUrlResolver) {
     }
   };
 
+  // --- Chat personale dell'agente (Fase 6b) -----------------------------------
+
+  const openChat = useCallback(async (agentId: string) => {
+    setChatAgentId(agentId);
+    setChatMessages([]);
+    try {
+      const res = await fetch(getApi(`/api/agents/${agentId}/messages?limit=200`));
+      if (res.ok) setChatMessages(await res.json());
+    } catch (e) {
+      console.error('Errore fetch chat agente:', e);
+    }
+  }, [getApi]);
+
+  const closeChat = useCallback(() => {
+    setChatAgentId(null);
+    setChatMessages([]);
+  }, []);
+
+  const sendChat = async (text: string): Promise<boolean> => {
+    if (!chatAgentId || !text.trim() || chatSending) return false;
+    const optimistic: AgentMessage = {
+      id: `tmp-${Date.now()}`,
+      agent_id: chatAgentId,
+      role: 'user',
+      content: text.trim(),
+      created_at: new Date().toISOString(),
+    };
+    setChatMessages(prev => [...prev, optimistic]);
+    setChatSending(true);
+    try {
+      const res = await fetch(getApi(`/api/agents/${chatAgentId}/chat`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setError(typeof data?.detail === 'string' ? data.detail : 'Invio messaggio fallito');
+        setChatMessages(prev => prev.filter(m => m.id !== optimistic.id));
+        return false;
+      }
+      setChatMessages(prev => [
+        ...prev,
+        {
+          id: `rep-${Date.now()}`,
+          agent_id: chatAgentId,
+          role: 'assistant',
+          content: String(data.reply || ''),
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      return true;
+    } catch (e) {
+      console.error('Errore invio chat agente:', e);
+      setError('Errore di rete');
+      setChatMessages(prev => prev.filter(m => m.id !== optimistic.id));
+      return false;
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const clearChat = async () => {
+    if (!chatAgentId) return;
+    try {
+      const res = await fetch(getApi(`/api/agents/${chatAgentId}/messages`), { method: 'DELETE' });
+      if (res.ok) setChatMessages([]);
+    } catch (e) {
+      console.error('Errore svuotamento chat agente:', e);
+    }
+  };
+
   return {
     agents,
     runs,
@@ -150,5 +227,12 @@ export function useAgents(getApi: ApiUrlResolver) {
     toggleEnabled,
     deleteAgent,
     runAgent,
+    chatAgentId,
+    chatMessages,
+    chatSending,
+    openChat,
+    closeChat,
+    sendChat,
+    clearChat,
   };
 }

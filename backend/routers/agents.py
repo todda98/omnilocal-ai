@@ -128,3 +128,36 @@ async def run_agent(agent_id: str) -> Dict[str, Any]:
     if not agent:
         raise HTTPException(404, "agente non trovato")
     return await agent_runner.run_custom_agent(agent_id, trigger="manual")
+
+
+# ---------------------------------------------------------------------------
+# Fase 6b: chat personale con l'agente
+# ---------------------------------------------------------------------------
+
+class AgentChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+
+
+@router.get("/api/agents/{agent_id}/messages")
+def list_agent_messages(agent_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+    if not database.get_custom_agent(agent_id):
+        raise HTTPException(404, "agente non trovato")
+    return database.list_agent_messages(agent_id, limit=max(1, min(int(limit), 200)))
+
+
+@router.post("/api/agents/{agent_id}/chat")
+async def chat_with_agent(agent_id: str, req: AgentChatRequest) -> Dict[str, Any]:
+    if not database.get_custom_agent(agent_id):
+        raise HTTPException(404, "agente non trovato")
+    result = await agent_runner.chat_with_agent(agent_id, req.message)
+    if not result.get("ok"):
+        raise HTTPException(502, result.get("error") or "errore chat")
+    return result
+
+
+@router.delete("/api/agents/{agent_id}/messages")
+def clear_agent_messages(agent_id: str) -> Dict[str, Any]:
+    if not database.get_custom_agent(agent_id):
+        raise HTTPException(404, "agente non trovato")
+    database.clear_agent_messages(agent_id)
+    return {"ok": True}

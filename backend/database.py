@@ -168,6 +168,22 @@ def init_db():
             )
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_agent ON agent_runs(agent_id)")
+        # Fase 6b: chat personale di ogni agente (memoria conversazionale)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS agent_messages (
+                id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (agent_id) REFERENCES custom_agents(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_agent_messages_agent ON agent_messages(agent_id)")
+        cursor.execute("""
+            DELETE FROM agent_messages
+            WHERE agent_id NOT IN (SELECT id FROM custom_agents)
+        """)
         # Valori predefiniti globali
         defaults = {
             "temperature": "0.7",
@@ -967,4 +983,36 @@ def list_agent_runs(agent_id: Optional[str] = None, limit: int = 30) -> List[Dic
                 "SELECT * FROM agent_runs ORDER BY started_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Fase 6b: chat personale di ogni agente
+# ---------------------------------------------------------------------------
+
+def add_agent_message(agent_id: str, role: str, content: str) -> Dict[str, Any]:
+    msg_id = str(uuid.uuid4())
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO agent_messages (id, agent_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+            (msg_id, agent_id, role, content or "", now),
+        )
+        conn.commit()
+    return {"id": msg_id, "agent_id": agent_id, "role": role, "content": content or "", "created_at": now}
+
+
+def list_agent_messages(agent_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+    """Ultimi `limit` messaggi in ordine cronologico (dal più vecchio)."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM agent_messages WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?",
+            (agent_id, limit),
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def clear_agent_messages(agent_id: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM agent_messages WHERE agent_id = ?", (agent_id,))
+        conn.commit()
 

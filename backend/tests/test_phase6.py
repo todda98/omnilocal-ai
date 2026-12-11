@@ -261,3 +261,78 @@ def test_api_get_missing_agent_404(client, auth):
 def test_api_run_missing_agent_404(client, auth):
     r = client.post("/api/agents/inesistente/run", headers=auth)
     assert r.status_code == 404
+
+
+# --- 6.5 Chat personale dell'agente --------------------------------------------
+
+def test_agent_messages_lifecycle_and_cascade(tmp_db):
+    a = tmp_db.create_custom_agent("Chat", "scopo", [], "off", "08:00", 1, "standard")
+    tmp_db.add_agent_message(a["id"], "user", "ciao")
+    tmp_db.add_agent_message(a["id"], "assistant", "ciaoo, come posso aiutarti?")
+    msgs = tmp_db.list_agent_messages(a["id"])
+    assert len(msgs) == 2
+    assert msgs[0]["role"] == "user"
+    assert msgs[1]["role"] == "assistant"
+    tmp_db.clear_agent_messages(a["id"])
+    assert tmp_db.list_agent_messages(a["id"]) == []
+    # cascade: cancellando l'agente sparisce anche la chat
+    tmp_db.add_agent_message(a["id"], "user", "ciao")
+    tmp_db.delete_custom_agent(a["id"])
+    assert tmp_db.list_agent_messages(a["id"]) == []
+
+
+def test_chat_unknown_agent(tmp_db):
+    import asyncio
+
+    import agent_runner
+
+    res = asyncio.run(agent_runner.chat_with_agent("non-esiste", "ciao"))
+    assert res["ok"] is False
+    assert "non trovato" in res["error"]
+
+
+def test_chat_empty_message(tmp_db):
+    import asyncio
+
+    import agent_runner
+
+    a = tmp_db.create_custom_agent("Chat", "scopo", [], "off", "08:00", 1, "standard")
+    res = asyncio.run(agent_runner.chat_with_agent(a["id"], "   "))
+    assert res["ok"] is False
+    assert "vuoto" in res["error"]
+
+
+def test_api_chat_missing_agent_404(client, auth):
+    r = client.post("/api/agents/inesistente/chat", json={"message": "ciao"}, headers=auth)
+    assert r.status_code == 404
+
+
+def test_api_chat_empty_message_rejected(client, auth):
+    r = client.post("/api/agents", json={"name": "ChatTest"}, headers=auth)
+    agent_id = r.json()["id"]
+    try:
+        r = client.post(f"/api/agents/{agent_id}/chat", json={"message": ""}, headers=auth)
+        assert r.status_code in (400, 422)
+    finally:
+        client.delete(f"/api/agents/{agent_id}", headers=auth)
+
+
+def test_api_messages_and_clear(client, auth):
+    r = client.post("/api/agents", json={"name": "ChatTest2"}, headers=auth)
+    agent_id = r.json()["id"]
+    try:
+        r = client.get(f"/api/agents/{agent_id}/messages", headers=auth)
+        assert r.status_code == 200
+        assert r.json() == []
+        r = client.delete(f"/api/agents/{agent_id}/messages", headers=auth)
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+    finally:
+        client.delete(f"/api/agents/{agent_id}", headers=auth)
+
+
+def test_api_messages_missing_agent_404(client, auth):
+    r = client.get("/api/agents/inesistente/messages", headers=auth)
+    assert r.status_code == 404
+    r = client.delete("/api/agents/inesistente/messages", headers=auth)
+    assert r.status_code == 404

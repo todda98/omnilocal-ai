@@ -349,3 +349,11 @@ export interface AgentRun {
   finished_at: string | null;
   output: string | null;
 }
+
+export interface AgentMessage {
+  id: string;
+  agent_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at: string;
+}
