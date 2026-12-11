@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, ShieldAlert, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
@@ -35,6 +35,8 @@ interface ChatViewProps {
   streamingPlanSteps?: PlanStepItem[];
   streamingStats: { elapsedS: number; estTokens: number; tps: number } | null;
   webSearchProgress: string;
+  pendingApprovals?: Array<{ call_id: string; tool: string; arguments: Record<string, any> }>;
+  resolveApproval: (callId: string, approve: boolean, session?: boolean) => void;
   expandedTools: Record<string, boolean>;
   setExpandedTools: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   showThinking: boolean;
@@ -96,6 +98,8 @@ export function ChatView(props: ChatViewProps) {
     streamingPlanSteps = [],
     streamingStats,
     webSearchProgress,
+    pendingApprovals = [],
+    resolveApproval,
     expandedTools,
     setExpandedTools,
     showThinking,
@@ -464,6 +468,51 @@ export function ChatView(props: ChatViewProps) {
                 getApi={getApi}
                 onPreviewPath={openPreview}
               />
+
+              {pendingApprovals.length > 0 && (
+                <div className="mb-3 rounded-2xl border border-amber-400/70 bg-amber-50 p-3 space-y-2.5 shadow-2xs">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-900">
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    <span>Autorizzazione richiesta</span>
+                  </div>
+                  {pendingApprovals.map(ap => (
+                    <div key={ap.call_id} className="space-y-1.5">
+                      <div className="text-[11.5px] text-amber-900">
+                        L&apos;agente vuole eseguire <span className="font-mono font-semibold">{ap.tool}</span>
+                      </div>
+                      <pre className="max-h-28 overflow-auto rounded-lg bg-white/80 border border-amber-300/70 p-2 text-[10.5px] font-mono text-zinc-700 whitespace-pre-wrap break-all">
+                        {JSON.stringify(ap.arguments, null, 2)}
+                      </pre>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => void resolveApproval(ap.call_id, true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          Approva
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void resolveApproval(ap.call_id, true, true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-600/40 text-emerald-800 hover:bg-emerald-600/10 text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          Approva per questa sessione
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void resolveApproval(ap.call_id, false)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-red-500/40 text-red-700 hover:bg-red-500/10 text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          Rifiuta
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-[10px] text-amber-800/80">
+                    Senza risposta entro 10 minuti l&apos;azione viene annullata automaticamente.
+                  </p>
+                </div>
+              )}
 
               {settings.reasoning_effort !== 'off' && streamingReasoning && (
                 <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] overflow-hidden text-xs shadow-2xs">

@@ -46,8 +46,8 @@ class SettingsUpdateRequest(BaseModel):
     context_window: int = 51200
     reasoning_effort: str = "medium" # "off", "low", "medium", "high"
     web_search: str = "off"          # "on", "off"
-    agent_mode: str = "on"           # "on", "off"
-    agent_access_level: str = "full"     # "full", "standard"
+    agent_mode: str = "off"           # "on", "off"
+    agent_access_level: str = "sandbox"     # "sandbox", "standard", "full"
     memory_enabled: str = "on"       # "on", "off"
     tts_voice: str = "edge:it-IT-IsabellaNeural"
     voice_language: str = "it"

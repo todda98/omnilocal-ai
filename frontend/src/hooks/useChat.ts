@@ -12,7 +12,7 @@ import type {
 } from '../types';
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
-import { createConversationApi, openChatStreamApi, type ApiUrlResolver } from '../lib/api';
+import { createConversationApi, openChatStreamApi, apiJson, type ApiUrlResolver } from '../lib/api';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
 import { notifyCompletion } from '../lib/notifications';
 import type { VoiceLiveTurnResult } from '../hooks/useVoiceLiveSession';
@@ -62,6 +62,9 @@ export function useChat(deps: {
   const [streamingStats, setStreamingStats] = useState<{ elapsedS: number; estTokens: number; tps: number } | null>(null);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [webSearchProgress, setWebSearchProgress] = useState<string>('');
+  const [pendingApprovals, setPendingApprovals] = useState<
+    Array<{ call_id: string; tool: string; arguments: Record<string, any> }>
+  >([]);
   const [showThinking, setShowThinking] = useState(true);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
@@ -574,6 +577,14 @@ export function useChat(deps: {
           ];
           setStreamingTools([...finalTools]);
           refreshLiveStats();
+        } else if (data.type === 'tool_approval_required') {
+          // Agent safety: il modello vuole eseguire un'azione sensibile e serve
+          // l'approvazione esplicita dell'utente (human-in-the-loop).
+          setPendingApprovals(prev =>
+            prev.some(a => a.call_id === data.call_id)
+              ? prev
+              : [...prev, { call_id: data.call_id, tool: data.tool, arguments: data.arguments || {} }],
+          );
         } else if (data.type === 'tool_result') {
           const idx = finalTools.findIndex(t => t.id === data.id);
           const updated: ToolEvent = {
@@ -616,6 +627,7 @@ export function useChat(deps: {
           }
         } else if (data.type === 'error') {
           setWebSearchProgress('');
+          setPendingApprovals([]);
           finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
           setStreamingContent(finalContent);
         } else if (data.type === 'done') {
@@ -648,6 +660,7 @@ export function useChat(deps: {
           setStreamingPlanSteps([]);
           setStreamingStats(null);
           setWebSearchProgress('');
+          setPendingApprovals([]);
           fetchConversations();
           void notifyCompletion('OmniLocal AI', 'La risposta del modello è pronta nella chat corrente.');
           if (liveAutoVoice && liveChatTtsRef.current) {
@@ -795,6 +808,23 @@ export function useChat(deps: {
     URL.revokeObjectURL(url);
   }, [messages, conversations, activeConvId]);
 
+  /** Human-in-the-loop: approva o nega un'azione sensibile dell'agente. */
+  const resolveApproval = useCallback(
+    async (callId: string, approve: boolean, session = false) => {
+      setPendingApprovals(prev => prev.filter(a => a.call_id !== callId));
+      try {
+        await apiJson(getApi, `/api/agent/approve/${callId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approve, session }),
+        });
+      } catch {
+        // Backend non raggiungibile: il server fallisce comunque in fail-closed.
+      }
+    },
+    [getApi],
+  );
+
   return {
     conversations,
     activeConvId,
@@ -811,6 +841,8 @@ export function useChat(deps: {
     setExpandedTools,
     webSearchProgress,
     setWebSearchProgress,
+    pendingApprovals,
+    resolveApproval,
     showThinking,
     setShowThinking,
     editingTitleId,

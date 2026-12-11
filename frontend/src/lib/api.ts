@@ -7,7 +7,7 @@ export interface ChatRequestPayload {
   model: string;
   web_search: boolean;
   agent_mode: boolean;
-  agent_access_level: 'standard' | 'full';
+  agent_access_level: 'sandbox' | 'standard' | 'full';
   reasoning_effort: string;
   voice_mode: boolean;
   attachments?: Array<{

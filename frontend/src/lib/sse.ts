@@ -5,6 +5,7 @@ export type ChatSseEvent =
   | { type: 'tool_progress'; name?: string; delta_chars?: number; total_chars?: number }
   | { type: 'plan_steps'; steps?: PlanStepItem[] }
   | { type: 'tool_call'; id: string; step?: number; name: string; arguments?: Record<string, any> }
+  | { type: 'tool_approval_required'; call_id: string; id?: string; step?: number; tool: string; arguments?: Record<string, any> }
   | { type: 'tool_result'; id: string; name?: string; result?: string; duration_ms?: number; ok?: boolean }
   | { type: 'reasoning'; delta: string }
   | { type: 'content'; delta: string }

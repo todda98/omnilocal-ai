@@ -162,6 +162,8 @@ export default function App() {
     expandedTools,
     setExpandedTools,
     setWebSearchProgress,
+    pendingApprovals,
+    resolveApproval,
     showThinking,
     setShowThinking,
     editingTitleId,
@@ -454,6 +456,8 @@ export default function App() {
             streamingPlanSteps={chatState.streamingPlanSteps}
             streamingStats={streamingStats}
             webSearchProgress={chatState.webSearchProgress}
+            pendingApprovals={pendingApprovals}
+            resolveApproval={resolveApproval}
             expandedTools={expandedTools}
             setExpandedTools={setExpandedTools}
             showThinking={showThinking}

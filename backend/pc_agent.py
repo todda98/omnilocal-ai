@@ -17,6 +17,7 @@ import httpx
 import search as web_search_mod
 import database
 import memory_manager
+import tool_approval
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
@@ -61,6 +62,33 @@ DANGEROUS_CMD_PATTERNS = [
     r"\bremove-item\b.*-recurse.*[a-z]:\\(windows|program files|users)?\b['\"]?\s*$",
     r"\bcipher\s+/w:",
 ]
+
+# Blocklist HARDCODATA e invalicabile (spec Fase 1.1): formattazione dischi,
+# wipe partizioni, modifica bootloader, scritture raw su device. Sempre attiva,
+# anche quando l'utente sceglie access_level = "full".
+HARD_BLOCKED_CMD_PATTERNS = [
+    r"\bformat\s+[a-z]:",
+    r"\bdiskpart\b",
+    r"\bbcdedit\b",
+    r"\bmkfs(\.[a-z0-9]+)?\b",
+    r"\bwipefs\b",
+    r"\bdd\s+if=.*of=/dev/(sd|nvme|vd|xvd|hd|disk)",
+    r"\bformat-volume\b",
+    r"\bclear-disk\b",
+    r"\bremove-all-partitions\b",
+    r"\bset-boot\b.*-f",
+]
+
+# Radici "scratch" dove l'agente può scrivere/cancellare senza approvazione umana.
+SCRATCH_ROOTS = [
+    PROJECT_ROOT / "scratch",
+    BACKEND_DIR / "media" / "scratch",
+]
+
+# Tool che richiedono sempre l'approvazione umana (human-in-the-loop).
+ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent"}
+# Tool mutativi su file: approvazione richiesta solo fuori dalle scratch root.
+FILE_MUTATION_TOOLS = {"write_file", "edit_file", "delete_path"}
 
 
 def get_host_shell_info() -> Dict[str, str]:
@@ -110,13 +138,46 @@ def _is_protected_system_path(path: Path, access_level: str = "standard") -> boo
 
 
 def _is_dangerous_command(cmd: str, access_level: str = "standard") -> Optional[str]:
+    lower = cmd.lower()
+    # Blocklist hard-coded: sempre attiva, anche in modalita "full".
+    for pat in HARD_BLOCKED_CMD_PATTERNS:
+        if re.search(pat, lower):
+            return f"Blocked command matching `{pat}` (hard blocklist: enforced in every access level)"
     if access_level == "full":
         return None
-    lower = cmd.lower()
     for pat in DANGEROUS_CMD_PATTERNS:
         if re.search(pat, lower):
-            return f"Blocked dangerous command matching `{pat}` in standard mode (enable Full Access in Settings to override)"
+            return f"Blocked dangerous command matching `{pat}` in {access_level} mode (enable Full Access in Settings to override)"
     return None
+
+
+def _is_scratch_path(path: Path) -> bool:
+    norm = str(path).lower().replace("\\", "/")
+    for root in SCRATCH_ROOTS:
+        r = str(root).lower().replace("\\", "/")
+        if norm == r or norm.startswith(r + "/"):
+            return True
+    return False
+
+
+def _sandbox_allows_path(path: Path, access_level: str = "standard") -> bool:
+    """In sandbox mode le scritture/cancellazioni restano dentro DEFAULT_CWD."""
+    if access_level != "sandbox":
+        return True
+    norm = str(path).lower().replace("\\", "/")
+    root = str(DEFAULT_CWD).lower().replace("\\", "/")
+    return norm == root or norm.startswith(root + "/")
+
+
+def _requires_human_approval(name: str, args: Dict[str, Any], skip_approval: bool = False) -> bool:
+    if skip_approval:
+        return False
+    if name in ALWAYS_APPROVAL_TOOLS:
+        return True
+    if name in FILE_MUTATION_TOOLS:
+        target = _resolve_path(str(args.get("path", ".")))
+        return not _is_scratch_path(target)
+    return False
 
 
 def _build_shell_argv(command: str) -> List[str]:
@@ -317,6 +378,8 @@ def _tool_grep_search(pattern: str, path: str = ".", glob: str = "*", max_result
 
 def _tool_write_file(path: str, content: str, access_level: str = "standard") -> str:
     target = _resolve_path(path)
+    if not _sandbox_allows_path(target, access_level):
+        return f"ERROR: Refusing write to `{target}` outside the sandbox root ({DEFAULT_CWD})."
     if _is_protected_system_path(target, access_level):
         return f"ERROR: Refusing write to protected OS path `{target}` in standard mode."
     try:
@@ -332,6 +395,8 @@ def _tool_write_file(path: str, content: str, access_level: str = "standard") ->
 
 def _tool_edit_file(path: str, target_text: str, replacement: str, access_level: str = "standard") -> str:
     target = _resolve_path(path)
+    if not _sandbox_allows_path(target, access_level):
+        return f"ERROR: Refusing edit on `{target}` outside the sandbox root ({DEFAULT_CWD})."
     if _is_protected_system_path(target, access_level):
         return f"ERROR: Refusing edit on protected OS path `{target}` in standard mode."
     if not target.exists() or not target.is_file():
@@ -357,6 +422,8 @@ def _tool_edit_file(path: str, target_text: str, replacement: str, access_level:
 
 def _tool_delete_path(path: str, access_level: str = "standard") -> str:
     target = _resolve_path(path)
+    if not _sandbox_allows_path(target, access_level):
+        return f"ERROR: Refusing delete on `{target}` outside the sandbox root ({DEFAULT_CWD})."
     if _is_protected_system_path(target, access_level):
         return f"ERROR: Refusing delete on protected OS path `{target}` in standard mode."
     if not target.exists():
@@ -390,6 +457,9 @@ def _tool_run_command(
     if danger:
         return f"ERROR: {danger}"
     work_dir = _resolve_path(cwd) if cwd else DEFAULT_CWD
+    if access_level == "sandbox":
+        # Sandbox: la shell resta agganciata alla root del progetto, ignorare cwd esterni.
+        work_dir = DEFAULT_CWD
     if background:
         _TASK_SEQ += 1
         task_id = f"bg_{_TASK_SEQ}"
@@ -1700,7 +1770,7 @@ def _parse_xml_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
     return calls, cleaned
 
 
-def build_agent_system_addition(allow_web_search: bool, access_level: str = "full", web_focus: bool = False) -> str:
+def build_agent_system_addition(allow_web_search: bool, access_level: str = "sandbox", web_focus: bool = False) -> str:
     now = datetime.now()
     date_str = now.strftime("%Y-%m-%d %H:%M")
     year_str = str(now.year)
@@ -1716,11 +1786,15 @@ def build_agent_system_addition(allow_web_search: bool, access_level: str = "ful
         )
 
     shell_info = get_host_shell_info()
-    perm_desc = (
-        "PIENO POTERE OPERATIVO (Accesso Completo Totale su file, configurazioni, processi, rete e shell — agisci come un Senior Engineer autonomo al 100%)"
-        if access_level == "full"
-        else "Accesso completo a file utente, progetti, rete e shell (protetti solo file core OS)"
-    )
+    if access_level == "full":
+        perm_desc = "PIENO POTERE OPERATIVO (Accesso Completo Totale su file, configurazioni, processi, rete e shell — agisci come un Senior Engineer autonomo al 100%)"
+    elif access_level == "standard":
+        perm_desc = "Accesso completo a file utente, progetti, rete e shell (protetti solo file core OS)"
+    else:
+        perm_desc = (
+            f"SANDBOX: file e shell confinati alla root del progetto `{DEFAULT_CWD}`; "
+            "i tool mutativi richiedono l'approvazione esplicita dell'utente in chat"
+        )
     web_note = (
         f"- `web_search` / `fetch_url`: OGGI E' IL {date_str} (ANNO {year_str}). Per prezzi (BTC, azioni, tassi), notizie o eventi recenti CHIAMA sempre `web_search` includendo '{now.strftime('%B %Y')}' o '{year_str}' e NON riportare mai prezzi/notizie del 2024 o 2025 come se fossero attuali.\n"
         if allow_web_search
@@ -1778,6 +1852,9 @@ async def run_subagent(
         access_level=access_level,
         max_steps=8,
         allow_subagents=False,
+        # Il sub-agente gira dentro una delega già autorizzata dall'utente:
+        # l'approvazione human-in-the-loop è gestita a monte (delegate_subagent).
+        skip_approval=True,
     ):
         if ev.get("type") == "tool_call":
             sub_tools.append(str(ev.get("name")))
@@ -1873,6 +1950,7 @@ async def stream_agent_chat(
     web_focus: bool = False,
     stop_on_consecutive_errors: int = 2,
     extra_headers: Optional[Dict[str, str]] = None,
+    skip_approval: bool = False,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
@@ -2163,10 +2241,42 @@ async def stream_agent_chat(
                         "steps": tc["arguments"]["steps"],
                     }
 
+            # Human-in-the-loop (spec Fase 1.1): i tool mutativi attendono
+            # l'approvazione esplicita dell'utente via SSE + /api/agent/approve.
+            approval_by_call: Dict[str, str] = {}
+            if not skip_approval:
+                for tc in parsed_calls:
+                    tc_args = tc.get("arguments") or {}
+                    if tc.get("parse_error"):
+                        continue
+                    if not _requires_human_approval(tc["name"], tc_args):
+                        continue
+                    if tool_approval.session_approved(tc["name"]):
+                        continue
+                    call_id = tool_approval.create_request(tc["name"], tc_args, ref_id=tc["id"])
+                    approval_by_call[tc["id"]] = call_id
+                    yield {
+                        "type": "tool_approval_required",
+                        "call_id": call_id,
+                        "id": tc["id"],
+                        "tool": tc["name"],
+                        "arguments": tc_args,
+                        "step": step,
+                    }
+
             async def _run_one_call(tc_item: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
                 t0 = time.perf_counter()
                 if tc_item.get("parse_error"):
                     return tc_item, str(tc_item["parse_error"]), 1
+                approval_call_id = approval_by_call.get(tc_item["id"])
+                if approval_call_id:
+                    decision = await tool_approval.wait_decision(approval_call_id)
+                    if decision != "approve":
+                        return tc_item, (
+                            f"[APPROVAL {decision.upper()}]: l'utente non ha approvato l'esecuzione di "
+                            f"`{tc_item['name']}` (o l'approvazione è scaduta). Non ripetere la stessa chiamata: "
+                            f"spiega all'utente cosa serviva e attendi sue istruzioni."
+                        ), 1
                 sig = f"{tc_item['name']}:{json.dumps(tc_item.get('arguments') or {}, sort_keys=True, ensure_ascii=False)}"
                 if sig in seen_calls and tc_item["name"] not in ("write_file", "edit_file", "delete_path"):
                     return tc_item, (

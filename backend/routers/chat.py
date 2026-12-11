@@ -249,12 +249,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         (
             True
             if slash_meta
-            else (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "on") == "on"))
+            else (req.agent_mode if req.agent_mode is not None else (global_settings.get("agent_mode", "off") == "on"))
         )
         and (not is_worker_role())
     )
-    raw_access = req.agent_access_level or global_settings.get("agent_access_level", "full")
-    agent_access_level = "standard" if str(raw_access).lower() == "standard" else "full"
+    raw_access = req.agent_access_level or global_settings.get("agent_access_level", "sandbox")
+    raw_access_l = str(raw_access).lower()
+    agent_access_level = raw_access_l if raw_access_l in ("sandbox", "standard", "full") else "sandbox"
     restriction_level = global_settings.get("restriction_level", "uncensored")
 
     # Processa eventuali file/immagini allegati in modo agnostico rispetto al modello attivo
@@ -606,7 +607,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []
@@ -635,7 +636,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps"):
+                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []

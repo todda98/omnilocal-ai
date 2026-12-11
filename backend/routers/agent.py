@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 import pc_agent
 import supervisor_loop
+import tool_approval
 from database import get_settings
 from worker_security import is_worker_role
 
@@ -23,8 +24,8 @@ def api_get_agent_capabilities():
         "shell": shell_info["shell"],
         "workspace_root": str(pc_agent.DEFAULT_CWD),
         "home_dir": str(Path.home()),
-        "agent_mode": settings.get("agent_mode", "on"),
-        "agent_access_level": settings.get("agent_access_level", "full"),
+        "agent_mode": settings.get("agent_mode", "off"),
+        "agent_access_level": settings.get("agent_access_level", "sandbox"),
         "worker_blocked": is_worker_role(),
         "tools": [t["function"]["name"] for t in pc_agent.AGENT_TOOLS],
         "commands": pc_agent.get_slash_commands(),
@@ -46,6 +47,31 @@ def api_kill_agent_task(task_id: str):
         return {"success": True, "task": pc_agent.kill_background_task(task_id)}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approve: bool = True
+    session: bool = False
+
+
+@router.post("/api/agent/approve/{call_id}")
+def api_agent_approve(call_id: str, req: ApprovalDecisionRequest):
+    """Human-in-the-loop: approva o nega un tool mutativo in attesa (spec Fase 1.1)."""
+    ok = tool_approval.resolve(call_id, approve=req.approve, session=req.session)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Richiesta di approvazione non trovata o già risolta")
+    return {"success": True, "call_id": call_id, "decision": "approve" if req.approve else "deny"}
+
+
+@router.get("/api/agent/approvals/pending")
+def api_agent_pending_approvals():
+    return {"pending": tool_approval.pending_requests()}
+
+
+@router.post("/api/agent/approvals/clear-session")
+def api_agent_clear_session_approvals():
+    tool_approval.clear_session_approvals()
+    return {"success": True}
 
 
 class LoopReplyRequest(BaseModel):

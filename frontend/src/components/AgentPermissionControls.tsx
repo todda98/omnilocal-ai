@@ -57,12 +57,24 @@ export function AgentPermissionControls({
       </div>
 
       {settings.agent_mode !== 'off' && (
-        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#E2DDD4]">
+        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#E2DDD4]">
+          <button
+            type="button"
+            onClick={() => setSettings({ ...settings, agent_access_level: 'sandbox' })}
+            className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+              (settings.agent_access_level ?? 'sandbox') === 'sandbox'
+                ? 'border-sky-600/40 bg-sky-600/10 text-sky-800'
+                : 'border-[#E2DDD4] bg-white text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            <div className="text-[11px] font-semibold">Sandbox</div>
+            <div className="text-[10px] opacity-80">Solo root progetto, con approvazione</div>
+          </button>
           <button
             type="button"
             onClick={() => setSettings({ ...settings, agent_access_level: 'standard' })}
             className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
-              settings.agent_access_level !== 'full'
+              settings.agent_access_level === 'standard'
                 ? 'border-emerald-600/40 bg-emerald-600/10 text-emerald-800'
                 : 'border-[#E2DDD4] bg-white text-zinc-600 hover:text-zinc-900'
             }`}
@@ -80,7 +92,7 @@ export function AgentPermissionControls({
             }`}
           >
             <div className="text-[11px] font-semibold">Accesso Totale</div>
-            <div className="text-[10px] opacity-80">Nessun limite OS / Sistema</div>
+            <div className="text-[10px] opacity-80">Sistema completo (distruzione dischi sempre bloccata)</div>
           </button>
         </div>
       )}
