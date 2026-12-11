@@ -1,4 +1,4 @@
-﻿"""
+"""
 OmniLocal AI - Catalogo strumenti e slash commands del PC Agent (estratto da pc_agent.py).
 Contiene solo dati (schema function-calling AGENT_TOOLS, SLASH_COMMANDS) e i due
 helper di risoluzione senza dipendenze dal runtime dell'agente.
@@ -267,6 +267,27 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                     },
                 },
                 "required": ["role", "task"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_agent",
+            "description": "Consult another custom agent (by name or id) and receive its answer. The exchange is recorded in the inter-agent history visible to the user. Use it when another agent's expertise or memory is needed for the current task.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "agent": {
+                        "type": "string",
+                        "description": "Target agent name or id (as listed in the system prompt).",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Question or request to send to the other agent (what you need from it).",
+                    },
+                },
+                "required": ["agent", "message"],
             },
         },
     },

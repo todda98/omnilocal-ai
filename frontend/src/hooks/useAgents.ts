@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AgentMessage, AgentRun, CustomAgent } from '../types';
+import type { AgentInteraction, AgentMessage, AgentRun, CustomAgent } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 
 export interface AgentFormState {
@@ -32,6 +32,8 @@ export function useAgents(getApi: ApiUrlResolver) {
   const [chatAgentId, setChatAgentId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<AgentMessage[]>([]);
   const [chatSending, setChatSending] = useState(false);
+  // Fase 6c: consultazioni tra agenti
+  const [interactions, setInteractions] = useState<AgentInteraction[]>([]);
 
   const fetchAgents = useCallback(async () => {
     setLoading(true);
@@ -54,10 +56,20 @@ export function useAgents(getApi: ApiUrlResolver) {
     }
   }, [getApi]);
 
+  const fetchInteractions = useCallback(async () => {
+    try {
+      const res = await fetch(getApi('/api/agents/interactions?limit=50'));
+      if (res.ok) setInteractions(await res.json());
+    } catch (e) {
+      console.error('Errore fetch interazioni agenti:', e);
+    }
+  }, [getApi]);
+
   useEffect(() => {
     void fetchAgents();
     void fetchRuns();
-  }, [fetchAgents, fetchRuns]);
+    void fetchInteractions();
+  }, [fetchAgents, fetchRuns, fetchInteractions]);
 
   const saveAgent = async (form: AgentFormState, editingId: string | null): Promise<boolean> => {
     setError('');
@@ -116,6 +128,9 @@ export function useAgents(getApi: ApiUrlResolver) {
       if (res.ok) {
         setAgents(prev => prev.filter(a => a.id !== agentId));
         setRuns(prev => prev.filter(r => r.agent_id !== agentId));
+        setInteractions(prev =>
+          prev.filter(i => i.from_agent !== agentId && i.to_agent !== agentId),
+        );
         setChatAgentId(prev => (prev === agentId ? null : prev));
       }
     } catch (e) {
@@ -134,6 +149,7 @@ export function useAgents(getApi: ApiUrlResolver) {
       }
       await fetchRuns();
       await fetchAgents();
+      await fetchInteractions();
     } catch (e) {
       console.error('Errore esecuzione agente:', e);
       setError('Errore di rete');
@@ -193,6 +209,7 @@ export function useAgents(getApi: ApiUrlResolver) {
           created_at: new Date().toISOString(),
         },
       ]);
+      void fetchInteractions();
       return true;
     } catch (e) {
       console.error('Errore invio chat agente:', e);
@@ -234,5 +251,7 @@ export function useAgents(getApi: ApiUrlResolver) {
     closeChat,
     sendChat,
     clearChat,
+    interactions,
+    fetchInteractions,
   };
 }

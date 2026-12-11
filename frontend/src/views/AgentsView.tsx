@@ -62,6 +62,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
     closeChat,
     sendChat,
     clearChat,
+    interactions,
   } = useAgents(getApi);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -319,6 +320,43 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
             </div>
           )}
         </div>
+
+        {/* Conversazioni tra agenti */}
+        <div className="mt-8">
+          <h2 className="text-sm font-semibold text-zinc-700 mb-1">Cosa si dicono</h2>
+          <p className="text-[11px] text-zinc-500 mb-3">
+            Quando un agente consulta un altro agente durante un task o una chat, lo scambio finisce qui.
+          </p>
+          {interactions.length === 0 ? (
+            <p className="text-xs text-zinc-500">Nessuna conversazione tra agenti registrata.</p>
+          ) : (
+            <div className="space-y-2">
+              {interactions.map(it => {
+                const from = agents.find(a => a.id === it.from_agent);
+                const to = agents.find(a => a.id === it.to_agent);
+                return (
+                  <div key={it.id} className="rounded-xl border border-zinc-200 bg-white px-4 py-3">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-zinc-800">{from?.name ?? '?'}</span>
+                      <span className="text-zinc-400">→</span>
+                      <span className="font-semibold text-zinc-800">{to?.name ?? '?'}</span>
+                      <span className="text-[10px] text-zinc-400 ml-auto shrink-0">
+                        {formatDateTime(it.created_at)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-600 mt-1.5 whitespace-pre-wrap">
+                      <span className="text-zinc-400">Domanda: </span>
+                      {it.message}
+                    </p>
+                    <pre className="text-xs text-zinc-700 whitespace-pre-wrap bg-zinc-50 rounded-lg p-2.5 mt-1.5 max-h-40 overflow-y-auto">
+                      {it.reply || '(nessuna risposta)'}
+                    </pre>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Form crea/modifica */}
@@ -491,6 +529,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
               {chatMessages.length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-8">
                   Chiedi ciò che vuoi al tuo agente: ricorda il suo scopo e la conversazione precedente.
+                  Con @Nome citi un altro agente e questo può consultarlo.
                 </p>
               ) : (
                 chatMessages.map(m => (
@@ -532,7 +571,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
               <input
                 value={chatInput}
                 onChange={e => setChatInput(e.target.value)}
-                placeholder="Scrivi un messaggio…"
+                placeholder="Scrivi un messaggio… (@Nome per citare un agente)"
                 maxLength={8000}
                 className="flex-1 px-3.5 py-2 rounded-full border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />

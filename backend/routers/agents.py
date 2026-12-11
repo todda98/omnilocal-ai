@@ -73,6 +73,13 @@ def list_runs(agent_id: Optional[str] = None, limit: int = 30) -> List[Dict[str,
     return database.list_agent_runs(agent_id=agent_id, limit=limit)
 
 
+@router.get("/api/agents/interactions")
+def list_interactions(agent_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    """Storico delle consultazioni tra agenti (da_agent -> a_agent)."""
+    limit = max(1, min(int(limit), 100))
+    return database.list_agent_interactions(agent_id=agent_id, limit=limit)
+
+
 @router.get("/api/agents/{agent_id}")
 def get_agent(agent_id: str) -> Dict[str, Any]:
     agent = database.get_custom_agent(agent_id)

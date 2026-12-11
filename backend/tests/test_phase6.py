@@ -336,3 +336,100 @@ def test_api_messages_missing_agent_404(client, auth):
     assert r.status_code == 404
     r = client.delete("/api/agents/inesistente/messages", headers=auth)
     assert r.status_code == 404
+
+
+# --- 6.6 Agenti che si consultano + @menzioni ----------------------------------
+
+def test_agent_interactions_lifecycle_and_cascade(tmp_db):
+    a = tmp_db.create_custom_agent("A", "", [], "off", "08:00", 1, "standard")
+    b = tmp_db.create_custom_agent("B", "", [], "off", "08:00", 1, "standard")
+    tmp_db.log_agent_interaction(a["id"], b["id"], "che ne pensi?", "penso di sì")
+    inter = tmp_db.list_agent_interactions()
+    assert len(inter) == 1
+    assert inter[0]["from_agent"] == a["id"]
+    assert inter[0]["to_agent"] == b["id"]
+    # filtro per agente coinvolto (entrambe le direzioni)
+    assert len(tmp_db.list_agent_interactions(agent_id=a["id"])) == 1
+    assert len(tmp_db.list_agent_interactions(agent_id=b["id"])) == 1
+    # cascade: cancellando B sparisce lo scambio
+    tmp_db.delete_custom_agent(b["id"])
+    assert tmp_db.list_agent_interactions() == []
+
+
+def test_parse_mentions_resolves_names():
+    import agent_runner
+
+    agents = [
+        {"id": "id-1", "name": "Assistente News"},
+        {"id": "id-2", "name": "Coder"},
+    ]
+    found = agent_runner.parse_mentions("chiedi a @Assistente News e a @coder che ne pensano", agents)
+    assert {a["id"] for a in found} == {"id-1", "id-2"}
+    assert agent_runner.parse_mentions("nessuna menzione", agents) == []
+    # menzione per id
+    found = agent_runner.parse_mentions("usa @id-2", agents)
+    assert [a["id"] for a in found] == ["id-2"]
+
+
+def test_consult_agent_unknown_target(tmp_db):
+    import asyncio
+
+    import agent_runner
+
+    res = asyncio.run(agent_runner.consult_agent(None, "inesistente", "ciao"))
+    assert res.startswith("ERROR")
+    assert "non trovato" in res
+
+
+def test_consult_agent_self_blocked(tmp_db):
+    import asyncio
+
+    import agent_runner
+
+    a = tmp_db.create_custom_agent("Solo", "", [], "off", "08:00", 1, "standard")
+    res = asyncio.run(agent_runner.consult_agent(a["id"], "Solo", "ciao"))
+    assert res.startswith("ERROR")
+
+
+def test_consult_agent_logs_exchange(tmp_db, monkeypatch):
+    import asyncio
+
+    import agent_runner
+
+    a = tmp_db.create_custom_agent("A", "", [], "off", "08:00", 1, "standard")
+    b = tmp_db.create_custom_agent("B", "", [], "off", "08:00", 1, "standard")
+
+    async def fake_llm(target, message):
+        return f"risposta di {target['name']}"
+
+    monkeypatch.setattr(agent_runner, "_consult_llm", fake_llm)
+    res = asyncio.run(agent_runner.consult_agent(a["id"], "B", "domanda"))
+    assert res == "risposta di B"
+    inter = tmp_db.list_agent_interactions()
+    assert len(inter) == 1
+    assert inter[0]["message"] == "domanda"
+    assert inter[0]["reply"] == "risposta di B"
+
+
+def test_ask_agent_is_safe(tmp_db):
+    import agent_runner
+
+    assert "ask_agent" in agent_runner.SAFE_TOOL_ALLOWLIST
+
+
+def test_system_prompt_lists_other_agents(tmp_db):
+    import agent_runner
+
+    a = tmp_db.create_custom_agent("Alpha", "scopo alpha", [], "off", "08:00", 1, "standard")
+    tmp_db.create_custom_agent("Beta", "scopo beta", [], "off", "08:00", 1, "standard")
+    prompt = agent_runner.build_agent_system_prompt(a, allow_web_search=False, access_level="standard")
+    assert "Beta" in prompt
+    assert "ask_agent" in prompt
+    # se stesso non compare nell'elenco degli altri
+    assert "ALTRI AGENTI" in prompt
+
+
+def test_api_interactions_endpoint(client, auth):
+    r = client.get("/api/agents/interactions", headers=auth)
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)

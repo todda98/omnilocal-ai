@@ -184,6 +184,25 @@ def init_db():
             DELETE FROM agent_messages
             WHERE agent_id NOT IN (SELECT id FROM custom_agents)
         """)
+        # Fase 6c: conversazioni TRA agenti (consultazioni ask_agent)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS agent_interactions (
+                id TEXT PRIMARY KEY,
+                from_agent TEXT NOT NULL,
+                to_agent TEXT NOT NULL,
+                message TEXT NOT NULL DEFAULT '',
+                reply TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (from_agent) REFERENCES custom_agents(id) ON DELETE CASCADE,
+                FOREIGN KEY (to_agent) REFERENCES custom_agents(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_agent_interactions_created ON agent_interactions(created_at)")
+        cursor.execute("""
+            DELETE FROM agent_interactions
+            WHERE from_agent NOT IN (SELECT id FROM custom_agents)
+               OR to_agent NOT IN (SELECT id FROM custom_agents)
+        """)
         # Valori predefiniti globali
         defaults = {
             "temperature": "0.7",
@@ -1015,4 +1034,46 @@ def clear_agent_messages(agent_id: str) -> None:
     with get_connection() as conn:
         conn.execute("DELETE FROM agent_messages WHERE agent_id = ?", (agent_id,))
         conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Fase 6c: conversazioni tra agenti (storico consultazioni ask_agent)
+# ---------------------------------------------------------------------------
+
+def log_agent_interaction(from_agent: str, to_agent: str, message: str, reply: str) -> Dict[str, Any]:
+    inter_id = str(uuid.uuid4())
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO agent_interactions (id, from_agent, to_agent, message, reply, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (inter_id, from_agent, to_agent, message or "", reply or "", now),
+        )
+        conn.commit()
+    return {
+        "id": inter_id,
+        "from_agent": from_agent,
+        "to_agent": to_agent,
+        "message": message or "",
+        "reply": reply or "",
+        "created_at": now,
+    }
+
+
+def list_agent_interactions(agent_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    """Consultazioni più recenti (coinvolte una delle direzioni se agent_id è dato)."""
+    with get_connection() as conn:
+        if agent_id:
+            rows = conn.execute(
+                """
+                SELECT * FROM agent_interactions
+                WHERE from_agent = ? OR to_agent = ?
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (agent_id, agent_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM agent_interactions ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
 

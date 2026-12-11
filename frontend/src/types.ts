@@ -357,3 +357,12 @@ export interface AgentMessage {
   content: string;
   created_at: string;
 }
+
+export interface AgentInteraction {
+  id: string;
+  from_agent: string;
+  to_agent: string;
+  message: string;
+  reply: string | null;
+  created_at: string;
+}

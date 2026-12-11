@@ -1095,7 +1095,7 @@ def _tool_fetch_url_sync(url: str) -> str:
 
 
 
-async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "standard") -> str:
+async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "standard", agent_id: Optional[str] = None) -> str:
     """Esegue in modo asincrono uno degli strumenti PC Agent e restituisce il risultato testuale."""
     if name == "get_system_info":
         return await asyncio.to_thread(_tool_get_system_info, access_level)
@@ -1206,6 +1206,15 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
     if name == "forget_memory":
         n_del = await asyncio.to_thread(database.delete_memories_matching, str(args.get("query", "")))
         return f"Rimossi {n_del} ricordi corrispondenti dalla memoria globale."
+    if name == "ask_agent":
+        # Import differito: agent_runner importa pc_agent a livello di modulo.
+        import agent_runner
+
+        return await agent_runner.consult_agent(
+            from_agent_id=agent_id,
+            target=str(args.get("agent", "")),
+            message=str(args.get("message", "")),
+        )
     return f"ERROR: Unknown tool `{name}`."
 
 
@@ -1433,6 +1442,7 @@ async def stream_agent_chat(
     extra_headers: Optional[Dict[str, str]] = None,
     skip_approval: bool = False,
     tool_allowlist: Optional[List[str]] = None,
+    agent_id: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
@@ -1452,7 +1462,7 @@ async def stream_agent_chat(
             if (allow_web_search or t["function"]["name"] not in ("web_search", "fetch_url"))
             and (allow_subagents or t["function"]["name"] != "delegate_subagent")
         ]
-    if tool_allowlist:
+    if tool_allowlist is not None:
         allowed_set = set(tool_allowlist)
         active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
 
@@ -1781,7 +1791,7 @@ async def stream_agent_chat(
                         access_level=access_level,
                     )
                 else:
-                    res_txt = await execute_tool(tc_item["name"], tc_item["arguments"], access_level=access_level)
+                    res_txt = await execute_tool(tc_item["name"], tc_item["arguments"], access_level=access_level, agent_id=agent_id)
                 seen_calls[sig] = res_txt
                 ms = int((time.perf_counter() - t0) * 1000)
                 return tc_item, res_txt, ms
