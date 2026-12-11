@@ -12,7 +12,7 @@
 
 <p align="center">
   <strong>Turn your workstation GPU into your private mobile AI workstation.</strong><br>
-  Chat with large GGUF vision models, generate quantized DiT images without node graphs, search the live web with conversation context, and browse/chat with local codebases — all from your phone over LAN or Tailscale VPN.
+  Chat with large GGUF vision models, talk to an end-to-end voice assistant (Qwen2.5-Omni), generate quantized DiT images without node graphs, search the live web with conversation context, and browse/chat with local codebases — all from your phone over LAN or Tailscale VPN.
 </p>
 
 ---
@@ -106,7 +106,15 @@ flowchart TD
 ### 🔌 6. OpenAI-Compatible API Gateway
 - **Drop-in `/v1` endpoints:** `GET /v1/models` and `POST /v1/chat/completions` (streaming SSE and JSON) proxy to your active engine — local llama.cpp, Strata, or any external OpenAI-compatible provider. Point any OpenAI SDK app at `http://<host>:8000/v1` with your API token and it just works. Errors follow the OpenAI error envelope (`{"error": {message, type}}`).
 
-### 💾 7. One-Click Backup & Restore
+### 🎙️ 7. Live Voice Assistant (Qwen2.5-Omni end-to-end)
+- **Speech in, speech out:** Qwen2.5-Omni (3B / 7B) listens and speaks directly in a dedicated GPU worker — no transcription round-trip in end-to-end mode.
+- **Live token streaming + live TTS:** over WebSocket the assistant's text streams token-by-token while sentences are synthesized and played as soon as they're complete (edge / Qwen3 / Piper voices), so the first word arrives fast.
+- **Barge-in:** tap the orb (or `{"type":"cancel"}` over the socket) mid-turn; the server discards the running generation and resumes listening.
+- **Automatic model picking:** before loading, the server measures free VRAM (`nvidia-smi`) and selects the largest Qwen-Omni that fits (7B → 3B); if none fits it returns a clear human-readable message instead of a raw CUDA OOM wall.
+- **GPU-free fallback:** when Qwen-Omni doesn't fit, the app automatically falls back to the pipeline mode (Whisper STT + cloud/local TTS) and says so on screen.
+- **10 voice languages:** IT, EN, ES, FR, DE, PT, ZH, JA, KO, RU with per-language default voices and native Qwen speakers (Chelsie/Ethan) for English.
+
+### 💾 8. One-Click Backup & Restore
 - **Portable zip backup:** `Settings → Backup` exports conversations, settings and config as a single verified zip (`GET /api/backup/export`) and restores it with integrity checks, path-traversal protection and automatic `.bak` safety copies (`POST /api/backup/restore`). Perfect for migrating between machines.
 
 ---
@@ -178,6 +186,8 @@ omnilocal-ai/
 │   ├── media_engine.py      # Async job queue, LoRA scan, gallery & LLM↔Diffusion VRAM arbiter
 │   ├── direct_engine.py     # Pure Diffusers CUDA runner (FLUX.2, Z-Image, Qwen 2.1 INT8, SDXL, SD1.5)
 │   ├── search.py            # Contextual DuckDuckGo search + follow-up query builder
+│   ├── qwen_omni_engine.py  # Qwen-Omni worker manager, VRAM auto-pick, audio decode
+│   ├── qwen_omni_worker.py  # GPU worker: end-to-end voice chat + token streaming
 │   ├── projects_manager.py  # Sandboxed codebase browser & dynamic LAN/Tailscale/DNS detection
 │   ├── prompt_enhancer.py   # Local LLM photography prompt expander
 │   ├── database.py          # SQLite persistence (chats, settings, media gallery, projects)
@@ -208,6 +218,10 @@ omnilocal-ai/
 - [x] Modular backend split (domain routers + shared core), pytest suite, restrictive CORS defaults & LAN token guard
 - [x] **OpenAI-Compatible Chat Gateway** (`/v1/models`, `/v1/chat/completions` — streaming SSE & JSON, drop-in for any OpenAI SDK)
 - [x] **One-click portable backup & restore** (verified zip, integrity checks, safety copies)
+- [x] **Live voice over WebSocket** (Phase 1: streaming audio in, token streaming + sentence TTS + manual barge-in in Phase 2)
+- [x] **VRAM-aware automatic Qwen-Omni model picking** with graceful fallback to pipeline voices
+- [ ] **Hands-free barge-in** (microphone open while the assistant speaks, Phase 3)
+- [ ] **Quantized 3B (int8)** so end-to-end voice fits on smaller GPUs alongside other models
 - [ ] **OpenAI image generation gateway** (`/v1/images/generations`) & burst fallback
 - [ ] **Docker & Docker Compose** image for 1-command headless deployment
 
