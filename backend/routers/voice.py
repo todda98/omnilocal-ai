@@ -1,13 +1,14 @@
 """Router: TTS/STT (pipeline locale + Qwen3-Omni live), voci e warmup."""
 import asyncio
 import base64
+import hmac
 import json
 import logging
 import os
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -24,7 +25,7 @@ from database import (
 from llama_manager import llama_manager
 from qwen_omni_engine import is_model_downloaded as is_omni_model_downloaded
 from qwen_omni_engine import qwen_omni_manager
-from server_core import ensure_llama_server
+from server_core import ensure_llama_server, get_configured_api_token
 
 logger = logging.getLogger("unsloth_phone")
 router = APIRouter()
@@ -280,5 +281,177 @@ async def api_qwen_omni_chat(
         "model_id": active_omni_model,
         "speaker": chosen_speaker,
     }
+
+
+# --- WebSocket voce live (Fase 1) ---------------------------------------------
+# Connessione persistente per la sessione live: il microfono invia chunk binari
+# in streaming, il server esegue Qwen-Omni e restituisce testo + wav a frammenti.
+# Se qualcosa fallisce il client ricade automaticamente sulle rotte HTTP classiche.
+async def _run_omni_ws_turn(websocket: WebSocket, audio: bytes, mime: str, ctrl: Dict[str, Any]) -> None:
+    settings_dict = get_settings()
+    chosen_lang = voice_engine.normalize_language_code(
+        str(ctrl.get("language") or "") or settings_dict.get("voice_language", "it")
+    )
+    chosen_speaker = (
+        str(ctrl.get("speaker") or "")
+        or settings_dict.get("omni_speaker")
+        or voice_engine.get_default_voice_for_language(chosen_lang)
+    ).strip()
+    model_in = str(ctrl.get("model_id") or "").strip()
+
+    st = qwen_omni_manager.get_status()
+    if not st["loaded"]:
+        chosen_model = model_in or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B"
+        if st["state"] not in ("downloading", "loading"):
+            await asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_model, llama_manager)
+        await websocket.send_json({"type": "error", "detail": st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso..."})
+        return
+
+    history: List[Dict[str, Any]] = []
+    cid = (str(ctrl.get("conversation_id") or "")).strip() or None
+    if cid:
+        conv = get_conversation(cid)
+        if conv:
+            history = get_messages(cid)[-8:]
+        else:
+            cid = None
+
+    try:
+        res = await asyncio.to_thread(
+            qwen_omni_manager.chat_audio_turn,
+            audio,
+            mime,
+            "",
+            history,
+            chosen_speaker,
+            "",
+            320,
+            chosen_lang,
+        )
+    except Exception as e:
+        await websocket.send_json({"type": "error", "detail": f"Errore Qwen-Omni: {e}"})
+        return
+
+    if res.get("empty_audio"):
+        await websocket.send_json({"type": "empty_audio"})
+        return
+
+    reply_text = (res.get("text") or "").strip()
+    wav_bytes = base64.b64decode(res.get("wav_b64")) if res.get("wav_b64") else b""
+    if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:")):
+        try:
+            syn = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
+            if syn:
+                wav_bytes = syn
+        except Exception as e:
+            logger.warning(f"[voice ws] Errore sintesi vocale ({chosen_speaker}): {e}")
+
+    logged_user_text = "🎙️ Messaggio vocale (Qwen-Omni)"
+    active_omni_model = res.get("model_id") or st.get("active_model") or "Qwen/Qwen2.5-Omni-3B"
+
+    if cid and reply_text:
+        add_message(cid, "user", logged_user_text)
+        add_message(
+            cid,
+            "assistant",
+            reply_text,
+            model=active_omni_model,
+            telemetry={
+                "voice_engine": "qwen_omni_ws",
+                "speaker": chosen_speaker,
+                "duration_ms": res.get("duration_ms"),
+            },
+        )
+        touch_conversation(cid)
+
+    await websocket.send_json({
+        "type": "result",
+        "conversation_id": cid or "",
+        "user_text": logged_user_text,
+        "assistant_text": reply_text,
+        "duration_ms": res.get("duration_ms") or 0,
+        "model_id": active_omni_model,
+        "speaker": chosen_speaker,
+        "wav_bytes": len(wav_bytes),
+    })
+    if wav_bytes:
+        CHUNK = 64 * 1024
+        for i in range(0, len(wav_bytes), CHUNK):
+            await websocket.send_bytes(wav_bytes[i:i + CHUNK])
+    await websocket.send_json({"type": "turn_done"})
+
+
+@router.websocket("/api/voice/ws")
+async def api_voice_ws(websocket: WebSocket):
+    """WebSocket voce live.
+
+    Protocollo:
+      -> {"type":"auth","token":...}   primo messaggio (se il server ha un token)
+      <- {"type":"ready"}
+      -> {"type":"start","mime":...}   nuovo turno: il server svuota il buffer
+      -> <binari>                      chunk microfono (opus/webm) in streaming
+      -> {"type":"end", ...parametri} fine turno: il server esegue Qwen-Omni
+      <- {"type":"result", ...}        testo + metadati
+      <- <binari>*                     wav di risposta a frammenti
+      <- {"type":"turn_done"}
+      -> {"type":"cancel"}             scarta il buffer in corso
+    """
+    await websocket.accept()
+    api_token = get_configured_api_token()
+    try:
+        first_raw = await asyncio.wait_for(websocket.receive_text(), timeout=15.0)
+        first = json.loads(first_raw)
+    except Exception:
+        await websocket.close(code=1008, reason="Handshake non valido")
+        return
+    if api_token and not hmac.compare_digest(str(first.get("token") or "").strip(), api_token):
+        await websocket.close(code=1008, reason="Token non valido")
+        return
+    await websocket.send_json({"type": "ready"})
+
+    buf = bytearray()
+    MAX_BUF = 8 * 1024 * 1024
+    mime = "audio/webm"
+    try:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            data = msg.get("bytes")
+            if data:
+                if len(buf) + len(data) <= MAX_BUF:
+                    buf.extend(data)
+                continue
+            text = msg.get("text")
+            if not text:
+                continue
+            try:
+                ctrl = json.loads(text)
+            except Exception:
+                continue
+            ctype = str(ctrl.get("type") or "")
+            if ctype == "start":
+                mime = str(ctrl.get("mime") or "audio/webm")
+                buf = bytearray()
+            elif ctype == "cancel":
+                buf = bytearray()
+            elif ctype == "end":
+                audio = bytes(buf)
+                buf = bytearray()
+                if not audio:
+                    await websocket.send_json({"type": "empty_audio"})
+                    continue
+                try:
+                    await _run_omni_ws_turn(websocket, audio, mime, ctrl)
+                except Exception as e:
+                    logger.warning(f"[voice ws] Errore turno: {e}")
+                    try:
+                        await websocket.send_json({"type": "error", "detail": str(e)})
+                    except Exception:
+                        pass
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.warning(f"[voice ws] Connessione chiusa: {e}")
 
 

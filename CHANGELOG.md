@@ -5,6 +5,17 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.8] - 2026-12-11
+### 🎙️ Voce live su WebSocket (Fase 1)
+
+#### Aggiunto
+- **Endpoint `POST/WS /api/voice/ws`** (`backend/routers/voice.py`): connessione WebSocket persistente per la sessione voce live. Autenticazione con token nel primo messaggio (`hmac.compare_digest`, stesso criterio del middleware HTTP), microfono in streaming binario (chunk opus/webm, buffer max 8 MB), risposta Qwen-Omni come testo JSON + wav a frammenti binari. Stesso logging su DB e stesso fallback TTS (edge/qwen3/piper) della rotta HTTP.
+- **Hook `useVoiceLiveSession.ts` su WebSocket con fallback automatico**: i chunk del microfono viaggiano in streaming sulla WS appena pronta (`start` → binari → `end`); la risposta audio arriva a frammenti e viene riprodotto dal queue TTS esistente. Se la WS non è pronta, si chiude o il turno fallisce, l'app ricade silenziosamente sulle rotte HTTP classiche (`/api/voice/omni/chat`): nessuna regressione possibile.
+- **Telemetria `voice_engine: qwen_omni_ws`** nei messaggi salvati, per distinguere i turni_via WebSocket da quelli HTTP.
+
+#### Nota
+- La latenza percepita resta dominata dall'engine Qwen-Omni (generazione batch, non streaming): la Fase 1 porta la base WebSocket (connessione unica, uplink in streaming, niente base64). Lo streaming di testo/audio progressivo dall'engine è il passo successivo (Fase 2: barge-in + token in streaming).
+
 ## [2.6.7] - 2026-12-10
 ### 📎 Tasto allegato funzionante su Android
 

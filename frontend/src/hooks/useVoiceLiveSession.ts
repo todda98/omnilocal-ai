@@ -6,6 +6,7 @@ import {
 } from '../lib/ttsPlayer';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
 import { ensureMicPermission } from '../lib/micPermission';
+import { getApiToken } from '../lib/token';
 
 export interface VoiceLiveTurnResult {
   userText: string;
@@ -155,6 +156,14 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
   const discardOnStopRef = useRef(false);
   const vadTimerRef = useRef<number | null>(null);
 
+  // WebSocket voce live (Fase 1): connessione persistente con fallback HTTP.
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsReadyRef = useRef(false);
+  const wsFailedRef = useRef(false);
+  const wsStreamedRef = useRef(false);
+  const wsWavPartsRef = useRef<ArrayBuffer[]>([]);
+  const wsResultRef = useRef<any>(null);
+
   const chatAbortRef = useRef<AbortController | null>(null);
   const streamFinishedRef = useRef(false);
   const ttsQueueRef = useRef<StreamingTtsQueue | null>(null);
@@ -260,6 +269,111 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     streamFinishedRef.current = true;
   };
 
+  const concatWsAudio = (): ArrayBuffer | null => {
+    const parts = wsWavPartsRef.current;
+    wsWavPartsRef.current = [];
+    if (!parts.length) return null;
+    const total = parts.reduce((s, p) => s + p.byteLength, 0);
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) {
+      out.set(new Uint8Array(p), off);
+      off += p.byteLength;
+    }
+    return out.buffer;
+  };
+
+  const handleWsMessage = (msg: any) => {
+    if (msg.type === 'ready') {
+      wsReadyRef.current = true;
+      wsFailedRef.current = false;
+      return;
+    }
+    if (msg.type === 'result') {
+      wsResultRef.current = msg;
+      setUserTranscript(msg.user_text || '🎙️ Messaggio vocale (Qwen-Omni)');
+      setAssistantTranscript(msg.assistant_text || '');
+      return;
+    }
+    if (msg.type === 'empty_audio' || msg.type === 'error') {
+      wsResultRef.current = null;
+      if (msg.type === 'error') setStatusNote(`Qwen-Omni: ${msg.detail || 'errore'}`);
+      if (!closedRef.current) {
+        if (mutedRef.current) updatePhase('muted');
+        else openMicAndListen();
+      }
+      return;
+    }
+    if (msg.type === 'turn_done') {
+      const res = wsResultRef.current;
+      wsResultRef.current = null;
+      streamFinishedRef.current = true;
+      if (!res || closedRef.current) return;
+      const wav = concatWsAudio();
+      const aText = res.assistant_text || '';
+      if (wav && !ttsMutedRef.current) {
+        ttsQueueRef.current?.enqueueWavBytes(wav, aText);
+      }
+      onTurnComplete(res.conversation_id || conversationId || '', {
+        userText: res.user_text || '🎙️ Messaggio vocale (Qwen-Omni)',
+        assistantText: aText,
+        telemetry: {
+          voice_engine: 'qwen_omni_ws',
+          speaker: res.speaker || omniSpeakerRef.current,
+          duration_ms: res.duration_ms || 0,
+          model_id: res.model_id || omniModelRef.current,
+        },
+      });
+      if (ttsMutedRef.current || !ttsQueueRef.current?.isBusy()) {
+        resumeListeningIfDone();
+      } else {
+        setStatusNote(`Qwen-Omni (${res.speaker || omniSpeakerRef.current}) sta parlando...`);
+      }
+    }
+  };
+
+  const connectVoiceWs = () => {
+    wsReadyRef.current = false;
+    wsFailedRef.current = false;
+    wsWavPartsRef.current = [];
+    wsResultRef.current = null;
+    try {
+      const wsUrl = apiBase('/api/voice/ws').replace(/^http/, 'ws');
+      const ws = new WebSocket(wsUrl);
+      ws.binaryType = 'arraybuffer';
+      wsRef.current = ws;
+      ws.onopen = () => {
+        try {
+          ws.send(JSON.stringify({ type: 'auth', token: getApiToken() }));
+        } catch {}
+      };
+      ws.onmessage = ev => {
+        if (typeof ev.data !== 'string') {
+          if (ev.data) wsWavPartsRef.current.push(ev.data as ArrayBuffer);
+          return;
+        }
+        let msg: any;
+        try {
+          msg = JSON.parse(ev.data);
+        } catch {
+          return;
+        }
+        handleWsMessage(msg);
+      };
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
+        wsReadyRef.current = false;
+        wsStreamedRef.current = false;
+      };
+      ws.onerror = () => {
+        wsFailedRef.current = true;
+        wsReadyRef.current = false;
+      };
+    } catch {
+      wsFailedRef.current = true;
+    }
+  };
+
   const startFreshRecorder = () => {
     if (closedRef.current || !streamRef.current || mutedRef.current) return;
     if (phaseRef.current !== 'listening') return;
@@ -280,7 +394,18 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       discardOnStopRef.current = false;
 
       rec.ondataavailable = ev => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+          const ws = wsRef.current;
+          if (wsStreamedRef.current && ws && ws.readyState === WebSocket.OPEN) {
+            ev.data
+              .arrayBuffer()
+              .then(buf => {
+                if (ws.readyState === WebSocket.OPEN) ws.send(buf);
+              })
+              .catch(() => {});
+          }
+        }
       };
 
       rec.onstop = async () => {
@@ -312,6 +437,18 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
 
       recorderRef.current = rec;
       rec.start(150);
+
+      const ws = wsRef.current;
+      if (ws && wsReadyRef.current && ws.readyState === WebSocket.OPEN) {
+        wsStreamedRef.current = true;
+        try {
+          ws.send(JSON.stringify({ type: 'start', mime: chosenMime }));
+        } catch {
+          wsStreamedRef.current = false;
+        }
+      } else {
+        wsStreamedRef.current = false;
+      }
     } catch (e: any) {
       setStatusNote(`Errore registrazione audio: ${e?.message || e}`);
       updatePhase('error');
@@ -449,6 +586,31 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
           else openMicAndListen();
         }
         return;
+      }
+
+      if (wsReadyRef.current && wsStreamedRef.current) {
+        updatePhase('thinking');
+        setStatusNote(`Qwen-Omni (${omniSpeakerRef.current}) sta ascoltando e generando voce...`);
+        const cid = conversationId || (await ensureConversationId());
+        if (cid) {
+          const ws = wsRef.current;
+          wsStreamedRef.current = false;
+          streamFinishedRef.current = false;
+          try {
+            ws?.send(
+              JSON.stringify({
+                type: 'end',
+                conversation_id: cid,
+                speaker: omniSpeakerRef.current,
+                model_id: omniModelRef.current,
+                language: voiceLanguageRef.current,
+              }),
+            );
+            return;
+          } catch {
+            // WS interrotto: si ricade sul percorso HTTP classico qui sotto
+          }
+        }
       }
 
       updatePhase('thinking');
@@ -675,6 +837,11 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     setAssistantTranscript('');
     updatePhase('connecting');
     setStatusNote('Preparazione microfono e voce neurale...');
+    wsReadyRef.current = false;
+    wsFailedRef.current = false;
+    wsStreamedRef.current = false;
+    wsWavPartsRef.current = [];
+    wsResultRef.current = null;
 
     ttsQueueRef.current = createStreamingTtsQueue(
       apiBase,
@@ -693,6 +860,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     );
 
     if (voiceEngineRef.current === 'qwen_omni') {
+      connectVoiceWs();
       fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(omniModelRef.current)}`), { method: 'POST' })
         .then(r => (r.ok ? r.json() : null))
         .then(d => d && setOmniStatus(d))
@@ -719,6 +887,12 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       closedRef.current = true;
       stopSpeechAndLlm();
       releaseMicHardware();
+      try {
+        wsRef.current?.close();
+      } catch {}
+      wsRef.current = null;
+      wsReadyRef.current = false;
+      wsStreamedRef.current = false;
     };
   }, [open]);
 
