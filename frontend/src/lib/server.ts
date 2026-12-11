@@ -61,12 +61,35 @@ export const makeGetApi = (serverUrl: string) => (path: string): string => {
 };
 
 /**
- * Allega il token API come query parameter (`?token=`): serve per le risorse
- * referenziate da tag <img>/<a> che non possono inviare l'header
- * X-OmniLocal-Token (es. /api/media/file/*). Il backend accetta il token via
- * query SOLO per le rotte di file multimediali; altrove viene ignorato.
+ * Cache dei ticket HMAC per i file multimediali (spec Fase 1.4): i tag
+ * <img>/<a> non possono inviare header, quindi invece di esporre il token API
+ * a lungo termine nella query string si preferiscono ticket brevi firmati
+ * HMAC, popolati dalla galleria (/api/media/gallery).
+ */
+const mediaTickets = new Map<string, { ticket: string; expiresAt: number }>();
+
+export const rememberMediaTicket = (filename: string, ticket: string, expiresAt: number): void => {
+  if (filename && ticket) mediaTickets.set(filename, { ticket, expiresAt });
+};
+
+/**
+ * Allega al miglior accessorio disponibile per le risorse multimediali:
+ * ticket HMAC breve se presente in cache, altrimenti token API come query
+ * parameter (`?token=`, fallback di compatibilita).
  */
 export const withApiToken = (url: string): string => {
+  const m = url.match(/\/api\/media\/file\/([^?#]+)/);
+  if (m) {
+    try {
+      const name = decodeURIComponent(m[1]);
+      const cached = mediaTickets.get(name);
+      if (cached && cached.expiresAt * 1000 > Date.now() + 15_000) {
+        return `${url}${url.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(cached.ticket)}`;
+      }
+    } catch {
+      // filename non decodificabile: si usa il fallback token
+    }
+  }
   const token = getApiToken();
   if (!token) return url;
   return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;

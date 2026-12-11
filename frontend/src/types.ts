@@ -244,6 +244,9 @@ export interface GalleryItem {
   guidance: number;
   seed: number;
   created_at: string;
+  /** Ticket HMAC breve per aprire il file senza esporre il token API (spec Fase 1.4). */
+  file_ticket?: string;
+  file_ticket_expires_at?: number;
 }
 
 export interface MediaJobStatus {

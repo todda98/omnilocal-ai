@@ -23,6 +23,7 @@ from database import get_settings, init_db
 from llama_manager import llama_manager  # noqa: F401 (richiesto dal bootstrap/health)
 import memory_manager
 import projects_manager
+from media_tickets import verify_media_ticket
 from mesh_relay import mesh_worker
 from qwen_omni_engine import is_model_downloaded as is_omni_model_downloaded
 from qwen_omni_engine import qwen_omni_manager
@@ -70,8 +71,14 @@ async def api_token_auth_middleware(request: Request, call_next):
         bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
         provided = bearer or request.headers.get("X-OmniLocal-Token", "").strip()
         if not provided and path.startswith("/api/media/file/"):
-            # I tag <img>/<a> non possono inviare header: per i file multimediali
-            # si accetta il token anche come query parameter (?token=...).
+            # Spec Fase 1.4: i tag <img>/<a> non possono inviare header; si accetta
+            # un ticket HMAC breve (?ticket=...) oppure, per compatibilita, il
+            # token API come query parameter (?token=...).
+            ticket = request.query_params.get("ticket", "").strip()
+            if ticket:
+                file_name = path.rsplit("/", 1)[-1]
+                if verify_media_ticket(ticket, file_name):
+                    return await call_next(request)
             provided = request.query_params.get("token", "").strip()
         if not provided or not hmac.compare_digest(provided, token):
             return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})

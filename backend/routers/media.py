@@ -22,6 +22,7 @@ from media_engine import (
     start_image_generation,
 )
 from prompt_enhancer import ENHANCER_SYSTEM_PROMPT, strip_reasoning
+from media_tickets import create_media_ticket, verify_media_ticket
 from server_core import get_active_llama_url
 
 logger = logging.getLogger("unsloth_phone")
@@ -131,10 +132,33 @@ async def api_generate_image(req: ImageGenerateRequest):
     )
     return res
 
+class MediaTicketRequest(BaseModel):
+    filename: str
+    ttl: Optional[int] = None
+
+@router.post("/api/media/ticket")
+def api_create_media_ticket(req: MediaTicketRequest):
+    """Spec Fase 1.4: emette un ticket HMAC breve per un file multimediale.
+    La rotta e' protetta dal token API standard (middleware)."""
+    try:
+        return create_media_ticket(req.filename, req.ttl or 300)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 @router.get("/api/media/gallery")
 def api_get_media_gallery():
-    """Recupera la galleria delle immagini generate localmente."""
-    return {"images": get_gallery_list()}
+    """Recupera la galleria delle immagini generate localmente.
+    Ogni item include un ticket HMAC breve (file_ticket) per l'apertura diretta."""
+    images = get_gallery_list()
+    for img in images:
+        try:
+            tk = create_media_ticket(img.get("filename") or "")
+            img["file_ticket"] = tk["ticket"]
+            img["file_ticket_expires_at"] = tk["expires_at"]
+        except ValueError:
+            img["file_ticket"] = ""
+            img["file_ticket_expires_at"] = 0
+    return {"images": images}
 
 @router.delete("/api/media/gallery/{img_id}")
 def api_delete_media_image(img_id: str):
@@ -145,11 +169,16 @@ def api_delete_media_image(img_id: str):
     return {"success": True}
 
 @router.get("/api/media/file/{filename}")
-def api_serve_media_file(filename: str):
-    """Serve il file immagine generato o di input in modo sicuro contro path traversal."""
+def api_serve_media_file(filename: str, ticket: str = ""):
+    """Serve il file immagine generato o di input in modo sicuro contro path traversal.
+    Autenticazione: ticket HMAC breve (spec Fase 1.4) oppure token API via middleware."""
     safe_name = os.path.basename(filename)
     if not safe_name or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Nome file non valido.")
+
+    if ticket:
+        if not verify_media_ticket(ticket, safe_name):
+            raise HTTPException(status_code=403, detail="Ticket multimediale non valido o scaduto.")
 
     media_root = MEDIA_DIR.resolve()
     file_path = (MEDIA_DIR / safe_name).resolve()

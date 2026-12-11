@@ -37,6 +37,10 @@ from worker_security import (
     get_node_role,
     get_worker_allowed_models,
     get_worker_mode,
+    identity_register_message,
+    load_or_create_node_identity,
+    sign_identity_message,
+    verify_identity_signature,
     validate_worker_job,
 )
 
@@ -202,6 +206,15 @@ class MeshRelayHub:
                 await websocket.close(code=1008, reason="Registrazione worker non valida.")
                 return
 
+            # Spec Fase 1.3: verifica firma identità Ed25519 (se presentata dal worker)
+            ed_pub = reg.get("ed25519_pubkey_b64")
+            ed_sig = reg.get("identity_sig_b64")
+            if ed_pub and ed_sig:
+                if not verify_identity_signature(str(ed_pub), identity_register_message(str(reg["node_id"])), str(ed_sig)):
+                    logger.warning("[MeshRelay] Firma identità Ed25519 non valida: registrazione rifiutata.")
+                    await websocket.close(code=1008, reason="Firma identità Ed25519 non valida.")
+                    return
+
             node_id = str(reg["node_id"])
             gpu_name = str(reg.get("gpu_name") or "Worker GPU")
             vram_gb = float(reg.get("vram_gb") or 0.0)
@@ -216,6 +229,7 @@ class MeshRelayHub:
                     "worker_mode": str(reg.get("worker_mode") or "auto"),
                     "allowed_models": list(reg.get("allowed_models") or []),
                     "x25519_pubkey_b64": str(reg["x25519_pubkey_b64"]),
+                    "ed25519_pubkey_b64": str(reg.get("ed25519_pubkey_b64") or ""),
                     "websocket": websocket,
                     "busy": False,
                     "connected_at": time.time(),
@@ -340,7 +354,11 @@ class MeshWorkerClient:
 
     def __init__(self):
         self.priv_raw, self.pub_b64 = generate_x25519_keypair()
-        self.node_id = self._build_node_id()
+        # Spec Fase 1.3: identità Ed25519 persistente (node_id stabile, non spoofabile via hostname)
+        ident = load_or_create_node_identity()
+        self.node_id: str = ident["node_id"]
+        self._identity_priv = ident["private_key"]
+        self.identity_pub_b64: str = ident["pub_b64"]
         self.task: Optional[asyncio.Task] = None
         self.running: bool = False
         self.connected: bool = False
@@ -348,12 +366,6 @@ class MeshWorkerClient:
         self.worker_mode: str = get_worker_mode()
         self.last_error: Optional[str] = None
         self.jobs_completed: int = 0
-
-    def _build_node_id(self) -> str:
-        raw_host = socket.gethostname() or "node"
-        safe = "".join(c if c.isalnum() or c in "-_" else "" for c in raw_host)[:16] or "node"
-        suffix = uuid.uuid5(uuid.NAMESPACE_DNS, f"omnilocal-{raw_host}").hex[:6]
-        return f"{safe}-{suffix}".lower()
 
     def _capabilities(self) -> List[str]:
         if self.worker_mode == "llm":
@@ -395,10 +407,11 @@ class MeshWorkerClient:
 
     def _execute_media_sync(self, clean_payload: Dict[str, Any]) -> Dict[str, Any]:
         # Libera VRAM dall'LLM prima di eseguire diffusione effimera
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            subprocess.run(["pkill", "-f", "llama-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Spec Fase 1.3: stop gestito dal llama_manager (niente taskkill/pkill globali)
+        try:
+            llama_manager.stop_model()
+        except Exception:
+            pass
         time.sleep(1.0)
 
         py_exe = str(get_media_venv_python()) if is_media_engine_installed() else get_python_executable()
@@ -472,18 +485,21 @@ class MeshWorkerClient:
                 async with websockets.connect(self.relay_url, ping_interval=20, ping_timeout=20, max_size=32 * 1024 * 1024) as ws:
                     self.connected = True
                     self.last_error = None
-                    await ws.send(
-                        json.dumps({
-                            "type": "register",
-                            "node_id": self.node_id,
-                            "gpu_name": gpu_name,
-                            "vram_gb": vram_gb,
-                            "capabilities": self._capabilities(),
-                            "worker_mode": self.worker_mode,
-                            "allowed_models": get_worker_allowed_models(),
-                            "x25519_pubkey_b64": self.pub_b64,
-                        })
-                    )
+                    reg_payload = {
+                        "type": "register",
+                        "node_id": self.node_id,
+                        "gpu_name": gpu_name,
+                        "vram_gb": vram_gb,
+                        "capabilities": self._capabilities(),
+                        "worker_mode": self.worker_mode,
+                        "allowed_models": get_worker_allowed_models(),
+                        "x25519_pubkey_b64": self.pub_b64,
+                        "ed25519_pubkey_b64": self.identity_pub_b64,
+                        "identity_sig_b64": sign_identity_message(
+                            self._identity_priv, identity_register_message(self.node_id)
+                        ),
+                    }
+                    await ws.send(json.dumps(reg_payload))
                     async for raw in ws:
                         if not self.running:
                             break
@@ -529,6 +545,7 @@ class MeshWorkerClient:
             "connected": self.connected,
             "relay_url": self.relay_url,
             "x25519_pubkey_b64": self.pub_b64,
+            "ed25519_pubkey_b64": self.identity_pub_b64,
             "capabilities": self._capabilities(),
             "jobs_completed": self.jobs_completed,
             "last_error": self.last_error,

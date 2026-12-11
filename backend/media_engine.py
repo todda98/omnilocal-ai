@@ -616,10 +616,12 @@ def evict_chat_for_media():
     """Libera la VRAM occupata da llama-server per la generazione immagini."""
     try:
         log_job_event("🔄 GPU Arbiter: Disallocazione LLM per liberare la VRAM...")
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            subprocess.run(["pkill", "-f", "llama-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Spec Fase 1.3: niente taskkill/pkill globali — stop gestito dal llama_manager
+        try:
+            from llama_manager import llama_manager
+            llama_manager.stop_model()
+        except Exception as e:
+            logger.warning(f"Stop modello fallito: {e}")
         time.sleep(1.5)
         log_job_event("✅ GPU Arbiter: VRAM rilasciata per la generazione immagini.")
     except Exception as e:

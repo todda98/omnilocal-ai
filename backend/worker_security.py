@@ -5,6 +5,7 @@ valida i job della mesh con allowlist rigorosa e fornisce trasporto cifrato X255
 """
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -113,7 +114,9 @@ def validate_worker_job(kind: str, payload: Dict[str, Any]) -> Tuple[bool, str, 
         if os.path.isabs(model_id) or ".." in model_id or "\\" in model_id:
             return False, f"Percorso locale non consentito in modalita worker: {model_id}", {}
         allowed_set = {m.lower() for m in get_worker_allowed_models()}
-        if model_id.lower() not in allowed_set and "/" not in model_id:
+        # Spec Fase 1.3: nessun bypass per "org/repo" — solo ID in allowlist
+        # (estendibile via OMNILOCAL_WORKER_ALLOWED_MODELS).
+        if model_id.lower() not in allowed_set:
             return False, f"Modello '{model_id}' non autorizzato nell'allowlist worker.", {}
         # Blocca caricamento file locali lora/input_image dall'host del contributor
         clean.pop("lora", None)
@@ -179,3 +182,57 @@ def decrypt_from_peer(envelope: Dict[str, str], recipient_priv_raw: bytes) -> Di
     ct = base64.b64decode(envelope["ct"])
     plaintext = AESGCM(aes_key).decrypt(nonce, ct, None)
     return json.loads(plaintext.decode("utf-8"))
+
+
+# --- Identità nodo Ed25519 (spec Fase 1.3) ---
+# Chiave identitaria persistente: il node_id deriva dalla chiave pubblica,
+# non più dall'hostname (spoofabile). La chiave privata non lascia mai il nodo.
+
+_NODE_IDENTITY_PATH = Path(__file__).resolve().parent / "mesh_node_ed25519.key"
+
+
+def load_or_create_node_identity(key_path: Optional[Path] = None) -> Dict[str, Any]:
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    path = Path(key_path) if key_path else _NODE_IDENTITY_PATH
+    if path.exists():
+        priv = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    else:
+        priv = ed25519.Ed25519PrivateKey.generate()
+        pem = priv.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        path.write_bytes(pem)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    pub_raw = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    pub_b64 = base64.b64encode(pub_raw).decode("ascii")
+    node_id = "omni-" + hashlib.sha256(pub_raw).hexdigest()[:12]
+    return {"private_key": priv, "pub_b64": pub_b64, "node_id": node_id}
+
+
+def identity_register_message(node_id: str) -> bytes:
+    """Messaggio canonico firmato alla registrazione (relay + worker concordano)."""
+    return json.dumps({"type": "register", "node_id": node_id}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_identity_message(priv, message: bytes) -> str:
+    return base64.b64encode(priv.sign(message)).decode("ascii")
+
+
+def verify_identity_signature(pub_b64: str, message: bytes, sig_b64: str) -> bool:
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    try:
+        pub = ed25519.Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64))
+        pub.verify(base64.b64decode(sig_b64), message)
+        return True
+    except Exception:
+        return False

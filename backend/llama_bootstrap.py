@@ -8,6 +8,8 @@ import os
 import sys
 import stat
 import time
+import hashlib
+import hmac
 import shutil
 import zipfile
 import tarfile
@@ -42,6 +44,28 @@ _install_state: Dict[str, Any] = {
 
 def get_binary_name() -> str:
     return "llama-server.exe" if sys.platform == "win32" else "llama-server"
+
+
+def compute_file_sha256(path: Path) -> str:
+    """SHA-256 di un file (spec Fase 1.4: verifica integrita dei binari scaricati)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_asset_digest(computed_hex: str, asset_digest: str) -> bool:
+    """True se il digest dichiarato dall'asset GitHub corrisponde a quello calcolato.
+    Se l'asset non dichiara nessun digest la verifica si considera superata (il digest
+    calcolato viene comunque registrato per audit)."""
+    declared = (asset_digest or "").strip().lower()
+    if not declared:
+        return True
+    expected_hex = declared.split(":", 1)[-1].strip().lower()
+    if not expected_hex:
+        return True
+    return hmac.compare_digest(expected_hex, (computed_hex or "").strip().lower())
 
 
 def get_llama_engine_status() -> Dict[str, Any]:
@@ -268,11 +292,13 @@ def install_llama_server(force: bool = False, progress_cb=None) -> Dict[str, Any
 
                         with dl_client.stream("GET", url, headers={"User-Agent": "OmniLocal-AI/2.0"}) as stream:
                             stream.raise_for_status()
+                            sha = hashlib.sha256()
                             with open(dest_archive, "wb") as f:
                                 for chunk in stream.iter_bytes(chunk_size=1024 * 512):
                                     if not chunk:
                                         continue
                                     f.write(chunk)
+                                    sha.update(chunk)
                                     downloaded_total += len(chunk)
                                     pct = 5 + int((downloaded_total / max(total_bytes, 1)) * 80)
                                     _install_state.update({
@@ -280,6 +306,14 @@ def install_llama_server(force: bool = False, progress_cb=None) -> Dict[str, Any
                                         "progress_pct": min(85, pct),
                                         "message": f"Download {aname} ({_install_state['downloaded_mb']}/{total_mb} MB)...",
                                     })
+                            # Spec Fase 1.4: verifica integrita SHA-256 dell'archivio
+                            computed_hex = sha.hexdigest()
+                            if not verify_asset_digest(computed_hex, str(asset.get("digest") or "")):
+                                raise RuntimeError(
+                                    f"Digest SHA-256 non corrispondente per {aname}: "
+                                    "file scaricato corrotto o manomesso, installazione annullata."
+                                )
+                            _install_state[f"sha256::{aname}"] = computed_hex
                         archive_paths.append(dest_archive)
 
                 _install_state.update({
@@ -453,11 +487,13 @@ def download_gguf_model(
                     total_bytes = int(stream.headers.get("content-length") or int(target["size_gb"] * (1024 ** 3)))
                     total_mb = round(total_bytes / (1024 * 1024), 1)
                     dl_bytes = 0
+                    sha = hashlib.sha256()
                     with open(part_file, "wb") as f:
                         for chunk in stream.iter_bytes(chunk_size=1024 * 1024):
                             if not chunk:
                                 continue
                             f.write(chunk)
+                            sha.update(chunk)
                             dl_bytes += len(chunk)
                             pct = min(99, max(1, int((dl_bytes / max(total_bytes, 1)) * 100)))
                             dl_mb = round(dl_bytes / (1024 * 1024), 1)
@@ -467,6 +503,14 @@ def download_gguf_model(
                                 "progress_pct": pct,
                                 "message": f"Download {target['name']}: {dl_mb}/{total_mb} MB ({pct}%)",
                             })
+            # Spec Fase 1.4: verifica integrita SHA-256 (se il catalogo dichiara un digest)
+            computed_hex = sha.hexdigest()
+            if not verify_asset_digest(computed_hex, str(target.get("sha256") or "")):
+                raise RuntimeError(
+                    f"Digest SHA-256 non corrispondente per {target['filename']}: "
+                    "file scaricato corrotto o manomesso, download annullato."
+                )
+            _gguf_dl_state["sha256"] = computed_hex
             part_file.replace(dest_file)
             _gguf_dl_state.update({
                 "status": "done",

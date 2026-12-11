@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { GalleryItem, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 import { ensureNotificationPermission, notifyCompletion } from '../lib/notifications';
-import { withApiToken } from '../lib/server';
+import { rememberMediaTicket, withApiToken } from '../lib/server';
 
 export function useMediaStudio(
   getApi: ApiUrlResolver,
@@ -89,6 +89,12 @@ export function useMediaStudio(
       if (res.ok) {
         const data = await res.json();
         setGallery(data.images || []);
+        // Spec Fase 1.4: memorizza i ticket HMAC per gli <img> della galleria
+        for (const img of data.images || []) {
+          if (img?.filename && img?.file_ticket) {
+            rememberMediaTicket(img.filename, img.file_ticket, img.file_ticket_expires_at || 0);
+          }
+        }
       }
     } catch (e) {
       console.error('Errore caricamento galleria:', e);
