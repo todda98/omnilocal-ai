@@ -5,6 +5,17 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.9] - 2026-12-11
+### ⚡ Voce: token in streaming + interruzione (Fase 2)
+
+#### Aggiunto
+- **Streaming dei token testuali da Qwen-Omni** (`backend/qwen_omni_worker.py`): durante la generazione il worker emette i token con `TextIteratorStreamer` (il Thinker usa il loop standard di `GenerationMixin`). Il motore li inoltra (`qwen_omni_engine.py`) e il router WebSocket li invia al client come `{"type":"token"}` (`backend/routers/voice.py`). Se lo streaming non è disponibile si torna alla generazione batch senza regressioni.
+- **Testo visibile in diretta + parlato a frasi**: con le voci esterne (edge/qwen3/piper) l'app sintetizza e riproduce ogni frase appena è completa, mentre il modello continua a generare il resto; con le voci native (Chelsie/Ethan) arriva il wav finale come prima.
+- **Interruzione (barge-in manuale)**: toccando l'orb mentre l'assistente sta "pensando", il client invia `{"type":"cancel"}`; il server scarta il turno in corso e risponde `{"type":"cancelled"}`, l'app rientra subito in ascolto.
+
+#### Nota
+- Il barge-in automatico (microfono sempre attivo mentre l'assistente parla) resta Fase 3: su Android tenere il microfono aperto durante la riproduzione aumenta eco e consumo.
+
 ## [2.6.8] - 2026-12-11
 ### 🎙️ Voce live su WebSocket (Fase 1)
 

@@ -163,6 +163,10 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
   const wsStreamedRef = useRef(false);
   const wsWavPartsRef = useRef<ArrayBuffer[]>([]);
   const wsResultRef = useRef<any>(null);
+  // Fase 2: streaming token + barge-in (interruzione del turno in corso).
+  const wsTurnActiveRef = useRef(false);
+  const wsGotTokenRef = useRef(false);
+  const wsSentenceBufRef = useRef('');
 
   const chatAbortRef = useRef<AbortController | null>(null);
   const streamFinishedRef = useRef(false);
@@ -289,6 +293,40 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       wsFailedRef.current = false;
       return;
     }
+    if (msg.type === 'token') {
+      // Fase 2: testo progressivo dal worker Qwen-Omni.
+      if (!wsTurnActiveRef.current || closedRef.current) return;
+      wsGotTokenRef.current = true;
+      const tokText = String(msg.text || '');
+      if (!tokText) return;
+      setAssistantTranscript(prev => prev + tokText);
+      // Con le voci esterne (edge/qwen3/piper) il client sintetizza le frasi
+      // in diretta mentre il modello continua a generare.
+      const spk = omniSpeakerRef.current || '';
+      if (spk.startsWith('edge:') || spk.startsWith('qwen3:') || spk.startsWith('piper:')) {
+        wsSentenceBufRef.current += tokText;
+        const parts = wsSentenceBufRef.current.split(/([.!?…]+\s)/);
+        wsSentenceBufRef.current = parts.pop() || '';
+        for (const part of parts) {
+          const sent = part.trim();
+          if (sent) ttsQueueRef.current?.enqueue(sent);
+        }
+      }
+      return;
+    }
+    if (msg.type === 'cancelled') {
+      wsTurnActiveRef.current = false;
+      wsGotTokenRef.current = false;
+      wsSentenceBufRef.current = '';
+      wsResultRef.current = null;
+      wsWavPartsRef.current = [];
+      if (!closedRef.current) {
+        setStatusNote('Interruzione: ti ascolto di nuovo.');
+        if (mutedRef.current) updatePhase('muted');
+        else openMicAndListen();
+      }
+      return;
+    }
     if (msg.type === 'result') {
       wsResultRef.current = msg;
       setUserTranscript(msg.user_text || '🎙️ Messaggio vocale (Qwen-Omni)');
@@ -297,6 +335,9 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     }
     if (msg.type === 'empty_audio' || msg.type === 'error') {
       wsResultRef.current = null;
+      wsTurnActiveRef.current = false;
+      wsGotTokenRef.current = false;
+      wsSentenceBufRef.current = '';
       if (msg.type === 'error') setStatusNote(`Qwen-Omni: ${msg.detail || 'errore'}`);
       if (!closedRef.current) {
         if (mutedRef.current) updatePhase('muted');
@@ -307,11 +348,18 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     if (msg.type === 'turn_done') {
       const res = wsResultRef.current;
       wsResultRef.current = null;
+      wsTurnActiveRef.current = false;
       streamFinishedRef.current = true;
+      // Fase 2: svuota l'eventuale frase rimasta in coda al flusso di token.
+      const remSentence = wsSentenceBufRef.current.trim();
+      wsSentenceBufRef.current = '';
+      if (remSentence && !ttsMutedRef.current) ttsQueueRef.current?.enqueue(remSentence);
+      const spokeLive = wsGotTokenRef.current;
+      wsGotTokenRef.current = false;
       if (!res || closedRef.current) return;
       const wav = concatWsAudio();
       const aText = res.assistant_text || '';
-      if (wav && !ttsMutedRef.current) {
+      if (wav && !spokeLive && !ttsMutedRef.current) {
         ttsQueueRef.current?.enqueueWavBytes(wav, aText);
       }
       onTurnComplete(res.conversation_id || conversationId || '', {
@@ -596,6 +644,11 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
           const ws = wsRef.current;
           wsStreamedRef.current = false;
           streamFinishedRef.current = false;
+          wsTurnActiveRef.current = true;
+          wsGotTokenRef.current = false;
+          wsSentenceBufRef.current = '';
+          wsWavPartsRef.current = [];
+          wsResultRef.current = null;
           try {
             ws?.send(
               JSON.stringify({
@@ -903,6 +956,17 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     }
     if (phase === 'speaking' || phase === 'thinking') {
       stopSpeechAndLlm();
+      // Fase 2: se c'è un turno WebSocket in corso, chiedi al server di scartarlo.
+      if (wsTurnActiveRef.current) {
+        wsTurnActiveRef.current = false;
+        wsGotTokenRef.current = false;
+        wsSentenceBufRef.current = '';
+        try {
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'cancel' }));
+          }
+        } catch {}
+      }
       if (muted) {
         updatePhase('muted');
         setStatusNote('Microfono in pausa');

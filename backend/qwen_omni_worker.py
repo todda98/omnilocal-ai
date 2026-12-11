@@ -25,6 +25,7 @@ import base64
 import gc
 import io
 import json
+import threading
 import time
 import wave
 from pathlib import Path
@@ -305,7 +306,7 @@ def main() -> None:
 
                 import torch
 
-                def _run_once(conv_msgs: List[Dict[str, Any]], greedy: bool = False):
+                def _run_once(conv_msgs: List[Dict[str, Any]], greedy: bool = False, streamer=None):
                     prompt_text = processor.apply_chat_template(
                         conv_msgs,
                         add_generation_prompt=True,
@@ -343,6 +344,8 @@ def main() -> None:
                     }
                     if greedy:
                         gen_kw["thinker_do_sample"] = False
+                    if streamer is not None:
+                        gen_kw["streamer"] = streamer
 
                     with torch.inference_mode():
                         gen_out = model.generate(**gen_kw)
@@ -361,7 +364,50 @@ def main() -> None:
                     )[0].strip()
                     return dec_txt, wav_out
 
-                reply_text, wav_out = _run_once(conversation, greedy=False)
+                # Fase 2: streaming dei token testuali durante la generazione.
+                # Il Thinker usa il loop standard di GenerationMixin, quindi il
+                # TextIteratorStreamer riceve i token man mano che vengono prodotti.
+                # In caso di any problema si torna alla generazione batch (nessun token).
+                streamer = None
+                if req.get("stream") and language not in ("zh", "ja", "ko"):
+                    try:
+                        from transformers.streamers import TextIteratorStreamer
+
+                        streamer = TextIteratorStreamer(
+                            getattr(processor, "tokenizer", None)
+                            or getattr(processor, "text_tokenizer", None),
+                            skip_prompt=True,
+                            skip_special_tokens=True,
+                        )
+                    except Exception:
+                        streamer = None
+
+                if streamer is not None:
+                    result_holder: Dict[str, Any] = {}
+
+                    def _run_stream():
+                        try:
+                            result_holder["out"] = _run_once(conversation, greedy=False, streamer=streamer)
+                        except Exception as stream_err:
+                            result_holder["err"] = stream_err
+
+                    stream_thread = threading.Thread(target=_run_stream, daemon=True)
+                    stream_thread.start()
+                    try:
+                        for tok in streamer:
+                            if tok:
+                                _emit({"id": req_id, "event": "token", "text": tok})
+                    except Exception:
+                        pass
+                    stream_thread.join()
+                    if "err" in result_holder:
+                        # Il thread di generazione è fallito: riprova in batch senza streamer.
+                        reply_text, wav_out = _run_once(conversation, greedy=False)
+                    else:
+                        reply_text, wav_out = result_holder.get("out") or ("", None)
+                else:
+                    reply_text, wav_out = _run_once(conversation, greedy=False)
+
                 if _has_unexpected_cjk(reply_text):
                     strict_conv = [
                         {"role": "system", "content": [{"type": "text", "text": f"{sys_text}\nMANDATORY: DO NOT OUTPUT ANY CHINESE CHARACTERS. WRITE ONLY IN {language.upper()}."}]},

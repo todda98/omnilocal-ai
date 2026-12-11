@@ -204,7 +204,7 @@ class QwenOmniManager:
             self._proc = proc
             return proc
 
-    def _send_request(self, payload: Dict[str, Any], on_progress=None) -> Dict[str, Any]:
+    def _send_request(self, payload: Dict[str, Any], on_progress=None, on_event=None) -> Dict[str, Any]:
         with self._req_lock:
             proc = self._ensure_worker()
             req_id = uuid.uuid4().hex[:10]
@@ -232,6 +232,10 @@ class QwenOmniManager:
                 if msg.get("event") == "progress":
                     if on_progress:
                         on_progress(msg)
+                    continue
+                if msg.get("event") == "token":
+                    if on_event:
+                        on_event(msg)
                     continue
                 if msg.get("id") == req_id:
                     return msg
@@ -343,6 +347,7 @@ class QwenOmniManager:
         system_prompt: str = "",
         max_new_tokens: int = 320,
         language: str = "it",
+        on_event=None,
     ) -> Dict[str, Any]:
         st = self.get_status()
         if not st["loaded"]:
@@ -369,7 +374,8 @@ class QwenOmniManager:
                 "language": (language or "it").strip().lower(),
                 "system_prompt": system_prompt,
                 "max_new_tokens": int(max_new_tokens or 320),
-            })
+                "stream": on_event is not None,
+            }, on_event=on_event)
             if res.get("error"):
                 raise RuntimeError(res["error"])
             return res
