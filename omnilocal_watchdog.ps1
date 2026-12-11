@@ -36,28 +36,54 @@ function Test-Port($port) {
     return $false
 }
 
+function Test-Http {
+    try {
+        $r = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/status" -TimeoutSec 6 -UseBasicParsing
+        return $r.StatusCode -eq 200
+    } catch {
+        return $false
+    }
+}
+
+$script:HttpFailCount = 0
 function Check-OmniLocal {
     $port8000Ok = Test-Port 8000
+    $httpOk = $false
+    if ($port8000Ok) { $httpOk = Test-Http }
+
+    if ($port8000Ok -and $httpOk) {
+        $script:HttpFailCount = 0
+        return
+    }
+
     $uvicornProcs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'main:app|run_server\.py' }
 
-    if (-not $port8000Ok) {
-        if ($uvicornProcs) {
-            Write-Log "[watchdog] Port 8000 non risponde ma il processo esiste -> terminazione vecchi processi orfani..."
-            foreach ($p in $uvicornProcs) {
-                Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-            }
-            Start-Sleep -Seconds 2
-        }
-
-        Write-Log "[watchdog] Avvio OmniLocal Server (run_server.py, con guard token) con $pythonExe..."
-        Start-Process -FilePath $pythonExe `
-            -ArgumentList @("run_server.py", "--host", "0.0.0.0", "--port", "8000") `
-            -WorkingDirectory $projectRoot `
-            -RedirectStandardOutput $outLog `
-            -RedirectStandardError $errLog `
-            -WindowStyle Hidden
-        Write-Log "[watchdog] OmniLocal Server avviato con successo in background."
+    if ($port8000Ok) {
+        # Porta aperta ma HTTP morto = server in hang: dopo 3 tentativi consecutivi riavvia.
+        $script:HttpFailCount++
+        Write-Log "[watchdog] Porta 8000 aperta ma HTTP non risponde ($script:HttpFailCount/3): possibile hang."
+        if ($script:HttpFailCount -lt 3) { return }
+        Write-Log "[watchdog] Hang confermato: termino processi orfani e riavvio il server."
+    } else {
+        $script:HttpFailCount = 0
     }
+
+    if ($uvicornProcs) {
+        Write-Log "[watchdog] Port 8000 non risponde ma il processo esiste -> terminazione vecchi processi orfani..."
+        foreach ($p in $uvicornProcs) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 2
+    }
+
+    Write-Log "[watchdog] Avvio OmniLocal Server (run_server.py, con guard token) con $pythonExe..."
+    Start-Process -FilePath $pythonExe `
+        -ArgumentList @("run_server.py", "--host", "0.0.0.0", "--port", "8000") `
+        -WorkingDirectory $projectRoot `
+        -RedirectStandardOutput $outLog `
+        -RedirectStandardError $errLog `
+        -WindowStyle Hidden
+    Write-Log "[watchdog] OmniLocal Server avviato con successo in background."
 }
 
 $existing = Get-CimInstance Win32_Process | Where-Object {
