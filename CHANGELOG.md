@@ -5,6 +5,13 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.11] - 2026-12-11
+### 🗣️ Barge-in automatico (Fase 3): interrompi OmniLocal parlando
+
+#### Aggiunto
+- **Interruzione vocale** (`frontend/src/hooks/useVoiceLiveSession.ts`): mentre l'assistente parla, un monitor con eco-cancellazione resta in ascolto; se rileva una voce umana per ~0,5 s continui (VAD a soglia RMS), ferma la voce, annulla il turno WebSocket e rientra subito in ascolto.
+- **Pulsante di attivazione/disattivazione** nella schermata Live (icona onda sonora): se preferisci toccare solo "Interrompi", puoi spegnere l'interruzione automatica.
+
 ## [2.6.10] - 2026-12-11
 ### 🧠 Scelta automatica del modello Qwen-Omni in base alla VRAM
 

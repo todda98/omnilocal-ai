@@ -896,6 +896,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       closedRef.current = true;
       stopSpeechAndLlm();
       releaseMicHardware();
+      stopBargeMonitor();
       return;
     }
 
@@ -919,7 +920,10 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         if (closedRef.current) return;
         if (speaking) {
           updatePhase('speaking');
-          setStatusNote('OmniLocal sta parlando (tocca per interrompere)...');
+          setStatusNote('OmniLocal sta parlando (parla o tocca per interrompere)...');
+          startBargeMonitor();
+        } else {
+          stopBargeMonitor();
         }
       },
       () => resumeListeningIfDone(),
@@ -1034,6 +1038,99 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     }
   };
 
+  // ── Fase 3: barge-in (interruzione vocale) ──
+  // Mentre OmniLocal parla il microfono resta "sorbente" con echoCancellation:
+  // se il VAD sente una voce umana per ~0.5 s continuous, stoppa la voce e riascolta.
+  const bargeStreamRef = useRef<MediaStream | null>(null);
+  const bargeCtxRef = useRef<AudioContext | null>(null);
+  const bargeTimerRef = useRef<number | null>(null);
+  const bargeHotRef = useRef(0);
+  const bargeEnabledRef = useRef(true);
+  const [bargeEnabled, setBargeEnabledState] = useState(true);
+
+  const stopBargeMonitor = () => {
+    if (bargeTimerRef.current !== null) {
+      clearInterval(bargeTimerRef.current);
+      bargeTimerRef.current = null;
+    }
+    if (bargeStreamRef.current) {
+      bargeStreamRef.current.getTracks().forEach(t => t.stop());
+      bargeStreamRef.current = null;
+    }
+    if (bargeCtxRef.current) {
+      try {
+        bargeCtxRef.current.close();
+      } catch {}
+      bargeCtxRef.current = null;
+    }
+    bargeHotRef.current = 0;
+  };
+
+  const triggerBarge = () => {
+    stopBargeMonitor();
+    if (closedRef.current) return;
+    stopSpeechAndLlm();
+    if (wsTurnActiveRef.current) {
+      wsTurnActiveRef.current = false;
+      wsGotTokenRef.current = false;
+      wsSentenceBufRef.current = '';
+      try {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'cancel' }));
+        }
+      } catch {}
+    }
+    if (mutedRef.current) {
+      updatePhase('muted');
+      setStatusNote('Interruzione: microfono in pausa');
+      return;
+    }
+    updatePhase('listening');
+    setStatusNote('Interruzione vocale: ti ascolto.');
+    openMicAndListen();
+  };
+
+  const startBargeMonitor = () => {
+    if (bargeStreamRef.current || !bargeEnabledRef.current || closedRef.current) return;
+    navigator.mediaDevices
+      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .then(stream => {
+        if (closedRef.current || !bargeEnabledRef.current) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        bargeStreamRef.current = stream;
+        const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new Ctx();
+        bargeCtxRef.current = ctx;
+        const srcNode = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        srcNode.connect(analyser);
+        const buf = new Uint8Array(analyser.fftSize);
+        bargeTimerRef.current = window.setInterval(() => {
+          if (!bargeStreamRef.current) return;
+          analyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = (buf[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / buf.length);
+          if (rms > 0.07) bargeHotRef.current += 1;
+          else bargeHotRef.current = Math.max(0, bargeHotRef.current - 1);
+          if (bargeHotRef.current >= 8) triggerBarge();
+        }, 60);
+      })
+      .catch(() => {});
+  };
+
+  const setBargeEnabled = (v: boolean) => {
+    bargeEnabledRef.current = v;
+    setBargeEnabledState(v);
+    if (!v) stopBargeMonitor();
+  };
+
   const httpsTargetUrl = sttInfo?.tailscale_https_url || (tailscaleDns ? `https://${tailscaleDns}:8443` : null);
   const orbScale =
     phase === 'listening' ? 1 + micLevel * 0.42 : phase === 'speaking' ? 1.15 : phase === 'thinking' || phase === 'transcribing' ? 1.06 : 0.95;
@@ -1063,5 +1160,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     orbScale,
     handleOrbTap,
     toggleMute,
+    bargeEnabled,
+    setBargeEnabled,
   };
 }

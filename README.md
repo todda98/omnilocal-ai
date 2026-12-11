@@ -220,8 +220,8 @@ omnilocal-ai/
 - [x] **One-click portable backup & restore** (verified zip, integrity checks, safety copies)
 - [x] **Live voice over WebSocket** (Phase 1: streaming audio in, token streaming + sentence TTS + manual barge-in in Phase 2)
 - [x] **VRAM-aware automatic Qwen-Omni model picking** with graceful fallback to pipeline voices
-- [ ] **Hands-free barge-in** (microphone open while the assistant speaks, Phase 3)
-- [ ] **Quantized 3B (int8)** so end-to-end voice fits on smaller GPUs alongside other models
+- [x] **Hands-free barge-in** (microphone open while the assistant speaks, Phase 3, with opt-out toggle)
+- [ ] **Quantized 3B (int8)** so end-to-end voice fits on smaller GPUs alongside other models (investigated: on 16 GB-RAM machines the int8 load exhausts system memory while another model is resident; the auto-fallback to Neural voices remains the safe path)
 - [ ] **OpenAI image generation gateway** (`/v1/images/generations`) & burst fallback
 - [ ] **Docker & Docker Compose** image for 1-command headless deployment
 

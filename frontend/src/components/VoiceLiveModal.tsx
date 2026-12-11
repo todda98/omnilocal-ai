@@ -84,6 +84,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
     orbScale,
     handleOrbTap,
     toggleMute,
+    bargeEnabled,
+    setBargeEnabled,
   } = useVoiceLiveSession(props);
 
   if (!open) return null;
@@ -388,6 +390,23 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
           title={muted ? 'Riattiva microfono' : 'Metti in muto'}
         >
           {muted ? <MicOff className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setBargeEnabled(!bargeEnabled)}
+          className={`h-14 w-14 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+            bargeEnabled
+              ? 'bg-white hover:bg-[#EFECE6] text-blue-700 border border-[#E2DDD4] shadow-xs'
+              : 'bg-[#EFECE6] text-zinc-400 border border-[#E2DDD4]'
+          }`}
+          title={
+            bargeEnabled
+              ? 'Interruzione vocale attiva: parla per fermare OmniLocal (clic per disattivare)'
+              : 'Interruzione vocale disattivata: clic per riattivarla'
+          }
+        >
+          <AudioWaveform className="h-6 w-6" />
         </button>
 
         {phase === 'listening' && (
