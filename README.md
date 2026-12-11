@@ -1,5 +1,7 @@
 # ⚡ OmniLocal AI
 
+<p align="center"><img src="assets/banner.svg" alt="OmniLocal AI — your workstation GPU becomes a private mobile AI suite" width="100%"></p>
+
 <p align="center">
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+">
