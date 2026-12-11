@@ -1919,6 +1919,53 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
 
+          {/* SMART ROUTER + PERSONA (Fase 5) */}
+          <div className="pt-3 border-t border-[#E2DDD4] space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                  <Zap className="h-4 w-4 text-emerald-700" />
+                  Smart Router Automatico
+                </div>
+                <p className="text-[11px] text-zinc-600">
+                  Instrada ogni messaggio al modello locale più adatto (visione, codice, testi lunghi o conversazione veloce).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onQuickToggleSetting({ smart_router: settings.smart_router === 'on' ? 'off' : 'on' })}
+                className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                  settings.smart_router === 'on' ? 'bg-emerald-600' : 'bg-[#EFECE6]'
+                }`}
+              >
+                <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.smart_router === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                <Sparkles className="h-4 w-4 text-purple-700" />
+                Persona dell'Assistente
+              </div>
+              <p className="text-[11px] text-zinc-600">
+                Imposta il tono e il ruolo predefinito per tutte le chat.
+              </p>
+              <select
+                value={settings.persona || 'default'}
+                onChange={e => onQuickToggleSetting({ persona: e.target.value })}
+                className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
+              >
+                <option value="default">Predefinita (nessuna persona)</option>
+                <option value="assistente">Assistente personale — pratico e orientato all'azione</option>
+                <option value="programmatore">Programmatore senior — codice completo e commentato</option>
+                <option value="traduttore">Traduttore professionale — accuratezza e sfumature</option>
+                <option value="creativo">Scrittore creativo — ricco di immagini e ritmo</option>
+                <option value="docente">Docente — spiegazioni passo per passo con esempi</option>
+                <option value="analista">Analista — dati, pro e contro, grado di confidenza</option>
+              </select>
+            </div>
+          </div>
+
           {/* MEMORIA PERSISTENTE GLOBALE */}
           <div id="sec-memoria" className="pt-3 border-t border-[#E2DDD4] space-y-3">
             <div className="flex items-center justify-between">

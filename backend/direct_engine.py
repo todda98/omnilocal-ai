@@ -1186,6 +1186,24 @@ def run_diffusion_engine(
 run_qwen_image_21 = run_diffusion_engine
 
 
+def _composite_inpaint(original_path: Optional[str], mask_path: Optional[str], output_path: str) -> None:
+    """Fase 5.3: inpainting — ricompone l'immagine originale con il risultato
+    generato SOLO dove la maschera e' chiara (bianco = rigenera).
+    Se l'originale non esiste, il risultato resta invariato."""
+    if not original_path or not os.path.isfile(original_path) or not mask_path or not os.path.isfile(mask_path):
+        return
+    orig = Image.open(original_path).convert("RGB")
+    mask = Image.open(mask_path).convert("L")
+    if mask.size != orig.size:
+        mask = mask.resize(orig.size, Image.Resampling.LANCZOS)
+    gen = Image.open(output_path).convert("RGB")
+    if gen.size != orig.size:
+        gen = gen.resize(orig.size, Image.Resampling.LANCZOS)
+    # Image.composite: pixel dove la maschera e' bianca vengono dal generato
+    composited = Image.composite(gen, orig, mask)
+    composited.save(output_path)
+
+
 def main():
     parser = argparse.ArgumentParser(description="OmniLocal AI Standalone Diffusers Engine (PyTorch CUDA)")
     parser.add_argument("--model", type=str, default="Qwen-Image-2.1", help="Model ID")
@@ -1198,6 +1216,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42, help="Seed")
     parser.add_argument("--output", type=str, required=True, help="Destination PNG file path")
     parser.add_argument("--input-image", type=str, default=None, help="Reference input image path for editing")
+    parser.add_argument("--mask", type=str, default=None, help="Inpainting mask (white = region to regenerate)")
     parser.add_argument("--denoise", type=float, default=1.0, help="Denoising strength (0.0 to 1.0)")
     parser.add_argument("--models-dir", type=str, default=None, help="Custom models / HF hub root directory")
     parser.add_argument("--lora", type=str, default=None, help="Optional LoRA .safetensors file path")
@@ -1248,6 +1267,8 @@ def main():
             lora_path=args.lora,
             lora_scale=args.lora_scale,
         )
+        if args.mask:
+            _composite_inpaint(args.input_image, args.mask, args.output)
     except Exception as e:
         import traceback
         emit("error", error=f"{str(e)}\n{traceback.format_exc()}")

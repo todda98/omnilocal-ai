@@ -530,6 +530,11 @@ export default function App() {
             inputImageName={mediaState.inputImageName}
             inputImageDenoise={mediaState.inputImageDenoise}
             setInputImageDenoise={mediaState.setInputImageDenoise}
+            maskImage={mediaState.maskImage}
+            maskImageName={mediaState.maskImageName}
+            maskInputRef={mediaState.maskInputRef}
+            onMaskUpload={mediaState.handleMaskUpload}
+            onClearMaskImage={mediaState.clearMaskImage}
             isEnhancingPrompt={mediaState.isEnhancingPrompt}
             copiedError={mediaState.copiedError}
             setCopiedError={mediaState.setCopiedError}

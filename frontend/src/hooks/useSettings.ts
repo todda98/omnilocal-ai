@@ -32,6 +32,8 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   loop_supervisor_mode: 'openrouter',
   loop_worker_provider: 'auto',
   loop_max_corrections: 2,
+  smart_router: 'off',
+  persona: 'default',
 };
 
 export function useSettings() {
@@ -100,6 +102,8 @@ export function useSettings() {
           loop_supervisor_mode: data.loop_supervisor_mode === 'inbox' ? 'inbox' : 'openrouter',
           loop_worker_provider: (data.loop_worker_provider as any) || 'auto',
           loop_max_corrections: parseInt(data.loop_max_corrections) || 2,
+          smart_router: data.smart_router === 'on' ? 'on' : 'off',
+          persona: data.persona || 'default',
         };
         setSettings(loadedSettings);
 

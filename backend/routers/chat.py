@@ -5,7 +5,7 @@ import logging
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -15,9 +15,13 @@ from pydantic import BaseModel, Field
 import llm_providers
 import memory_manager
 import pc_agent
+import personas as personas_mod
 import projects_manager
+import rag
+import smart_router
 import supervisor_loop
 import voice_engine
+from config import scan_discovered_models
 from database import (
     add_message,
     add_or_update_memory,
@@ -230,6 +234,34 @@ def _trim_degenerate_output(text: str) -> str:
         out += "\n\n_(risposta interrotta: il modello è entrato in un loop di ripetizione — riprova, o scegli un modello più grande)_"
     return out
 
+def _smart_route_local(message: str, has_images: bool, settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Fase 5.1: routing intelligente locale (se l'impostazione smart_router è on).
+    Restituisce la proposta di smart_router.route_query; in caso di errore il
+    chiamante mantiene il modello corrente."""
+    models: List[Dict[str, Any]] = []
+    try:
+        scanned = scan_discovered_models()
+        for lm in scanned.get("llm_models", []):
+            name = str(lm.get("name", ""))
+            if any(k in name.lower() for k in ("mmproj", "dflash", "dspark", "flux", "wan2.", "wan2_", "umt5", "t5xxl")):
+                continue
+            models.append({
+                "id": lm.get("path", ""),
+                "name": name.replace(".gguf", ""),
+                "active": False,
+                "vram_mb": int(float(lm.get("size_gb", 4) or 4) * 1024),
+                "context_tokens": int(settings.get("context_window", 51200) or 51200),
+            })
+    except Exception as e:
+        logger.debug(f"Smart router: scansione modelli fallita: {e}")
+    current = ""
+    try:
+        if llama_manager.current_model_info:
+            current = str(llama_manager.current_model_info.get("path") or "")
+    except Exception:
+        pass
+    return smart_router.route_query(message, models=models, has_images=has_images, current_model_id=current)
+
 @router.post("/api/conversations/{conv_id}/chat")
 async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     conv = get_conversation(conv_id)
@@ -261,6 +293,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     # Processa eventuali file/immagini allegati in modo agnostico rispetto al modello attivo
     uploaded_image_entries: List[Dict[str, str]] = []
     text_attachment_blocks: List[str] = []
+    rag_attachments: List[Tuple[str, str]] = []  # Fase 5.4: allegati grandi -> RAG
     user_db_suffixes: List[str] = []
     for att in (req.attachments or [])[:6]:
         if att.kind == "image" and att.data_url:
@@ -283,9 +316,22 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             else:
                 user_db_suffixes.append(f"🖼️ `{att.name}`")
         elif att.text_content:
-            snippet = att.text_content[:28000]
-            text_attachment_blocks.append(f"[ALLEGATO '{att.name}']:\n```\n{snippet}\n```")
+            att_text = att.text_content
+            if len(att_text) <= rag.INLINE_LIMIT:
+                text_attachment_blocks.append(f"[ALLEGATO '{att.name}']:\n```\n{att_text[:28000]}\n```")
+            else:
+                # Fase 5.4: allegato grande ->Chunking + embeddings + top-k (RAG)
+                rag_attachments.append((att.name, att_text))
             user_db_suffixes.append(f"📎 `{att.name}`")
+
+    # Fase 5.4: contesto RAG dagli allegati grandi (fallback: estratto iniziale)
+    if rag_attachments:
+        rag_ctx = await rag.build_rag_context(req.message, rag_attachments)
+        if rag_ctx:
+            text_attachment_blocks.append(f"[CONTESTO RECUPERATO DAGLI ALLEGATI]:\n{rag_ctx}")
+        else:
+            for name, att_text in rag_attachments[:3]:
+                text_attachment_blocks.append(f"[ALLEGATO '{name}' (estratto)] :\n```\n{att_text[:8000]}\n```")
 
     db_user_content = req.message
     if user_db_suffixes:
@@ -333,6 +379,11 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     else:
         system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi in italiano in modo strutturato."
 
+    # Fase 5.5: persona selezionata dall'utente (prompt di ruolo aggiuntivo)
+    persona_prompt = personas_mod.get_persona_prompt(str(global_settings.get("persona") or ""))
+    if persona_prompt:
+        system_text = f"{persona_prompt}\n\n{system_text}"
+
     if reasoning_effort == "off":
         llama_reasoning_effort = "none"
         reasoning_directive = "\n[IMPORTANTE: Non effettuare alcun ragionamento preliminare né mostrare il processo di pensiero. Rispondi direttamente ed esclusivamente con la risposta finale.]"
@@ -357,6 +408,22 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
     active_provider_name = (global_settings.get("llm_provider") or "local").strip().lower()
     req_model_for_target = req.model if active_provider_name != "local" else (req.model or conv["model"])
+    # Fase 5.1: smart router — se attivo, il modello suggerito prevale per questa richiesta
+    if (
+        global_settings.get("smart_router") == "on"
+        and not slash_meta
+        and active_provider_name == "local"
+    ):
+        try:
+            suggestion = _smart_route_local(req.message, bool(uploaded_image_entries), global_settings)
+            suggested_id = str(suggestion.get("suggested_model_id") or "")
+            if suggested_id and suggested_id != req_model_for_target:
+                req_model_for_target = suggested_id
+                logger.info(
+                    f"Smart router [{suggestion.get('tier')}]: {suggestion.get('suggested_name')} — {suggestion.get('reason')}"
+                )
+        except Exception as e:
+            logger.debug(f"Smart router: errore, uso il modello corrente: {e}")
     llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req_model_for_target)
     model_id = llm_target["model_id"]
     chat_kwargs = {"preserve_thinking": False} if (reasoning_effort == "off" and llm_target["is_local_llama"]) else {}

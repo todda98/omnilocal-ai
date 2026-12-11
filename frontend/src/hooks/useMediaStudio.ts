@@ -28,6 +28,10 @@ export function useMediaStudio(
   const [inputImage, setInputImage] = useState<string | null>(null);
   const [inputImageName, setInputImageName] = useState<string | null>(null);
   const [inputImageDenoise, setInputImageDenoise] = useState<number>(1.0);
+  // Fase 5.3: inpainting — maschera (bianco = zona da rigenerare)
+  const [maskImage, setMaskImage] = useState<string | null>(null);
+  const [maskImageName, setMaskImageName] = useState<string | null>(null);
+  const maskInputRef = useRef<HTMLInputElement | null>(null);
   const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
   const [copiedError, setCopiedError] = useState(false);
   const [loras, setLoras] = useState<Array<{ id: string; name: string; filename: string; size_mb: number }>>([]);
@@ -139,8 +143,33 @@ export function useMediaStudio(
   const clearInputImage = () => {
     setInputImage(null);
     setInputImageName(null);
+    setMaskImage(null);
+    setMaskImageName(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
+    }
+    if (maskInputRef.current) {
+      maskInputRef.current.value = '';
+    }
+  };
+
+  const handleMaskUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setMaskImage(reader.result as string);
+        setMaskImageName(file.name);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const clearMaskImage = () => {
+    setMaskImage(null);
+    setMaskImageName(null);
+    if (maskInputRef.current) {
+      maskInputRef.current.value = '';
     }
   };
 
@@ -190,13 +219,16 @@ export function useMediaStudio(
         seed: mediaSeed.trim() ? parseInt(mediaSeed.trim()) : null,
         input_image: inputImage,
         denoise: inputImage ? inputImageDenoise : 1.0,
+        mask_image: inputImage && maskImage ? maskImage : null,
         lora: selectedLora || null,
         lora_scale: selectedLora ? loraScale : null,
       };
       setMediaJob({
         status: 'swapping_vram',
         progress_pct: 10,
-        message: inputImage
+        message: maskImage && inputImage
+          ? `Inizializzazione inpainting su ${serverGpuName}...`
+          : inputImage
           ? `Inizializzazione modifica immagine su ${serverGpuName}...`
           : `Inizializzazione VRAM ${serverGpuName}...`,
       });
@@ -270,6 +302,11 @@ export function useMediaStudio(
     setInputImageName,
     inputImageDenoise,
     setInputImageDenoise,
+    maskImage,
+    maskImageName,
+    maskInputRef,
+    handleMaskUpload,
+    clearMaskImage,
     isEnhancingPrompt,
     copiedError,
     setCopiedError,

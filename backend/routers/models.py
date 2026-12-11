@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from llama_manager import llama_manager
 from config import get_python_executable, load_config, scan_discovered_models
 from database import get_settings, save_settings
+import smart_router
+from llm_providers import detect_strata_instances
 from model_hub import search_hf_models
 from llama_bootstrap import (
     download_gguf_model,
@@ -194,6 +196,53 @@ async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recom
 def api_gguf_catalog():
     """Catalogo LLM GGUF starter scaricabili con stato locale."""
     return {"catalog": get_gguf_catalog_with_status(), "download": get_gguf_download_status()}
+
+class SmartRouteRequest(BaseModel):
+    message: str
+    has_images: Optional[bool] = False
+
+@router.post("/api/smart-route")
+def api_smart_route(req: SmartRouteRequest):
+    """Fase 5.1: anteprima del routing intelligente richiesta -> modello.
+    Classifica la richiesta (vision/codice/contesto lungo/veloce) e propone
+    il modello piu' adatto dall'elenco locale scoperto."""
+    if not (req.message or "").strip():
+        raise HTTPException(status_code=400, detail="Il messaggio non può essere vuoto.")
+    models = []
+    try:
+        scanned = scan_discovered_models()
+        healthy = llama_manager.check_health()
+        active_path = None
+        if healthy and llama_manager.current_model_info:
+            active_path = llama_manager.current_model_info.get("path")
+        for lm in scanned.get("llm_models", []):
+            name = str(lm.get("name", ""))
+            if any(k in name.lower() for k in ("mmproj", "dflash", "dspark", "flux", "wan2.", "wan2_", "umt5", "t5xxl")):
+                continue
+            models.append({
+                "id": lm.get("path", ""),
+                "name": name.replace(".gguf", ""),
+                "active": bool(active_path and active_path == lm.get("path")),
+                "vram_mb": int(float(lm.get("size_gb", 4) or 4) * 1024),
+                "context_tokens": int(get_settings().get("context_window", 51200) or 51200),
+            })
+    except Exception as e:
+        logger.warning(f"Smart route: scansione modelli fallita: {e}")
+    current = ""
+    try:
+        if llama_manager.current_model_info:
+            current = str(llama_manager.current_model_info.get("path") or "")
+    except Exception:
+        pass
+    result = smart_router.route_query(
+        req.message,
+        models=models,
+        has_images=bool(req.has_images),
+        strata_instances=detect_strata_instances(),
+        current_model_id=current,
+    )
+    result["available_models"] = [m["name"] for m in models]
+    return result
 
 @router.get("/api/models/download/status")
 def api_gguf_download_status():

@@ -514,6 +514,7 @@ async def start_image_generation(
     denoise: Optional[float] = None,
     lora: Optional[str] = None,
     lora_scale: Optional[float] = None,
+    mask_image: Optional[str] = None,
 ) -> Dict[str, Any]:
     global current_job, _active_async_task
 
@@ -564,6 +565,7 @@ async def start_image_generation(
     eff_seed = seed if seed is not None else int(time.time() * 1000) % 2147483647
 
     resolved_input_image = resolve_or_save_input_image(input_image)
+    resolved_mask_image = resolve_or_save_input_image(mask_image) if (mask_image and resolved_input_image) else None
     eff_denoise = denoise if denoise is not None else 1.0
     eff_lora = lora.strip() if (lora and os.path.isfile(lora.strip())) else None
     eff_lora_scale = float(lora_scale) if lora_scale is not None else 0.8
@@ -582,6 +584,7 @@ async def start_image_generation(
         "seed": eff_seed,
         "input_image": resolved_input_image,
         "denoise": eff_denoise,
+        "mask_image": resolved_mask_image,
         "lora": eff_lora,
         "lora_scale": eff_lora_scale if eff_lora else None,
         "result": None,
@@ -604,6 +607,7 @@ async def start_image_generation(
         denoise=eff_denoise,
         lora_path=eff_lora,
         lora_scale=eff_lora_scale,
+        mask_path=resolved_mask_image,
     ))
 
     return {
@@ -649,13 +653,14 @@ async def _run_generation_task(
     denoise: float = 1.0,
     lora_path: Optional[str] = None,
     lora_scale: float = 0.8,
+    mask_path: Optional[str] = None,
 ):
     global current_job, _active_subprocess
     model_id = model_cfg["id"]
 
     try:
         log_job_event(f"Richiesta generazione per modello: {model_cfg['name']}")
-        mode_str = f"Image-to-Image / Edit (Denoise: {denoise})" if input_image_path else "Text-to-Image"
+        mode_str = "Inpainting (maschera)" if mask_path else ("Image-to-Image / Edit (Denoise: {denoise})" if input_image_path else "Text-to-Image")
         log_job_event(f"Modalità: {mode_str} | Dimensioni: {width}x{height} | Passi: {steps} | Guidance: {guidance} | Seed: {seed}")
         if input_image_path:
             log_job_event(f"Riferimento di partenza: {os.path.basename(input_image_path)}")
@@ -715,6 +720,8 @@ async def _run_generation_task(
 
         if input_image_path and os.path.isfile(input_image_path):
             cmd.extend(["--input-image", str(input_image_path), "--denoise", str(denoise)])
+        if mask_path and os.path.isfile(mask_path):
+            cmd.extend(["--mask", str(mask_path)])
         if lora_path and os.path.isfile(lora_path):
             cmd.extend(["--lora", str(lora_path), "--lora-scale", str(lora_scale)])
 

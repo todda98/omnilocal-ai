@@ -89,6 +89,8 @@ class SettingsUpdateRequest(BaseModel):
     loop_supervisor_mode: str = "openrouter"
     loop_worker_provider: str = "auto"
     loop_max_corrections: int = 2
+    smart_router: str = "off"   # Fase 5.1: "on" = instrada ogni richiesta al modello piu' adatto
+    persona: str = "default"    # Fase 5.5: prompt di ruolo (vedi backend/personas.py)
 
 @router.get("/api/status")
 async def get_status():

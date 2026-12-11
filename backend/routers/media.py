@@ -39,6 +39,7 @@ class ImageGenerateRequest(BaseModel):
     denoise: Optional[float] = None
     lora: Optional[str] = None
     lora_scale: Optional[float] = None
+    mask_image: Optional[str] = None
 
 @router.get("/api/media/models")
 def api_get_media_models():
@@ -118,6 +119,8 @@ async def api_generate_image(req: ImageGenerateRequest):
     """Avvia la generazione o modifica di un'immagine con il modello selezionato."""
     if not req.prompt or not req.prompt.strip():
         raise HTTPException(status_code=400, detail="Il prompt non può essere vuoto.")
+    if (req.mask_image or "").strip() and not (req.input_image or "").strip():
+        raise HTTPException(status_code=400, detail="Per l'inpainting serve prima caricare l'immagine originale.")
     res = await start_image_generation(
         prompt=req.prompt.strip(),
         model_id=req.model_id or "FLUX.2-klein-9B",
@@ -129,6 +132,7 @@ async def api_generate_image(req: ImageGenerateRequest):
         denoise=req.denoise,
         lora=req.lora,
         lora_scale=req.lora_scale,
+        mask_image=req.mask_image,
     )
     return res
 

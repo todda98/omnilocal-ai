@@ -192,6 +192,8 @@ export interface GlobalSettings {
   loop_supervisor_mode?: 'openrouter' | 'inbox';
   loop_worker_provider?: 'auto' | 'strata' | 'local';
   loop_max_corrections?: number;
+  smart_router?: 'on' | 'off';
+  persona?: string;
 }
 
 export interface MemoryItem {

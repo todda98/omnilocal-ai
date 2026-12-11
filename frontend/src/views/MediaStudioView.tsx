@@ -58,6 +58,11 @@ interface MediaStudioViewProps {
   inputImageName: string | null;
   inputImageDenoise: number;
   setInputImageDenoise: (v: number) => void;
+  maskImage: string | null;
+  maskImageName: string | null;
+  maskInputRef: React.RefObject<HTMLInputElement | null>;
+  onMaskUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onClearMaskImage: () => void;
   isEnhancingPrompt: boolean;
   copiedError: boolean;
   setCopiedError: (v: boolean) => void;
@@ -113,6 +118,11 @@ export function MediaStudioView(props: MediaStudioViewProps) {
     inputImageName,
     inputImageDenoise,
     setInputImageDenoise,
+    maskImage,
+    maskImageName,
+    maskInputRef,
+    onMaskUpload,
+    onClearMaskImage,
     isEnhancingPrompt,
     copiedError,
     setCopiedError,
@@ -362,6 +372,46 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                       : '💡 Ideale per piccole modifiche preservando la stanza e la composizione originaria.'}
                   </p>
                 </div>
+              </div>
+            )}
+
+            {/* Fase 5.3: maschera inpainting — solo con foto di partenza */}
+            {inputImage && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
+                    <ImageIcon className="h-4 w-4 text-purple-700" />
+                    <span>Maschera Inpainting:</span>
+                  </label>
+                  <span className="text-[10px] text-zinc-500 font-medium">Bianco = zona da rigenerare</span>
+                </div>
+                {!maskImage ? (
+                  <div
+                    onClick={() => maskInputRef.current?.click()}
+                    className="border-2 border-dashed border-[#E2DDD4] hover:border-purple-600/50 hover:bg-purple-50/80 rounded-xl p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-all group"
+                  >
+                    <input ref={maskInputRef} type="file" accept="image/*" className="hidden" onChange={onMaskUpload} />
+                    <Upload className="h-3.5 w-3.5 text-zinc-600 group-hover:text-purple-700" />
+                    <span className="text-[11px] text-zinc-700 group-hover:text-purple-700">
+                      Carica una maschera (bianco = rigenera, nero = mantieni)
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-2 rounded-xl bg-purple-50/80 border border-purple-600/40 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img src={maskImage} alt="Maschera" className="h-10 w-10 object-cover rounded-lg border border-purple-600/40 shrink-0" />
+                      <span className="text-xs font-medium text-zinc-800 truncate">{maskImageName || 'Maschera attiva'}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onClearMaskImage}
+                      className="p-1.5 rounded-lg text-zinc-600 hover:text-red-700 hover:bg-[#EFECE6] transition-colors shrink-0"
+                      title="Rimuovi maschera"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
