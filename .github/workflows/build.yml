@@ -30,7 +30,9 @@ jobs:
           npx cap sync android
         working-directory: frontend
       - name: Assemble debug APK
-        run: ./gradlew assembleDebug -q
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug -q
         working-directory: frontend/android
       - uses: actions/upload-artifact@v4
         with:
