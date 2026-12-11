@@ -1,0 +1,32 @@
+# VCS / ambiente
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+
+# Worker ML pesanti (restano sull'host GPU, non nell'immagine API)
+engines
+
+# Dati locali e segreti — mai nell'immagine
+backend/config.json
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+*.apk
+
+# Frontend sorgenti (serve solo la dist compilata)
+frontend/node_modules
+frontend/src
+frontend/android
+frontend/package*.json
+frontend/tsconfig*.json
+frontend/vite.config.*
+frontend/index.html
+frontend/public
+
+# Docs / asset non necessari a runtime
+docs
+*.md

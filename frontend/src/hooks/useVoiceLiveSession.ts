@@ -67,7 +67,7 @@ export interface UseVoiceLiveSessionParams {
   selectedModel: string;
   webSearch: boolean;
   agentMode: boolean;
-  agentAccessLevel: 'standard' | 'full';
+  agentAccessLevel: 'sandbox' | 'standard' | 'full';
   reasoningEffort: string;
   ttsVoice: string;
   voiceLanguage: string;

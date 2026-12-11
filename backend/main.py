@@ -4,7 +4,7 @@ OmniLocal AI — composition root.
 Le rotte REST/SSE/WebSocket sono organizzate in `backend/routers/*` (per dominio
 funzionale); helper condivisi (token API, sandbox workspace, bootstrap llama)
 vivono in `backend/server_core.py`. Questo file resta responsible solo di:
-app FastAPI, middleware (auth + worker mode), CORS, startup e static SPA.
+app FastAPI, middleware (auth + worker mode), CORS, lifespan e static SPA.
 """
 import asyncio
 import hmac
@@ -12,6 +12,7 @@ import logging
 import os
 import time
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -34,7 +35,60 @@ from routers import agent, backup, chat, media, mesh, models, openai_gateway, pr
 
 logger = logging.getLogger("omnilocal")
 
-app = FastAPI(title="OmniLocal AI Server", version="2.0.0")
+
+# --- Lifespan (startup/shutdown moderno, al posto dei deprecated on_event) ----
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    relay_env = os.environ.get("OMNILOCAL_RELAY_URL", "").strip()
+    if relay_env:
+        logger.info(f"Connessione automatica Mesh Worker al Relay {relay_env}...")
+        mesh_worker.start(relay_env)
+    if is_worker_role():
+        logger.info(f"OmniLocal avviato in modalita WORKER isolata (mode={mesh_worker.worker_mode}).")
+        if mesh_worker.worker_mode != "media":
+            asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+    else:
+        if not get_configured_api_token():
+            logger.warning(
+                "Nessun OMNILOCAL_API_TOKEN impostato: le API sono aperte a chi raggiunge la porta. "
+                "Imposta un token (env o 'api_token' in config.json) se il server è esposto su LAN/Tailscale."
+            )
+
+        logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
+        # Pre-riscalda cache Tailscale prima di avviare worker ML pesanti
+        try:
+            projects_manager.detect_tailscale_ip()
+            projects_manager.detect_tailscale_dns()
+        except Exception:
+            pass
+        # Avvia memoria semantica/progetti; NESSUN modello caricato su GPU all'avvio se autoload_on_startup != 'on'
+        startup_cfg = get_settings()
+        autoload = (startup_cfg.get("autoload_on_startup") or "off").strip().lower() == "on"
+        active_provider = (startup_cfg.get("llm_provider") or "local").strip().lower()
+        if autoload and active_provider == "local":
+            if startup_cfg.get("voice_engine") == "qwen_omni":
+                chosen_omni = (startup_cfg.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
+                if is_omni_model_downloaded(chosen_omni):
+                    logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU...")
+                    asyncio.create_task(asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_omni, llama_manager))
+                else:
+                    asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+            else:
+                asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+        else:
+            logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
+        memory_manager.startup_memory_services()
+    try:
+        yield
+    finally:
+        # Shutdown pulito: disconnetti il worker mesh se attivo
+        try:
+            mesh_worker.stop()
+        except Exception:
+            pass
+
+
+app = FastAPI(title="OmniLocal AI Server", version="2.0.0", lifespan=lifespan)
 
 # --- CORS ---------------------------------------------------------------------
 # Default: wildcard. Il frontend web è same-origin, ma l'app nativa Capacitor
@@ -122,51 +176,6 @@ async def diag_requests():
 
 if not is_worker_role():
     init_db()
-
-
-# --- Startup -------------------------------------------------------------------
-@app.on_event("startup")
-async def startup_event():
-    relay_env = os.environ.get("OMNILOCAL_RELAY_URL", "").strip()
-    if relay_env:
-        logger.info(f"Connessione automatica Mesh Worker al Relay {relay_env}...")
-        mesh_worker.start(relay_env)
-    if is_worker_role():
-        logger.info(f"OmniLocal avviato in modalita WORKER isolata (mode={mesh_worker.worker_mode}).")
-        if mesh_worker.worker_mode != "media":
-            asyncio.create_task(asyncio.to_thread(ensure_llama_server))
-        return
-
-    if not get_configured_api_token():
-        logger.warning(
-            "Nessun OMNILOCAL_API_TOKEN impostato: le API sono aperte a chi raggiunge la porta. "
-            "Imposta un token (env o 'api_token' in config.json) se il server è esposto su LAN/Tailscale."
-        )
-
-    logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
-    # Pre-riscalda cache Tailscale prima di avviare worker ML pesanti
-    try:
-        projects_manager.detect_tailscale_ip()
-        projects_manager.detect_tailscale_dns()
-    except Exception:
-        pass
-    # Avvia memoria semantica/progetti; NESSUN modello caricato su GPU all'avvio se autoload_on_startup != 'on'
-    startup_cfg = get_settings()
-    autoload = (startup_cfg.get("autoload_on_startup") or "off").strip().lower() == "on"
-    active_provider = (startup_cfg.get("llm_provider") or "local").strip().lower()
-    if autoload and active_provider == "local":
-        if startup_cfg.get("voice_engine") == "qwen_omni":
-            chosen_omni = (startup_cfg.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
-            if is_omni_model_downloaded(chosen_omni):
-                logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU...")
-                asyncio.create_task(asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_omni, llama_manager))
-            else:
-                asyncio.create_task(asyncio.to_thread(ensure_llama_server))
-        else:
-            asyncio.create_task(asyncio.to_thread(ensure_llama_server))
-    else:
-        logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
-    memory_manager.startup_memory_services()
 
 
 # --- Router (per dominio) -------------------------------------------------------

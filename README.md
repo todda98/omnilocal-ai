@@ -161,6 +161,12 @@ pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
+**Docker (API server only — i worker GPU restano sull'host):**
+```bash
+cd frontend && npm run build      # 1) compila la SPA
+docker compose up -d --build     # 2) server su :8000; config.json + DB nel volume 'omnilocal-data'
+```
+
 ### 3. Open the App
 - **Desktop / Local Browser:** `http://127.0.0.1:8000`
 - **Phone (LAN or Tailscale):** `http://<your-lan-or-tailscale-ip>:8000` — download the APK from `http://<your-pc>:8000/api/download-apk`, then scan the **QR pairing** shown on the PC (Settings → QR pairing) to configure address + token in one step (or type them manually in the app's settings).

@@ -167,7 +167,7 @@ export interface GlobalSettings {
   reasoning_effort: 'off' | 'low' | 'medium' | 'high';
   web_search: 'on' | 'off';
   agent_mode: 'on' | 'off';
-  agent_access_level: 'standard' | 'full';
+  agent_access_level: 'sandbox' | 'standard' | 'full';
   memory_enabled?: 'on' | 'off';
   tts_voice?: string;
   voice_language?: string;

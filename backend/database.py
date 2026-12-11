@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import uuid
 import shutil
@@ -6,10 +7,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 try:
-    from config import load_config
-    DB_PATH = Path(load_config().get("database_path", Path(__file__).parent / "app_data.db"))
+    from config import load_config, DATA_DIR
+    _cfg_db = str(load_config().get("database_path") or "").strip()
+    DB_PATH = Path(_cfg_db) if _cfg_db else DATA_DIR / "app_data.db"
 except Exception:
-    DB_PATH = Path(__file__).parent / "app_data.db"
+    DB_PATH = Path(os.environ.get("OMNILOCAL_DATA_DIR", "").strip() or Path(__file__).parent) / "app_data.db"
 
 # Migrazione trasparente dal vecchio database se presente
 OLD_DB_PATH = Path(__file__).parent / "unsloth_phone.db"

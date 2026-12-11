@@ -17,7 +17,10 @@ logger = logging.getLogger("omnilocal.config")
 
 BASE_DIR = Path(__file__).parent.resolve()
 PROJECT_ROOT = BASE_DIR.parent.resolve()
-CONFIG_FILE = BASE_DIR / "config.json"
+# OMNILOCAL_DATA_DIR permette di tenere config.json (e, via database.py, il DB
+# SQLite) in una cartella esterna — es. un volume Docker — senza toccare il codice.
+DATA_DIR = Path(os.environ.get("OMNILOCAL_DATA_DIR", "").strip() or BASE_DIR)
+CONFIG_FILE = DATA_DIR / "config.json"
 
 def _extra_drive_model_dirs() -> List[Path]:
     """Scansiona lettere disco locali extra (es. SSD dedicato ai modelli E:\\, F:\\) su Windows."""

@@ -1,0 +1,13 @@
+services:
+  omnilocal:
+    build: .
+    container_name: omnilocal-ai
+    ports:
+      - "8000:8000"
+    volumes:
+      # config.json (token API auto-generato) + database SQLite persistenti
+      - omnilocal-data:/data
+    restart: unless-stopped
+
+volumes:
+  omnilocal-data:
