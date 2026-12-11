@@ -206,6 +206,14 @@ def test_tasks_to_message_numbered():
     assert "2. secondo" in msg
 
 
+def test_tasks_to_message_falls_back_to_purpose():
+    import agent_runner
+
+    agent = {"tasks": [], "purpose": "riassumere le notizie AI"}
+    msg = agent_runner._tasks_to_message(agent)
+    assert "riassumere le notizie AI" in msg
+
+
 # --- 6.4 API: validazione e CRUD ------------------------------------------------
 
 def test_api_create_agent_invalid_schedule(client, auth):

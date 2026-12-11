@@ -344,7 +344,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-600 mb-1">
-                  Task (uno per riga)
+                  Task (uno per riga — opzionale)
                 </label>
                 <textarea
                   value={form.tasks}

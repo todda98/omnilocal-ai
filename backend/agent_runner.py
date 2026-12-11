@@ -62,7 +62,11 @@ def build_agent_system_prompt(agent: Dict[str, Any], allow_web_search: bool, acc
 def _tasks_to_message(agent: Dict[str, Any]) -> str:
     tasks: List[str] = [str(t).strip() for t in (agent.get("tasks") or []) if str(t).strip()]
     if not tasks:
-        return "Nessun task definito: presenta una breve descrizione di ciò che sai fare e chiedi quale task assegnare."
+        # Task opzionali: se assenti si lavora sullo scopo dell'agente.
+        purpose = str(agent.get("purpose") or "").strip()
+        if purpose:
+            return f"Il tuo scopo è: {purpose}\nAgisci di conseguenza e concludi con un breve report."
+        return "Nessun task e nessuno scopo definiti: presenta una breve descrizione di ciò che sai fare e chiedi quale task assegnare."
     lines = ["Esegui in ordine i seguenti task:"]
     for i, t in enumerate(tasks, 1):
         lines.append(f"{i}. {t}")
