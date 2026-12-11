@@ -20,7 +20,7 @@ from llama_manager import llama_manager
 from media_engine import evict_media_for_chat
 from qwen_omni_engine import qwen_omni_manager
 
-logger = logging.getLogger("unsloth_phone")
+logger = logging.getLogger("omnilocal")
 
 app_cfg = load_config()
 LLAMA_SERVER_URL = app_cfg.get("llama_server_url", os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080"))

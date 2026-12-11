@@ -1,6 +1,6 @@
 """
 OmniLocal AI - Bulletproof Llama-Server & GPU Model Manager
-Gestisce il ciclo di vita di llama-server, l'offloading completo su Tesla V100 (CUDA),
+Gestisce il ciclo di vita di llama-server, l'offloading completo su GPU del server (CUDA),
 il caricamento automatico di Qwen 3.8 27B Vision, lo switch dinamico dei modelli e
 la telemetria hardware in tempo reale.
 """

@@ -197,7 +197,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                       onChangeOmniSpeaker(spk);
                       if (spk.startsWith('qwen3:')) {
                         fetch(apiBase('/api/voice/qwen3/warmup'), { method: 'POST' }).catch(() => {});
-                        setStatusNote('Caricamento Qwen3-TTS 1.7B sulla V100 in corso...');
+                        setStatusNote('Caricamento Qwen3-TTS 1.7B sulla GPU in corso...');
                       }
                     }}
                     className="text-[11px] bg-white border border-blue-600/30 rounded-full px-2.5 py-0.5 text-blue-800 focus:outline-none cursor-pointer"
@@ -227,7 +227,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                     }`}
                   >
                     {omniStatus?.loaded
-                      ? 'V100 Pronto'
+                      ? 'GPU Pronto'
                       : omniStatus?.state === 'downloading'
                         ? `Download ${omniStatus.progress_pct || 0}%`
                         : omniStatus?.state === 'loading'

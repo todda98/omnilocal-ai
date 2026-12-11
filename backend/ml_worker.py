@@ -23,7 +23,6 @@ def _find_local_bge_path() -> str | None:
     if env_path and os.path.isdir(env_path):
         return env_path
     candidates = [
-        Path(r"D:\huggingface\hub\models--unsloth--bge-small-en-v1.5\snapshots"),
         Path.home() / ".cache" / "huggingface" / "hub" / "models--unsloth--bge-small-en-v1.5" / "snapshots",
     ]
     hf_home = os.environ.get("HF_HOME", "").strip()

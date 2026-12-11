@@ -32,7 +32,7 @@ from worker_security import is_route_allowed_in_worker_mode, is_worker_role
 
 from routers import agent, backup, chat, media, mesh, models, openai_gateway, projects, system, voice
 
-logger = logging.getLogger("unsloth_phone")
+logger = logging.getLogger("omnilocal")
 
 app = FastAPI(title="OmniLocal AI Server", version="2.0.0")
 
@@ -64,7 +64,7 @@ async def api_token_auth_middleware(request: Request, call_next):
     if not is_route_allowed_in_worker_mode(path):
         return JSONResponse(status_code=403, content={"detail": "Endpoint disabilitato in modalita worker isolata (OMNILOCAL_ROLE=worker)."})
     token = get_configured_api_token()
-    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk", "/api/mesh/status"):
+    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk", "/api/mesh/status", "/api/local-token"):
         if request.method == "OPTIONS":
             return await call_next(request)
         auth_header = request.headers.get("Authorization", "")
@@ -158,7 +158,7 @@ async def startup_event():
         if startup_cfg.get("voice_engine") == "qwen_omni":
             chosen_omni = (startup_cfg.get("omni_model") or "Qwen/Qwen2.5-Omni-3B").strip()
             if is_omni_model_downloaded(chosen_omni):
-                logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU V100...")
+                logger.info(f"Avvio automatico Qwen-Omni ({chosen_omni}) su GPU...")
                 asyncio.create_task(asyncio.to_thread(qwen_omni_manager.start_warmup, chosen_omni, llama_manager))
             else:
                 asyncio.create_task(asyncio.to_thread(ensure_llama_server))

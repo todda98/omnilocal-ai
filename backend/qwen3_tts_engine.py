@@ -36,7 +36,6 @@ def is_qwen3_model_downloaded() -> bool:
     if hf_home:
         roots.append(Path(hf_home) / "hub" / folder / "snapshots")
     roots.extend([
-        Path(r"D:\huggingface\hub") / folder / "snapshots",
         Path.home() / ".cache" / "huggingface" / "hub" / folder / "snapshots",
     ])
     for snap_root in roots:
@@ -89,8 +88,6 @@ class Qwen3TtsManager:
             env = os.environ.copy()
             env["PYTHONUNBUFFERED"] = "1"
             env.setdefault("TQDM_DISABLE", "1")
-            if not env.get("HF_HOME") and os.path.isdir(r"D:\huggingface\hub"):
-                env["HF_HOME"] = r"D:\huggingface"
 
             self._stderr_tail.clear()
             proc = subprocess.Popen(

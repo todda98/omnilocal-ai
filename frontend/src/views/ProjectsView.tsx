@@ -749,7 +749,7 @@ export function ProjectsView(props: ProjectsViewProps) {
                   type="text"
                   value={newProjectDevice}
                   onChange={e => setNewProjectDevice(e.target.value)}
-                  placeholder="Es: Workstation V100, PC Laptop, Server Linux..."
+                  placeholder="Es: Workstation, PC Laptop, Server Linux..."
                   className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3.5 py-2.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
                 />
               </div>

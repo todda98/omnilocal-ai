@@ -46,7 +46,7 @@ from search import (
 from server_core import _save_data_url_upload, ensure_llama_server, get_gpu_status
 from worker_security import is_worker_role
 
-logger = logging.getLogger("unsloth_phone")
+logger = logging.getLogger("omnilocal")
 router = APIRouter()
 
 class CreateConvRequest(BaseModel):

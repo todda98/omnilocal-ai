@@ -25,7 +25,7 @@ from prompt_enhancer import ENHANCER_SYSTEM_PROMPT, strip_reasoning
 from media_tickets import create_media_ticket, verify_media_ticket
 from server_core import get_active_llama_url
 
-logger = logging.getLogger("unsloth_phone")
+logger = logging.getLogger("omnilocal")
 router = APIRouter()
 
 class ImageGenerateRequest(BaseModel):

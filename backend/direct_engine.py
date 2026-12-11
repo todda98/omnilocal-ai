@@ -215,11 +215,7 @@ def _collect_model_search_dirs(models_dir: Optional[str] = None) -> List[Path]:
         dirs.extend(get_all_models_dirs())
     except Exception:
         pass
-    dirs.extend([
-        Path.home() / ".cache" / "huggingface" / "hub",
-        Path(r"D:\huggingface\hub"),
-        Path(r"D:\AI_Model_GVHMR\models"),
-    ])
+    dirs.append(Path.home() / ".cache" / "huggingface" / "hub")
     return dirs
 
 

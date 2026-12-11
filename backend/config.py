@@ -7,6 +7,7 @@ senza dipendenze fisse o percorsi hardcoded legati a un singolo utente o vendor.
 import os
 import sys
 import json
+import secrets
 import shutil
 import logging
 from pathlib import Path
@@ -62,7 +63,10 @@ def _detect_default_models_dirs() -> List[Path]:
             candidates.append(hf_hub)
 
     home = Path.home()
-    fixed_cands = [home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\Modelli")]
+    # I percorsi specifici macchina (es. D:\...) non sono hardcoded: la scansione
+    # generica dei dischi (_extra_drive_model_dirs) copre huggingface\hub,
+    # Modelli e models su qualsivoglia lettera di disco locale.
+    fixed_cands = [home / ".cache" / "huggingface" / "hub"]
     fixed_cands.extend(_extra_drive_model_dirs())
     for p in fixed_cands:
         if p.is_dir() and p not in candidates:
@@ -134,7 +138,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 }
 
 def load_config() -> Dict[str, Any]:
-    """Carica la configurazione da config.json o la genera automaticamente con auto-discovery."""
+    """Carica la configurazione da config.json o la genera automaticamente con auto-discovery.
+    Al primo avvio (config.json assente) genera anche un token API robusto:
+    le API sono protette fin da subito senza intervento manuale (spec Fase 2)."""
     config = dict(DEFAULT_CONFIG)
     if CONFIG_FILE.is_file():
         try:
@@ -144,6 +150,9 @@ def load_config() -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"Impossibile leggere {CONFIG_FILE}, uso default: {e}")
     else:
+        if not str(config.get("api_token") or "").strip():
+            config["api_token"] = secrets.token_urlsafe(32)
+            logger.info("Nessun config.json: generato token API automatico per la prima installazione.")
         save_config(config)
     return config
 
@@ -184,7 +193,7 @@ def get_all_models_dirs() -> List[Path]:
             dirs.append(p)
 
     hf_home = os.environ.get("HF_HOME")
-    extra_cands = [Path(r"D:\Modelli"), Path(r"D:\huggingface\hub"), Path.home() / ".cache" / "huggingface" / "hub"]
+    extra_cands = [Path.home() / ".cache" / "huggingface" / "hub"]
     extra_cands.extend(_extra_drive_model_dirs())
     if hf_home:
         extra_cands.insert(0, Path(hf_home) / "hub")

@@ -1,7 +1,7 @@
 """
 OmniLocal AI - Qwen3-TTS-12Hz-1.7B-CustomVoice GPU Worker
 Eseguito nell'ambiente isolato `engines/tts_venv` (`transformers==4.57.3`)
-per generare audio vocale studio multilingua 100% locale su Tesla V100.
+per generare audio vocale studio multilingua 100% locale su GPU del server.
 """
 
 import os
@@ -16,8 +16,6 @@ if hasattr(sys.stderr, "reconfigure"):
 _PROTO_OUT = sys.stdout
 sys.stdout = sys.stderr
 
-if not os.environ.get("HF_HOME") and os.path.isdir(r"D:\huggingface\hub"):
-    os.environ["HF_HOME"] = r"D:\huggingface"
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
@@ -50,7 +48,6 @@ def _resolve_cached_snapshot(repo_id: str) -> Optional[str]:
     if hf_home:
         candidates.append(Path(hf_home) / "hub" / folder_name / "snapshots")
     candidates.extend([
-        Path(r"D:\huggingface\hub") / folder_name / "snapshots",
         Path.home() / ".cache" / "huggingface" / "hub" / folder_name / "snapshots",
     ])
     for snap_root in candidates:
@@ -122,7 +119,7 @@ def main() -> None:
             "event": "progress",
             "req_id": req_id,
             "progress_pct": 70,
-            "message": "Caricamento Qwen3-TTS 1.7B CustomVoice su Tesla V100...",
+            "message": "Caricamento Qwen3-TTS 1.7B CustomVoice su GPU del server...",
         })
 
         import torch
@@ -159,7 +156,7 @@ def main() -> None:
             if op == "warmup":
                 repo = str(req.get("model_id") or DEFAULT_QWEN3_REPO).strip()
                 _ensure_loaded(repo, req_id=req_id)
-                _emit({"id": req_id, "ok": True, "loaded": True, "message": "Qwen3-TTS 1.7B pronto sulla GPU V100."})
+                _emit({"id": req_id, "ok": True, "loaded": True, "message": "Qwen3-TTS 1.7B pronto sulla GPU."})
                 continue
 
             if op == "tts":

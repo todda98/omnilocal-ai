@@ -20,7 +20,7 @@ export function useProjects(
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [newProjectPath, setNewProjectPath] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectDevice, setNewProjectDevice] = useState('Workstation V100');
+  const [newProjectDevice, setNewProjectDevice] = useState('Workstation');
   const [newProjectToken, setNewProjectToken] = useState('');
   const [connectingProject, setConnectingProject] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);

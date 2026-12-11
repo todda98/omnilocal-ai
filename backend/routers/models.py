@@ -24,7 +24,7 @@ from media_engine import evict_media_for_chat
 from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_gpu_status
 
-logger = logging.getLogger("unsloth_phone")
+logger = logging.getLogger("omnilocal")
 router = APIRouter()
 
 class LoadModelRequest(BaseModel):

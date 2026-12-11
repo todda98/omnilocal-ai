@@ -22,6 +22,12 @@ if OLD_DB_PATH.is_file() and not DB_PATH.is_file():
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
+    # Spec Fase 2: WAL per letture/scritture concorrenti, enforcement chiavi
+    # esterne (ON DELETE CASCADE reali), busy_timeout contro "database is locked".
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 def init_db():
@@ -65,13 +71,19 @@ def init_db():
         except Exception:
             pass
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)")
+        # Spec Fase 2: pulizia orfani accumulati prima dell'attivazione di
+        # PRAGMA foreign_keys=ON (message senza conversation esistente).
+        cursor.execute("""
+            DELETE FROM messages
+            WHERE conversation_id NOT IN (SELECT id FROM conversations)
+        """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 path TEXT NOT NULL UNIQUE,
                 type TEXT NOT NULL DEFAULT 'local',
-                device_origin TEXT DEFAULT 'Workstation V100',
+                device_origin TEXT DEFAULT 'Workstation',
                 description TEXT,
                 tech_stack TEXT,
                 git_url TEXT,
@@ -120,6 +132,10 @@ def init_db():
                 summary TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             )
+        """)
+        cursor.execute("""
+            DELETE FROM conversation_summaries
+            WHERE conversation_id NOT IN (SELECT id FROM conversations)
         """)
         # Valori predefiniti globali
         defaults = {
@@ -427,7 +443,7 @@ def upsert_project(
     name: str,
     path: str,
     project_type: str = "local",
-    device_origin: str = "Workstation V100",
+    device_origin: str = "Workstation",
     description: Optional[str] = None,
     tech_stack: Optional[List[str]] = None,
     git_url: Optional[str] = None,

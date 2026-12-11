@@ -36,9 +36,7 @@ _active_paths: Optional[Tuple[str, str]] = None
 def find_vision_sidecar_paths() -> Tuple[Optional[str], Optional[str]]:
     """Individua modello GGUF + mmproj leggero per il Vision Sidecar."""
     candidates_dirs = [
-        Path(r"D:\Modelli\vision_sidecar"),
         PROJECT_ROOT / "models" / "vision_sidecar",
-        Path(r"D:\Modelli"),
     ]
     model_names = (
         "Qwen3-VL-2B-Instruct-Q4_K_M.gguf",

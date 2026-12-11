@@ -31,7 +31,7 @@ from qwen_omni_engine import (
 from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_configured_api_token
 
-logger = logging.getLogger("unsloth_phone")
+logger = logging.getLogger("omnilocal")
 router = APIRouter()
 
 @router.get("/api/voice/status")
@@ -226,7 +226,7 @@ async def api_qwen_omni_chat(
             raise HTTPException(status_code=503, detail=pick["note"])
         if st["state"] not in ("downloading", "loading"):
             await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager)
-        detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso..."
+        detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU in corso..."
         if pick["note"]:
             detail = f"{pick['note']} {detail}".strip()
         raise HTTPException(status_code=503, detail=detail)
@@ -347,7 +347,7 @@ async def _run_omni_ws_turn(
             return
         if st["state"] not in ("downloading", "loading"):
             await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager)
-        detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU V100 in corso..."
+        detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU in corso..."
         if pick["note"]:
             detail = f"{pick['note']} {detail}".strip()
         await websocket.send_json({"type": "error", "detail": detail})

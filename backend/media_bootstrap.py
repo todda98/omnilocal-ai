@@ -96,7 +96,7 @@ def detect_cuda_index_tag() -> Tuple[bool, str, str]:
         if m:
             major, minor = int(m.group(1)), int(m.group(2))
             ver_num = major * 10 + minor
-            # PyTorch cu128 rimuove sm_70 (Volta / Tesla V100): per CC < 7.5 usiamo cu126
+            # PyTorch cu128 rimuove sm_70 (GPU Volta, CC 7.0): per CC < 7.5 usiamo cu126
             if cc is not None and cc < 7.5:
                 tag = "cu126" if ver_num >= 126 else ("cu124" if ver_num >= 124 else "cu121")
                 return True, tag, f"CUDA {major}.{minor} (CC {cc}) -> PyTorch {tag}"

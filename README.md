@@ -103,7 +103,7 @@ flowchart TD
 - **On-Device WebGPU (`@mlc-ai/web-llm`) & Android Native Bridge:** Run compact chat models directly in the phone browser/WebView (`Android` & `Hybrid` modes), while Capacitor `MainActivity` exposes real device model and RAM telemetry.
 - **Installable PWA:** full web manifest (icons 192/512 + maskable) and a service worker that caches the app shell for instant loads — API calls are never intercepted, so the live LLM stream always stays fresh.
 - **Android completion notifications:** when the APK is backgrounded, finished image generations and chat answers raise a native notification (Capacitor LocalNotifications, permission asked at generation start).
-- **Optional API Token Lock:** Protect remote access with token authentication. Set the secret via `OMNILOCAL_API_TOKEN` (env) or `"api_token"` in `backend/config.json`; clients send it as `Authorization: Bearer <token>` or `X-OmniLocal-Token`. The web UI and the Android APK include a built-in *Token API* field (Settings → Server Connection); the Chrome extension has its own. Binding to a non-localhost host without a token is refused at startup unless `OMNILOCAL_INSECURE_LAN=1` is set explicitly.
+- **API Token Lock (auto al primo avvio):** on first run (missing `backend/config.json`) a strong API token is **auto-generated** and the local web UI picks it up automatically via a loopback-only endpoint (`/api/local-token`). You can also set the secret via `OMNILOCAL_API_TOKEN` (env) or `"api_token"` in `backend/config.json`; clients send it as `Authorization: Bearer <token>` or `X-OmniLocal-Token`. To connect a phone without typing anything, use **QR pairing** (Settings → QR pairing): it encodes server address + token. Binding to a non-localhost host without a token is refused at startup unless `OMNILOCAL_INSECURE_LAN=1` is set explicitly.
 
 ### 🔌 6. OpenAI-Compatible API Gateway
 - **Drop-in `/v1` endpoints:** `GET /v1/models` and `POST /v1/chat/completions` (streaming SSE and JSON) proxy to your active engine — local llama.cpp, Strata, or any external OpenAI-compatible provider. Point any OpenAI SDK app at `http://<host>:8000/v1` with your API token and it just works. Errors follow the OpenAI error envelope (`{"error": {message, type}}`).
@@ -144,7 +144,7 @@ export OMNILOCAL_API_TOKEN="your-secret-token"
 export MODELS_DIR="/path/to/your/models"
 ```
 
-> **Network guard:** binding to `0.0.0.0` (or any LAN/Tailscale IP) **without a token is refused at startup**. Set `OMNILOCAL_API_TOKEN` / `api_token`, or run local-only with `--host 127.0.0.1`. Temporary bypass on a trusted network: `OMNILOCAL_INSECURE_LAN=1`. Generate a strong token with `[guid]::NewGuid().ToString('N')` (PowerShell) or `openssl rand -hex 16`.
+> **Network guard:** binding to `0.0.0.0` (or any LAN/Tailscale IP) **without a token is refused at startup**. A fresh clone satisfies this automatically: the first run generates a strong token in `backend/config.json`. You can also set `OMNILOCAL_API_TOKEN` / `api_token` yourself, or run local-only with `--host 127.0.0.1`. Temporary bypass on a trusted network: `OMNILOCAL_INSECURE_LAN=1`. Generate a strong token with `[guid]::NewGuid().ToString('N')` (PowerShell) or `openssl rand -hex 16`.
 
 ### 2. Install Backend Dependencies & Launch
 **Windows (1-click):**
@@ -163,7 +163,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 ### 3. Open the App
 - **Desktop / Local Browser:** `http://127.0.0.1:8000`
-- **Phone (LAN or Tailscale):** `http://<your-lan-or-tailscale-ip>:8000` — download the APK from `http://<your-pc>:8000/api/download-apk`, then set the server address **and the same API token** in the app's settings.
+- **Phone (LAN or Tailscale):** `http://<your-lan-or-tailscale-ip>:8000` — download the APK from `http://<your-pc>:8000/api/download-apk`, then scan the **QR pairing** shown on the PC (Settings → QR pairing) to configure address + token in one step (or type them manually in the app's settings).
 - **HTTPS (for mobile WebGPU / Client Hints):** run `start_standalone.bat --https` (or `python backend/run_server.py --https`) when Tailscale MagicDNS certs are enabled.
 - On first launch, if `llama-server` or a `.gguf` model isn't already on your system, OmniLocal AI bootstraps them automatically.
 - **Tests:** `cd backend && pip install -r requirements-dev.txt && python -m pytest` (auth middleware, workspace sandbox, API round-trips).

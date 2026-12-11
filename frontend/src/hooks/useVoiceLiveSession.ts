@@ -643,7 +643,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         }
         setStatusNote(
           omniStatusRef.current?.message ||
-            `Caricamento ${chosenOmni} sulla Tesla V100 in corso (${omniStatusRef.current?.progress_pct || 0}%)...`,
+            `Caricamento ${chosenOmni} sulla GPU del server in corso (${omniStatusRef.current?.progress_pct || 0}%)...`,
         );
         if (!closedRef.current) {
           if (mutedRef.current) updatePhase('muted');

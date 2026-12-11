@@ -114,7 +114,7 @@ def _find_hf_snapshot_stats(
     if hf_home:
         search_dirs.append(Path(hf_home) / "hub")
     home = Path.home()
-    search_dirs.extend([home / ".cache" / "huggingface" / "hub", Path(r"D:\huggingface\hub"), Path(r"D:\AI_Model_GVHMR\models")])
+    search_dirs.append(home / ".cache" / "huggingface" / "hub")
 
     local_tr = find_local_checkpoint(local_tr_files, search_dirs) if local_tr_files else None
     local_te = find_local_checkpoint(local_te_files, search_dirs) if local_te_files else None

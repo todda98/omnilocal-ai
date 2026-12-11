@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -35,6 +35,25 @@ from server_core import (
 )
 
 router = APIRouter()
+
+@router.get("/api/local-token")
+def api_get_local_token(request: Request):
+    """Spec Fase 2: al primo avvio la web UI servita dal server stesso recupera
+    automaticamente il token API auto-generato. Rispond SOLO a chi si connette
+    dal loopback (127.0.0.1/::1): i client LAN/Tailscale non possono vederlo."""
+    host = (request.client.host if request.client else "") or ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="Endpoint consentito solo dal loopback del server.")
+    # Tutura anti-CSRF: un browser invia l'header Origin nelle fetch cross-origin;
+    # le richieste same-origin della web UI locale non lo includono (o includono
+    # la propria origine). Qualsiasi altra origine viene rifiutata.
+    origin = request.headers.get("origin", "")
+    if origin and not re.match(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$", origin, re.IGNORECASE):
+        raise HTTPException(status_code=403, detail="Origine non autorizzata per il token API.")
+    token = get_configured_api_token()
+    if not token:
+        raise HTTPException(status_code=404, detail="Nessun token API configurato sul server.")
+    return {"token": token}
 
 @router.get("/api/system/gpu")
 async def api_get_gpu_telemetry():

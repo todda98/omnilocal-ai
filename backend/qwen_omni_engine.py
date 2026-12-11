@@ -1,7 +1,7 @@
 """
 OmniLocal AI - Qwen2.5-Omni Voice Engine Manager
 Gestisce il sottoprocesso dedicato `qwen_omni_worker.py` in `engines/media_venv`,
-il coordinamento VRAM con `llama_manager` su Tesla V100 e la decodifica audio 16kHz via PyAV.
+il coordinamento VRAM con `llama_manager` su GPU del server e la decodifica audio 16kHz via PyAV.
 """
 
 from collections import deque
@@ -31,7 +31,7 @@ QWEN_OMNI_CATALOG: List[Dict[str, Any]] = [
         "name": "Qwen2.5-Omni 3B (Veloce)",
         "size_gb": 12.0,
         "vram_gb": 11.5,
-        "description": "Voce end-to-end ultra-rapida per chat vocale su Tesla V100.",
+        "description": "Voce end-to-end ultra-rapida per chat vocale su GPU del server.",
     },
     {
         "id": "Qwen/Qwen2.5-Omni-7B",
@@ -127,7 +127,6 @@ def _is_snapshot_downloaded(repo_id: str) -> bool:
     if hf_home:
         roots.append(Path(hf_home) / "hub" / folder / "snapshots")
     roots.extend([
-        Path(r"D:\huggingface\hub") / folder / "snapshots",
         Path.home() / ".cache" / "huggingface" / "hub" / folder / "snapshots",
     ])
     for snap_root in roots:
@@ -224,8 +223,6 @@ class QwenOmniManager:
             env = os.environ.copy()
             env["PYTHONUNBUFFERED"] = "1"
             env.setdefault("TQDM_DISABLE", "1")
-            if not env.get("HF_HOME") and os.path.isdir(r"D:\huggingface\hub"):
-                env["HF_HOME"] = r"D:\huggingface"
 
             self._stderr_tail.clear()
             proc = subprocess.Popen(
@@ -343,7 +340,7 @@ class QwenOmniManager:
             self._progress_pct = 15 if downloaded else 5
             self._error = None
             self._message = (
-                f"Preparazione {chosen} sulla Tesla V100..."
+                f"Preparazione {chosen} sulla GPU del server..."
                 if downloaded
                 else f"Avvio download {chosen} (~{'12 GB' if '3B' in chosen else '22 GB'}) su D:\\huggingface..."
             )

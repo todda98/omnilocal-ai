@@ -82,3 +82,7 @@ Thumbs.db
 .DS_Store
 agent-loop/runtime/
 agent-loop/inbox/
+
+# File runtime SQLite WAL (non versionare)
+*.db-wal
+*.db-shm

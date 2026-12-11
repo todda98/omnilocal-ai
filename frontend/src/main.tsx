@@ -2,10 +2,26 @@ import { StrictMode, Component, type ErrorInfo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
-import { installApiTokenFetch } from './lib/token'
+import { installApiTokenFetch, getApiToken, setApiToken } from './lib/token'
 import { I18nProvider } from './lib/i18n'
 
 installApiTokenFetch()
+
+// Spec Fase 2: al primo avvio la web UI servita dal server stesso recupera
+// automaticamente il token API auto-generato (endpoint /api/local-token,
+// visibile solo dal loopback del server). I client remoti usano il QR pairing.
+if (
+  !getApiToken() &&
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+) {
+  fetch('/api/local-token')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && typeof data.token === 'string' && data.token) setApiToken(data.token)
+    })
+    .catch(() => {})
+}
 
 // PWA: registra il service worker solo nelle build di produzione (dev usa il proxy Vite).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

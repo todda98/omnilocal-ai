@@ -12,9 +12,6 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
-# Imposta HF_HOME su D:\huggingface se presente per evitare di riempire C:\
-if not os.environ.get("HF_HOME") and os.path.isdir(r"D:\huggingface\hub"):
-    os.environ["HF_HOME"] = r"D:\huggingface"
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
@@ -97,7 +94,6 @@ def _resolve_cached_snapshot(repo_id: str) -> Optional[str]:
     if hf_home:
         candidates.append(Path(hf_home) / "hub" / folder_name / "snapshots")
     candidates.extend([
-        Path(r"D:\huggingface\hub") / folder_name / "snapshots",
         Path.home() / ".cache" / "huggingface" / "hub" / folder_name / "snapshots",
     ])
     for snap_root in candidates:
@@ -203,10 +199,10 @@ def main() -> None:
                     "event": "progress",
                     "req_id": req_id,
                     "progress_pct": 82,
-                    "message": f"Caricamento pesi Thinker-Talker {target_id} su Tesla V100...",
+                    "message": f"Caricamento pesi Thinker-Talker {target_id} su GPU del server...",
                 })
 
-                # Tesla V100 (Volta SM 7.0): usa FP16 nativo e SDPA direttamente su GPU 0 (no BF16 / FlashAttn2 / pipe tqdm)
+                # GPU del server (Volta SM 7.0): usa FP16 nativo e SDPA direttamente su GPU 0 (no BF16 / FlashAttn2 / pipe tqdm)
                 has_cuda = torch.cuda.is_available()
                 load_dtype = torch.float16 if has_cuda else torch.float32
                 model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
@@ -232,7 +228,7 @@ def main() -> None:
                     "ok": True,
                     "loaded": True,
                     "model_id": loaded_model_id,
-                    "message": f"{loaded_model_id} pronto sulla GPU V100.",
+                    "message": f"{loaded_model_id} pronto sulla GPU.",
                 })
                 continue
 
