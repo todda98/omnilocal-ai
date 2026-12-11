@@ -6,8 +6,10 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'http',
-    cleartext: true,
-    allowNavigation: ['*']
+    cleartext: true
+    // allowNavigation rimosso (spec Fase 1.2): la WebView naviga solo verso
+    // l'origine locale dell'app; i link esterni li intercetta MainActivity
+    // (shouldOverrideUrlLoading) e li apre nel browser di sistema.
   },
   plugins: {
     // CapacitorHttp DISABILITATO: intercettava fetch/XHR e li mandava sullo stack
