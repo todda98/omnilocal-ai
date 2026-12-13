@@ -198,6 +198,15 @@ def init_db():
             )
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_agent_interactions_created ON agent_interactions(created_at)")
+        # Memoria v2 Fase B (live trial, 2026-12-13): schema additivo + import
+        # idempotente dei ricordi v1. La tabella v1 resta la fonte del percorso
+        # principale; un errore shadow non deve impedire l'avvio.
+        try:
+            import memory_v2
+            memory_v2.ensure_memory_v2_schema(conn)
+            memory_v2.import_v1_memories(conn)
+        except Exception:
+            pass
         cursor.execute("""
             DELETE FROM agent_interactions
             WHERE from_agent NOT IN (SELECT id FROM custom_agents)
@@ -213,6 +222,9 @@ def init_db():
             "agent_mode": "off",
             "agent_access_level": "sandbox",
             "memory_enabled": "on",
+            "memory_v2_shadow": "on",
+            "memory_v2_live": "on",
+            "memory_v2_rerank_shadow": "on",
             "tts_voice": "edge:it-IT-IsabellaNeural",
             "voice_language": "it",
             "voice_engine": "pipeline",
@@ -691,11 +703,18 @@ def add_or_update_memory(
                 inter = len(new_tokens & old_tokens)
                 union = len(new_tokens | old_tokens)
                 jaccard = inter / max(1, union)
+                # Pair di nomi: sovrascrivibili solo se riguardano lo STESSO soggetto
+                # (nome utente vs nome utente, nome assistente vs nome assistente).
+                # Prima il fatto "L'assistente AI si chiama X" veniva cancellato dal
+                # salvataggio di "L'utente si chiama Y" (stessa categoria + "chiam").
+                new_is_bot = ("assistente" in norm_lower) or ("il tuo nome" in norm_lower)
+                ex_is_bot = ("assistente" in existing_text.lower()) or ("il tuo nome" in existing_text.lower())
                 is_name_pair = (
                     category == "identity"
                     and r["category"] == "identity"
                     and ("chiam" in norm_lower or "nome" in norm_lower)
                     and ("chiam" in existing_text.lower() or "nome" in existing_text.lower())
+                    and new_is_bot == ex_is_bot
                 )
                 is_proj_map = (
                     category == "project"
@@ -795,12 +814,27 @@ def list_memories_needing_embedding(target_model: str, limit: int = 100) -> List
         return [dict(r) for r in cursor.fetchall()]
 
 
+def _v2_mirror_hard_delete(conn, public_id: str) -> None:
+    """Fase E: rimuove anche lo specchio v2 (stesso public_id). Mai solleva."""
+    try:
+        if not public_id:
+            return
+        import memory_v2
+
+        memory_v2.delete_memory_v2(conn, str(public_id), hard=True, actor="mirror")
+    except Exception:
+        pass
+
+
 def delete_memory(memory_id: str) -> bool:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        deleted = cursor.rowcount > 0
         conn.commit()
-        return cursor.rowcount > 0
+        if deleted:
+            _v2_mirror_hard_delete(conn, memory_id)
+        return deleted
 
 
 def delete_memories_matching(query_text: str) -> int:
@@ -825,6 +859,8 @@ def delete_memories_matching(query_text: str) -> int:
         for mid in to_delete:
             cursor.execute("DELETE FROM memories WHERE id = ?", (mid,))
         conn.commit()
+        for mid in to_delete:
+            _v2_mirror_hard_delete(conn, mid)
         return len(to_delete)
 
 
@@ -832,14 +868,22 @@ def clear_memories(scope: Optional[str] = None, project_id: Optional[str] = None
     with get_connection() as conn:
         cursor = conn.cursor()
         if scope and project_id:
+            ids = [r[0] for r in cursor.execute(
+                "SELECT id FROM memories WHERE scope = ? AND project_id = ?", (scope, project_id)).fetchall()]
             cursor.execute("DELETE FROM memories WHERE scope = ? AND project_id = ?", (scope, project_id))
         elif scope:
+            ids = [r[0] for r in cursor.execute(
+                "SELECT id FROM memories WHERE scope = ?", (scope,)).fetchall()]
             cursor.execute("DELETE FROM memories WHERE scope = ?", (scope,))
         else:
+            ids = [r[0] for r in cursor.execute("SELECT id FROM memories").fetchall()]
             cursor.execute("DELETE FROM memories")
             cursor.execute("DELETE FROM conversation_summaries")
+        deleted = cursor.rowcount
         conn.commit()
-        return cursor.rowcount
+        for mid in ids:
+            _v2_mirror_hard_delete(conn, mid)
+        return deleted
 
 
 def upsert_conversation_summary(

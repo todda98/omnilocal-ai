@@ -1,5 +1,6 @@
 """Router: conversazioni, stream chat (LLM locale/API/Strata) e memorie persistenti."""
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -12,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+import database
 import llm_providers
 import memory_manager
 import pc_agent
@@ -109,6 +111,62 @@ def api_list_memories(q: str = "", scope: Optional[str] = None, project_id: Opti
         "count": len(mems),
         "vector_status": memory_manager.get_embedding_status(),
     }
+
+
+@router.get("/api/memories/v2/candidates")
+def api_list_v2_candidates(limit: int = 100):
+    """Fase E: ricordi v2 in attesa di revisione (candidate/rejected)."""
+    items = memory_manager.list_v2_candidates(limit=max(1, min(500, limit)))
+    return {"candidates": items, "count": len(items)}
+
+
+@router.get("/api/memories/v2/{public_id}/history")
+def api_v2_memory_history(public_id: str, limit: int = 100):
+    """Fase E: storia eventi di un ricordo v2."""
+    events = memory_manager.get_v2_history(public_id, limit=max(1, min(500, limit)))
+    return {"public_id": public_id, "events": events, "count": len(events)}
+
+
+class MemoryV2ExportRequest(BaseModel):
+    passphrase: Optional[str] = None
+
+
+class MemoryV2ImportRequest(BaseModel):
+    mode: str = "merge"  # merge | replace
+    passphrase: Optional[str] = None
+    data: Any = None  # payload export (dict) oppure stringa cifrata
+
+
+@router.post("/api/memories/v2/export")
+def api_export_v2(req: MemoryV2ExportRequest):
+    """Fase G: export completo della Memoria v2, cifrato se passphrase presente."""
+    import memory_v2
+
+    with database.get_connection() as conn:
+        payload = memory_v2.export_memory_v2(conn)
+    if (req.passphrase or "").strip():
+        return {"encrypted": True, "data": memory_v2.encrypt_export(payload, req.passphrase)}
+    return {"encrypted": False, "data": payload}
+
+
+@router.post("/api/memories/v2/import")
+def api_import_v2(req: MemoryV2ImportRequest):
+    """Fase G: import di un export v2 (merge per public_id, oppure replace totale)."""
+    import memory_v2
+
+    data = req.data
+    try:
+        if isinstance(data, str):
+            if not (req.passphrase or "").strip():
+                raise ValueError("Per importare un export cifrato serve la passphrase")
+            data = memory_v2.decrypt_export(data, req.passphrase)
+        if not isinstance(data, dict):
+            raise ValueError("Campo 'data' mancante o non valido")
+        with database.get_connection() as conn:
+            counts = memory_v2.import_memory_v2(conn, data, mode=(req.mode or "merge").strip().lower())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"success": True, "mode": req.mode, **counts}
 
 
 @router.post("/api/memories")
@@ -540,6 +598,19 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             )
             if mem_ctx:
                 final_system_prompt += mem_ctx
+        final_system_prompt += (
+            "\n\n[COMPRENSIONE DEI NOMI E FORMATTAZIONE]: "
+            "Se l'utente cita un nome approssimativo o con un numero sbagliato (esempio reale: "
+            "'teorema dei 3 carabinieri', che in realta' e' quello dei DUE carabinieri, detto del confronto), "
+            "non prenderlo alla lettera: riconosci il concetto noto piu' probabile, correggilo gentilmente "
+            "in una frase e rispondi nel merito. Se cerchi sul web perche' l'utente te lo chiede, usa la forma "
+            "canonica e i sinonimi noti del nome, non la frase letterale sbagliata dell'utente. "
+            "Matematica: usa LaTeX semplice e rado SOLO con $$...$$ su righe proprie; "
+            "NON usare la matematica inline con singoli $ perche' collide con gli importi in dollari "
+            "(scrivi gli importi come '75,66 $' o 'USD 75'). "
+            "Poche formule per risposta, ben spaziate, senza riquadri decorativi ne' costrutti eccessivi; "
+            "per i passaggi lunghi preferisci notazione testuale chiara (es. lim_{x->0} di x^2 sen(1/x) = 0)."
+        )
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
         if req.voice_mode:
@@ -647,6 +718,41 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 llm_messages.append({"role": "user", "content": user_payload_content})
         else:
             llm_messages.append({"role": "user", "content": enriched_user_message})
+
+        # --- TTS server-push (modalità vocale live): la sintesi avviene in
+        # background e l'audio viaggia dentro lo STESSO stream SSE della
+        # risposta, così il client non dipende da POST separati verso
+        # /api/voice/tts (su alcuni WebView mobile la preflight passa ma la
+        # POST non arriva mai: qui l'audio torna sulla connessione chat).
+        tts_push_enabled = bool(req.voice_mode)
+        tts_queue: asyncio.Queue = asyncio.Queue()
+        tts_tasks: List[asyncio.Task] = []
+        tts_voice_name: Optional[str] = None
+        tts_lang_code: Optional[str] = None
+        if tts_push_enabled:
+            _tts_cfg = get_settings()
+            tts_lang_code = voice_engine.normalize_language_code(
+                req.language or _tts_cfg.get("voice_language", "it")
+            )
+            tts_voice_name = (
+                _tts_cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(tts_lang_code)
+            ).strip()
+
+        def _spawn_tts_sentence(sentence: str) -> None:
+            async def _run() -> None:
+                try:
+                    wav = await asyncio.to_thread(
+                        voice_engine.synthesize_speech,
+                        sentence,
+                        1.05,
+                        tts_voice_name,
+                        tts_lang_code,
+                        None,
+                    )
+                    await tts_queue.put(("ok", base64.b64encode(wav).decode("ascii"), sentence))
+                except Exception as exc:  # noqa: BLE001
+                    await tts_queue.put(("err", str(exc), sentence))
+            tts_tasks.append(asyncio.create_task(_run()))
 
         try:
             if slash_meta and slash_meta.get("command") == "loop":
@@ -819,6 +925,21 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             else:
                 full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
 
+            if tts_push_enabled and full_text and not full_text.startswith("⚠️"):
+                # Sintesi SINGOLA dell'intera risposta: su questa GPU Qwen3-TTS
+                # ha RTF ~4 (sintetizza 4x più lenta del parlato), quindi la
+                # sintesi per-frase lasciava buchi di secondi tra le frasi e
+                # il cambio di stile tra chiamate. Un unico wav = audio
+                # continuativo e prosodia coerente dall'inizio alla fine.
+                _spawn_tts_sentence(full_text)
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Sintesi vocale della risposta in corso...'})}\n\n"
+                if tts_tasks:
+                    await asyncio.gather(*tts_tasks, return_exceptions=True)
+                while not tts_queue.empty():
+                    kind, payload, sent_text = tts_queue.get_nowait()
+                    if kind == "ok":
+                        yield f"data: {json.dumps({'type': 'tts', 'wav_b64': payload, 'text': sent_text})}\n\n"
+
             if response_telemetry is None:
                 dur_s = round(max(0.05, time.perf_counter() - stream_start_t), 2)
                 if non_agent_comp_tokens == 0:
@@ -854,7 +975,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         project_name=proj_name,
                         user_message=req.message,
                         assistant_message=full_text,
-                        server_url=llama_manager.server_url,
+                        server_url=llm_target["v1_url"],
+                        headers=llm_target.get("headers"),
                         model_id=model_id,
                     )
                 )

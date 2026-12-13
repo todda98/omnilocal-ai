@@ -142,6 +142,58 @@ def _compute_embedding_blob(text: str) -> Tuple[bytes, str]:
     return _fast_multilingual_vec(text).tobytes(), "numpy-hybrid-384"
 
 
+def _mirror_memory_v2(item: Dict[str, Any], confidence: float = 0.85,
+                      source_type: str = "explicit") -> None:
+    """Fase E: doppia scrittura del ricordo v1 appena salvato nella v2.
+
+    Stesso ``public_id`` dell'id v1, embedding E5 se disponibile (altrimenti
+    backfill pigro al primo uso live). Errori solo loggati: il salvataggio v1
+    e' gia' riuscito e non deve esserne compromesso.
+    """
+    try:
+        settings = database.get_settings() or {}
+        if (str(settings.get("memory_v2_shadow", "on")).lower() == "off"
+                and str(settings.get("memory_v2_live", "off")).lower() != "on"):
+            return
+        pid = str(item.get("id") or "")
+        if not pid or not (item.get("content") or "").strip():
+            return
+        import memory_v2
+
+        scope_type = "project" if (item.get("scope") == "project" and item.get("project_id")) else "global"
+        category = str(item.get("category") or "fact").lower()
+        with database.get_connection() as conn:
+            memory_v2.ensure_memory_v2_schema(conn)
+            existing = memory_v2.get_memory_v2(conn, pid)
+            if (existing
+                    and " ".join(str(existing.get("content") or "").split()) == " ".join(str(item["content"]).split())
+                    and int(existing.get("importance") or 3) == int(item.get("importance") or 3)
+                    and str(existing.get("keywords") or "") == str(item.get("keywords") or "")):
+                return
+            if existing:
+                memory_v2.delete_memory_v2(conn, pid, hard=True, actor="mirror")
+            memory_v2.create_memory_v2(
+                conn,
+                item["content"],
+                public_id=pid,
+                layer=memory_v2._layer_for_v1_category(category, scope_type),
+                category=category,
+                scope_type=scope_type,
+                project_id=item.get("project_id"),
+                keywords=item.get("keywords") or "",
+                importance=int(item.get("importance") or 3),
+                confidence=confidence,
+                status="active",
+                source_type=source_type,
+                source_conv_id=item.get("source_conv_id"),
+                embedder=_get_v2_embedder(),
+                actor="mirror",
+                deduplicate=False,
+            )
+    except Exception as e:
+        logger.warning("mirror v2 fallito (ignorato): %s", e)
+
+
 def store_memory(
     content: str,
     category: str = "fact",
@@ -150,11 +202,18 @@ def store_memory(
     keywords: str = "",
     importance: int = 3,
     source_conv_id: Optional[str] = None,
+    v2_confidence: float = 0.85,
+    v2_source_type: str = "explicit",
 ) -> Dict[str, Any]:
-    """Salva o aggiorna un ricordo calcolando subito il vettore semantico locale."""
+    """Salva o aggiorna un ricordo calcolando subito il vettore semantico locale.
+
+    Fase E: dopo il salvataggio v1, il ricordo viene specchiato nella v2
+    (stesso id) con confidenza/sorgente dichiarate dal chiamante: esplicito
+    dall'utente = 0.85/`explicit`, estratto automaticamente = 0.65/`inferred`.
+    """
     embed_input = f"{content} {keywords}".strip()
     emb_bytes, emb_tag = _compute_embedding_blob(embed_input)
-    return database.add_or_update_memory(
+    item = database.add_or_update_memory(
         content=content,
         category=category,
         scope=scope,
@@ -165,6 +224,51 @@ def store_memory(
         embedding=emb_bytes,
         embed_model=emb_tag,
     )
+    _mirror_memory_v2(item, confidence=v2_confidence, source_type=v2_source_type)
+    return item
+
+
+def list_v2_candidates(limit: int = 100) -> List[Dict[str, Any]]:
+    """Fase E (UI candidati): ricordi v2 in attesa (candidate/rejected)."""
+    import memory_v2
+
+    with database.get_connection() as conn:
+        memory_v2.ensure_memory_v2_schema(conn)
+        rows = conn.execute(
+            """
+            SELECT public_id, layer, category, scope_type, project_id, agent_id,
+                   subject, content, keywords, importance, confidence, status,
+                   source_type, source_conv_id, sensitivity, created_at, updated_at
+            FROM memory_items
+            WHERE status IN ('candidate', 'rejected')
+            ORDER BY updated_at DESC LIMIT ?
+            """,
+            (int(limit),),
+        ).fetchall()
+        out = []
+        for r in rows:
+            out.append({k: r[k] for k in r.keys()})
+        return out
+
+
+def get_v2_history(public_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+    """Fase E (storia): eventi di audit v2 per un ricordo."""
+    import memory_v2
+
+    with database.get_connection() as conn:
+        memory_v2.ensure_memory_v2_schema(conn)
+        item = memory_v2.get_memory_v2(conn, public_id)
+        if not item:
+            return []
+        rows = conn.execute(
+            """
+            SELECT e.event_type, e.actor, e.before_json, e.after_json, e.created_at
+            FROM memory_events e JOIN memory_items m ON m.id = e.memory_id
+            WHERE m.public_id = ? ORDER BY e.id DESC LIMIT ?
+            """,
+            (public_id, int(limit)),
+        ).fetchall()
+        return [{k: r[k] for k in r.keys()} for r in rows]
 
 
 def backfill_missing_embeddings(limit: int = 120) -> int:
@@ -467,6 +571,287 @@ def search_memories_semantic(
     return [m for _, m in scored[:limit]]
 
 
+_V2_EMBEDDER = None
+_V2_EMBEDDER_TRIED = False
+
+
+def _get_v2_embedder():
+    """Embedder E5 (cache locale, CPU) per la Memoria v2, caricato una sola volta.
+
+    Se sentence-transformers/torch o il modello in cache non sono disponibili,
+    ritorna None una sola volta (loggato): la ricerca v2 degrada a FTS-only.
+    """
+    global _V2_EMBEDDER, _V2_EMBEDDER_TRIED
+    if _V2_EMBEDDER is not None or _V2_EMBEDDER_TRIED:
+        return _V2_EMBEDDER
+    _V2_EMBEDDER_TRIED = True
+    try:
+        import memory_v2
+
+        emb = memory_v2.SentenceTransformerEmbedder(
+            device="cpu", dtype="float32", local_files_only=True,
+            revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
+        )
+        emb.encode_query("test")  # forza il caricamento ora: fail-fast
+        _V2_EMBEDDER = emb
+        logger.info("memory_v2 E5 embedder pronto (cpu, local_only)")
+    except Exception as e:
+        logger.warning("memory_v2 E5 non disponibile, degrado FTS-only: %s", e)
+        _V2_EMBEDDER = None
+    return _V2_EMBEDDER
+
+
+def _memory_v2_live_context(query: str, project_id: Optional[str] = None,
+                            web_focus: bool = False) -> Optional[str]:
+    """Contesto v2 primario (Fase B live). None -> il chiamante usa il v1.
+
+    Attivo solo con ``memory_v2_live=on``. Se la v2 non trova nulla o fallisce,
+    ritorna None: il fallback v1 garantisce che la chat non perda mai contesto
+    per colpa del trial. Ogni esito e' loggato come lo shadow.
+    """
+    try:
+        settings = database.get_settings() or {}
+        if str(settings.get("memory_v2_live", "off")).lower() != "on":
+            return None
+        import memory_v2
+
+        t0 = time.time()
+        emb = _get_v2_embedder()
+        with database.get_connection() as conn:
+            if emb is not None:
+                # Una tantum: embeddings E5 per i ricordi importati da v1
+                # (senza, il percorso vettoriale v2 non ha candidati).
+                try:
+                    memory_v2.backfill_memory_embeddings(conn, emb)
+                    conn.commit()
+                except Exception as be:
+                    logger.warning("memory_v2 backfill E5 fallito (ignorato): %s", be)
+            ctx = memory_v2.build_memory_context_v2(
+                conn, query, debug=True, mode="chat", project_id=project_id,
+                include_all_projects=True, record_access=False, embedder=emb,
+                top1_vector_threshold=0.81,
+            )
+        logger.info("memory_v2_live query=%r ms=%.1f ctx_chars=%d e5=%s",
+                    str(query)[:160], (time.time() - t0) * 1000, len(ctx), bool(emb))
+        _rerank_shadow_v2(query, project_id=project_id)  # Fase D: solo log, mai altera ctx
+        if not ctx:
+            return None
+        if not web_focus:
+            try:
+                summaries = database.list_recent_conversation_summaries(limit=5)
+            except Exception:
+                summaries = []
+            if summaries:
+                lines = ["Riassunto Sessioni Recenti (Altre Chat e Progetti):"]
+                for s in summaries:
+                    lines.append(f"- {s.get('title') or 'Chat'}: {s.get('summary')}")
+                ctx = ctx + "\n" + "\n".join(lines)
+        return ctx
+    except Exception as e:
+        logger.warning("memory_v2_live fallito, fallback v1: %s", e)
+        return None
+
+
+# Warm-up in background: il caricamento E5 (~20s la prima volta) non deve
+# ricadere sul primo turno chat dopo un riavvio.
+threading.Thread(target=_get_v2_embedder, daemon=True, name="v2-e5-warmup").start()
+
+
+_V2_RERANKER = None
+_V2_RERANKER_TRIED = False
+
+
+class _BgeRerankerScorer:
+    """Fase D: cross-encoder BGE locale (CPU), punteggi sigmoid come in A.3."""
+
+    def __init__(self, snapshot: str):
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        self._torch = torch
+        self._tok = AutoTokenizer.from_pretrained(snapshot, local_files_only=True)
+        self._model = AutoModelForSequenceClassification.from_pretrained(
+            snapshot, local_files_only=True).eval()
+
+    def score(self, query: str, texts: List[str]) -> List[float]:
+        torch = self._torch
+        pairs = [[query, t] for t in texts]
+        out: List[float] = []
+        with torch.no_grad():
+            for i in range(0, len(pairs), 16):
+                enc = self._tok(pairs[i:i + 16], padding=True, truncation=True,
+                                max_length=512, return_tensors="pt")
+                logits = self._model(**enc).logits.squeeze(-1)
+                probs = torch.sigmoid(logits).reshape(-1).tolist()
+                out.extend(float(x) for x in probs)
+        return out
+
+
+def _resolve_bge_snapshot() -> Optional[str]:
+    import glob
+
+    patterns = [
+        r"C:\Users\Matteo\memory_v2_bench\model_cache\models--BAAI--bge-reranker-v2-m3\snapshots\*",
+        os.path.expanduser("~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/*"),
+    ]
+    for pat in patterns:
+        for d in sorted(glob.glob(pat)):
+            if os.path.isfile(os.path.join(d, "config.json")):
+                return d
+    return None
+
+
+def _get_v2_reranker():
+    """Singleton pigro del reranker BGE; None (loggato una volta) se non disponibile."""
+    global _V2_RERANKER, _V2_RERANKER_TRIED
+    if _V2_RERANKER is not None or _V2_RERANKER_TRIED:
+        return _V2_RERANKER
+    _V2_RERANKER_TRIED = True
+    try:
+        snapshot = _resolve_bge_snapshot()
+        if not snapshot:
+            raise RuntimeError("snapshot BGE non trovato nelle cache locali")
+        _V2_RERANKER = _BgeRerankerScorer(snapshot)
+        logger.info("memory_v2 reranker BGE pronto (cpu, local_only): %s", snapshot)
+    except Exception as e:
+        logger.warning("memory_v2 reranker BGE non disponibile, shadow D spento: %s", e)
+        _V2_RERANKER = None
+    return _V2_RERANKER
+
+
+def _f2_shadow_decision(scored: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Decisione F2 (A.3) sui punteggi reranker: veto 0.1, rescue 0.0005.
+
+    ``scored`` = [{public_id, rr, admitted}]. Pure/testabile.
+    """
+    vetoed = [s["public_id"] for s in scored if s.get("admitted") and float(s.get("rr", 0.0)) < 0.1]
+    rescue_pool = [s for s in scored if not s.get("admitted") and float(s.get("rr", 0.0)) >= 0.0005]
+    rescue = max(rescue_pool, key=lambda s: float(s["rr"])) if rescue_pool else None
+    return {"vetoed": vetoed, "rescue": rescue}
+
+
+_RERANK_SHADOW_BUSY = False
+
+
+def _rerank_shadow_v2(query: str, project_id: Optional[str] = None) -> None:
+    """Wrapper asincrono dello shadow D: mai bloccare il turno chat.
+
+    BGE su CPU puo' impiegare secondi per turno (misurato fino a ~27s per
+    pool larghi su mappe lunghe): lo shadow gira in un thread daemon, al
+    massimo uno alla volta (gli altri turni saltano il log, non la chat).
+    """
+    global _RERANK_SHADOW_BUSY
+    if _RERANK_SHADOW_BUSY:
+        return
+    _RERANK_SHADOW_BUSY = True
+
+    def _run():
+        global _RERANK_SHADOW_BUSY
+        try:
+            _rerank_shadow_v2_inner(query, project_id=project_id)
+        finally:
+            _RERANK_SHADOW_BUSY = False
+
+    threading.Thread(target=_run, daemon=True, name="v2-rerank-shadow").start()
+
+
+def _rerank_shadow_v2_inner(query: str, project_id: Optional[str] = None) -> None:
+    """Fase D shadow: punteggia ammessi+pool allargato e logga la decisione F2.
+
+    Non altera mai il contesto: serve al confronto v1/v2/v2+reranker.
+    Disattivabile con ``memory_v2_rerank_shadow=off``.
+    """
+    try:
+        settings = database.get_settings() or {}
+        if str(settings.get("memory_v2_rerank_shadow", "on")).lower() == "off":
+            return
+        scorer = _get_v2_reranker()
+        if scorer is None:
+            return
+        import memory_v2
+
+        t0 = time.time()
+        emb = _get_v2_embedder()
+        with database.get_connection() as conn:
+            admitted = memory_v2.search_memory_v2(
+                conn, query, mode="chat", project_id=project_id,
+                include_all_projects=True, record_access=False, embedder=emb,
+                top1_vector_threshold=0.81)
+            wider = memory_v2.search_memory_v2(
+                conn, query, mode="chat", project_id=project_id,
+                include_all_projects=True, record_access=False, embedder=emb,
+                min_relevance=0.0, limit=20, token_budget=100000)
+        admitted_ids = {str(i.get("public_id") or i.get("id")) for i in admitted}
+        pool: Dict[str, Any] = {}
+        for it in list(admitted) + list(wider):
+            pid = str(it.get("public_id") or it.get("id") or "")
+            if pid and pid not in pool:
+                pool[pid] = it
+        if not pool:
+            logger.info("memory_v2_rerank_shadow query=%r n=0 ms=%.1f", str(query)[:160], (time.time() - t0) * 1000)
+            return
+        pool = dict(list(pool.items())[:12])  # tetto costo CPU: ammessi prima, poi pool
+        texts = [str(it.get("content") or "") for it in pool.values()]
+        scores = scorer.score(query, texts)
+        scored = [
+            {"public_id": pid, "rr": round(float(scores[i]), 4), "admitted": pid in admitted_ids}
+            for i, pid in enumerate(pool.keys())
+        ]
+        dec = _f2_shadow_decision(scored)
+        logger.info(
+            "memory_v2_rerank_shadow query=%r ms=%.1f vetoed=%s rescue=%s items=%s",
+            str(query)[:160], (time.time() - t0) * 1000, dec["vetoed"],
+            (dec["rescue"] or {}).get("public_id"), scored,
+        )
+    except Exception as e:
+        logger.warning("memory_v2_rerank_shadow fallito (ignorato): %s", e)
+
+
+# Warm-up in background anche per il reranker (caricamento ~1-2 GB, una tantum).
+threading.Thread(target=_get_v2_reranker, daemon=True, name="v2-rerank-warmup").start()
+
+
+def _shadow_memory_v2(query: str, project_id: Optional[str] = None) -> None:
+    """Fase B live-trial (2026-12-13): esegue la ricerca v2 in shadow e la logga.
+
+    Non altera il contesto v1 restituito dalla chat: serve al confronto sul
+    traffico reale (ricontrollo programmato). Disattivabile con la chiave
+    impostazione ``memory_v2_shadow=off`` (letta a ogni chiamata). Qualsiasi
+    errore viene solo loggato: il percorso v1 non deve risentirne.
+    """
+    try:
+        settings = database.get_settings() or {}
+        if str(settings.get("memory_v2_shadow", "on")).lower() == "off":
+            return
+        import memory_v2
+
+        t0 = time.time()
+        with database.get_connection() as conn:
+            items = memory_v2.search_memory_v2(
+                conn,
+                query,
+                mode="chat",
+                project_id=project_id,
+                include_all_projects=True,
+                record_access=False,
+            )
+        elapsed_ms = (time.time() - t0) * 1000
+        summary = [
+            {
+                "id": it.get("public_id") or it.get("id"),
+                "via": (it.get("admission") or {}).get("via"),
+                "content": str(it.get("content") or "")[:120],
+            }
+            for it in items
+        ]
+        logger.info(
+            "memory_v2_shadow query=%r n=%d ms=%.1f items=%s",
+            str(query)[:160], len(items), elapsed_ms, summary,
+        )
+    except Exception as e:  # shadow: mai propagare al percorso chat v1
+        logger.warning("memory_v2_shadow fallito (ignorato): %s", e)
+
+
 def build_memory_context(
     query: str,
     conv_id: Optional[str] = None,
@@ -480,7 +865,14 @@ def build_memory_context(
     1. Core Memory (identita', preferenze, regole permanenti)
     2. Top ricordi semanticamente pertinenti (bge-small-en-v1.5 + NumPy multilingua)
     3. Mappe architetturali dei progetti & riassunti delle sessioni recenti
+
+    Fase B live (2026-12-13): se ``memory_v2_live=on`` e la ricerca v2 trova
+    ricordi pertinenti, il contesto primario e' quello v2; in caso contrario
+    (vuoto, errore, flag off) si prosegue con il percorso v1 qui sotto.
     """
+    v2_ctx = _memory_v2_live_context(query, project_id=project_id, web_focus=web_focus)
+    if v2_ctx:
+        return v2_ctx
     all_memories = database.list_memories(limit=500, include_embeddings=True)
     summaries = [] if web_focus else database.list_recent_conversation_summaries(exclude_conv_id=conv_id, limit=max_summaries)
 
@@ -589,6 +981,7 @@ def build_memory_context(
             proj_lbl = f"Progetto '{s['project_name']}'" if s.get("project_name") else f"Chat '{s.get('title')}'"
             lines.append(f"  - {proj_lbl}: {s['summary']}")
 
+    _shadow_memory_v2(query, project_id=project_id)
     return "\n".join(lines)
 
 
@@ -608,6 +1001,7 @@ async def extract_and_store_memories_async(
     assistant_message: str,
     server_url: str,
     model_id: str,
+    headers: Optional[Dict[str, str]] = None,
 ):
     """
     Estrazione automatica asincrona stile Mem0 eseguita DOPO la fine dello streaming SSE.
@@ -652,6 +1046,7 @@ async def extract_and_store_memories_async(
         async with httpx.AsyncClient(timeout=45.0) as client:
             resp = await client.post(
                 f"{server_url}/v1/chat/completions",
+                headers=headers,
                 json={
                     "model": model_id or "local-model",
                     "messages": [
@@ -691,6 +1086,8 @@ async def extract_and_store_memories_async(
                 keywords=str(item.get("keywords") or ""),
                 importance=int(item.get("importance") or 3),
                 source_conv_id=conv_id,
+                v2_confidence=0.65,
+                v2_source_type="inferred",
             )
 
         summary = str(parsed.get("session_summary") or "").strip()
@@ -702,7 +1099,7 @@ async def extract_and_store_memories_async(
                 project_id=project_id,
             )
     except Exception as e:
-        logger.debug(f"Background memory extraction fallback: {e}")
+        logger.warning(f"Memoria v1: estrazione automatica fallita su {server_url}: {e}")
         if len(u_txt) >= 18 and not re.search(r"\b(btc|bitcoin|meteo|prezzo oggi)\b", u_txt.lower()):
             fallback_sum = f"Richiesta: {u_txt[:110].replace(chr(10), ' ')}"
             database.upsert_conversation_summary(
