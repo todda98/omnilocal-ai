@@ -8,9 +8,13 @@ esterno) nello stesso formato, in streaming SSE o non.
 Auth: header `Authorization: Bearer <token API>` (oppure X-OmniLocal-Token).
 Se nessun token e' configurato il gateway e' aperto, come le rotte /api/*.
 """
+import asyncio
+import base64
 import hmac
 import json
+import math
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -19,8 +23,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import llm_providers
+import media_engine
 from database import get_settings
 from llama_manager import llama_manager
+from media_engine import MEDIA_DIR, start_image_generation
+from media_tickets import create_media_ticket
 from server_core import get_configured_api_token
 
 router = APIRouter()
@@ -37,6 +44,32 @@ class _GVChatRequest(BaseModel):
     stream: bool = False
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
+
+
+class _GVImageRequest(BaseModel):
+    prompt: str = ""
+    model: Optional[str] = None
+    size: Optional[str] = "1024x1024"
+    n: int = 1
+    response_format: Optional[str] = "b64_json"
+    seed: Optional[int] = None
+    style: Optional[str] = None  # accettato per compatibilita', ignorato dal motore locale
+    quality: Optional[str] = None  # accettato per compatibilita', ignorato dal motore locale
+
+
+DEFAULT_IMAGE_MODEL = "FLUX.2-klein-9B"
+IMAGE_JOB_TIMEOUT_SEC = 600
+
+
+def _size_to_aspect(size: Optional[str]) -> str:
+    """Mappa una size OpenAI WxH al rapporto d'aspetto piu' vicino del motore media."""
+    ratios = {"1:1": 1.0, "16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 3, "3:4": 3 / 4}
+    try:
+        w_str, h_str = (size or "1024x1024").lower().split("x", 1)
+        ratio = int(w_str) / max(1, int(h_str))
+    except Exception:
+        return "1:1"
+    return min(ratios, key=lambda k: abs(math.log(ratio / ratios[k])))
 
 
 def _err(status: int, message: str, err_type: str, code: Optional[int] = None) -> JSONResponse:
@@ -77,7 +110,13 @@ def api_v1_models(request: Request):
                 "object": "model",
                 "created": int(time.time()),
                 "owned_by": "omnilocal",
-            }
+            },
+            {
+                "id": DEFAULT_IMAGE_MODEL,
+                "object": "model",
+                "created": int(time.time()),
+                "owned_by": "omnilocal",
+            },
         ],
     }
 
@@ -144,3 +183,81 @@ async def api_v1_chat_completions(request: Request):
                     yield f"{line}\n\n"
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+@router.post("/v1/images/generations")
+async def api_v1_images_generations(request: Request):
+    """Generazione immagini OpenAI-compatibile sul motore media locale.
+
+    Formato: POST {"prompt": ..., "model"?: ..., "size"?: "1024x1024",
+    "n"?: 1, "response_format"?: "b64_json"|"url", "seed"?: int}.
+    La generazione e' sincrona dal punto di vista del client: il job locale
+    viene avviato e atteso (polling interno) fino a completamento.
+    """
+    err = _auth_error_or_none(request)
+    if err:
+        return err
+    try:
+        body = await request.json()
+    except Exception:
+        return _err(400, "JSON body non valido", "invalid_request_error")
+    try:
+        req = _GVImageRequest.model_validate(body)
+    except Exception as e:
+        return _err(400, f"Parametri non validi: {e}", "invalid_request_error")
+    if not (req.prompt or "").strip():
+        return _err(400, "Il campo 'prompt' e' obbligatorio e non puo' essere vuoto", "invalid_request_error")
+    fmt = (req.response_format or "b64_json").strip().lower()
+    if fmt not in ("b64_json", "url"):
+        return _err(400, "response_format deve essere 'b64_json' o 'url'", "invalid_request_error")
+    n = max(1, min(4, int(req.n or 1)))
+    model_id = (req.model or "").strip()
+    if not model_id or model_id == "omnilocal-image":
+        model_id = DEFAULT_IMAGE_MODEL
+    aspect = _size_to_aspect(req.size)
+
+    data: List[Dict[str, Any]] = []
+    created = int(time.time())
+    for i in range(n):
+        res = await start_image_generation(
+            prompt=req.prompt.strip(),
+            model_id=model_id,
+            aspect_ratio=aspect,
+            seed=(req.seed + i) if req.seed is not None else None,
+        )
+        if not res.get("success"):
+            return _err(409, str(res.get("error") or "Motore media occupato: riprova tra poco."),
+                        "server_error", code="media_busy")
+        deadline = time.time() + IMAGE_JOB_TIMEOUT_SEC
+        while True:
+            job = media_engine.current_job or {}
+            status = job.get("status")
+            if status == "done" and job.get("result"):
+                break
+            if status == "error":
+                return _err(502, f"Generazione immagine fallita: {job.get('error') or job.get('message') or 'errore sconosciuto'}",
+                            "upstream_error")
+            if time.time() > deadline:
+                return _err(504, "Timeout generazione immagine (600s): controlla lo stato in OmniLocal.",
+                            "upstream_error")
+            await asyncio.sleep(2)
+
+        item = dict(job["result"])
+        entry: Dict[str, Any] = {"revised_prompt": req.prompt.strip()}
+        if fmt == "b64_json":
+            path = Path(MEDIA_DIR) / str(item.get("filename") or "")
+            if not path.is_file():
+                return _err(502, "File immagine generato non trovato sul disco.", "upstream_error")
+            entry["b64_json"] = base64.b64encode(path.read_bytes()).decode("ascii")
+        else:
+            url = str(item.get("url") or "")
+            try:
+                ticket = create_media_ticket(str(item.get("filename") or ""))["ticket"]
+                base = str(request.base_url).rstrip("/")
+                url = f"{base}/api/media/file/{item.get('filename')}?ticket={ticket}"
+            except Exception:
+                url = f"{str(request.base_url).rstrip('/')}/{url.lstrip('/')}" if url else url
+            entry["url"] = url
+        data.append(entry)
+
+    return {"created": created, "data": data}

@@ -5,6 +5,20 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [2.6.12] - 2026-12-13
+### 🧠 Memoria v2 attiva in produzione (Fasi B–G)
+- **Schema v2 additivo** nel DB live con import idempotente dei ricordi v1 (Fase B); la chat usa la v2 come percorso primario con fallback v1 (`memory_v2_live`, kill-switch) ed E5 locale (`intfloat/multilingual-e5-small`, cache locale) con slot top-1 a 0,81.
+- **Fase D (shadow):** reranker BGE locale che logga la decisione F2 (veto<0,1 / rescue) in thread asincrono, senza alterare le risposte (`memory_v2_rerank_shadow`).
+- **Fase E:** doppia scrittura v1→v2 a ogni salvataggio (confidenza esplicito/inferito, cancellazioni rispecchiate) + API candidati/storia (`/api/memories/v2/candidates`, `/{id}/history`).
+- **Fase F:** permessi di accesso in `search_memory_v2` (segreti mai, personali/sensibili mai agli agenti salvo opt-in, scope agente/progetto verificati).
+- **Fase G:** export/import v2 (`POST /api/memories/v2/export|import`), anche cifrato AES-GCM a passphrase.
+### 🖼️ Gateway immagini OpenAI-compatibile
+- **Nuovo endpoint** `POST /v1/images/generations` (`backend/routers/openai_gateway.py`): stesso token auth di `/v1/chat/completions`, formato OpenAI (`prompt`, `model`, `size`, `n` 1–4 sequenziale, `seed`, `response_format` `b64_json` (default) o `url`), generazione sincrona con polling interno sul job locale esistente (timeout 600s, errore OpenAI `media_busy` se il motore e' occupato). `/v1/models` ora annuncia anche il modello immagine locale.
+### 💬 Chat: nomi approssimativi, matematica e lettura vocale
+- Ricerca: alias noti normalizzati (es. "teorema dei 3 carabinieri" → "teorema del confronto dei due carabinieri"); prompt: correzione gentile dei nomi sbagliati e ricerca con forma canonica.
+- Rendering matematico KaTeX (`$$...$$`; la matematica inline con `$` e' disattivata per non confondersi con le valute) in messaggi e streaming.
+- Pulsante Ascolta: timeout/retry TTS con fallback Edge, playback HTMLAudio-first, formule lette in parole italiane (convertitore LaTeX→voce) ed emoji rimosse dal testo parlato.
+
 ## [2.6.11] - 2026-12-11
 ### 🗣️ Barge-in automatico (Fase 3): interrompi OmniLocal parlando
 

@@ -229,9 +229,11 @@ omnilocal-ai/
 - [x] **Live voice over WebSocket** (Phase 1: streaming audio in, token streaming + sentence TTS + manual barge-in in Phase 2)
 - [x] **VRAM-aware automatic Qwen-Omni model picking** with graceful fallback to pipeline voices
 - [x] **Hands-free barge-in** (microphone open while the assistant speaks, Phase 3, with opt-out toggle)
+- [x] **Qwen3-TTS natural speaking style** — end-to-end `instruct` wiring (TTS engine → voice pipeline → API), podcast-style default voice, fp16 zero-quantization; VoiceDesign pilot evaluated as optional upgrade (`voice_samples/vd_*.wav`)
 - [ ] **Quantized 3B (int8)** so end-to-end voice fits on smaller GPUs alongside other models (investigated: on 16 GB-RAM machines the int8 load exhausts system memory while another model is resident; the auto-fallback to Neural voices remains the safe path)
-- [ ] **OpenAI image generation gateway** (`/v1/images/generations`) & burst fallback
+- [x] **OpenAI image generation gateway** (`/v1/images/generations`, sync poll over the local media job engine, `b64_json`/`url` formats) & burst fallback (sequential `n`)
 - [ ] **Docker & Docker Compose** image for 1-command headless deployment
+- [ ] **Wear OS "agent body" companion (Samsung Watch)** — push-to-talk voice → STT → agents → spoken answers, with per-agent animated avatars (idle/listening/thinking/speaking); compact `/api/device/ask` endpoint (audio in → audio + transcript + agent action) for light clients (watch now, ESP32 round-screen orb later)
 
 ---
 
