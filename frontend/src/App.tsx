@@ -186,6 +186,8 @@ export default function App() {
     ensureActiveConversation,
     handleVoiceTurnComplete,
     handleSendMessage,
+    queuedMessages,
+    removeQueuedMessage,
     handleStopStreaming,
     handleRegenerate,
     handleEditMessage,
@@ -483,6 +485,8 @@ export default function App() {
             onToggleDictation={handleToggleDictation}
             onOpenVoiceLive={() => setVoiceLiveOpen(true)}
             onSendMessage={handleSendMessage}
+            queuedMessages={queuedMessages}
+            onRemoveQueuedMessage={removeQueuedMessage}
             onStopStreaming={handleStopStreaming}
             attachments={chatState.attachments}
             onAddFiles={chatState.addAttachments}

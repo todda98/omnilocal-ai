@@ -24,6 +24,8 @@ interface ChatComposerProps {
   onOpenVoiceLive: () => void;
   isStreaming: boolean;
   onSendMessage: (textToSend?: string) => void;
+  queuedMessages?: Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>;
+  onRemoveQueuedMessage?: (id: string) => void;
   onStopStreaming: () => void;
   attachments?: ChatAttachmentItem[];
   onAddFiles?: (files: FileList | File[]) => void;
@@ -54,6 +56,8 @@ export function ChatComposer({
   onOpenVoiceLive,
   isStreaming,
   onSendMessage,
+  queuedMessages = [],
+  onRemoveQueuedMessage,
   onStopStreaming,
   attachments = [],
   onAddFiles,
@@ -195,6 +199,35 @@ export function ChatComposer({
         }}
         className="w-full max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
       >
+        {queuedMessages.length > 0 && (
+          <div className="flex flex-col gap-1 pb-2 mb-1.5 border-b border-[#EFECE6]">
+            <div className="text-[10px] font-semibold tracking-wide text-zinc-400">
+              IN CODA — PARTE APPENA FINISCE LA RISPOSTA ATTUALE
+            </div>
+            {queuedMessages.map(q => (
+              <div
+                key={q.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-zinc-800 max-w-full"
+              >
+                <Send className="h-3 w-3 text-blue-600 shrink-0" />
+                <span className="truncate">{q.text || 'Allegati'}</span>
+                {q.attachments.length > 0 && (
+                  <span className="text-zinc-400 shrink-0">+{q.attachments.length} 📎</span>
+                )}
+                {onRemoveQueuedMessage && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveQueuedMessage(q.id)}
+                    className="text-zinc-400 hover:text-zinc-900 cursor-pointer shrink-0"
+                    title="Rimuovi dalla coda"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pb-2 mb-1.5 border-b border-[#EFECE6]">
             {attachments.map(att => (
@@ -412,14 +445,24 @@ export function ChatComposer({
             </button>
 
             {isStreaming ? (
-              <button
-                type="button"
-                onClick={onStopStreaming}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
-                title="Interrompi generazione"
-              >
-                <Square className="h-4 w-4" />
-              </button>
+              <>
+                <button
+                  type="submit"
+                  disabled={!inputText.trim() && attachments.length === 0}
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                  title={queuedMessages.length > 0 ? 'Invia altro messaggio in coda' : 'Invia: parte appena finisce la risposta attuale'}
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
+                  title="Interrompi generazione"
+                >
+                  <Square className="h-4 w-4" />
+                </button>
+              </>
             ) : (
               <button
                 type="submit"

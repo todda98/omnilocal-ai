@@ -62,6 +62,8 @@ interface ChatViewProps {
   onToggleDictation: () => void;
   onOpenVoiceLive: () => void;
   onSendMessage: (textToSend?: string) => void;
+  queuedMessages?: Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>;
+  onRemoveQueuedMessage?: (id: string) => void;
   onStopStreaming: () => void;
   attachments?: ChatAttachmentItem[];
   onAddFiles?: (files: FileList | File[]) => void;
@@ -125,6 +127,8 @@ export function ChatView(props: ChatViewProps) {
     onToggleDictation,
     onOpenVoiceLive,
     onSendMessage,
+    queuedMessages,
+    onRemoveQueuedMessage,
     onStopStreaming,
     attachments,
     onAddFiles,
@@ -572,6 +576,8 @@ export function ChatView(props: ChatViewProps) {
         onOpenVoiceLive={onOpenVoiceLive}
         isStreaming={isStreaming}
         onSendMessage={onSendMessage}
+        queuedMessages={queuedMessages}
+        onRemoveQueuedMessage={onRemoveQueuedMessage}
         onStopStreaming={onStopStreaming}
         attachments={attachments}
         onAddFiles={onAddFiles}

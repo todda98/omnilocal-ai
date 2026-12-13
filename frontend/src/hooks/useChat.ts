@@ -71,6 +71,12 @@ export function useChat(deps: {
   const [slashManualOpen, setSlashManualOpen] = useState(false);
   const [slashActiveIdx, setSlashActiveIdx] = useState(0);
   const [attachments, setAttachments] = useState<ChatAttachmentItem[]>([]);
+  // Messaggi inviati mentre il modello sta ancora generando: partono in
+  // automatico, in ordine, appena il turno corrente finisce.
+  const [queuedMessages, setQueuedMessages] = useState<
+    Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>
+  >([]);
+  const drainLockRef = useRef(false);
   const [extensionClip, setExtensionClip] = useState<ExtensionClipItem | null>(null);
   const [dismissedClipId, setDismissedClipId] = useState<string | null>(null);
 
@@ -333,10 +339,23 @@ export function useChat(deps: {
     fetchConversations();
   };
 
-  const handleSendMessage = async (textToSend?: string) => {
+  const handleSendMessage = async (textToSend?: string, attachmentsOverride?: ChatAttachmentItem[]) => {
     const rawTyped = (textToSend || inputText).trim();
-    const currentAttachments = textToSend ? [] : [...attachments];
-    if ((!rawTyped && currentAttachments.length === 0) || isStreaming) return;
+    const currentAttachments = attachmentsOverride ?? (textToSend ? [] : [...attachments]);
+    if (!rawTyped && currentAttachments.length === 0) return;
+    if (isStreaming) {
+      // Turno in corso: accoda invece di scartare il messaggio (l'utente puo'
+      // scrivere correzioni/integrazioni senza aspettare la fine).
+      setQueuedMessages(prev => [
+        ...prev,
+        { id: `q-${Date.now()}-${prev.length}`, text: rawTyped, attachments: currentAttachments },
+      ]);
+      if (!textToSend) {
+        setInputText('');
+        setAttachments([]);
+      }
+      return;
+    }
     const text = rawTyped || 'Analizza questi allegati.';
     const { autoVoiceReply: liveAutoVoice, chatTtsRef: liveChatTtsRef, setSpeakingMsgId: liveSetSpeakingMsgId } = voiceBridgeRef.current;
     if (liveAutoVoice) {
@@ -733,6 +752,25 @@ export function useChat(deps: {
     }
   };
 
+  const removeQueuedMessage = useCallback((id: string) => {
+    setQueuedMessages(prev => prev.filter(q => q.id !== id));
+  }, []);
+
+  // Drain della coda: appena un turno finisce, parte il messaggio accodato.
+  useEffect(() => {
+    if (isStreaming) {
+      drainLockRef.current = false;
+      return;
+    }
+    if (queuedMessages.length === 0 || !activeConvId || drainLockRef.current) return;
+    drainLockRef.current = true;
+    const [next, ...rest] = queuedMessages;
+    setQueuedMessages(rest);
+    void handleSendMessage(next.text, next.attachments);
+    // handleSendMessage si ricrea a ogni render: niente dipendenza da essa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStreaming, queuedMessages, activeConvId]);
+
   const handleStopStreaming = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -856,6 +894,8 @@ export function useChat(deps: {
     attachments,
     addAttachments,
     removeAttachment,
+    queuedMessages,
+    removeQueuedMessage,
     extensionClip,
     attachExtensionClip,
     dismissExtensionClip,
