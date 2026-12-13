@@ -167,6 +167,37 @@ input, textarea, [contenteditable="true"] {
 .dark .bg-zinc-100 { background-color: var(--ol-surface-2); }
 .dark .border-zinc-300 { border-color: var(--ol-border); }
 
+/* Testo markdown nel tema scuro: la typography usa variabili colore tema chiaro
+   (titoli/grassetto/code quasi invisibili su sfondo scuro). Le rioriento ai
+   token Obsidian, con override espliciti sugli elementi come rete di sicurezza. */
+.dark .prose {
+  --tw-prose-body: var(--ol-text);
+  --tw-prose-headings: var(--ol-text);
+  --tw-prose-lead: var(--ol-text-muted);
+  --tw-prose-links: #7FB0FF;
+  --tw-prose-bold: var(--ol-text);
+  --tw-prose-counters: var(--ol-text-faint);
+  --tw-prose-bullets: var(--ol-text-faint);
+  --tw-prose-hr: var(--ol-border);
+  --tw-prose-quotes: var(--ol-text);
+  --tw-prose-quote-borders: var(--ol-border-soft);
+  --tw-prose-captions: var(--ol-text-faint);
+  --tw-prose-code: #F2C07A;
+  --tw-prose-pre-code: #E8E6E1;
+  --tw-prose-pre-bg: #14181F;
+  --tw-prose-th-borders: var(--ol-border);
+  --tw-prose-td-borders: var(--ol-border-soft);
+}
+.dark .prose h1,
+.dark .prose h2,
+.dark .prose h3,
+.dark .prose h4,
+.dark .prose strong,
+.dark .prose b { color: var(--ol-text); }
+.dark .prose a { color: #7FB0FF; }
+.dark .prose code { color: #F2C07A; }
+.dark .prose blockquote { color: var(--ol-text-muted); }
+
 /* Tabelle markdown + scrollbar nel tema scuro */
 .dark .prose th,
 .dark .prose td { border-color: var(--ol-border); }
