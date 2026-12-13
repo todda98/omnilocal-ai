@@ -125,6 +125,18 @@ def clean_search_query(user_message: str) -> str:
         cleaned = updated
     cleaned = re.sub(r'[\?\.!]+$', '', cleaned).strip()
     cleaned = re.sub(r'\b(s0amr|s0arm|soamr|amr\s*s)[\-_]?100\b', 'SO-ARM100', cleaned, flags=re.IGNORECASE)
+    # Nomi noti citati con numero sbagliato dall'utente -> forma canonica cercabile
+    # (stesso principio della normalizzazione SO-ARM100 qui sopra).
+    cleaned = re.sub(
+        r'\bteorema\s+dei\s+(?:3|tre)\s+carabinieri\b',
+        'teorema del confronto dei due carabinieri limiti',
+        cleaned, flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r'\bteorema\s+dei\s+carabinieri\b',
+        'teorema del confronto dei due carabinieri limiti',
+        cleaned, flags=re.IGNORECASE,
+    )
     return cleaned or user_message
 
 

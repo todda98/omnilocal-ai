@@ -3,6 +3,8 @@ import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image 
 import ReactMarkdown from 'react-markdown';
 import { highlightCode } from '../lib/highlight';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import type { GlobalSettings, Message } from '../types';
 import { withApiToken } from '../lib/server';
 import { GeminiSparkle } from './GeminiSparkle';
@@ -73,7 +75,8 @@ export function MessageBubble({
         <div className="max-w-[85%] md:max-w-[75%] flex flex-col items-end gap-1">
           <div className="w-full rounded-3xl rounded-br-md px-5 py-3 text-[15px] leading-relaxed bg-[#18181B] text-white shadow-xs select-text prose prose-invert max-w-none [&_img]:max-h-56 [&_img]:rounded-xl [&_img]:mt-2">
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+              rehypePlugins={[rehypeKatex]}
               urlTransform={safeMarkdownUrlTransform}
               components={{
                 img({ src, alt }: any) {
@@ -156,7 +159,8 @@ export function MessageBubble({
 
             <div className="prose prose-zinc max-w-none break-words [overflow-wrap:anywhere] text-[15px] leading-7 text-zinc-900 select-text">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+                rehypePlugins={[rehypeKatex]}
                 urlTransform={safeMarkdownUrlTransform}
                 components={{
                   code({ inline, className, children, ...props }: any) {

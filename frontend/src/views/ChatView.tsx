@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, ShieldAlert, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import type { BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { GeminiSparkle } from '../components/GeminiSparkle';
@@ -527,7 +529,7 @@ export function ChatView(props: ChatViewProps) {
               )}
 
               <div className="prose prose-zinc max-w-none break-words [overflow-wrap:anywhere] text-[15px] leading-7 text-zinc-900 select-text">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                <ReactMarkdown remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]} rehypePlugins={[rehypeKatex]}>
                   {streamingContent}
                 </ReactMarkdown>
               </div>
