@@ -188,6 +188,13 @@ export default function App() {
     handleSendMessage,
     queuedMessages,
     removeQueuedMessage,
+    btwOpen,
+    setBtwOpen,
+    btwMessages,
+    btwStreamingContent,
+    btwStreaming,
+    sendBtwMessage,
+    stopBtwStreaming,
     handleStopStreaming,
     handleRegenerate,
     handleEditMessage,
@@ -487,6 +494,13 @@ export default function App() {
             onSendMessage={handleSendMessage}
             queuedMessages={queuedMessages}
             onRemoveQueuedMessage={removeQueuedMessage}
+            btwOpen={btwOpen}
+            setBtwOpen={setBtwOpen}
+            btwMessages={btwMessages}
+            btwStreamingContent={btwStreamingContent}
+            btwStreaming={btwStreaming}
+            onSendBtw={sendBtwMessage}
+            onStopBtw={stopBtwStreaming}
             onStopStreaming={handleStopStreaming}
             attachments={chatState.attachments}
             onAddFiles={chatState.addAttachments}

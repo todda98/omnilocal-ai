@@ -77,6 +77,16 @@ export function useChat(deps: {
     Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>
   >([]);
   const drainLockRef = useRef(false);
+
+  // Corsia /btw (stile Antigravity): domande a lato in parallelo alla chat
+  // principale, su una conversazione dedicata nascosta dalla sidebar.
+  // Il turno principale continua indisturbato: stream e stati separati.
+  const [btwOpen, setBtwOpen] = useState(false);
+  const [btwMessages, setBtwMessages] = useState<Message[]>([]);
+  const [btwStreamingContent, setBtwStreamingContent] = useState('');
+  const [btwStreaming, setBtwStreaming] = useState(false);
+  const btwConvIdRef = useRef<string | null>(null);
+  const btwAbortRef = useRef<AbortController | null>(null);
   const [extensionClip, setExtensionClip] = useState<ExtensionClipItem | null>(null);
   const [dismissedClipId, setDismissedClipId] = useState<string | null>(null);
 
@@ -194,9 +204,13 @@ export function useChat(deps: {
       const res = await fetch(getApi('/api/conversations'));
       if (res.ok) {
         const data = await res.json();
-        setConversations(data);
-        if (data.length > 0 && !activeConvId) {
-          loadConversation(data[0].id);
+        // Le conversazioni /btw sono corsie laterali: mai nella sidebar ne' auto-selezionate.
+        const visible = (Array.isArray(data) ? data : []).filter(
+          (c: Conversation) => !(c.title || '').startsWith('[BTW]'),
+        );
+        setConversations(visible);
+        if (visible.length > 0 && !activeConvId) {
+          loadConversation(visible[0].id);
         }
       }
     } catch (e) {
@@ -771,6 +785,81 @@ export function useChat(deps: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStreaming, queuedMessages, activeConvId]);
 
+  const sendBtwMessage = useCallback(async (rawText: string) => {
+    const text = (rawText || '').trim();
+    if (!text || btwStreaming) return;
+    setBtwOpen(true);
+    const model = getEffectiveChatModel();
+    if (!btwConvIdRef.current) {
+      try {
+        const conv = await createConversationApi(getApi, model, '[BTW] Domande a lato');
+        btwConvIdRef.current = conv.id;
+      } catch (err) {
+        console.error('Creazione conversazione /btw fallita:', err);
+        return;
+      }
+    }
+    const convId = btwConvIdRef.current;
+    setBtwMessages(prev => [
+      ...prev,
+      {
+        id: `btw-user-${Date.now()}`, conversation_id: convId, role: 'user',
+        content: text, created_at: new Date().toISOString(),
+      } as Message,
+    ]);
+    setBtwStreaming(true);
+    setBtwStreamingContent('');
+    const controller = new AbortController();
+    btwAbortRef.current = controller;
+    let finalContent = '';
+    try {
+      const response = await openChatStreamApi(getApi, convId, {
+        message: text,
+        model,
+        web_search: settings.web_search === 'on',
+        agent_mode: false,
+        agent_access_level: settings.agent_access_level || 'full',
+        reasoning_effort: settings.reasoning_effort,
+        voice_mode: false,
+        attachments: [],
+      }, controller.signal);
+      if (!response.ok || !response.body) throw new Error(`Errore HTTP ${response.status}`);
+      await consumeSseJsonStream<ChatSseEvent>(response, data => {
+        if (data.type === 'content') {
+          finalContent += data.delta;
+          setBtwStreamingContent(finalContent);
+        } else if (data.type === 'error') {
+          finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore.'}`;
+          setBtwStreamingContent(finalContent);
+        } else if (data.type === 'done') {
+          finalContent = data.content || finalContent;
+        }
+      });
+    } catch (err) {
+      if ((err as any)?.name !== 'AbortError') {
+        finalContent += (finalContent ? '\n\n' : '') + '⚠️ Errore di rete nella corsia /btw.';
+      }
+    } finally {
+      setBtwStreaming(false);
+      setBtwStreamingContent('');
+      btwAbortRef.current = null;
+      if (finalContent.trim()) {
+        setBtwMessages(prev => [
+          ...prev,
+          {
+            id: `btw-asst-${Date.now()}`, conversation_id: convId, role: 'assistant',
+            content: finalContent, created_at: new Date().toISOString(),
+          } as Message,
+        ]);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [btwStreaming, getApi, getEffectiveChatModel, settings.web_search, settings.agent_access_level, settings.reasoning_effort]);
+
+  const stopBtwStreaming = useCallback(() => {
+    btwAbortRef.current?.abort();
+  }, []);
+
   const handleStopStreaming = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -896,6 +985,13 @@ export function useChat(deps: {
     removeAttachment,
     queuedMessages,
     removeQueuedMessage,
+    btwOpen,
+    setBtwOpen,
+    btwMessages,
+    btwStreamingContent,
+    btwStreaming,
+    sendBtwMessage,
+    stopBtwStreaming,
     extensionClip,
     attachExtensionClip,
     dismissExtensionClip,

@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { AudioWaveform, FileDown, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
-import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, ServerStatus, SlashCommandSpec } from '../types';
+import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
@@ -26,6 +26,13 @@ interface ChatComposerProps {
   onSendMessage: (textToSend?: string) => void;
   queuedMessages?: Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>;
   onRemoveQueuedMessage?: (id: string) => void;
+  btwOpen?: boolean;
+  setBtwOpen?: (open: boolean) => void;
+  btwMessages?: Message[];
+  btwStreamingContent?: string;
+  btwStreaming?: boolean;
+  onSendBtw?: (text: string) => void;
+  onStopBtw?: () => void;
   onStopStreaming: () => void;
   attachments?: ChatAttachmentItem[];
   onAddFiles?: (files: FileList | File[]) => void;
@@ -58,6 +65,13 @@ export function ChatComposer({
   onSendMessage,
   queuedMessages = [],
   onRemoveQueuedMessage,
+  btwOpen = false,
+  setBtwOpen,
+  btwMessages = [],
+  btwStreamingContent = '',
+  btwStreaming = false,
+  onSendBtw,
+  onStopBtw,
   onStopStreaming,
   attachments = [],
   onAddFiles,
@@ -70,6 +84,20 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // "/btw <domanda>" manda nella corsia laterale parallela (stile Antigravity):
+  // la chat principale — anche se sta generando — non viene toccata.
+  const submitCurrent = () => {
+    const m = inputText.trim().match(/^\/btw\s+([\s\S]+)$/i);
+    if (m && onSendBtw) {
+      onSendBtw(m[1].trim());
+      setInputText('');
+      setSlashManualOpen(false);
+      return;
+    }
+    onSendMessage();
+  };
+  const lastBtwAnswer = [...btwMessages].reverse().find(m => m.role === 'assistant')?.content || '';
   return (
     <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
       {(() => {
@@ -188,7 +216,7 @@ export function ChatComposer({
         onSubmit={e => {
           e.preventDefault();
           setSlashManualOpen(false);
-          onSendMessage();
+          submitCurrent();
         }}
         onDragOver={e => e.preventDefault()}
         onDrop={e => {
@@ -199,6 +227,72 @@ export function ChatComposer({
         }}
         className="w-full max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
       >
+        {btwOpen && (
+          <div className="mb-2 rounded-2xl border border-violet-300 bg-violet-50 px-3 py-2">
+            <div className="flex items-center gap-2 pb-1.5">
+              <span className="text-[11px] font-semibold text-violet-700 tracking-wide">
+                DOMANDE A LATO · /btw
+              </span>
+              <span className="flex-1" />
+              {btwStreaming && onStopBtw && (
+                <button
+                  type="button"
+                  onClick={onStopBtw}
+                  className="inline-flex items-center gap-1 rounded-full bg-red-600 hover:bg-red-500 text-white text-[10px] font-semibold px-2 py-0.5 cursor-pointer"
+                  title="Ferma la risposta a lato"
+                >
+                  <Square className="h-3 w-3" /> Stop
+                </button>
+              )}
+              {lastBtwAnswer && (
+                <button
+                  type="button"
+                  onClick={() => setInputText(`${inputText.trim() ? `${inputText.trim()} ` : ''}[Da /btw: ${lastBtwAnswer.slice(0, 600)}] `)}
+                  className="rounded-full bg-white border border-violet-300 text-violet-700 text-[10px] font-semibold px-2 py-0.5 hover:bg-violet-100 cursor-pointer"
+                  title="Inserisce l'ultima risposta a lato nel messaggio principale"
+                >
+                  Porta nella chat principale
+                </button>
+              )}
+              {setBtwOpen && (
+                <button
+                  type="button"
+                  onClick={() => setBtwOpen(false)}
+                  className="text-zinc-400 hover:text-zinc-800 cursor-pointer"
+                  title="Chiudi pannello /btw"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="max-h-52 overflow-y-auto flex flex-col gap-1.5 pr-1">
+              {btwMessages.length === 0 && !btwStreamingContent && (
+                <div className="text-[11px] text-zinc-500">
+                  Scrivi <span className="font-mono font-semibold">/btw la tua domanda</span> e premi Invio:
+                  risponde qui in parallelo, senza toccare la chat principale.
+                </div>
+              )}
+              {btwMessages.map(m => (
+                <div
+                  key={m.id}
+                  className={`rounded-xl px-2.5 py-1.5 text-[12px] leading-snug whitespace-pre-wrap break-words ${
+                    m.role === 'user'
+                      ? 'bg-violet-700 text-white self-end max-w-[90%]'
+                      : 'bg-white border border-violet-200 text-zinc-800 self-start max-w-[95%]'
+                  }`}
+                >
+                  {m.content}
+                </div>
+              ))}
+              {btwStreamingContent && (
+                <div className="rounded-xl px-2.5 py-1.5 text-[12px] leading-snug whitespace-pre-wrap break-words bg-white border border-violet-200 text-zinc-800 self-start max-w-[95%]">
+                  {btwStreamingContent}
+                  <span className="text-violet-500"> ▍</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {queuedMessages.length > 0 && (
           <div className="flex flex-col gap-1 pb-2 mb-1.5 border-b border-[#EFECE6]">
             <div className="text-[10px] font-semibold tracking-wide text-zinc-400">
@@ -318,7 +412,7 @@ export function ChatComposer({
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               setSlashManualOpen(false);
-              onSendMessage();
+              submitCurrent();
             }
           }}
           placeholder={t('composerPlaceholder')}

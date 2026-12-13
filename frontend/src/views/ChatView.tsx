@@ -64,6 +64,13 @@ interface ChatViewProps {
   onSendMessage: (textToSend?: string) => void;
   queuedMessages?: Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>;
   onRemoveQueuedMessage?: (id: string) => void;
+  btwOpen?: boolean;
+  setBtwOpen?: (open: boolean) => void;
+  btwMessages?: Message[];
+  btwStreamingContent?: string;
+  btwStreaming?: boolean;
+  onSendBtw?: (text: string) => void;
+  onStopBtw?: () => void;
   onStopStreaming: () => void;
   attachments?: ChatAttachmentItem[];
   onAddFiles?: (files: FileList | File[]) => void;
@@ -129,6 +136,13 @@ export function ChatView(props: ChatViewProps) {
     onSendMessage,
     queuedMessages,
     onRemoveQueuedMessage,
+    btwOpen,
+    setBtwOpen,
+    btwMessages,
+    btwStreamingContent,
+    btwStreaming,
+    onSendBtw,
+    onStopBtw,
     onStopStreaming,
     attachments,
     onAddFiles,
@@ -578,6 +592,13 @@ export function ChatView(props: ChatViewProps) {
         onSendMessage={onSendMessage}
         queuedMessages={queuedMessages}
         onRemoveQueuedMessage={onRemoveQueuedMessage}
+        btwOpen={btwOpen}
+        setBtwOpen={setBtwOpen}
+        btwMessages={btwMessages}
+        btwStreamingContent={btwStreamingContent}
+        btwStreaming={btwStreaming}
+        onSendBtw={onSendBtw}
+        onStopBtw={onStopBtw}
         onStopStreaming={onStopStreaming}
         attachments={attachments}
         onAddFiles={onAddFiles}
