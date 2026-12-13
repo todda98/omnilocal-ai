@@ -291,7 +291,7 @@ public class MainActivity extends BridgeActivity {
                         runOnUiThread(() -> {
                             List<String> allowed = new ArrayList<>();
                             for (String resource : request.getResources()) {
-                                if (PermissionRequest.RESOURCE_RECORD_AUDIO.equals(resource)) {
+                                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
                                     if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
                                         == PackageManager.PERMISSION_GRANTED) {
                                         allowed.add(resource);

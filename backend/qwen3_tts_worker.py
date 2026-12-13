@@ -18,6 +18,9 @@ sys.stdout = sys.stderr
 
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+# Su Windows l'account del backend non ha il privilegio SeCreateSymbolicLink:
+# forza la copia dei blob invece dei symlink nel cache HF (WinError 1314).
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 if os.name == "nt":
     os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
@@ -33,7 +36,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-DEFAULT_QWEN3_REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+DEFAULT_QWEN3_REPO = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 
 
 def _emit(payload: Dict[str, Any]) -> None:
@@ -108,7 +111,7 @@ def main() -> None:
             "event": "progress",
             "req_id": req_id,
             "progress_pct": 15,
-            "message": f"Verifica / download {repo_id} (~4.5 GB) su D:\\huggingface...",
+            "message": f"Verifica / download {repo_id} su D:\\huggingface...",
         })
         snap = _resolve_cached_snapshot(repo_id)
         if not snap:
@@ -119,7 +122,7 @@ def main() -> None:
             "event": "progress",
             "req_id": req_id,
             "progress_pct": 70,
-            "message": "Caricamento Qwen3-TTS 1.7B CustomVoice su GPU del server...",
+            "message": "Caricamento Qwen3-TTS CustomVoice su GPU del server...",
         })
 
         import torch
@@ -156,7 +159,7 @@ def main() -> None:
             if op == "warmup":
                 repo = str(req.get("model_id") or DEFAULT_QWEN3_REPO).strip()
                 _ensure_loaded(repo, req_id=req_id)
-                _emit({"id": req_id, "ok": True, "loaded": True, "message": "Qwen3-TTS 1.7B pronto sulla GPU."})
+                _emit({"id": req_id, "ok": True, "loaded": True, "message": "Qwen3-TTS pronto sulla GPU."})
                 continue
 
             if op == "tts":

@@ -92,7 +92,9 @@ def detect_strata_instances() -> List[Dict[str, Any]]:
     native_by_port: Dict[int, Dict[str, Any]] = {}
     native_by_model: Dict[str, Dict[str, Any]] = {}
     if instances_dir.is_dir():
-        for jf in glob.glob(str(instances_dir / "*.json")):
+        # Ordine cronologico: il file più recente (chiave rigenerata da Strata)
+        # vince su quelli più vecchi, altrimenti una chiave stantia causa 401.
+        for jf in sorted(glob.glob(str(instances_dir / "*.json")), key=os.path.getmtime):
             try:
                 data = json.loads(Path(jf).read_text(encoding="utf-8", errors="ignore"))
                 port = int(data.get("port") or 0)

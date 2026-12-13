@@ -202,17 +202,38 @@ def main() -> None:
                     "message": f"Caricamento pesi Thinker-Talker {target_id} su GPU del server...",
                 })
 
-                # GPU del server (Volta SM 7.0): usa FP16 nativo e SDPA direttamente su GPU 0 (no BF16 / FlashAttn2 / pipe tqdm)
+                # GPU del server (Volta SM 7.0): FP16 nativo + SDPA su GPU 0 (no BF16 / FlashAttn2 / pipe tqdm).
+                # `quant` opzionale ("int8"/"int4"): quantizzazione bitsandbytes dei layer lineari,
+                # per far stare il Thinker-Talker nella VRAM libera insieme ad altri motori (es. Strata).
                 has_cuda = torch.cuda.is_available()
                 load_dtype = torch.float16 if has_cuda else torch.float32
-                model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
-                    local_snap,
-                    dtype=load_dtype,
-                    device_map={"": "cuda:0"} if has_cuda else None,
-                    low_cpu_mem_usage=True,
-                    attn_implementation="sdpa",
-                    local_files_only=True,
-                )
+                quant = str(req.get("quant") or "").strip().lower()
+                load_kwargs: Dict[str, Any] = {
+                    "device_map": {"": "cuda:0"} if has_cuda else None,
+                    "low_cpu_mem_usage": True,
+                    "attn_implementation": "sdpa",
+                    "local_files_only": True,
+                }
+                if quant in ("int8", "int4") and has_cuda:
+                    from transformers import BitsAndBytesConfig
+                    if quant == "int8":
+                        bnb_cfg = BitsAndBytesConfig(load_in_8bit=True)
+                    else:
+                        bnb_cfg = BitsAndBytesConfig(
+                            load_in_4bit=True,
+                            bnb_4bit_quant_type="nf4",
+                            bnb_4bit_compute_dtype=load_dtype,
+                        )
+                    load_kwargs["quantization_config"] = bnb_cfg
+                    _emit({
+                        "event": "progress",
+                        "req_id": req_id,
+                        "progress_pct": 84,
+                        "message": f"Caricamento pesi Thinker-Talker {target_id} con quantizzazione {quant} su GPU del server...",
+                    })
+                else:
+                    load_kwargs["dtype"] = load_dtype
+                model = Qwen2_5OmniForConditionalGeneration.from_pretrained(local_snap, **load_kwargs)
 
                 _emit({
                     "event": "progress",
@@ -228,6 +249,7 @@ def main() -> None:
                     "ok": True,
                     "loaded": True,
                     "model_id": loaded_model_id,
+                    "quant": quant if quant in ("int8", "int4") else "fp16",
                     "message": f"{loaded_model_id} pronto sulla GPU.",
                 })
                 continue

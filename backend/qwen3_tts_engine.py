@@ -19,7 +19,7 @@ from config import PROJECT_ROOT
 
 logger = logging.getLogger("omnilocal.qwen3_tts")
 
-QWEN3_TTS_REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+QWEN3_TTS_REPO = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 WORKER_SCRIPT = Path(__file__).resolve().parent / "qwen3_tts_worker.py"
 TTS_VENV_DIR = PROJECT_ROOT / "engines" / "tts_venv"
 
@@ -56,7 +56,7 @@ class Qwen3TtsManager:
         self._proc: Optional[subprocess.Popen] = None
         self._state: str = "idle"
         self._progress_pct: int = 0
-        self._message: str = "Qwen3-TTS 1.7B non caricato"
+        self._message: str = "Qwen3-TTS non caricato"
         self._error: Optional[str] = None
         self._stderr_tail: deque = deque(maxlen=50)
 
@@ -186,7 +186,7 @@ class Qwen3TtsManager:
             self._state = "loading" if dl else "downloading"
             self._progress_pct = 15 if dl else 5
             self._error = None
-            self._message = "Caricamento Qwen3-TTS 1.7B..." if dl else "Download Qwen3-TTS 1.7B (~4.5 GB)..."
+            self._message = "Caricamento Qwen3-TTS..." if dl else "Download Qwen3-TTS..."
 
         def _bg() -> None:
             try:
@@ -205,7 +205,7 @@ class Qwen3TtsManager:
                     self._state = "ready"
                     self._progress_pct = 100
                     self._error = None
-                    self._message = res.get("message") or "Qwen3-TTS 1.7B pronto."
+                    self._message = res.get("message") or "Qwen3-TTS pronto."
             except Exception as e:
                 logger.error(f"Errore warmup Qwen3-TTS: {e}")
                 with self._lock:
@@ -216,12 +216,13 @@ class Qwen3TtsManager:
         threading.Thread(target=_bg, daemon=True).start()
         return self.get_status()
 
-    def synthesize(self, text: str, speaker: str = "serena", language: str = "Italian") -> bytes:
+    def synthesize(self, text: str, speaker: str = "serena", language: str = "Italian", instruct: Optional[str] = None) -> bytes:
         res = self._send_request({
             "op": "tts",
             "text": text,
             "speaker": speaker or "serena",
             "language": language or "Italian",
+            "instruct": (instruct or "").strip(),
         })
         if res.get("error"):
             raise RuntimeError(res["error"])

@@ -76,14 +76,14 @@ EDGE_VOICES_CATALOG: List[Dict[str, str]] = [
 ]
 
 QWEN3_VOICES_CATALOG: List[Dict[str, str]] = [
-    {"id": "qwen3:serena", "name": "Serena · Qwen3", "label": "Serena · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:vivian", "name": "Vivian · Qwen3", "label": "Vivian · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:ryan", "name": "Ryan · Qwen3", "label": "Ryan · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:aiden", "name": "Aiden · Qwen3", "label": "Aiden · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:eric", "name": "Eric · Qwen3", "label": "Eric · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:dylan", "name": "Dylan · Qwen3", "label": "Dylan · Qwen3 1.7B (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:ono_anna", "name": "Anna · Qwen3", "label": "Anna · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
-    {"id": "qwen3:sohee", "name": "Sohee · Qwen3", "label": "Sohee · Qwen3 1.7B (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:serena", "name": "Serena · Qwen3", "label": "Serena · Qwen3 (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:vivian", "name": "Vivian · Qwen3", "label": "Vivian · Qwen3 (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:ryan", "name": "Ryan · Qwen3", "label": "Ryan · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:aiden", "name": "Aiden · Qwen3", "label": "Aiden · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:eric", "name": "Eric · Qwen3", "label": "Eric · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:dylan", "name": "Dylan · Qwen3", "label": "Dylan · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:ono_anna", "name": "Anna · Qwen3", "label": "Anna · Qwen3 (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:sohee", "name": "Sohee · Qwen3", "label": "Sohee · Qwen3 (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
 ]
 
 PIPER_VOICES_CATALOG: List[Dict[str, str]] = [
@@ -241,11 +241,19 @@ def _synthesize_piper_wav(text: str, piper_vid: str, speed: float = 1.05) -> byt
     return base64.b64decode(wav_b64) if wav_b64 else b""
 
 
+# Stile vocale predefinito per le voci Qwen3-TTS (scelto dall'utente: "stile podcast naturale")
+QWEN3_DEFAULT_INSTRUCT = (
+    "Parla in modo naturale e conversazionale, con un ritmo fluido, "
+    "pause naturali e una leggera enfasi, come il conduttore di un podcast."
+)
+
+
 def synthesize_speech(
     text: str,
     speed: float = 1.05,
     voice: Optional[str] = None,
     language: Optional[str] = None,
+    instruct: Optional[str] = None,
 ) -> bytes:
     clean = " ".join((text or "").strip().split())
     if not clean:
@@ -259,8 +267,9 @@ def synthesize_speech(
 
         speaker_name = chosen.split(":", 1)[1].strip() or "serena"
         qwen_lang = get_language_meta(lang_code)["qwen3_name"]
+        style = instruct if instruct is not None else QWEN3_DEFAULT_INSTRUCT
         try:
-            return qwen3_tts_manager.synthesize(clean[:1800], speaker=speaker_name, language=qwen_lang)
+            return qwen3_tts_manager.synthesize(clean[:1800], speaker=speaker_name, language=qwen_lang, instruct=style.strip() or None)
         except Exception as e:
             logger.warning(f"Qwen3-TTS non pronto o errore ({e}); fallback Edge Neural...")
             chosen = get_default_voice_for_language(lang_code)

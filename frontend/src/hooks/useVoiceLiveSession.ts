@@ -825,8 +825,9 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         throw new Error(`Errore LLM HTTP ${chatRes.status}`);
       }
 
-      let sentenceBuf = '';
       let fullReply = '';
+      let ttsEnqueuedCount = 0;
+      let serverTtsSeen = false;
       let fullReasoning = '';
       let finalTelemetry: any = null;
       let finalTools: any[] = [];
@@ -837,15 +838,16 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         } else if (ev.type === 'content' && ev.delta) {
           fullReply += ev.delta;
           setAssistantTranscript(fullReply);
-          sentenceBuf += ev.delta;
-
-          while (true) {
-            const match = sentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
-            if (!match) break;
-            const chunk = match[1];
-            sentenceBuf = sentenceBuf.slice(chunk.length);
-            if (!ttsMutedRef.current) {
-              ttsQueueRef.current?.enqueue(chunk);
+        } else if (ev.type === 'tts' && ev.wav_b64) {
+          // Audio spinto dal server dentro lo stream SSE: nessuna POST separata
+          // verso /api/voice/tts (su alcuni WebView mobili non arrivava mai).
+          serverTtsSeen = true;
+          if (!ttsMutedRef.current) {
+            try {
+              ttsQueueRef.current?.enqueueWavBytes(base64ToArrayBuffer(ev.wav_b64), ev.text);
+              ttsEnqueuedCount += 1;
+            } catch (e) {
+              console.warn('enqueue tts server-push fallito:', e);
             }
           }
         } else if (ev.type === 'status' && ev.message) {
@@ -860,9 +862,16 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         }
       });
 
-      if (sentenceBuf.trim() && !ttsMutedRef.current) {
-        ttsQueueRef.current?.enqueue(sentenceBuf.trim());
-        sentenceBuf = '';
+      // Safety net: se il server non ha spinto alcun audio (backend vecchio o
+      // sintesi fallita), ripiega sulla richiesta TTS classica col testo
+      // completo così il telefono non resta in silenzio.
+      if (!serverTtsSeen && !ttsMutedRef.current && ttsEnqueuedCount === 0 && fullReply.trim().length >= 2) {
+        try {
+          ttsQueueRef.current?.enqueue(fullReply.trim());
+          ttsEnqueuedCount += 1;
+        } catch (e) {
+          console.warn('enqueue safety-net fallito:', e);
+        }
       }
 
       streamFinishedRef.current = true;
@@ -1045,8 +1054,12 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
   const bargeCtxRef = useRef<AudioContext | null>(null);
   const bargeTimerRef = useRef<number | null>(null);
   const bargeHotRef = useRef(0);
-  const bargeEnabledRef = useRef(true);
-  const [bargeEnabled, setBargeEnabledState] = useState(true);
+  // Default OFF: su WebView mobile con vivavoce l'echoCancellation non è
+  // affidabile e la voce dell'assistente riaprirebbe il barge-in su se stessa
+  // (auto-interruzione dopo 1-2 parole). Il toggle nella modella resta per
+  // chi la vuole (es. desktop con cuffie).
+  const bargeEnabledRef = useRef(false);
+  const [bargeEnabled, setBargeEnabledState] = useState(false);
 
   const stopBargeMonitor = () => {
     if (bargeTimerRef.current !== null) {

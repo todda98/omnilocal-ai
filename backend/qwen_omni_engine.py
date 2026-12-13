@@ -31,6 +31,9 @@ QWEN_OMNI_CATALOG: List[Dict[str, Any]] = [
         "name": "Qwen2.5-Omni 3B (Veloce)",
         "size_gb": 12.0,
         "vram_gb": 11.5,
+        # int8 misurato con Strata residente: picco 8,9 GB (6,3 GB pesi + ~2,6 GB inferenza).
+        # int4 è una stima (non ancora misurato).
+        "quant_vram_gb": {"int8": 9.0, "int4": 7.5},
         "description": "Voce end-to-end ultra-rapida per chat vocale su GPU del server.",
     },
     {
@@ -38,6 +41,7 @@ QWEN_OMNI_CATALOG: List[Dict[str, Any]] = [
         "name": "Qwen2.5-Omni 7B (Qualità Pro)",
         "size_gb": 22.4,
         "vram_gb": 22.5,
+        "quant_vram_gb": {"int8": 13.0, "int4": 9.5},  # stime, non misurati
         "description": "Modello flagship Thinker-Talker multimodale nativo.",
     },
 ]
@@ -45,8 +49,8 @@ QWEN_OMNI_CATALOG: List[Dict[str, Any]] = [
 QWEN_OMNI_SPEAKERS: List[Dict[str, str]] = [
     {"id": "edge:it-IT-IsabellaNeural", "name": "Isabella · Neural (IT)", "gender": "F", "label": "Isabella · Neural (Italiano Naturale)"},
     {"id": "edge:it-IT-GiuseppeMultilingualNeural", "name": "Giuseppe · Neural (IT)", "gender": "M", "label": "Giuseppe · Neural (Italiano Naturale)"},
-    {"id": "qwen3:serena", "name": "Serena · Qwen3 (GPU)", "gender": "F", "label": "Serena · Qwen3-TTS 1.7B Locale"},
-    {"id": "qwen3:ryan", "name": "Ryan · Qwen3 (GPU)", "gender": "M", "label": "Ryan · Qwen3-TTS 1.7B Locale"},
+    {"id": "qwen3:serena", "name": "Serena · Qwen3 (GPU)", "gender": "F", "label": "Serena · Qwen3-TTS Locale"},
+    {"id": "qwen3:ryan", "name": "Ryan · Qwen3 (GPU)", "gender": "M", "label": "Ryan · Qwen3-TTS Locale"},
     {"id": "piper:it_IT-serena-high", "name": "Serena · Piper Offline", "gender": "F", "label": "Serena · Piper CPU Offline"},
     {"id": "Chelsie", "name": "Chelsie (EN Nativa)", "gender": "F", "label": "Chelsie (Voce Qwen Nativa · EN)"},
     {"id": "Ethan", "name": "Ethan (EN Nativo)", "gender": "M", "label": "Ethan (Voce Qwen Nativa · EN)"},
@@ -81,39 +85,76 @@ def omni_vram_requirement(model_id: str) -> float:
 
 
 def pick_omni_model(requested: str) -> Dict[str, Any]:
-    """Sceglie da solo il più grande Qwen-Omni che sta nella VRAM libera.
+    """Sceglie da solo il più grande Qwen-Omni (e la miglior quantizzazione) che sta nella VRAM libera.
 
-    Ritorna {"model": id_o_vuoto, "note": "", "free_gb": float_o_None}.
-    `model` vuoto significa che nessun modello ci sta: la `note` spiega
-    in italiano cosa fare (chiudere Strata o usare le voci Neurali).
+    Ritorna {"model": id_o_vuoto, "quant": ""|"int8"|"int4", "note": "", "free_gb": float_o_None}.
+    `model` vuoto significa che nessun modello ci sta in nessuna precisione: la `note`
+    spiega in italiano cosa fare (chiudere Strata o usare le voci Neural/Piper).
     """
     requested = (requested or "").strip() or "Qwen/Qwen2.5-Omni-3B"
     free = get_free_vram_gb()
     if free is None:
-        return {"model": requested, "note": "", "free_gb": None}
-    if free >= omni_vram_requirement(requested) + OMNI_VRAM_MARGIN_GB:
-        return {"model": requested, "note": "", "free_gb": free}
-    for cand in sorted(QWEN_OMNI_CATALOG, key=lambda e: -float(e.get("vram_gb", 0))):
-        if free >= float(cand.get("vram_gb", 99)) + OMNI_VRAM_MARGIN_GB:
-            return {
-                "model": cand["id"],
-                "note": (
-                    f"VRAM libera {free:.1f} GB: il modello richiesto non ci sta, "
-                    f"uso {cand['name']} automaticamente."
-                ),
-                "free_gb": free,
-            }
-    smallest = min(QWEN_OMNI_CATALOG, key=lambda e: float(e.get("vram_gb", 99)))
-    return {
-        "model": "",
-        "note": (
-            f"Memoria video insufficiente per Qwen-Omni: liberi {free:.1f} GB, "
-            f"{smallest['name']} ne richiede ~{float(smallest.get('vram_gb', 12)):.0f}. "
-            "Chiudi il modello locale di Strata per usarlo, oppure l'app userà "
-            "automaticamente le voci Neurali senza GPU."
-        ),
-        "free_gb": free,
-    }
+        return {"model": requested, "quant": "", "note": "", "free_gb": None}
+
+    quant_pref = ("int8", "int4")
+    # Il picco quantizzato è misurato (3B int8: 8,9 GB con Strata residente, 0,5 GB di scarto);
+    # uso un margine più stretto del fp16, altrimenti int8 non verrebbe mai scelto sulla GPU dell'utente.
+    quant_margin = 0.4
+
+    def _fit_quant(entry: Dict[str, Any]) -> Optional[str]:
+        # "" = fp16 pieno, "int8"/"int4" = quantizzato, None = non ci sta in nessuna precisione.
+        if free >= float(entry.get("vram_gb", 12.0)) + OMNI_VRAM_MARGIN_GB:
+            return ""
+        qv = entry.get("quant_vram_gb") or {}
+        for q in quant_pref:
+            need = qv.get(q)
+            if need is not None and free >= float(need) + quant_margin:
+                return q
+        return None
+
+    def _entry(mid: str) -> Optional[Dict[str, Any]]:
+        for e in QWEN_OMNI_CATALOG:
+            if e.get("id") == mid:
+                return e
+        return None
+
+    def _fit(mid: str) -> Optional[Dict[str, Any]]:
+        e = _entry(mid)
+        if e is None:
+            return None
+        q = _fit_quant(e)
+        return None if q is None else {"model": mid, "quant": q}
+
+    chosen = _fit(requested)
+    if chosen is None:
+        # Il richiesto non ci sta in nessuna precisione: ripiega sul più grande che ci sta.
+        for cand in sorted(QWEN_OMNI_CATALOG, key=lambda e: -float(e.get("vram_gb", 0))):
+            if cand.get("id") == requested:
+                continue
+            chosen = _fit(cand.get("id", ""))
+            if chosen is not None:
+                break
+    if chosen is None:
+        smallest = min(QWEN_OMNI_CATALOG, key=lambda e: float(e.get("vram_gb", 99)))
+        return {
+            "model": "",
+            "quant": "",
+            "note": (
+                f"Memoria video insufficiente per Qwen-Omni: liberi {free:.1f} GB, "
+                f"{smallest['name']} ne richiede ~{float(smallest.get('vram_gb', 12)):.0f} anche quantizzato. "
+                "Chiudi il modello locale di Strata per usarlo, oppure l'app userà "
+                "automaticamente le voci Neurali senza GPU."
+            ),
+            "free_gb": free,
+        }
+
+    note = ""
+    if chosen["quant"]:
+        note = (
+            f"Il modello non sta a precisione piena nella VRAM disponibile ({free:.1f} GB): "
+            f"sarà caricato con quantizzazione {chosen['quant']}."
+        )
+    return {"model": chosen["model"], "quant": chosen["quant"], "note": note, "free_gb": free}
 
 
 def is_model_downloaded(repo_id: str) -> bool:
@@ -196,6 +237,7 @@ class QwenOmniManager:
         self._message: str = "Qwen-Omni non caricato"
         self._error: Optional[str] = None
         self._active_model: Optional[str] = None
+        self._active_quant: str = ""  # "" = fp16, "int8"/"int4" = quantizzato
         self._stderr_tail: deque = deque(maxlen=60)
 
     def _cleanup_proc_unlocked(self) -> None:
@@ -317,6 +359,7 @@ class QwenOmniManager:
             "state": self._state,
             "loaded": bool(worker_alive and self._state == "ready" and self._active_model),
             "active_model": self._active_model,
+            "quant": self._active_quant,
             "progress_pct": self._progress_pct,
             "message": self._message,
             "error": self._error,
@@ -324,14 +367,23 @@ class QwenOmniManager:
             "speakers": QWEN_OMNI_SPEAKERS,
         }
 
-    def start_warmup(self, model_id: str = "Qwen/Qwen2.5-Omni-3B", llama_manager=None) -> Dict[str, Any]:
+    def start_warmup(self, model_id: str = "Qwen/Qwen2.5-Omni-3B", llama_manager=None, quant: str = "") -> Dict[str, Any]:
         valid_ids = {m["id"] for m in QWEN_OMNI_CATALOG}
         chosen = model_id if model_id in valid_ids else "Qwen/Qwen2.5-Omni-3B"
+        quant = (quant or "").strip().lower()
+        if quant not in ("", "int8", "int4"):
+            quant = ""
 
         with self._lock:
             if self._state in ("downloading", "loading"):
                 return self.get_status()
-            if self._state == "ready" and self._active_model == chosen and self._proc and self._proc.poll() is None:
+            if (
+                self._state == "ready"
+                and self._active_model == chosen
+                and self._active_quant == quant
+                and self._proc
+                and self._proc.poll() is None
+            ):
                 return self.get_status()
 
             downloaded = _is_snapshot_downloaded(chosen)
@@ -360,12 +412,14 @@ class QwenOmniManager:
                         if ev.get("message"):
                             self._message = str(ev["message"])
 
-                res = self._send_request({"op": "warmup", "model_id": chosen}, on_progress=_on_prog)
+                res = self._send_request({"op": "warmup", "model_id": chosen, "quant": quant}, on_progress=_on_prog)
                 if res.get("error"):
                     raise RuntimeError(res["error"])
 
+                loaded_quant = res.get("quant")
                 with self._lock:
                     self._active_model = res.get("model_id") or chosen
+                    self._active_quant = loaded_quant if loaded_quant in ("int8", "int4") else quant
                     self._state = "ready"
                     self._progress_pct = 100
                     self._error = None
@@ -385,6 +439,7 @@ class QwenOmniManager:
         with self._lock:
             self._cleanup_proc_unlocked()
             self._active_model = None
+            self._active_quant = ""
             self._state = "idle"
             self._progress_pct = 0
             self._error = None

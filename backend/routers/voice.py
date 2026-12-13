@@ -94,6 +94,7 @@ class TtsRequest(BaseModel):
     speed: float = 1.05
     voice: Optional[str] = None
     language: Optional[str] = None
+    instruct: Optional[str] = None
 
 
 @router.post("/api/voice/tts")
@@ -104,7 +105,7 @@ async def api_voice_tts(req: TtsRequest):
     lang = voice_engine.normalize_language_code(req.language or cfg.get("voice_language", "it"))
     chosen_voice = (req.voice or cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(lang)).strip()
     try:
-        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed, chosen_voice, lang)
+        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed, chosen_voice, lang, req.instruct)
         return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Errore sintesi vocale: {e}")
@@ -164,7 +165,7 @@ async def api_qwen_omni_warmup(model: Optional[str] = None):
     final_model = pick["model"]
     if model and final_model:
         save_settings({"omni_model": final_model})
-    res = await asyncio.to_thread(qwen_omni_manager.start_warmup, final_model, llama_manager)
+    res = await asyncio.to_thread(qwen_omni_manager.start_warmup, final_model, llama_manager, pick["quant"])
     if isinstance(res, dict) and pick["note"]:
         res = {**res, "auto_note": pick["note"]}
     return res
@@ -225,7 +226,7 @@ async def api_qwen_omni_chat(
         if not pick["model"]:
             raise HTTPException(status_code=503, detail=pick["note"])
         if st["state"] not in ("downloading", "loading"):
-            await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager)
+            await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager, pick["quant"])
         detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU in corso..."
         if pick["note"]:
             detail = f"{pick['note']} {detail}".strip()
@@ -346,7 +347,7 @@ async def _run_omni_ws_turn(
             await websocket.send_json({"type": "error", "detail": pick["note"]})
             return
         if st["state"] not in ("downloading", "loading"):
-            await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager)
+            await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager, pick["quant"])
         detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU in corso..."
         if pick["note"]:
             detail = f"{pick['note']} {detail}".strip()

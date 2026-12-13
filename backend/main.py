@@ -77,6 +77,8 @@ async def lifespan(_app: FastAPI):
             else:
                 asyncio.create_task(asyncio.to_thread(ensure_llama_server))
         else:
+            # Voce OFF di default: la GPU resta dedicata a Strata. Il modello vocale Omni si
+            # carica solo su richiesta (UI/modalità live), con attesa ~2-3 min la prima volta.
             logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
         memory_manager.startup_memory_services()
         # Fase 6: loop scheduler per agenti personalizzati (giornalieri/settimanali)
