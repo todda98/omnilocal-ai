@@ -40,17 +40,7 @@ def _validate_voice(voice: str) -> None:
     if not v:
         return
     import voice_engine
-    known = {
-        item["id"]
-        for cat in (
-            voice_engine.EDGE_VOICES_CATALOG,
-            voice_engine.QWEN3_VOICES_CATALOG,
-            voice_engine.PIPER_VOICES_CATALOG,
-            voice_engine.TARS_VOICES_CATALOG,
-        )
-        for item in cat
-    }
-    if v not in known:
+    if not voice_engine.is_known_voice_id(v):
         raise HTTPException(400, f"voce sconosciuta: {v}")
 
 

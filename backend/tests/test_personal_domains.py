@@ -113,7 +113,7 @@ def test_personas_and_licensing_endpoints(client, auth):
 def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     import memory_manager
 
-    # 1. Aggiorna profilo agente salute + verifica colore, nome proprio, voce e tag @nome
+    # 1. Aggiorna profilo agente salute + verifica colore, nome proprio, voce, avatar e tag @nome
     r_upd = client.put(
         "/api/personas/salute",
         headers=auth,
@@ -123,6 +123,7 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
             "prompt": "Controlla sempre TSH e ferritina nei miei referti.",
             "color": "rose",
             "voice": "qwen3:serena",
+            "avatar_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
         },
     )
     assert r_upd.status_code == 200
@@ -132,8 +133,26 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     assert "TSH e ferritina" in upd_p["prompt"]
     assert upd_p["color"] == "rose"
     assert upd_p["voice"] == "qwen3:serena"
+    assert upd_p["avatar_url"].startswith("data:image/png")
     assert upd_p["customized"] is True
     assert personas.detect_explicit_agent_mention("@chiara guarda questi valori") == "salute"
+
+    # 1b. Verifica gestione voci custom (VoiceDesign / Cloning store)
+    import voice_engine, io, wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes(b"\x00\x01" * 1200)
+    saved_v = voice_engine.save_custom_voice_wav("Coach Rock", buf.getvalue(), source="voicedesign", ref_text="Ciao")
+    assert saved_v["id"].startswith("clone:")
+    assert voice_engine.is_known_voice_id(saved_v["id"]) is True
+    r_cv = client.get("/api/voice/custom-voices", headers=auth)
+    assert r_cv.status_code == 200
+    assert any(v["id"] == saved_v["id"] for v in r_cv.json()["voices"])
+    r_cv_del = client.delete(f"/api/voice/custom-voices/{saved_v['id']}", headers=auth)
+    assert r_cv_del.status_code == 200 and r_cv_del.json()["deleted"] is True
 
     # 2. Migliora prompt (via LLM locale attivo o fallback template)
     r_imp = client.post(

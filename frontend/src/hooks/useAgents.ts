@@ -331,6 +331,7 @@ export function useAgents(getApi: ApiUrlResolver) {
     interactions,
     fetchInteractions,
     voiceOptions,
+    fetchVoices,
     speakingMsgId,
     speakMessage,
   };

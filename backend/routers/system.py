@@ -70,6 +70,7 @@ class PersonaUpdateRequest(BaseModel):
     local_only: Optional[bool] = None
     color: Optional[str] = Field(None, max_length=24)
     voice: Optional[str] = Field(None, max_length=120)
+    avatar_url: Optional[str] = Field(None, max_length=350000)
 
 
 class ImprovePromptRequest(BaseModel):
@@ -202,9 +203,11 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
     voice_clean = req.voice.strip() if req.voice is not None else None
     if voice_clean:
         import voice_engine
-        known_voices = {v["id"] for v in voice_engine.list_available_voices()}
-        if voice_clean not in known_voices:
+        if not voice_engine.is_known_voice_id(voice_clean):
             raise HTTPException(status_code=400, detail=f"Voce sconosciuta: {voice_clean}")
+    avatar_clean = req.avatar_url.strip() if req.avatar_url is not None else None
+    if avatar_clean and not (avatar_clean.startswith("data:image/") or avatar_clean.startswith("/") or avatar_clean.startswith("http://") or avatar_clean.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Avatar non valido (usa immagine data:image o URL).")
     database.upsert_persona_override(
         pid,
         label=req.label.strip() if req.label is not None else None,
@@ -213,6 +216,7 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
         local_only=req.local_only,
         color=color,
         voice=voice_clean,
+        avatar_url=avatar_clean,
     )
     return {
         "persona": personas_mod.get_persona_profile(pid),

@@ -415,6 +415,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         "domain": active_domain,
         "color": active_profile.get("color") or "zinc",
         "voice": str(active_profile.get("voice") or ""),
+        "avatar_url": str(active_profile.get("avatar_url") or ""),
         "local_only": bool(active_profile.get("local_only")),
         "handoff": bool(handoff_reason),
         "handoff_reason": handoff_reason or "",

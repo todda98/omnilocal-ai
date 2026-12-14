@@ -19,7 +19,9 @@ from config import PROJECT_ROOT
 
 logger = logging.getLogger("omnilocal.qwen3_tts")
 
-QWEN3_TTS_REPO = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+QWEN3_TTS_REPO = os.environ.get("OMNILOCAL_QWEN3_CUSTOM_REPO", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
+QWEN3_VOICE_DESIGN_REPO = os.environ.get("OMNILOCAL_QWEN3_DESIGN_REPO", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign")
+QWEN3_VOICE_CLONE_REPO = os.environ.get("OMNILOCAL_QWEN3_BASE_REPO", "Qwen/Qwen3-TTS-12Hz-0.6B-Base")
 WORKER_SCRIPT = Path(__file__).resolve().parent / "qwen3_tts_worker.py"
 TTS_VENV_DIR = PROJECT_ROOT / "engines" / "tts_venv"
 
@@ -29,8 +31,8 @@ def get_tts_venv_python() -> Optional[str]:
     return str(cand) if cand.is_file() else None
 
 
-def is_qwen3_model_downloaded() -> bool:
-    folder = f"models--{QWEN3_TTS_REPO.replace('/', '--')}"
+def is_qwen3_model_downloaded(repo_id: str = QWEN3_TTS_REPO) -> bool:
+    folder = f"models--{repo_id.replace('/', '--')}"
     roots: List[Path] = []
     hf_home = os.environ.get("HF_HOME", "").strip()
     if hf_home:
@@ -219,10 +221,52 @@ class Qwen3TtsManager:
     def synthesize(self, text: str, speaker: str = "serena", language: str = "Italian", instruct: Optional[str] = None) -> bytes:
         res = self._send_request({
             "op": "tts",
+            "model_id": QWEN3_TTS_REPO,
             "text": text,
             "speaker": speaker or "serena",
             "language": language or "Italian",
             "instruct": (instruct or "").strip(),
+        })
+        if res.get("error"):
+            raise RuntimeError(res["error"])
+        with self._lock:
+            self._state = "ready"
+            self._progress_pct = 100
+            self._error = None
+        wav_b64 = res.get("wav_b64") or ""
+        return base64.b64decode(wav_b64) if wav_b64 else b""
+
+    def synthesize_design(self, text: str, instruct: str, language: str = "Italian") -> bytes:
+        res = self._send_request({
+            "op": "design",
+            "model_id": QWEN3_VOICE_DESIGN_REPO,
+            "text": text,
+            "instruct": (instruct or "").strip(),
+            "language": language or "Italian",
+        })
+        if res.get("error"):
+            raise RuntimeError(res["error"])
+        with self._lock:
+            self._state = "ready"
+            self._progress_pct = 100
+            self._error = None
+        wav_b64 = res.get("wav_b64") or ""
+        return base64.b64decode(wav_b64) if wav_b64 else b""
+
+    def synthesize_clone(
+        self,
+        text: str,
+        ref_audio_path: str,
+        ref_text: str = "",
+        language: str = "Italian",
+    ) -> bytes:
+        res = self._send_request({
+            "op": "clone",
+            "model_id": QWEN3_VOICE_CLONE_REPO,
+            "text": text,
+            "ref_audio_path": ref_audio_path,
+            "ref_text": (ref_text or "").strip(),
+            "language": language or "Italian",
         })
         if res.get("error"):
             raise RuntimeError(res["error"])

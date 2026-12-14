@@ -157,13 +157,18 @@ def init_db():
                 local_only INTEGER,
                 color TEXT,
                 voice TEXT DEFAULT '',
+                avatar_url TEXT DEFAULT '',
                 updated_at TEXT NOT NULL
             )
         """)
-        try:
-            cursor.execute("ALTER TABLE persona_profiles ADD COLUMN voice TEXT DEFAULT ''")
-        except Exception:
-            pass
+        for col_sql in (
+            "ALTER TABLE persona_profiles ADD COLUMN voice TEXT DEFAULT ''",
+            "ALTER TABLE persona_profiles ADD COLUMN avatar_url TEXT DEFAULT ''",
+        ):
+            try:
+                cursor.execute(col_sql)
+            except Exception:
+                pass
         # Fase 6: agenti personalizzati (nome, scopo, task ricorrenti) + storico esecuzioni
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS custom_agents (
@@ -1215,7 +1220,7 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
     try:
         with get_connection() as conn:
             rows = conn.execute(
-                "SELECT id, label, description, prompt, local_only, color, voice, updated_at FROM persona_profiles"
+                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, updated_at FROM persona_profiles"
             ).fetchall()
             out: Dict[str, Dict[str, Any]] = {}
             for r in rows:
@@ -1223,6 +1228,7 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
                 if d.get("local_only") is not None:
                     d["local_only"] = bool(d["local_only"])
                 d["voice"] = str(d.get("voice") or "")
+                d["avatar_url"] = str(d.get("avatar_url") or "")
                 out[str(d["id"])] = d
             return out
     except Exception:
@@ -1238,13 +1244,14 @@ def upsert_persona_override(
     local_only: Optional[bool] = None,
     color: Optional[str] = None,
     voice: Optional[str] = None,
+    avatar_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Salva o aggiorna la configurazione personalizzata di un profilo agente."""
     pid = (persona_id or "default").strip().lower()
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         existing_row = conn.execute(
-            "SELECT id, label, description, prompt, local_only, color, voice FROM persona_profiles WHERE id = ?",
+            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url FROM persona_profiles WHERE id = ?",
             (pid,),
         ).fetchone()
         cur = dict(existing_row) if existing_row else {}
@@ -1258,10 +1265,11 @@ def upsert_persona_override(
         )
         next_color = color if color is not None else cur.get("color")
         next_voice = voice if voice is not None else (cur.get("voice") or "")
+        next_avatar = avatar_url if avatar_url is not None else (cur.get("avatar_url") or "")
         conn.execute(
             """
-            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 label = excluded.label,
                 description = excluded.description,
@@ -1269,9 +1277,10 @@ def upsert_persona_override(
                 local_only = excluded.local_only,
                 color = excluded.color,
                 voice = excluded.voice,
+                avatar_url = excluded.avatar_url,
                 updated_at = excluded.updated_at
             """,
-            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, now),
+            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, now),
         )
         conn.commit()
     return {
@@ -1282,6 +1291,7 @@ def upsert_persona_override(
         "local_only": bool(next_local) if next_local is not None else None,
         "color": next_color,
         "voice": next_voice,
+        "avatar_url": next_avatar,
         "updated_at": now,
     }
 

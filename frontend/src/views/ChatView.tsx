@@ -458,7 +458,11 @@ export function ChatView(props: ChatViewProps) {
                 return (
                   <div className="mb-2 flex items-center gap-1.5 flex-wrap">
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${stTheme.badge}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${stTheme.swatch}`} />
+                      {streamingAgentMeta.avatar_url ? (
+                        <img src={streamingAgentMeta.avatar_url} alt={streamingAgentMeta.label} className="h-4 w-4 rounded-full object-cover shrink-0" />
+                      ) : (
+                        <span className={`h-1.5 w-1.5 rounded-full ${stTheme.swatch}`} />
+                      )}
                       {streamingAgentMeta.local_only ? <Lock className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0" />}
                       <span>{streamingAgentMeta.label}</span>
                     </span>

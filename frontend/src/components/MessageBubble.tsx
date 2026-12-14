@@ -134,7 +134,11 @@ export function MessageBubble({
               return (
                 <div className="mb-2 flex items-center gap-1.5 flex-wrap">
                   <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${theme.badge}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${theme.swatch}`} />
+                    {msg.agent_meta.avatar_url ? (
+                      <img src={msg.agent_meta.avatar_url} alt={msg.agent_meta.label} className="h-4 w-4 rounded-full object-cover shrink-0" />
+                    ) : (
+                      <span className={`h-1.5 w-1.5 rounded-full ${theme.swatch}`} />
+                    )}
                     {msg.agent_meta.local_only ? <Lock className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0" />}
                     <span>{msg.agent_meta.label}</span>
                   </span>

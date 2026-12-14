@@ -230,6 +230,7 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
         "tier": tier,
         "color": color,
         "voice": str(ov.get("voice") or data.get("voice") or ""),
+        "avatar_url": str(ov.get("avatar_url") or data.get("avatar_url") or ""),
         "unlocked": licensing.is_feature_unlocked(f"domain:{pid}", tier=tier),
         "description": str(ov["description"]) if ov.get("description") is not None else str(data.get("description") or ""),
         "prompt": str(ov["prompt"]) if ov.get("prompt") is not None else str(data.get("prompt") or ""),

@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-DEFAULT_QWEN3_REPO = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+DEFAULT_QWEN3_REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 
 
 def _emit(payload: Dict[str, Any]) -> None:
@@ -83,17 +83,37 @@ def _encode_wav_b64(wav_arr: np.ndarray, sample_rate: int) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def _load_wav_tuple(wav_path: str):
+    """Carica un WAV PCM senza dipendere da sox/torchaudio esterni."""
+    with wave.open(wav_path, "rb") as wf:
+        sr = wf.getframerate()
+        nch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+    if sw == 2:
+        arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sw == 4:
+        arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        arr = np.frombuffer(raw, dtype=np.uint8).astype(np.float32) / 128.0 - 1.0
+    if nch > 1:
+        arr = arr.reshape(-1, nch).mean(axis=1)
+    return arr, int(sr)
+
+
 def main() -> None:
     model = None
+    loaded_repo: Optional[str] = None
     _emit({"ready": True, "loaded": False})
 
     def _unload() -> None:
-        nonlocal model
+        nonlocal model, loaded_repo
         try:
             if model is not None:
                 del model
         finally:
             model = None
+            loaded_repo = None
             gc.collect()
             try:
                 import torch
@@ -104,25 +124,28 @@ def main() -> None:
                 pass
 
     def _ensure_loaded(repo_id: str = DEFAULT_QWEN3_REPO, req_id: Optional[str] = None) -> None:
-        nonlocal model
-        if model is not None:
+        nonlocal model, loaded_repo
+        target_repo = (repo_id or DEFAULT_QWEN3_REPO).strip()
+        if model is not None and loaded_repo == target_repo:
             return
+        if model is not None and loaded_repo != target_repo:
+            _unload()
         _emit({
             "event": "progress",
             "req_id": req_id,
             "progress_pct": 15,
-            "message": f"Verifica / download {repo_id} su D:\\huggingface...",
+            "message": f"Verifica / download {target_repo}...",
         })
-        snap = _resolve_cached_snapshot(repo_id)
+        snap = _resolve_cached_snapshot(target_repo)
         if not snap:
             from huggingface_hub import snapshot_download
-            snap = snapshot_download(repo_id=repo_id, resume_download=True)
+            snap = snapshot_download(repo_id=target_repo, resume_download=True)
 
         _emit({
             "event": "progress",
             "req_id": req_id,
             "progress_pct": 70,
-            "message": "Caricamento Qwen3-TTS CustomVoice su GPU del server...",
+            "message": f"Caricamento {target_repo.split('/')[-1]} su GPU...",
         })
 
         import torch
@@ -135,6 +158,7 @@ def main() -> None:
             dtype=torch.float16 if has_cuda else torch.float32,
             attn_implementation="sdpa",
         )
+        loaded_repo = target_repo
 
     for line in sys.stdin:
         raw = line.strip()
@@ -167,17 +191,76 @@ def main() -> None:
                 speaker = str(req.get("speaker") or "serena").strip().lower()
                 language = str(req.get("language") or "Italian").strip()
                 instruct = str(req.get("instruct") or "").strip()
+                repo = str(req.get("model_id") or DEFAULT_QWEN3_REPO).strip()
                 if not text:
                     _emit({"id": req_id, "wav_b64": "", "sample_rate": 24000})
                     continue
 
-                _ensure_loaded(req_id=req_id)
+                _ensure_loaded(repo, req_id=req_id)
                 t0 = time.perf_counter()
                 wavs, sr = model.generate_custom_voice(
                     text=text,
                     speaker=speaker,
                     language=language,
                     instruct=instruct if instruct else None,
+                    non_streaming_mode=True,
+                )
+                wav_b64 = _encode_wav_b64(wavs[0], sr) if wavs else ""
+                _emit({
+                    "id": req_id,
+                    "ok": True,
+                    "wav_b64": wav_b64,
+                    "sample_rate": int(sr),
+                    "duration_ms": round((time.perf_counter() - t0) * 1000),
+                })
+                continue
+
+            if op == "design":
+                text = str(req.get("text") or "").strip()
+                instruct = str(req.get("instruct") or "").strip()
+                language = str(req.get("language") or "Italian").strip()
+                repo = str(req.get("model_id") or "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign").strip()
+                if not text or not instruct:
+                    _emit({"id": req_id, "error": "Servono testo e descrizione della voce (instruct)."})
+                    continue
+
+                _ensure_loaded(repo, req_id=req_id)
+                t0 = time.perf_counter()
+                wavs, sr = model.generate_voice_design(
+                    text=text,
+                    instruct=instruct,
+                    language=language,
+                    non_streaming_mode=True,
+                )
+                wav_b64 = _encode_wav_b64(wavs[0], sr) if wavs else ""
+                _emit({
+                    "id": req_id,
+                    "ok": True,
+                    "wav_b64": wav_b64,
+                    "sample_rate": int(sr),
+                    "duration_ms": round((time.perf_counter() - t0) * 1000),
+                })
+                continue
+
+            if op == "clone":
+                text = str(req.get("text") or "").strip()
+                ref_audio_path = str(req.get("ref_audio_path") or "").strip()
+                ref_text = str(req.get("ref_text") or "").strip()
+                language = str(req.get("language") or "Italian").strip()
+                repo = str(req.get("model_id") or "Qwen/Qwen3-TTS-12Hz-0.6B-Base").strip()
+                if not text or not ref_audio_path or not Path(ref_audio_path).is_file():
+                    _emit({"id": req_id, "error": "Testo o file campione ref_audio mancante."})
+                    continue
+
+                _ensure_loaded(repo, req_id=req_id)
+                t0 = time.perf_counter()
+                ref_tuple = _load_wav_tuple(ref_audio_path)
+                wavs, sr = model.generate_voice_clone(
+                    text=text,
+                    language=language,
+                    ref_audio=ref_tuple,
+                    ref_text=ref_text if ref_text else None,
+                    x_vector_only_mode=(not bool(ref_text)),
                     non_streaming_mode=True,
                 )
                 wav_b64 = _encode_wav_b64(wavs[0], sr) if wavs else ""

@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Bot,
   Brain,
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  Image as ImageIcon,
   Lock,
   MessageCircle,
+  Mic,
   Pencil,
   Play,
   Plus,
@@ -17,7 +19,9 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
   Volume2,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { ApiUrlResolver } from '../lib/api';
@@ -26,6 +30,32 @@ import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
 import type { CustomAgent, PersonaSpec } from '../types';
 
 const DAY_LABELS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+
+function resizeAvatarFileToDataUrl(file: File, size = 192): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Lettura immagine fallita.'));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error('Formato immagine non supportato.'));
+      img.onload = () => {
+        const minSide = Math.min(img.width, img.height);
+        const sx = Math.max(0, (img.width - minSide) / 2);
+        const sy = Math.max(0, (img.height - minSide) / 2);
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Canvas non disponibile.'));
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const out = canvas.toDataURL('image/webp', 0.85);
+        resolve(out.startsWith('data:image/webp') ? out : canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 const ACCESS_LABELS: Record<string, string> = {
   sandbox: 'Sandbox (sola lettura)',
@@ -92,6 +122,7 @@ export function AgentsView({
     clearChat,
     interactions,
     voiceOptions,
+    fetchVoices,
     speakingMsgId,
     speakMessage,
   } = useAgents(getApi);
@@ -115,6 +146,7 @@ export function AgentsView({
     local_only: false,
     color: 'zinc',
     voice: '',
+    avatar_url: '',
   });
   const [personaSaving, setPersonaSaving] = useState(false);
   const [personaImproving, setPersonaImproving] = useState(false);
@@ -123,6 +155,24 @@ export function AgentsView({
   const [improveNotice, setImproveNotice] = useState('');
   const [personaMemories, setPersonaMemories] = useState<AgentMemoryEntry[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  // VoiceDesign + Voice Cloning Studio inside agent editor
+  const [voiceLabOpen, setVoiceLabOpen] = useState(false);
+  const [voiceLabTab, setVoiceLabTab] = useState<'design' | 'clone'>('design');
+  const [vdInstruct, setVdInstruct] = useState(
+    'Deep resonant baritone male voice, strong energetic motivational coach, clear studio articulation',
+  );
+  const [vdSampleText, setVdSampleText] = useState(
+    'Ciao Matteo! Oggi spingiamo forte ma con testa: dimmi come ti senti e partiamo.',
+  );
+  const [vdVoiceName, setVdVoiceName] = useState('');
+  const [vdBusy, setVdBusy] = useState(false);
+  const [vdPreviewUrl, setVdPreviewUrl] = useState('');
+  const [cloneName, setCloneName] = useState('');
+  const [cloneRefText, setCloneRefText] = useState('');
+  const [cloneFile, setCloneFile] = useState<File | null>(null);
+  const [cloneBusy, setCloneBusy] = useState(false);
 
   useEffect(() => {
     if (personas && personas.length > 0) {
@@ -173,10 +223,116 @@ export function AgentsView({
       local_only: Boolean(p.local_only),
       color: p.color || 'zinc',
       voice: p.voice || '',
+      avatar_url: p.avatar_url || '',
     });
     setImproveNotice('');
+    setVoiceLabOpen(false);
+    setVdVoiceName(`${(p.label || p.id).replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || p.id} Voice`);
+    setCloneName(`${(p.label || p.id).replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || p.id} Clone`);
+    setCloneFile(null);
+    setCloneRefText('');
     setPersonaMemories([]);
     void loadPersonaMemories(p.id);
+  };
+
+  const handleAvatarSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await resizeAvatarFileToDataUrl(file, 192);
+      setPersonaForm(prev => ({ ...prev, avatar_url: dataUrl }));
+      setImproveNotice('Avatar aggiornato — premi Salva profilo per applicarlo ovunque.');
+    } catch (err: any) {
+      setImproveNotice(err?.message || 'Impossibile leggere immagine avatar.');
+    }
+  };
+
+  const handleVoiceDesignGenerate = async (saveNow: boolean) => {
+    if (vdBusy || !vdInstruct.trim() || !vdSampleText.trim()) return;
+    setVdBusy(true);
+    setImproveNotice('');
+    try {
+      const res = await fetch(getApi('/api/voice/qwen3/design'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instruct: vdInstruct.trim(),
+          text: vdSampleText.trim(),
+          language: 'it',
+          save_name: saveNow ? (vdVoiceName.trim() || personaForm.label || 'VoiceDesign') : '',
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.wav_b64) {
+        throw new Error(data?.detail || `HTTP ${res.status}`);
+      }
+      const bin = atob(data.wav_b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const blob = new Blob([arr], { type: 'audio/wav' });
+      if (vdPreviewUrl) URL.revokeObjectURL(vdPreviewUrl);
+      const url = URL.createObjectURL(blob);
+      setVdPreviewUrl(url);
+      if (!saveNow) {
+        const audio = new Audio(url);
+        void audio.play();
+        setImproveNotice('Anteprima VoiceDesign generata! Se ti piace, premi "Salva & Assegna".');
+      }
+      if (saveNow && data.saved_voice?.id) {
+        await fetchVoices();
+        setPersonaForm(prev => ({ ...prev, voice: data.saved_voice.id }));
+        setImproveNotice(`Voce "${data.saved_voice.name}" creata e selezionata — ricorda di salvare il profilo!`);
+      }
+    } catch (e: any) {
+      setImproveNotice(e?.message || 'Errore VoiceDesign Qwen3-TTS.');
+    } finally {
+      setVdBusy(false);
+    }
+  };
+
+  const handleUploadCloneVoice = async () => {
+    if (cloneBusy || !cloneFile || !cloneName.trim()) return;
+    setCloneBusy(true);
+    setImproveNotice('');
+    try {
+      const buf = await cloneFile.arrayBuffer();
+      const qs = new URLSearchParams({
+        name: cloneName.trim(),
+        ref_text: cloneRefText.trim(),
+      });
+      const res = await fetch(getApi(`/api/voice/custom-voices?${qs.toString()}`), {
+        method: 'POST',
+        headers: { 'Content-Type': cloneFile.type || 'application/octet-stream' },
+        body: buf,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.voice?.id) {
+        throw new Error(data?.detail || `HTTP ${res.status}`);
+      }
+      await fetchVoices();
+      setPersonaForm(prev => ({ ...prev, voice: data.voice.id }));
+      setCloneFile(null);
+      setImproveNotice(`Campione vocale "${data.voice.name}" registrato e assegnato — clicca Salva profilo!`);
+    } catch (e: any) {
+      setImproveNotice(e?.message || 'Errore upload campione vocale.');
+    } finally {
+      setCloneBusy(false);
+    }
+  };
+
+  const handleDeleteCustomVoice = async (voiceId: string) => {
+    if (!voiceId.startsWith('clone:')) return;
+    try {
+      const res = await fetch(getApi(`/api/voice/custom-voices/${encodeURIComponent(voiceId)}`), {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        await fetchVoices();
+        setPersonaForm(prev => (prev.voice === voiceId ? { ...prev, voice: '' } : prev));
+        setImproveNotice('Voce custom rimossa.');
+      }
+    } catch {}
   };
 
   const handleTestPersonaVoice = async () => {
@@ -284,6 +440,7 @@ export function AgentsView({
             local_only: Boolean(data.persona.local_only),
             color: data.persona.color || 'zinc',
             voice: data.persona.voice || '',
+            avatar_url: data.persona.avatar_url || '',
           });
           setEditingPersona(data.persona);
         }
@@ -426,7 +583,11 @@ export function AgentsView({
                     <div>
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${theme.badge}`}>
-                          <span className={`h-2 w-2 rounded-full ${theme.swatch}`} />
+                          {p.avatar_url ? (
+                            <img src={p.avatar_url} alt={p.label} className="h-5 w-5 rounded-full object-cover shrink-0" />
+                          ) : (
+                            <span className={`h-2 w-2 rounded-full ${theme.swatch}`} />
+                          )}
                           {p.label}
                         </span>
                         <div className="flex items-center gap-1">
@@ -900,17 +1061,57 @@ export function AgentsView({
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-4">
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-zinc-100">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${getPersonaColorTheme(personaForm.color).badge}`}>
-                    <span className={`h-2 w-2 rounded-full ${getPersonaColorTheme(personaForm.color).swatch}`} />
-                    {personaForm.label || editingPersona.id}
-                  </span>
-                  <span className="text-[11px] font-mono text-zinc-400">
-                    @{editingPersona.id} · dominio {editingPersona.domain}
-                  </span>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  {personaForm.avatar_url ? (
+                    <img
+                      src={personaForm.avatar_url}
+                      alt={personaForm.label || editingPersona.id}
+                      className="h-10 w-10 rounded-full object-cover border border-zinc-200 shrink-0"
+                    />
+                  ) : (
+                    <div className={`h-10 w-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 ${getPersonaColorTheme(personaForm.color).swatch}`}>
+                      {(personaForm.label || editingPersona.id).replace(/^[^\wÀ-ÿ]+\s*/, '').slice(0, 2).toUpperCase() || 'AI'}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${getPersonaColorTheme(personaForm.color).badge}`}>
+                        {personaForm.label || editingPersona.id}
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-400">
+                        @{editingPersona.id} · dominio {editingPersona.domain}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={e => void handleAvatarSelected(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => avatarInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-[#F7F5F0] hover:bg-[#EFECE6] text-[11px] font-medium text-zinc-700 cursor-pointer"
+                      >
+                        <ImageIcon className="h-3 w-3" />
+                        {personaForm.avatar_url ? 'Cambia Avatar' : 'Carica Avatar'}
+                      </button>
+                      {personaForm.avatar_url && (
+                        <button
+                          type="button"
+                          onClick={() => setPersonaForm(prev => ({ ...prev, avatar_url: '' }))}
+                          className="text-[11px] text-zinc-500 hover:text-red-600 cursor-pointer"
+                        >
+                          Rimuovi
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <p className="text-xs text-zinc-500 mt-1">
-                  Personalizza comportamento, descrizione, colore in chat e gestisci le memorie del dominio.
+                <p className="text-xs text-zinc-500 mt-1.5">
+                  Personalizza nome proprio, avatar, colore in chat, voce e memorie del dominio.
                 </p>
               </div>
               <button
@@ -994,9 +1195,162 @@ export function AgentsView({
                     <Volume2 className="h-3.5 w-3.5" />
                     {testingVoice ? '…' : 'Prova'}
                   </button>
+                  {personaForm.voice.startsWith('clone:') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCustomVoice(personaForm.voice)}
+                      title="Elimina questa voce custom"
+                      className="p-2 rounded-xl border border-zinc-200 text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setVoiceLabOpen(v => !v)}
+                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
+                >
+                  <Wand2 className="h-3 w-3" />
+                  {voiceLabOpen ? 'Chiudi laboratorio voci Qwen3' : '+ Crea voce AI (VoiceDesign / Clona Audio 5-12s)'}
+                </button>
               </div>
             </div>
+
+            {voiceLabOpen && (
+              <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-purple-950 flex items-center gap-1.5">
+                    <Mic className="h-3.5 w-3.5 text-purple-700" />
+                    Laboratorio Voci Qwen3-TTS (100% Locale GPU)
+                  </span>
+                  <div className="flex items-center gap-1 bg-white rounded-full p-0.5 border border-purple-200 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setVoiceLabTab('design')}
+                      className={`px-2.5 py-1 rounded-full font-medium cursor-pointer ${
+                        voiceLabTab === 'design' ? 'bg-purple-600 text-white' : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      ✨ VoiceDesign (1.7B)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceLabTab('clone')}
+                      className={`px-2.5 py-1 rounded-full font-medium cursor-pointer ${
+                        voiceLabTab === 'clone' ? 'bg-purple-600 text-white' : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      🎙️ Clona da Audio
+                    </button>
+                  </div>
+                </div>
+
+                {voiceLabTab === 'design' ? (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                        Descrivi il timbro vocale (consigliato in inglese per resa migliore)
+                      </label>
+                      <input
+                        value={vdInstruct}
+                        onChange={e => setVdInstruct(e.target.value)}
+                        placeholder="Es. Deep resonant baritone male voice, energetic athletic coach, clear warm studio tone"
+                        className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">Frase campione</label>
+                        <input
+                          value={vdSampleText}
+                          onChange={e => setVdSampleText(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">Nome della voce da salvare</label>
+                        <input
+                          value={vdVoiceName}
+                          onChange={e => setVdVoiceName(e.target.value)}
+                          placeholder="Es. Marco Baritono"
+                          className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => void handleVoiceDesignGenerate(false)}
+                        disabled={vdBusy}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-white border border-purple-300 text-purple-800 hover:bg-purple-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Play className="h-3 w-3" />
+                        {vdBusy ? 'Generazione…' : 'Genera & Ascolta'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleVoiceDesignGenerate(true)}
+                        disabled={vdBusy}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Salva &amp; Assegna all&apos;agente
+                      </button>
+                      {vdPreviewUrl && (
+                        <audio controls src={vdPreviewUrl} className="h-8 max-w-[220px]" />
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] text-zinc-600">
+                      Carica un audio pulito di 5–12 secondi (WAV, MP3, M4A, WebM, voce senza musica). Se lasci vuoto il testo parlato, OmniLocal prova a trascriverlo con Whisper.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">Nome voce clonata *</label>
+                        <input
+                          value={cloneName}
+                          onChange={e => setCloneName(e.target.value)}
+                          placeholder="Es. Voce Allenatore"
+                          className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">File audio (5–12s) *</label>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          onChange={e => setCloneFile(e.target.files?.[0] || null)}
+                          className="w-full text-[11px] text-zinc-700 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:text-purple-800 file:font-medium cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                        Cosa dice esattamente nell&apos;audio? (opzionale ma migliora la fedeltà)
+                      </label>
+                      <input
+                        value={cloneRefText}
+                        onChange={e => setCloneRefText(e.target.value)}
+                        placeholder="Trascrizione della clip audio..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleUploadCloneVoice()}
+                      disabled={cloneBusy || !cloneFile || !cloneName.trim()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {cloneBusy ? 'Elaborazione…' : 'Clona & Assegna all\'agente'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div>
               <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">

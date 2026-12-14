@@ -98,6 +98,89 @@ class TtsRequest(BaseModel):
     instruct: Optional[str] = None
 
 
+class VoiceDesignRequest(BaseModel):
+    instruct: str
+    text: str = "Ciao Matteo! Sono la tua nuova voce personalizzata, pronta ad allenarci e lavorare insieme."
+    language: Optional[str] = "it"
+    save_name: Optional[str] = None
+
+
+@router.get("/api/voice/custom-voices")
+def api_list_custom_voices():
+    return {"voices": voice_engine.list_custom_voices()}
+
+
+@router.post("/api/voice/qwen3/design")
+async def api_qwen3_voice_design(req: VoiceDesignRequest):
+    instruct = (req.instruct or "").strip()
+    text = (req.text or "").strip()
+    if len(instruct) < 4 or not text:
+        raise HTTPException(status_code=400, detail="Servono descrizione della voce (instruct) e frase di prova.")
+    cfg = get_settings()
+    lang_code = voice_engine.normalize_language_code(req.language or cfg.get("voice_language", "it"))
+    qwen_lang = voice_engine.get_language_meta(lang_code)["qwen3_name"]
+    from qwen3_tts_engine import qwen3_tts_manager
+
+    try:
+        wav_bytes = await asyncio.to_thread(qwen3_tts_manager.synthesize_design, text[:600], instruct[:600], qwen_lang)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Errore VoiceDesign Qwen3-TTS: {e}")
+    if not wav_bytes:
+        raise HTTPException(status_code=500, detail="Nessun audio generato da VoiceDesign.")
+
+    saved_voice = None
+    if (req.save_name or "").strip():
+        saved_voice = voice_engine.save_custom_voice_wav(
+            req.save_name.strip(),
+            wav_bytes,
+            source="voicedesign",
+            ref_text=text,
+            instruct=instruct,
+        )
+    return {
+        "ok": True,
+        "wav_b64": base64.b64encode(wav_bytes).decode("ascii"),
+        "saved_voice": saved_voice,
+    }
+
+
+@router.post("/api/voice/custom-voices")
+async def api_upload_custom_voice(request: Request, name: str, ref_text: str = ""):
+    raw_bytes = await request.body()
+    if not raw_bytes or len(raw_bytes) < 256:
+        raise HTTPException(status_code=400, detail="File audio troppo piccolo o vuoto.")
+    if len(raw_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File audio massimo 25 MB (usa una clip pulita di 5-12 secondi).")
+    try:
+        wav_bytes = await asyncio.to_thread(voice_engine.normalize_audio_to_wav24k, raw_bytes, 15.0)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Impossibile decodificare l'audio: {e}")
+
+    transcript = (ref_text or "").strip()
+    if not transcript:
+        try:
+            stt_res = await asyncio.to_thread(voice_engine.transcribe_audio, wav_bytes, "audio/wav", "it")
+            transcript = str((stt_res or {}).get("text") or "").strip()
+        except Exception:
+            transcript = ""
+
+    saved = voice_engine.save_custom_voice_wav(
+        name,
+        wav_bytes,
+        source="upload",
+        ref_text=transcript,
+    )
+    return {"ok": True, "voice": saved}
+
+
+@router.delete("/api/voice/custom-voices/{voice_id}")
+def api_delete_custom_voice(voice_id: str):
+    ok = voice_engine.delete_custom_voice(voice_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Voce custom non trovata.")
+    return {"deleted": True, "id": voice_id}
+
+
 @router.post("/api/voice/tts")
 async def api_voice_tts(req: TtsRequest):
     if not (req.text or "").strip():

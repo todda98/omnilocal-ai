@@ -10,20 +10,26 @@ Supporta:
 import asyncio
 import base64
 import io
+import json
 import logging
 import re
 import shutil
 import tempfile
 import time
+import uuid
 import wave
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from config import DATA_DIR
 from ml_client import ml_client
 
 logger = logging.getLogger("omnilocal.voice")
+CUSTOM_VOICES_DIR = DATA_DIR / "custom_voices"
+CUSTOM_VOICES_INDEX = CUSTOM_VOICES_DIR / "voices.json"
 
 SUPPORTED_LANGUAGES: List[Dict[str, str]] = [
     {"code": "it", "name": "Italiano", "native": "Italiano", "qwen3_name": "Italian", "flag": "🇮🇹"},
@@ -153,7 +159,115 @@ def list_available_voices(language: Optional[str] = None) -> List[Dict[str, Any]
     for item in TARS_VOICES_CATALOG:
         out.append({**item, "downloaded": qwen3_installed})
 
+    for item in list_custom_voices():
+        out.append(item)
+
     return out
+
+
+def is_known_voice_id(voice_id: str) -> bool:
+    v = (voice_id or "").strip()
+    if not v:
+        return True
+    return any(item["id"] == v for item in list_available_voices())
+
+
+def _load_custom_voice_records() -> List[Dict[str, Any]]:
+    try:
+        if CUSTOM_VOICES_INDEX.is_file():
+            data = json.loads(CUSTOM_VOICES_INDEX.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, list):
+                return [x for x in data if isinstance(x, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _save_custom_voice_records(records: List[Dict[str, Any]]) -> None:
+    CUSTOM_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    CUSTOM_VOICES_INDEX.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def list_custom_voices() -> List[Dict[str, Any]]:
+    records = _load_custom_voice_records()
+    out: List[Dict[str, Any]] = []
+    for rec in records:
+        vid = str(rec.get("id") or "").strip()
+        wav_path = str(rec.get("wav_path") or "").strip()
+        if not vid or not wav_path or not Path(wav_path).is_file():
+            continue
+        src = str(rec.get("source") or "upload")
+        tag = "VoiceDesign" if src == "voicedesign" else "Clonata"
+        out.append({
+            "id": vid,
+            "name": str(rec.get("name") or vid.split(":", 1)[-1]),
+            "label": f"{rec.get('name') or vid} · {tag} (Qwen3)",
+            "gender": "custom",
+            "lang": "all",
+            "engine": "qwen3_clone",
+            "quality": "clone",
+            "source": src,
+            "ref_text": str(rec.get("ref_text") or ""),
+            "instruct": str(rec.get("instruct") or ""),
+            "wav_path": wav_path,
+            "downloaded": True,
+            "created_at": str(rec.get("created_at") or ""),
+        })
+    return out
+
+
+def save_custom_voice_wav(
+    name: str,
+    wav_bytes: bytes,
+    *,
+    source: str = "upload",
+    ref_text: str = "",
+    instruct: str = "",
+) -> Dict[str, Any]:
+    clean_name = " ".join((name or "").strip().split())[:48] or "Voce Custom"
+    if not wav_bytes or len(wav_bytes) < 256:
+        raise ValueError("Audio campione vuoto o non valido.")
+    slug_base = re.sub(r"[^a-z0-9_-]+", "_", clean_name.lower()).strip("_")[:28] or "voice"
+    uid = uuid.uuid4().hex[:6]
+    vid = f"clone:{slug_base}_{uid}"
+    CUSTOM_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    wav_file = CUSTOM_VOICES_DIR / f"{slug_base}_{uid}.wav"
+    wav_file.write_bytes(wav_bytes)
+
+    records = _load_custom_voice_records()
+    entry = {
+        "id": vid,
+        "name": clean_name,
+        "source": source,
+        "ref_text": (ref_text or "").strip(),
+        "instruct": (instruct or "").strip(),
+        "wav_path": str(wav_file),
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    records.insert(0, entry)
+    _save_custom_voice_records(records)
+    return {**entry, "label": f"{clean_name} · {'VoiceDesign' if source == 'voicedesign' else 'Clonata'} (Qwen3)", "engine": "qwen3_clone"}
+
+
+def delete_custom_voice(voice_id: str) -> bool:
+    vid = (voice_id or "").strip()
+    records = _load_custom_voice_records()
+    kept: List[Dict[str, Any]] = []
+    deleted = False
+    for rec in records:
+        if str(rec.get("id") or "") == vid:
+            deleted = True
+            wp = str(rec.get("wav_path") or "")
+            if wp and Path(wp).is_file():
+                try:
+                    Path(wp).unlink()
+                except Exception:
+                    pass
+        else:
+            kept.append(rec)
+    if deleted:
+        _save_custom_voice_records(kept)
+    return deleted
 
 
 def warmup_stt():
@@ -179,12 +293,12 @@ def get_stt_status() -> Dict[str, Any]:
     return ml_client.get_stt_status()
 
 
-def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
-    """Decodifica stream MP3 di Edge TTS in WAV PCM mono 24kHz tramite PyAV per massima compatibilità browser."""
+def _decode_audio_to_wav24k(raw_bytes: bytes, input_format: Optional[str] = None, max_seconds: float = 0.0) -> bytes:
+    """Decodifica MP3/WAV/OGG/WebM/M4A in WAV PCM mono 24kHz tramite PyAV (zero SoX)."""
     import av
 
-    in_buf = io.BytesIO(mp3_bytes)
-    container = av.open(in_buf, format="mp3")
+    in_buf = io.BytesIO(raw_bytes)
+    container = av.open(in_buf, format=input_format) if input_format else av.open(in_buf)
     try:
         resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=24000)
         chunks: List[np.ndarray] = []
@@ -192,6 +306,8 @@ def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
             for rf in resampler.resample(frame):
                 chunks.append(rf.to_ndarray().reshape(-1))
         pcm = np.concatenate(chunks).astype(np.int16, copy=False) if chunks else np.zeros(0, dtype=np.int16)
+        if max_seconds > 0 and pcm.size > int(24000 * max_seconds):
+            pcm = pcm[: int(24000 * max_seconds)]
     finally:
         container.close()
 
@@ -202,6 +318,16 @@ def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
         wf.setframerate(24000)
         wf.writeframes(pcm.tobytes())
     return out_buf.getvalue()
+
+
+def normalize_audio_to_wav24k(raw_bytes: bytes, max_seconds: float = 15.0) -> bytes:
+    """Converte un campione audio caricato dall'utente in WAV mono 24kHz (max 15s)."""
+    return _decode_audio_to_wav24k(raw_bytes, input_format=None, max_seconds=max_seconds)
+
+
+def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:
+    """Decodifica stream MP3 di Edge TTS in WAV PCM mono 24kHz tramite PyAV per massima compatibilità browser."""
+    return _decode_audio_to_wav24k(mp3_bytes, input_format="mp3")
 
 
 def _synthesize_edge_tts_wav(text: str, edge_voice: str, speed: float = 1.05) -> bytes:
@@ -349,6 +475,20 @@ def synthesize_speech(
         except Exception as e:
             logger.warning(f"Edge TARS non disponibile ({e}); fallback Piper...")
         return _synthesize_piper_wav(clean[:2500], "piper:it_IT-riccardo-x_low", speed=0.95)
+
+    if chosen.startswith("clone:"):
+        from qwen3_tts_engine import qwen3_tts_manager
+
+        qwen_lang = get_language_meta(lang_code)["qwen3_name"]
+        rec = next((v for v in list_custom_voices() if v["id"] == chosen), None)
+        if not rec:
+            raise RuntimeError(f"Voce custom non trovata: {chosen}")
+        return qwen3_tts_manager.synthesize_clone(
+            clean[:1800],
+            ref_audio_path=rec["wav_path"],
+            ref_text=rec.get("ref_text") or "",
+            language=qwen_lang,
+        )
 
     if chosen.startswith("qwen3:"):
         from qwen3_tts_engine import qwen3_tts_manager

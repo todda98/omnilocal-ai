@@ -475,7 +475,13 @@ export function ChatComposer({
                     : 'Seleziona profilo dominio o agente'
               }
             >
-              {displayLocalOnly ? <Lock className="h-3 w-3 shrink-0" /> : <span className={`h-2 w-2 rounded-full shrink-0 ${displayColorTheme.swatch}`} />}
+              {displayPersonaSpec?.avatar_url ? (
+                <img src={displayPersonaSpec.avatar_url} alt={displayPersonaSpec.label} className="h-4 w-4 rounded-full object-cover shrink-0" />
+              ) : displayLocalOnly ? (
+                <Lock className="h-3 w-3 shrink-0" />
+              ) : (
+                <span className={`h-2 w-2 rounded-full shrink-0 ${displayColorTheme.swatch}`} />
+              )}
               <select
                 value={displayPersonaId}
                 onChange={e => {
