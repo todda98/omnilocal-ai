@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 import projects_manager
@@ -145,14 +145,32 @@ async def api_qwen3_voice_design(req: VoiceDesignRequest):
 
 
 @router.post("/api/voice/custom-voices")
-async def api_upload_custom_voice(request: Request, name: str, ref_text: str = ""):
+async def api_upload_custom_voice(
+    request: Request,
+    name: str,
+    ref_text: str = "",
+    start_time: str = "0",
+    duration: float = 10.0,
+    clean_audio: bool = True,
+):
     raw_bytes = await request.body()
     if not raw_bytes or len(raw_bytes) < 256:
         raise HTTPException(status_code=400, detail="File audio troppo piccolo o vuoto.")
     if len(raw_bytes) > 60 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File massimo 60 MB (usa una clip pulita di 5-15 secondi).")
     try:
-        wav_bytes = await asyncio.to_thread(voice_engine.normalize_audio_to_wav24k, raw_bytes, 15.0)
+        start_s = voice_engine.parse_timestamp_seconds(start_time)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    dur_s = min(max(float(duration or 10.0), 3.0), 15.0)
+    try:
+        wav_bytes = await asyncio.to_thread(
+            voice_engine.normalize_audio_to_wav24k,
+            raw_bytes,
+            max_seconds=dur_s,
+            start_seconds=start_s,
+            clean_voice=bool(clean_audio),
+        )
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Impossibile decodificare l'audio: {e}")
 
@@ -171,6 +189,61 @@ async def api_upload_custom_voice(request: Request, name: str, ref_text: str = "
         ref_text=transcript,
     )
     return {"ok": True, "voice": saved}
+
+
+class CustomVoiceUrlRequest(BaseModel):
+    url: str
+    name: str
+    start_time: str = "0"
+    duration: float = 10.0
+    ref_text: str = ""
+    clean_audio: bool = True
+
+
+@router.post("/api/voice/custom-voices/from-url")
+async def api_create_custom_voice_from_url(req: CustomVoiceUrlRequest):
+    if not (req.name or "").strip():
+        raise HTTPException(status_code=400, detail="Inserisci un nome per la voce clonata.")
+    try:
+        start_s = voice_engine.parse_timestamp_seconds(req.start_time)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        wav_bytes, clip_meta = await asyncio.to_thread(
+            voice_engine.extract_youtube_voice_clip,
+            req.url,
+            start_seconds=start_s,
+            duration_seconds=req.duration,
+            clean_voice=bool(req.clean_audio),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Errore estrazione audio dal link: {e}")
+
+    transcript = (req.ref_text or "").strip()
+    if not transcript:
+        try:
+            stt_res = await asyncio.to_thread(voice_engine.transcribe_audio, wav_bytes, "audio/wav", "it")
+            transcript = str((stt_res or {}).get("text") or "").strip()
+        except Exception:
+            transcript = ""
+
+    saved = voice_engine.save_custom_voice_wav(
+        req.name,
+        wav_bytes,
+        source="youtube",
+        ref_text=transcript,
+    )
+    return {"ok": True, "voice": saved, "clip_meta": clip_meta}
+
+
+@router.get("/api/voice/custom-voices/{voice_id}/sample")
+def api_get_custom_voice_sample(voice_id: str):
+    wav_path = voice_engine.get_custom_voice_wav_path(voice_id)
+    if not wav_path:
+        raise HTTPException(status_code=404, detail="Campione audio custom non trovato.")
+    return FileResponse(str(wav_path), media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 class CustomVoiceUpdateRequest(BaseModel):

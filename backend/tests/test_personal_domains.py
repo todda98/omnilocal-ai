@@ -237,3 +237,91 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     r_rst = client.delete("/api/personas/salute", headers=auth)
     assert r_rst.status_code == 200
     assert r_rst.json()["persona"]["customized"] is False
+
+
+def _make_sine_wav_bytes(seconds: float = 2.0, freq: float = 440.0, rate: int = 24000) -> bytes:
+    import io
+    import wave
+    import numpy as np
+
+    t = np.linspace(0, seconds, int(rate * seconds), endpoint=False)
+    pcm = (np.sin(2 * np.pi * freq * t) * 16000).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def test_voice_clone_trim_and_youtube_url_endpoints(client, auth, monkeypatch):
+    import io
+    import wave
+    import voice_engine
+
+    assert voice_engine.parse_timestamp_seconds("01:25") == 85.0
+    assert voice_engine.parse_timestamp_seconds("1:02:03.5") == pytest.approx(3723.5)
+    assert voice_engine.parse_timestamp_seconds("42.5") == pytest.approx(42.5)
+    with pytest.raises(ValueError):
+        voice_engine.parse_timestamp_seconds("-5")
+    with pytest.raises(ValueError):
+        voice_engine.parse_timestamp_seconds("not-a-time")
+
+    raw_wav = _make_sine_wav_bytes(seconds=2.5)
+    trimmed = voice_engine.normalize_audio_to_wav24k(
+        raw_wav, max_seconds=0.8, start_seconds=0.3, clean_voice=True
+    )
+    with wave.open(io.BytesIO(trimmed), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getframerate() == 24000
+        dur = wf.getnframes() / wf.getframerate()
+        assert 0.5 <= dur <= 0.95
+
+    # 1. Upload file con start_time + duration + clean_audio e riproduzione sample
+    r_up = client.post(
+        "/api/voice/custom-voices?name=TestClip&ref_text=ciao%20mondo&start_time=00:00.2&duration=3&clean_audio=true",
+        headers={**auth, "Content-Type": "audio/wav"},
+        content=raw_wav,
+    )
+    assert r_up.status_code == 200
+    vid = r_up.json()["voice"]["id"]
+    try:
+        r_smp = client.get(f"/api/voice/custom-voices/{vid}/sample", headers=auth)
+        assert r_smp.status_code == 200
+        assert r_smp.content[:4] == b"RIFF"
+    finally:
+        client.delete(f"/api/voice/custom-voices/{vid}", headers=auth)
+
+    # 2. Validazione URL su /from-url (rifiuta file:// e localhost)
+    r_bad = client.post(
+        "/api/voice/custom-voices/from-url",
+        headers=auth,
+        json={"url": "http://127.0.0.1:8000/test.mp4", "name": "BadUrl"},
+    )
+    assert r_bad.status_code == 400
+
+    # 3. Estrazione URL YouTube mockata -> salvataggio & cleanup
+    monkeypatch.setattr(
+        voice_engine,
+        "extract_youtube_voice_clip",
+        lambda url, **kw: (_make_sine_wav_bytes(seconds=1.2), {"title": "Mock Interview", "start_seconds": 85.0}),
+    )
+    r_yt = client.post(
+        "/api/voice/custom-voices/from-url",
+        headers=auth,
+        json={
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "name": "CoachYT",
+            "start_time": "01:25",
+            "duration": 10,
+            "ref_text": "Spingi forte oggi",
+            "clean_audio": True,
+        },
+    )
+    assert r_yt.status_code == 200
+    yt_data = r_yt.json()
+    yt_id = yt_data["voice"]["id"]
+    assert yt_data["voice"]["source"] == "youtube"
+    assert yt_data["clip_meta"]["title"] == "Mock Interview"
+    client.delete(f"/api/voice/custom-voices/{yt_id}", headers=auth)

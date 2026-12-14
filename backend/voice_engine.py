@@ -10,17 +10,20 @@ Supporta:
 import asyncio
 import base64
 import io
+import ipaddress
 import json
 import logging
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import uuid
 import wave
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import numpy as np
 
@@ -319,6 +322,16 @@ def delete_custom_voice(voice_id: str) -> bool:
     return deleted
 
 
+def get_custom_voice_wav_path(voice_id: str) -> Optional[Path]:
+    vid = (voice_id or "").strip()
+    for rec in _load_custom_voice_records():
+        if str(rec.get("id") or "") == vid:
+            wp = str(rec.get("wav_path") or "")
+            if wp and Path(wp).is_file():
+                return Path(wp)
+    return None
+
+
 def warmup_stt():
     ml_client.warmup_stt()
 
@@ -342,7 +355,84 @@ def get_stt_status() -> Dict[str, Any]:
     return ml_client.get_stt_status()
 
 
-def _decode_audio_to_wav24k(raw_bytes: bytes, input_format: Optional[str] = None, max_seconds: float = 0.0) -> bytes:
+def parse_timestamp_seconds(val: Any) -> float:
+    """Converte 'ss', 'mm:ss' o 'hh:mm:ss' in secondi float non negativi."""
+    if val is None:
+        return 0.0
+    if isinstance(val, (int, float)):
+        sec = float(val)
+        if sec < 0:
+            raise ValueError("Il timestamp non può essere negativo.")
+        return sec
+    raw = str(val).strip()
+    if not raw:
+        return 0.0
+    if ":" not in raw:
+        try:
+            sec = float(raw.replace(",", "."))
+        except ValueError as exc:
+            raise ValueError(f"Timestamp non valido: {raw}") from exc
+        if sec < 0:
+            raise ValueError("Il timestamp non può essere negativo.")
+        return sec
+    parts = raw.split(":")
+    if len(parts) > 3:
+        raise ValueError(f"Formato timestamp non valido: {raw}")
+    try:
+        nums = [float(p.replace(",", ".")) for p in parts]
+    except ValueError as exc:
+        raise ValueError(f"Timestamp non valido: {raw}") from exc
+    if any(n < 0 for n in nums):
+        raise ValueError("Il timestamp non può essere negativo.")
+    if len(nums) == 2:
+        return nums[0] * 60.0 + nums[1]
+    return nums[0] * 3600.0 + nums[1] * 60.0 + nums[2]
+
+
+def _find_ffmpeg() -> Optional[str]:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    winget_root = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
+    if winget_root.exists():
+        for exe in winget_root.glob("Gyan.FFmpeg*/**/ffmpeg.exe"):
+            return str(exe)
+    return None
+
+
+def _run_ffmpeg_wav24k(
+    in_path: Path,
+    out_path: Path,
+    *,
+    start_seconds: float = 0.0,
+    max_seconds: float = 0.0,
+    audio_filter: Optional[str] = None,
+) -> Optional[bytes]:
+    ffmpeg_bin = _find_ffmpeg()
+    if not ffmpeg_bin:
+        return None
+    cmd = [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error"]
+    if start_seconds > 0:
+        cmd += ["-ss", f"{start_seconds:.3f}"]
+    cmd += ["-i", str(in_path)]
+    if max_seconds > 0:
+        cmd += ["-t", f"{max_seconds:.3f}"]
+    cmd += ["-vn"]
+    if audio_filter:
+        cmd += ["-af", audio_filter]
+    cmd += ["-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(out_path)]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    if res.returncode == 0 and out_path.exists() and out_path.stat().st_size > 44:
+        return out_path.read_bytes()
+    return None
+
+
+def _decode_audio_to_wav24k(
+    raw_bytes: bytes,
+    input_format: Optional[str] = None,
+    max_seconds: float = 0.0,
+    start_seconds: float = 0.0,
+) -> bytes:
     """Decodifica MP3/WAV/OGG/WebM/M4A in WAV PCM mono 24kHz tramite PyAV (zero SoX)."""
     import av
 
@@ -355,6 +445,9 @@ def _decode_audio_to_wav24k(raw_bytes: bytes, input_format: Optional[str] = None
             for rf in resampler.resample(frame):
                 chunks.append(rf.to_ndarray().reshape(-1))
         pcm = np.concatenate(chunks).astype(np.int16, copy=False) if chunks else np.zeros(0, dtype=np.int16)
+        start_idx = max(0, int(24000 * start_seconds)) if start_seconds > 0 else 0
+        if start_idx:
+            pcm = pcm[start_idx:]
         if max_seconds > 0 and pcm.size > int(24000 * max_seconds):
             pcm = pcm[: int(24000 * max_seconds)]
     finally:
@@ -369,9 +462,145 @@ def _decode_audio_to_wav24k(raw_bytes: bytes, input_format: Optional[str] = None
     return out_buf.getvalue()
 
 
-def normalize_audio_to_wav24k(raw_bytes: bytes, max_seconds: float = 15.0) -> bytes:
-    """Converte un campione audio caricato dall'utente in WAV mono 24kHz (max 15s)."""
-    return _decode_audio_to_wav24k(raw_bytes, input_format=None, max_seconds=max_seconds)
+def normalize_audio_to_wav24k(
+    raw_bytes: bytes,
+    max_seconds: float = 15.0,
+    start_seconds: float = 0.0,
+    clean_voice: bool = True,
+) -> bytes:
+    """Converte una clip audio/video in WAV mono 24kHz tagliato e opzionalmente pulito da rumori."""
+    if _find_ffmpeg():
+        with tempfile.TemporaryDirectory(prefix="omni_norm_") as tmpdir:
+            tmp_path = Path(tmpdir)
+            in_path = tmp_path / "input.bin"
+            out_path = tmp_path / "output.wav"
+            in_path.write_bytes(raw_bytes)
+            if clean_voice:
+                cleaned = _run_ffmpeg_wav24k(
+                    in_path,
+                    out_path,
+                    start_seconds=start_seconds,
+                    max_seconds=max_seconds,
+                    audio_filter="highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11",
+                )
+                if cleaned:
+                    return cleaned
+            plain = _run_ffmpeg_wav24k(
+                in_path,
+                out_path,
+                start_seconds=start_seconds,
+                max_seconds=max_seconds,
+                audio_filter=None,
+            )
+            if plain:
+                return plain
+    return _decode_audio_to_wav24k(
+        raw_bytes,
+        input_format=None,
+        max_seconds=max_seconds,
+        start_seconds=start_seconds,
+    )
+
+
+def _validate_public_media_url(url: str) -> str:
+    clean_url = (url or "").strip()
+    parsed = urlparse(clean_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Inserisci un URL http/https valido (es. link YouTube).")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError("URL locale o privato non consentito.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved):
+        raise ValueError("Indirizzo IP privato non consentito.")
+    return clean_url
+
+
+def extract_youtube_voice_clip(
+    url: str,
+    *,
+    start_seconds: float = 0.0,
+    duration_seconds: float = 10.0,
+    clean_voice: bool = True,
+) -> Tuple[bytes, Dict[str, Any]]:
+    """Scarica solo il segmento audio da YouTube/link video via yt-dlp, pulisce con ffmpeg e restituisce WAV 24kHz."""
+    import yt_dlp
+    from yt_dlp.utils import download_range_func
+
+    clean_url = _validate_public_media_url(url)
+    start_s = max(0.0, float(start_seconds))
+    dur_s = min(max(float(duration_seconds), 3.0), 15.0)
+    end_s = start_s + dur_s
+
+    ffmpeg_bin = _find_ffmpeg()
+    ffmpeg_dir = str(Path(ffmpeg_bin).parent) if ffmpeg_bin else None
+
+    with tempfile.TemporaryDirectory(prefix="omni_yt_") as tmpdir:
+        tmp_path = Path(tmpdir)
+        base_opts: Dict[str, Any] = {
+            "format": "bestaudio/best",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "outtmpl": str(tmp_path / "source.%(ext)s"),
+            "socket_timeout": 20,
+        }
+        if ffmpeg_dir:
+            base_opts["ffmpeg_location"] = ffmpeg_dir
+
+        info: Dict[str, Any] = {}
+        used_ranges = False
+        downloaded_file: Optional[Path] = None
+
+        if ffmpeg_dir:
+            try:
+                range_opts = {
+                    **base_opts,
+                    "download_ranges": download_range_func(None, [(start_s, end_s)]),
+                    "force_keyframes_at_cuts": True,
+                }
+                with yt_dlp.YoutubeDL(range_opts) as ydl:
+                    info = ydl.extract_info(clean_url, download=True) or {}
+                candidates = [p for p in tmp_path.glob("source.*") if p.is_file() and p.stat().st_size > 512]
+                if candidates:
+                    downloaded_file = candidates[0]
+                    used_ranges = True
+            except Exception as exc:
+                logger.info(f"Download parziale yt-dlp non riuscito ({exc}), fallback full audio.")
+                for old in tmp_path.glob("source.*"):
+                    old.unlink(missing_ok=True)
+
+        if downloaded_file is None:
+            with yt_dlp.YoutubeDL(base_opts) as ydl:
+                info = ydl.extract_info(clean_url, download=True) or {}
+            candidates = [p for p in tmp_path.glob("source.*") if p.is_file() and p.stat().st_size > 512]
+            if not candidates:
+                raise RuntimeError("Nessun flusso audio scaricabile trovato al link indicato.")
+            downloaded_file = candidates[0]
+
+        raw_bytes = downloaded_file.read_bytes()
+        seek_s = 0.0 if used_ranges else start_s
+        wav_bytes = normalize_audio_to_wav24k(
+            raw_bytes,
+            max_seconds=dur_s,
+            start_seconds=seek_s,
+            clean_voice=clean_voice,
+        )
+        if len(wav_bytes) < 4000:
+            raise RuntimeError("La porzione audio estratta è vuota o troppo breve (controlla il minuto iniziale).")
+
+        meta = {
+            "title": str(info.get("title") or "").strip(),
+            "uploader": str(info.get("uploader") or info.get("channel") or "").strip(),
+            "video_duration": info.get("duration"),
+            "start_seconds": start_s,
+            "duration_seconds": dur_s,
+            "clean_voice": clean_voice,
+        }
+        return wav_bytes, meta
 
 
 def _mp3_bytes_to_wav(mp3_bytes: bytes) -> bytes:

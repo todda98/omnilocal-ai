@@ -5,6 +5,7 @@ import {
   EyeOff,
   Mic,
   Pencil,
+  Play,
   Sparkles,
   Trash2,
   Volume2,
@@ -192,6 +193,30 @@ export function VoiceManagerModal({
       await audio.play().catch(() => {});
     } catch (e: any) {
       setNotice(`Errore "${v.name}": ${e?.message || 'sintesi non riuscita'}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePlayCustomSample = async (v: ManagedVoiceItem) => {
+    unlockSharedAudioSync();
+    setBusyId(`clip:${v.id}`);
+    try {
+      const res = await fetch(getApi(`/api/voice/custom-voices/${encodeURIComponent(v.id)}/sample`));
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      const url = URL.createObjectURL(blob);
+      setPreviewUrl(url);
+      setPreviewLabel(`Clip originale: ${v.name}`);
+      setNotice(`Riproduzione campione estratto per "${v.name}".`);
+      const audio = new Audio(url);
+      await audio.play().catch(() => {});
+    } catch (e: any) {
+      setNotice(`Errore clip "${v.name}": ${e?.message || 'impossibile caricare'}`);
     } finally {
       setBusyId(null);
     }
@@ -389,11 +414,24 @@ export function VoiceManagerModal({
                       onClick={() => void handleTestVoice(v)}
                       disabled={busyId === `play:${v.id}`}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-[#F7F5F0] hover:bg-[#EFECE6] text-[11px] font-medium text-zinc-800 cursor-pointer disabled:opacity-50"
-                      title="Prova questa voce"
+                      title="Prova questa voce (TTS)"
                     >
                       <Volume2 className="h-3 w-3" />
                       {busyId === `play:${v.id}` ? '…' : 'Prova'}
                     </button>
+
+                    {v.is_custom && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePlayCustomSample(v)}
+                        disabled={busyId === `clip:${v.id}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[11px] font-medium text-purple-800 cursor-pointer disabled:opacity-50"
+                        title="Ascolta la clip di riferimento salvata"
+                      >
+                        <Play className="h-3 w-3" />
+                        {busyId === `clip:${v.id}` ? '…' : 'Clip'}
+                      </button>
+                    )}
 
                     <button
                       type="button"

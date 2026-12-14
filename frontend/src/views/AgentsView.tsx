@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Image as ImageIcon,
+  Link2,
   Lock,
   MessageCircle,
   Mic,
@@ -172,9 +173,15 @@ export function AgentsView({
   const [vdBusy, setVdBusy] = useState(false);
   const [vdPreviewUrl, setVdPreviewUrl] = useState('');
   const [cloneName, setCloneName] = useState('');
+  const [cloneMode, setCloneMode] = useState<'youtube' | 'file'>('youtube');
+  const [cloneUrl, setCloneUrl] = useState('');
+  const [cloneStartTime, setCloneStartTime] = useState('00:00');
+  const [cloneDuration, setCloneDuration] = useState(10);
+  const [cloneCleanAudio, setCloneCleanAudio] = useState(true);
   const [cloneRefText, setCloneRefText] = useState('');
   const [cloneFile, setCloneFile] = useState<File | null>(null);
   const [cloneBusy, setCloneBusy] = useState(false);
+  const [cloneSampleUrl, setCloneSampleUrl] = useState('');
   const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [testVoicePreviewUrl, setTestVoicePreviewUrl] = useState('');
 
@@ -296,31 +303,75 @@ export function AgentsView({
     }
   };
 
-  const handleUploadCloneVoice = async () => {
-    if (cloneBusy || !cloneFile || !cloneName.trim()) return;
+  const handleCloneVoice = async () => {
+    if (cloneBusy || !cloneName.trim()) return;
+    if (cloneMode === 'youtube' && !cloneUrl.trim()) return;
+    if (cloneMode === 'file' && !cloneFile) return;
+
+    unlockSharedAudioSync();
     setCloneBusy(true);
     setImproveNotice('');
     try {
-      const buf = await cloneFile.arrayBuffer();
-      const qs = new URLSearchParams({
-        name: cloneName.trim(),
-        ref_text: cloneRefText.trim(),
-      });
-      const res = await fetch(getApi(`/api/voice/custom-voices?${qs.toString()}`), {
-        method: 'POST',
-        headers: { 'Content-Type': cloneFile.type || 'application/octet-stream' },
-        body: buf,
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.voice?.id) {
-        throw new Error(data?.detail || `HTTP ${res.status}`);
+      let data: any = null;
+      if (cloneMode === 'youtube') {
+        const res = await fetch(getApi('/api/voice/custom-voices/from-url'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: cloneUrl.trim(),
+            name: cloneName.trim(),
+            start_time: cloneStartTime.trim() || '0',
+            duration: cloneDuration,
+            ref_text: cloneRefText.trim(),
+            clean_audio: cloneCleanAudio,
+          }),
+        });
+        data = await res.json().catch(() => null);
+        if (!res.ok || !data?.voice?.id) {
+          throw new Error(data?.detail || `HTTP ${res.status}`);
+        }
+      } else if (cloneFile) {
+        const buf = await cloneFile.arrayBuffer();
+        const qs = new URLSearchParams({
+          name: cloneName.trim(),
+          ref_text: cloneRefText.trim(),
+          start_time: cloneStartTime.trim() || '0',
+          duration: String(cloneDuration),
+          clean_audio: cloneCleanAudio ? 'true' : 'false',
+        });
+        const res = await fetch(getApi(`/api/voice/custom-voices?${qs.toString()}`), {
+          method: 'POST',
+          headers: { 'Content-Type': cloneFile.type || 'application/octet-stream' },
+          body: buf,
+        });
+        data = await res.json().catch(() => null);
+        if (!res.ok || !data?.voice?.id) {
+          throw new Error(data?.detail || `HTTP ${res.status}`);
+        }
+        setCloneFile(null);
       }
+
       await fetchVoices();
       setPersonaForm(prev => ({ ...prev, voice: data.voice.id }));
-      setCloneFile(null);
-      setImproveNotice(`Campione vocale "${data.voice.name}" registrato e assegnato — clicca Salva profilo!`);
+      if (!cloneRefText.trim() && data.voice.ref_text) {
+        setCloneRefText(String(data.voice.ref_text));
+      }
+
+      try {
+        const sRes = await fetch(getApi(`/api/voice/custom-voices/${encodeURIComponent(data.voice.id)}/sample`));
+        if (sRes.ok) {
+          const sBlob = await sRes.blob();
+          if (cloneSampleUrl) URL.revokeObjectURL(cloneSampleUrl);
+          setCloneSampleUrl(URL.createObjectURL(sBlob));
+        }
+      } catch {
+        // Ignora errori secondari sull'anteprima clip
+      }
+
+      const clipTitle = data?.clip_meta?.title ? ` da "${String(data.clip_meta.title).slice(0, 42)}"` : '';
+      setImproveNotice(`Campione "${data.voice.name}" estratto${clipTitle} e assegnato — ascolta la clip e salva il profilo!`);
     } catch (e: any) {
-      setImproveNotice(e?.message || 'Errore upload campione vocale.');
+      setImproveNotice(e?.message || 'Errore estrazione o clonazione voce.');
     } finally {
       setCloneBusy(false);
     }
@@ -1338,49 +1389,137 @@ export function AgentsView({
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    <p className="text-[11px] text-zinc-600">
-                      Carica un file audio o video pulito di 5–12 secondi (WAV, MP3, M4A, MP4, MOV, WebM — solo voce senza musica). Se lasci vuoto il testo parlato, OmniLocal prova a trascriverlo con Whisper.
-                    </p>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="text-[11px] text-zinc-600">
+                        Estrai automaticamente una clip pulita (solo parlato, 5–12s) da YouTube oppure carica un file locale.
+                      </p>
+                      <div className="inline-flex rounded-full bg-white p-0.5 border border-purple-200 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setCloneMode('youtube')}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium cursor-pointer ${
+                            cloneMode === 'youtube' ? 'bg-purple-600 text-white' : 'text-zinc-700 hover:bg-purple-50'
+                          }`}
+                        >
+                          <Link2 className="h-3 w-3" />
+                          Link YouTube
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCloneMode('file')}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium cursor-pointer ${
+                            cloneMode === 'file' ? 'bg-purple-600 text-white' : 'text-zinc-700 hover:bg-purple-50'
+                          }`}
+                        >
+                          <Upload className="h-3 w-3" />
+                          File Locale
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[11px] font-medium text-zinc-700 mb-1">Nome voce clonata *</label>
                         <input
                           value={cloneName}
                           onChange={e => setCloneName(e.target.value)}
-                          placeholder="Es. Voce Allenatore"
+                          placeholder="Es. Coach / The Rock"
                           className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
                         />
                       </div>
+
+                      {cloneMode === 'youtube' ? (
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-700 mb-1">URL Video YouTube *</label>
+                          <input
+                            type="url"
+                            value={cloneUrl}
+                            onChange={e => setCloneUrl(e.target.value)}
+                            placeholder="https://www.youtube.com/watch?v=..."
+                            className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-700 mb-1">File audio/video (MP4/MP3/WAV) *</label>
+                          <input
+                            type="file"
+                            accept="audio/*,video/mp4,video/webm,.mp4,.mov,.mkv"
+                            onChange={e => setCloneFile(e.target.files?.[0] || null)}
+                            className="w-full text-[11px] text-zinc-700 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:text-purple-800 file:font-medium cursor-pointer"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-end">
                       <div>
-                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">File audio/video (MP4/MP3/WAV) *</label>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">Inizio clip (mm:ss)</label>
                         <input
-                          type="file"
-                          accept="audio/*,video/mp4,video/webm,.mp4,.mov,.mkv"
-                          onChange={e => setCloneFile(e.target.files?.[0] || null)}
-                          className="w-full text-[11px] text-zinc-700 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:text-purple-800 file:font-medium cursor-pointer"
+                          value={cloneStartTime}
+                          onChange={e => setCloneStartTime(e.target.value)}
+                          placeholder="01:25"
+                          className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-mono"
                         />
                       </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">Durata (3–15s)</label>
+                        <input
+                          type="number"
+                          min={3}
+                          max={15}
+                          step={1}
+                          value={cloneDuration}
+                          onChange={e => {
+                            const val = Number(e.target.value);
+                            setCloneDuration(Number.isFinite(val) ? Math.min(15, Math.max(3, val)) : 10);
+                          }}
+                          className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-mono"
+                        />
+                      </div>
+                      <label className="col-span-2 sm:col-span-1 flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-purple-200 bg-white text-[11px] text-zinc-800 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={cloneCleanAudio}
+                          onChange={e => setCloneCleanAudio(e.target.checked)}
+                          className="accent-purple-600"
+                        />
+                        <span>Pulisci rumore &amp; normalizza</span>
+                      </label>
                     </div>
+
                     <div>
                       <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                        Cosa dice esattamente nell&apos;audio? (opzionale ma migliora la fedeltà)
+                        Cosa dice nella clip? (se vuoto lo trascrive Whisper automaticamente)
                       </label>
                       <input
                         value={cloneRefText}
                         onChange={e => setCloneRefText(e.target.value)}
-                        placeholder="Trascrizione della clip audio..."
+                        placeholder="Opzionale: incolla o correggi il testo parlato nella clip..."
                         className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
                       />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleUploadCloneVoice()}
-                      disabled={cloneBusy || !cloneFile || !cloneName.trim()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      {cloneBusy ? 'Elaborazione…' : 'Clona & Assegna all\'agente'}
-                    </button>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => void handleCloneVoice()}
+                        disabled={
+                          cloneBusy ||
+                          !cloneName.trim() ||
+                          (cloneMode === 'youtube' ? !cloneUrl.trim() : !cloneFile)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {cloneMode === 'youtube' ? <Link2 className="h-3.5 w-3.5" /> : <Upload className="h-3.5 w-3.5" />}
+                        {cloneBusy
+                          ? (cloneMode === 'youtube' ? 'Scarico & Pulisco…' : 'Elaborazione…')
+                          : (cloneMode === 'youtube' ? 'Estrai da YouTube & Clona' : "Clona & Assegna all'agente")}
+                      </button>
+                      {cloneSampleUrl && (
+                        <audio key={cloneSampleUrl} controls src={cloneSampleUrl} className="h-8 max-w-[230px]" />
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
