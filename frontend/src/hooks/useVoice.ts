@@ -92,8 +92,12 @@ export function useVoice(deps: {
         stream.getTracks().forEach(t => t.stop());
         setIsDictating(false);
         const blob = new Blob(chunks, { type: rec.mimeType || chosenMime || 'audio/webm' });
-        if (blob.size < 800) return;
+        if (blob.size < 800) {
+          setWebSearchProgress('Registrazione troppo corta/vuota: parla più a lungo e vicino al microfono.');
+          return;
+        }
         setWebSearchProgress('Trascrizione Whisper...');
+        let showErr = false;
         try {
           const buf = await blob.arrayBuffer();
           const res = await fetch(getApi(`/api/voice/stt?language=it&mime=${encodeURIComponent(blob.type)}`), {
@@ -101,15 +105,29 @@ export function useVoice(deps: {
             headers: { 'Content-Type': blob.type || 'audio/webm' },
             body: buf,
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.text) {
-              setInputText(prev => (prev ? `${prev.trim()} ${data.text}` : data.text));
-              setTimeout(() => chatInputRef.current?.focus(), 30);
-            }
+          if (!res.ok) {
+            let detail = `HTTP ${res.status}`;
+            try {
+              const errBody = await res.json();
+              if (errBody?.detail) detail = String(errBody.detail);
+            } catch {}
+            showErr = true;
+            setWebSearchProgress(`Trascrizione fallita (${detail}). Riprova a dettare da questa chat.`);
+            return;
           }
+          const data = await res.json();
+          if (data.text) {
+            setInputText(prev => (prev ? `${prev.trim()} ${data.text}` : data.text));
+            setTimeout(() => chatInputRef.current?.focus(), 30);
+          } else {
+            showErr = true;
+            setWebSearchProgress('Nessuna parola riconosciuta: riprova parlando più vicino al microfono.');
+          }
+        } catch (e: any) {
+          showErr = true;
+          setWebSearchProgress(`Trascrizione non riuscita (${e?.message || 'errore di rete'}). Riprova a dettare da questa chat.`);
         } finally {
-          setWebSearchProgress('');
+          window.setTimeout(() => setWebSearchProgress(''), showErr ? 15000 : 0);
         }
       };
       dictationRecRef.current = rec;

@@ -11,6 +11,7 @@ import asyncio
 import base64
 import io
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -283,6 +284,26 @@ def synthesize_speech(
             chosen = "piper:it_IT-paola-medium"
 
     return _synthesize_piper_wav(clean[:2500], chosen, speed=speed)
+
+
+def truncate_repeated_sentences(text: str, max_repeats: int = 2) -> str:
+    """Anti-loop per i turni vocali Live: se la stessa frase si ripete oltre
+    ``max_repeats`` volte, taglia il testo alla seconda occorrenza.
+    (Es. osservato: 'Eh, non so se ti piace le storie veloci...' in loop.)"""
+    raw = text or ""
+    sentences = re.split(r"(?<=[.!?])\s+", raw.strip())
+    if len(sentences) < 3:
+        return raw
+    seen: Dict[str, int] = {}
+    kept: List[str] = []
+    for sent in sentences:
+        key = re.sub(r"[^a-z0-9àèéìòù ]", "", sent.lower()).strip()
+        if len(key) >= 12:
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > max_repeats:
+                break
+        kept.append(sent)
+    return " ".join(kept).strip()
 
 
 def transcribe_audio(audio_bytes: bytes, mime: str = "audio/webm", language: str = "it") -> Dict[str, Any]:

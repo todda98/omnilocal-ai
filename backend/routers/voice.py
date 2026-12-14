@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -259,7 +260,7 @@ async def api_qwen_omni_chat(
     if res.get("empty_audio"):
         return {"empty_audio": True, "user_text": "", "assistant_text": "", "wav_b64": ""}
 
-    reply_text = (res.get("text") or "").strip()
+    reply_text = voice_engine.truncate_repeated_sentences((res.get("text") or "").strip())
     wav_b64 = res.get("wav_b64") or ""
     sample_rate = res.get("sample_rate") or 24000
 
@@ -309,13 +310,40 @@ async def api_qwen_omni_chat(
 # Fase 2: i token testuali vengono inoltrati in tempo reale (`{"type":"token"}`)
 # e il client può mandare `{"type":"cancel"}` per interrompere un turno in corso.
 # Se qualcosa fallisce il client ricade automaticamente sulle rotte HTTP classiche.
-async def _forward_ws_tokens(q: asyncio.Queue, websocket: WebSocket) -> None:
+async def _forward_ws_tokens(q: asyncio.Queue, websocket: WebSocket,
+                             turn_state: Dict[str, Any] | None = None) -> None:
+    """Inoltra i token al client con guardia anti-loop: se la stessa frase
+    compare gia' 2 volte, segnala discard (il turno finira' come cancelled)
+    e smette di inoltrare — il loop vocale non viene piu' parlato, anche se
+    la generazione nel worker continua fino a esaurimento token."""
+    buf = ""
+    seen: Dict[str, int] = {}
     while True:
         msg = await q.get()
         if msg is None:
             break
+        if turn_state is not None and turn_state.get("discard"):
+            continue
+        text = str(msg.get("text") or "")
+        buf += text
+        parts = re.split(r"(?<=[.!?])\s+", buf)
+        looped = False
+        for sent in parts[:-1]:
+            key = re.sub(r"[^a-z0-9àèéìòù ]", "", sent.lower()).strip()
+            if len(key) >= 12:
+                seen[key] = seen.get(key, 0) + 1
+                if seen[key] >= 3:
+                    looped = True
+                    break
+        if looped:
+            if turn_state is not None:
+                turn_state["discard"] = True
+                turn_state["loop_cut"] = True
+            logger.warning("[voice ws] loop di ripetizione tagliato: %s", parts[-2][:120] if len(parts) > 1 else buf[:120])
+            continue
+        buf = parts[-1] if parts else ""
         try:
-            await websocket.send_json({"type": "token", "text": str(msg.get("text") or "")})
+            await websocket.send_json({"type": "token", "text": text})
         except Exception:
             break
 
@@ -403,7 +431,7 @@ async def _run_omni_ws_turn(
         await websocket.send_json({"type": "empty_audio"})
         return
 
-    reply_text = (res.get("text") or "").strip()
+    reply_text = voice_engine.truncate_repeated_sentences((res.get("text") or "").strip())
     wav_bytes = base64.b64decode(res.get("wav_b64")) if res.get("wav_b64") else b""
     if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:")):
         try:
@@ -520,8 +548,9 @@ async def api_voice_ws(websocket: WebSocket):
                 if turn_task is not None and not turn_task.done():
                     continue  # turno già in corso: ignora il nuovo "end"
                 turn_state["discard"] = False
+                turn_state["loop_cut"] = False
                 if fwd_task is None or fwd_task.done():
-                    fwd_task = asyncio.create_task(_forward_ws_tokens(token_q, websocket))
+                    fwd_task = asyncio.create_task(_forward_ws_tokens(token_q, websocket, turn_state))
                 # Il turno gira come task: il loop resta vivo per ricevere "cancel".
                 turn_task = asyncio.create_task(
                     _run_omni_ws_turn(websocket, audio, mime, ctrl, turn_state, token_q)
