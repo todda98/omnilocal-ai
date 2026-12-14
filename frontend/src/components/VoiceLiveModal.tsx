@@ -306,7 +306,11 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
             <div className="w-12 h-12 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center mx-auto">
               <Lock className="h-6 w-6" />
             </div>
-            <h3 className="text-base font-semibold text-zinc-900">Microfono bloccato su HTTP non cifrato</h3>
+            <h3 className="text-base font-semibold text-zinc-900">
+              {statusNote && /HTTPS|HTTP|contesto sicuro|cifrato/i.test(statusNote)
+                ? 'Microfono bloccato su HTTP non cifrato'
+                : 'Live vocale non avviata'}
+            </h3>
             <p className="text-xs text-zinc-600 leading-relaxed">{statusNote}</p>
             {httpsTargetUrl && (
               <a

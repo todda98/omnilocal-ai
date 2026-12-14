@@ -813,8 +813,10 @@ def _rerank_shadow_v2_inner(query: str, project_id: Optional[str] = None) -> Non
         logger.warning("memory_v2_rerank_shadow fallito (ignorato): %s", e)
 
 
-# Warm-up in background anche per il reranker (caricamento ~1-2 GB, una tantum).
-threading.Thread(target=_get_v2_reranker, daemon=True, name="v2-rerank-warmup").start()
+# Niente warm-up del reranker all'avvio: BGE fp32 (~2,2 GB di pesi) resta
+# residente solo dopo il primo turno shadow (caricamento pigro nel thread
+# shadow). Precaricarlo competeva per il commit di memoria con l'avvio di
+# Qwen-Omni nei turni Live (errore Windows 1455 "file di paging troppo piccolo").
 
 
 def _shadow_memory_v2(query: str, project_id: Optional[str] = None) -> None:
