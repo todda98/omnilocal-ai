@@ -83,6 +83,7 @@ QWEN3_VOICES_CATALOG: List[Dict[str, str]] = [
     {"id": "qwen3:aiden", "name": "Aiden · Qwen3", "label": "Aiden · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
     {"id": "qwen3:eric", "name": "Eric · Qwen3", "label": "Eric · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
     {"id": "qwen3:dylan", "name": "Dylan · Qwen3", "label": "Dylan · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
+    {"id": "qwen3:uncle_fu", "name": "Uncle Fu · Qwen3", "label": "Uncle Fu · Qwen3 (GPU)", "gender": "M", "lang": "all", "engine": "qwen3", "quality": "studio"},
     {"id": "qwen3:ono_anna", "name": "Anna · Qwen3", "label": "Anna · Qwen3 (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
     {"id": "qwen3:sohee", "name": "Sohee · Qwen3", "label": "Sohee · Qwen3 (GPU)", "gender": "F", "lang": "all", "engine": "qwen3", "quality": "studio"},
 ]

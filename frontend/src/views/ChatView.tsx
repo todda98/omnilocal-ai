@@ -50,7 +50,7 @@ interface ChatViewProps {
   copiedId: string | null;
   onCopy: (text: string, id: string) => void;
   speakingMsgId: string | null;
-  onSpeakText: (msgId: string, text: string) => void;
+  onSpeakText: (msgId: string, text: string, voiceOverride?: string) => void;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   inputText: string;
   setInputText: (v: string) => void;

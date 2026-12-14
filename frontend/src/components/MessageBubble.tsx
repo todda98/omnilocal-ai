@@ -38,7 +38,7 @@ interface MessageBubbleProps {
   copiedId: string | null;
   onCopy: (text: string, id: string) => void;
   speakingMsgId: string | null;
-  onSpeakText: (msgId: string, text: string) => void;
+  onSpeakText: (msgId: string, text: string, voiceOverride?: string) => void;
   getApi?: (path: string) => string;
   onPreviewPath?: (path: string) => void;
   canRegenerate?: boolean;
@@ -299,7 +299,7 @@ export function MessageBubble({
                 {msg.content && (
                   <button
                     type="button"
-                    onClick={() => onSpeakText(msg.id, msg.content)}
+                    onClick={() => onSpeakText(msg.id, msg.content, msg.agent_meta?.voice || undefined)}
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
                       speakingMsgId === msg.id
                         ? 'bg-blue-600/12 text-blue-700 font-medium'

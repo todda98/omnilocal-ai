@@ -229,6 +229,7 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
         "local_only": local_only,
         "tier": tier,
         "color": color,
+        "voice": str(ov.get("voice") or data.get("voice") or ""),
         "unlocked": licensing.is_feature_unlocked(f"domain:{pid}", tier=tier),
         "description": str(ov["description"]) if ov.get("description") is not None else str(data.get("description") or ""),
         "prompt": str(ov["prompt"]) if ov.get("prompt") is not None else str(data.get("prompt") or ""),
@@ -313,12 +314,44 @@ def persona_for_domain(domain: Optional[str]) -> str:
     return _DOMAIN_TO_PERSONA.get(d, "default")
 
 
+_GENERIC_NAME_STOPWORDS = {
+    "personal", "trainer", "assistente", "senior", "personale", "agenda", "predefinita",
+}
+
+
+def _dynamic_label_mentions() -> Dict[str, str]:
+    """Mappa i nomi propri personalizzati (es. 'Marco') verso il relativo persona_id."""
+    aliases: Dict[str, str] = {}
+    try:
+        import database
+        overrides = database.list_persona_overrides()
+    except Exception:
+        return aliases
+    for pid, ov in overrides.items():
+        if pid not in PERSONAS:
+            continue
+        raw_lbl = str(ov.get("label") or "").strip().lower()
+        if not raw_lbl:
+            continue
+        tokens = re.findall(r"[a-z0-9_-]{3,28}", raw_lbl)
+        joined = re.sub(r"[^a-z0-9_-]+", "", raw_lbl)
+        if joined and len(joined) >= 3:
+            aliases.setdefault(joined, pid)
+        for tok in tokens:
+            if tok not in _GENERIC_NAME_STOPWORDS:
+                aliases.setdefault(tok, pid)
+    return aliases
+
+
 def detect_explicit_agent_mention(text: str) -> Optional[str]:
-    """Riconosce menzioni esplicite `@agente` (es. `@salute`, `@coach`, `@casa`, `@mail`)."""
+    """Riconosce menzioni esplicite `@agente` (id fisso o nome proprio personalizzato)."""
     if not text:
         return None
+    custom_aliases = _dynamic_label_mentions()
     for m in re.finditer(r"(?:^|\s)@([a-zA-Z0-9_-]{2,28})\b", text):
         token = m.group(1).strip().lower()
+        if token in custom_aliases:
+            return custom_aliases[token]
         if token in _MENTION_ALIASES:
             return _MENTION_ALIASES[token]
         if token in PERSONAS:

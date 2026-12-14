@@ -149,7 +149,7 @@ export function useVoice(deps: {
     }
   };
 
-  const handleSpeakText = (msgId: string, text: string) => {
+  const handleSpeakText = (msgId: string, text: string, voiceOverride?: string) => {
     unlockSharedAudioSync();
     if (speakingMsgId === msgId) {
       chatTtsRef.current?.stop();
@@ -158,6 +158,7 @@ export function useVoice(deps: {
     }
     chatTtsRef.current?.stop();
     setSpeakingMsgId(msgId);
+    const chosenVoice = (voiceOverride || '').trim();
     const q = createStreamingTtsQueue(
       getApi,
       () => 1.05,
@@ -168,7 +169,7 @@ export function useVoice(deps: {
       },
       () => setSpeakingMsgId(prev => (prev === msgId ? null : prev)),
       errMsg => setWebSearchProgress(errMsg),
-      () => settings.tts_voice || 'edge:it-IT-IsabellaNeural',
+      () => chosenVoice || settings.tts_voice || 'edge:it-IT-IsabellaNeural',
       () => settings.voice_language || 'it',
     );
     chatTtsRef.current = q;

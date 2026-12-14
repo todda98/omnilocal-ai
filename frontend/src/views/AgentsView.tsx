@@ -114,9 +114,11 @@ export function AgentsView({
     prompt: '',
     local_only: false,
     color: 'zinc',
+    voice: '',
   });
   const [personaSaving, setPersonaSaving] = useState(false);
   const [personaImproving, setPersonaImproving] = useState(false);
+  const [testingVoice, setTestingVoice] = useState(false);
   const [customImproving, setCustomImproving] = useState(false);
   const [improveNotice, setImproveNotice] = useState('');
   const [personaMemories, setPersonaMemories] = useState<AgentMemoryEntry[]>([]);
@@ -170,10 +172,39 @@ export function AgentsView({
       prompt: p.prompt || '',
       local_only: Boolean(p.local_only),
       color: p.color || 'zinc',
+      voice: p.voice || '',
     });
     setImproveNotice('');
     setPersonaMemories([]);
     void loadPersonaMemories(p.id);
+  };
+
+  const handleTestPersonaVoice = async () => {
+    if (testingVoice) return;
+    setTestingVoice(true);
+    try {
+      const sampleName = (personaForm.label || editingPersona?.id || 'OmniLocal').replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || 'OmniLocal';
+      const res = await fetch(getApi('/api/voice/tts'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: `Ciao Matteo, sono ${sampleName}. Sono pronto ad aiutarti.`,
+          voice: personaForm.voice || undefined,
+          speed: 1.05,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      audio.onerror = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch (e: any) {
+      setImproveNotice(e?.message || 'Errore test audio voce.');
+    } finally {
+      setTestingVoice(false);
+    }
   };
 
   const handleImprovePersonaPrompt = async () => {
@@ -252,6 +283,7 @@ export function AgentsView({
             prompt: data.persona.prompt || '',
             local_only: Boolean(data.persona.local_only),
             color: data.persona.color || 'zinc',
+            voice: data.persona.voice || '',
           });
           setEditingPersona(data.persona);
         }
@@ -417,10 +449,19 @@ export function AgentsView({
                       <p className="text-xs text-zinc-700 mt-2">
                         {p.description || 'Assistente specializzato di dominio'}
                       </p>
-                      <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-zinc-400 font-mono">
+                      <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-zinc-400 font-mono flex-wrap">
                         <span>@{p.id}</span>
                         <span>•</span>
                         <span>dominio: {p.domain}</span>
+                        {p.voice && (
+                          <>
+                            <span>•</span>
+                            <span className="inline-flex items-center gap-1 text-zinc-600">
+                              <Volume2 className="h-3 w-3" />
+                              {voiceOptions.find(v => v.id === p.voice)?.name || p.voice.split(':').pop()}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -884,13 +925,19 @@ export function AgentsView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Nome visibile in chat</label>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">
+                  Nome proprio dell&apos;agente (es. Marco, Sara)
+                </label>
                 <input
                   value={personaForm.label}
                   onChange={e => setPersonaForm(f => ({ ...f, label: e.target.value }))}
                   maxLength={60}
+                  placeholder="Es. Marco"
                   className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
                 />
+                <p className="text-[10.5px] text-zinc-400 mt-1">
+                  In chat puoi chiamarlo con <code className="font-mono">@{editingPersona.id}</code> oppure col suo nome proprio!
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-600 mb-1">Colore tendina &amp; badge in chat</label>
@@ -910,15 +957,45 @@ export function AgentsView({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-zinc-600 mb-1">Descrizione breve (cosa fa l&apos;agente)</label>
-              <input
-                value={personaForm.description}
-                onChange={e => setPersonaForm(f => ({ ...f, description: e.target.value }))}
-                maxLength={400}
-                placeholder="Es. Controlla esami del sangue, valori tiroide e storico terapie."
-                className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">Ruolo / Descrizione (cosa fa)</label>
+                <input
+                  value={personaForm.description}
+                  onChange={e => setPersonaForm(f => ({ ...f, description: e.target.value }))}
+                  maxLength={400}
+                  placeholder="Es. Personal Trainer — allenamenti, carichi e recupero"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">Voce dell&apos;agente (Ascolta &amp; Live)</label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={personaForm.voice}
+                    onChange={e => setPersonaForm(f => ({ ...f, voice: e.target.value }))}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-zinc-300 text-sm bg-white cursor-pointer"
+                  >
+                    <option value="">Voce globale predefinita</option>
+                    {voiceOptions.map(v => (
+                      <option key={v.id} value={v.id}>
+                        {v.label || v.name}
+                        {v.downloaded === false ? ' (scarica al 1° uso)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestPersonaVoice()}
+                    disabled={testingVoice}
+                    title="Ascolta una frase di prova con la voce selezionata"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-zinc-300 bg-[#F7F5F0] hover:bg-[#EFECE6] text-xs font-medium text-zinc-800 disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                    {testingVoice ? '…' : 'Prova'}
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div>

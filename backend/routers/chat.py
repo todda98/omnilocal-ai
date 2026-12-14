@@ -414,6 +414,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         "label": active_profile["label"],
         "domain": active_domain,
         "color": active_profile.get("color") or "zinc",
+        "voice": str(active_profile.get("voice") or ""),
         "local_only": bool(active_profile.get("local_only")),
         "handoff": bool(handoff_reason),
         "handoff_reason": handoff_reason or "",
@@ -522,10 +523,18 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     else:
         system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi in italiano in modo strutturato."
 
-    # Profilo dominio unificato (personas.py): inietta direttive + regole locali
+    # Profilo dominio unificato (personas.py): inietta identita' propria + direttive + regole locali
     persona_prompt = active_profile.get("prompt") or personas_mod.get_persona_prompt(str(global_settings.get("persona") or ""))
-    if persona_prompt:
-        system_text = f"{persona_prompt}\n\n{system_text}"
+    identity_banner = ""
+    if active_profile["id"] != "default":
+        identity_banner = (
+            f"[IDENTITA' AGENTE ATTIVO]: Il tuo nome proprio in questa chat e' '{active_profile['label']}' "
+            f"(ruolo/descrizione: {active_profile.get('description') or active_domain}). "
+            f"Presentati e rispondi sempre in coerenza con questo nome e ruolo."
+        )
+    combined_persona_block = "\n\n".join(p for p in (identity_banner, persona_prompt) if p)
+    if combined_persona_block:
+        system_text = f"{combined_persona_block}\n\n{system_text}"
 
     if reasoning_effort == "off":
         llama_reasoning_effort = "none"
@@ -868,7 +877,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 req.language or _tts_cfg.get("voice_language", "it")
             )
             tts_voice_name = (
-                _tts_cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(tts_lang_code)
+                active_profile.get("voice")
+                or _tts_cfg.get("tts_voice")
+                or voice_engine.get_default_voice_for_language(tts_lang_code)
             ).strip()
 
         def _spawn_tts_sentence(sentence: str) -> None:

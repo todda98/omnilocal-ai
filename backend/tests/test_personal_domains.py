@@ -113,22 +113,27 @@ def test_personas_and_licensing_endpoints(client, auth):
 def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     import memory_manager
 
-    # 1. Aggiorna profilo agente salute + verifica colore e prompt personalizzato
+    # 1. Aggiorna profilo agente salute + verifica colore, nome proprio, voce e tag @nome
     r_upd = client.put(
         "/api/personas/salute",
         headers=auth,
         json={
+            "label": "Chiara",
             "description": "Esami tiroide e referti familiari",
             "prompt": "Controlla sempre TSH e ferritina nei miei referti.",
             "color": "rose",
+            "voice": "qwen3:serena",
         },
     )
     assert r_upd.status_code == 200
     upd_p = r_upd.json()["persona"]
+    assert upd_p["label"] == "Chiara"
     assert upd_p["description"] == "Esami tiroide e referti familiari"
     assert "TSH e ferritina" in upd_p["prompt"]
     assert upd_p["color"] == "rose"
+    assert upd_p["voice"] == "qwen3:serena"
     assert upd_p["customized"] is True
+    assert personas.detect_explicit_agent_mention("@chiara guarda questi valori") == "salute"
 
     # 2. Migliora prompt (via LLM locale attivo o fallback template)
     r_imp = client.post(

@@ -69,6 +69,7 @@ class PersonaUpdateRequest(BaseModel):
     prompt: Optional[str] = Field(None, max_length=8000)
     local_only: Optional[bool] = None
     color: Optional[str] = Field(None, max_length=24)
+    voice: Optional[str] = Field(None, max_length=120)
 
 
 class ImprovePromptRequest(BaseModel):
@@ -198,6 +199,12 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
     color = req.color.strip().lower() if req.color is not None else None
     if color is not None and color not in personas_mod.VALID_COLORS:
         raise HTTPException(status_code=400, detail="Colore non valido.")
+    voice_clean = req.voice.strip() if req.voice is not None else None
+    if voice_clean:
+        import voice_engine
+        known_voices = {v["id"] for v in voice_engine.list_available_voices()}
+        if voice_clean not in known_voices:
+            raise HTTPException(status_code=400, detail=f"Voce sconosciuta: {voice_clean}")
     database.upsert_persona_override(
         pid,
         label=req.label.strip() if req.label is not None else None,
@@ -205,6 +212,7 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
         prompt=req.prompt.strip() if req.prompt is not None else None,
         local_only=req.local_only,
         color=color,
+        voice=voice_clean,
     )
     return {
         "persona": personas_mod.get_persona_profile(pid),

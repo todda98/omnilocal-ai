@@ -83,6 +83,7 @@ export interface AgentMeta {
   label: string;
   domain: string;
   color: string;
+  voice?: string;
   local_only?: boolean;
   handoff?: boolean;
   handoff_reason?: string;
@@ -134,6 +135,7 @@ export interface PersonaSpec {
   local_only: boolean;
   tier: 'free' | 'paid' | string;
   color?: string;
+  voice?: string;
   unlocked: boolean;
   description?: string;
   prompt?: string;
