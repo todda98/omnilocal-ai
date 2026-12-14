@@ -96,6 +96,18 @@ def should_search_web(user_message: str) -> bool:
     ):
         return True
 
+    # B2. Fatti recenti/attualita' con formulazioni colloquiali ("cosa sta succedendo a X?",
+    # "perche' tutti gli/le danno del ...?", scandali/polemiche su una persona/evento):
+    # senza ricerca sarebbero oltre il taglio di conoscenza del modello.
+    # Guardia: possessivi/locali ("nel mio progetto", "sul mio PC") restano fuori.
+    if not re.search(r'\b(mio|mia|miei|mie|nostr[oaie]|questo progetto|nel progetto|sul pc|nel pc)\b', text) and re.search(
+        r'\b(cosa sta succedendo|che sta succedendo|sta succedendo|cosa succede|che succede|'
+        r'perch[eé][ ]+tutti|tutti (gli|le) (danno|dicono)|tutti parlano di|se ne parla|'
+        r'scandalo|polemica|che fine ha fatto|cosa e[\'’] successo|e[\'’] successo (a|con)|dicono di lui|dicono di lei)\b',
+        text,
+    ):
+        return True
+
     # C. Presenza di link o domini web
     if re.search(r'(https?:\/\/|[a-z0-9\-]+\.(com|org|io|net|it|ai|dev))', text):
         return True

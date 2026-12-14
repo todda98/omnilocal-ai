@@ -1,4 +1,4 @@
-﻿"""
+"""
 OmniLocal AI - Intent router del PC Agent (estratto da pc_agent.py per modularizzare).
 classify_intent decide il percorso della richiesta: pc_agent (tool locali),
 web_live (ricerca esterna) oppure chat_direct (risposta diretta zero overhead).
@@ -21,7 +21,8 @@ def is_external_web_query(message: str) -> bool:
     if has_pc_intent:
         return False
     return bool(re.search(
-        r"\b(btc|bitcoin|eth|ethereum|solana|crypto|cripto|borsa|azioni|nasdaq|sp500|prezzo|quotazione|news|notizie|attualit[aà]|meteo|oggi|2026|2025)\b",
+        r"\b(btc|bitcoin|eth|ethereum|solana|crypto|cripto|borsa|azioni|nasdaq|sp500|prezzo|quotazione|news|notizie|attualit[aà]|meteo|oggi|2026|2025|"
+        r"cosa sta succedendo|che sta succedendo|sta succedendo|perch[eé] tutti|scandalo|polemica|che fine ha fatto)\b",
         text,
     ))
 
@@ -52,6 +53,15 @@ def classify_intent(
     ))
     if agent_mode_enabled and has_pc_keywords:
         return "pc_agent"
+
+    # Richiesta esplicita di ricerca: forza il web anche col toggle Web spento
+    # (l'utente l'ha chiesta in quel messaggio, non deve scoprire dopo che e' off).
+    if not has_pc_keywords and re.search(
+        r"\b(cerca|cercami|trova|trovami)\b[^.\n]{0,40}\b(online|sul web|su internet|google|duckduckgo)\b"
+        r"|\b(sul web|su internet)\b",
+        lower,
+    ):
+        return "web_live"
 
     if web_search_enabled and (is_external_web_query(text) or web_search_mod.should_search_web(text)):
         return "web_live"
