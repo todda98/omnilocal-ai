@@ -603,7 +603,14 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       }, 65);
     } catch (err: any) {
       updatePhase('blocked');
-      setStatusNote(`Permesso microfono negato o non disponibile: ${err?.message || err}`);
+      const name = String(err?.name || '');
+      setStatusNote(
+        name === 'NotFoundError' || name === 'OverconstrainedError'
+          ? 'Nessun microfono trovato ("Requested device not found"): controlla microfono collegato, permessi Windows (Privacy > Microfono) e dispositivo predefinito in brave://settings/content/microphone.'
+          : name === 'NotAllowedError'
+            ? 'Permesso microfono negato per questo sito: consenti il microfono dall\'icona a sinistra dell\'indirizzo, poi riprova.'
+            : `Permesso microfono negato o non disponibile: ${err?.message || err}`,
+      );
     }
   };
 

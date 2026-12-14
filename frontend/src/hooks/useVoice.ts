@@ -75,7 +75,8 @@ export function useVoice(deps: {
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setVoiceLiveOpen(true);
+      // Resta nella chat: mai aprire la Live come ripiego dalla dettatura.
+      alert('Microfono non disponibile in questo browser (getUserMedia assente). Prova Chrome/Edge aggiornati; resti in questa chat.');
       return;
     }
     try {
@@ -114,9 +115,19 @@ export function useVoice(deps: {
       dictationRecRef.current = rec;
       rec.start(150);
       setIsDictating(true);
-    } catch {
+    } catch (err: any) {
       setIsDictating(false);
-      setVoiceLiveOpen(true);
+      // Resta nella chat: niente apertura Live come ripiego. Messaggio con
+      // la causa esatta e cosa controllare, visibile anche dopo l'alert.
+      const name = String(err?.name || '');
+      const msg =
+        name === 'NotFoundError' || name === 'OverconstrainedError'
+          ? 'Nessun microfono trovato ("Requested device not found"). Controlla: microfono collegato/integrato, Windows Impostazioni > Privacy e sicurezza > Microfono (accesso app desktop), e brave://settings/content/microphone (dispositivo predefinito). Poi riprova Dettala da questa chat.'
+          : name === 'NotAllowedError'
+            ? 'Permesso microfono negato per questo sito. Consenti il microfono per il sito (icona a sinistra dell\'indirizzo, oppure brave://settings/content/microphone), poi riprova.'
+            : `Microfono non avviato${name ? ` (${name})` : ''}. Resti in questa chat: controlla il dispositivo audio e riprova.`;
+      setWebSearchProgress(msg);
+      alert(msg);
     }
   };
 
