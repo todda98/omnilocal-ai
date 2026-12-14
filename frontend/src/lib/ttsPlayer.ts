@@ -2,6 +2,37 @@ import type { VoiceStyleConfig } from '../types';
 
 let sharedPlaybackCtx: AudioContext | null = null;
 let sharedGainNode: GainNode | null = null;
+let activePreviewEl: HTMLAudioElement | null = null;
+
+export function stopPreviewAudio() {
+  if (activePreviewEl) {
+    try {
+      activePreviewEl.pause();
+      activePreviewEl.currentTime = 0;
+    } catch {}
+    activePreviewEl = null;
+  }
+}
+
+export function registerPreviewAudio(el: HTMLAudioElement | null) {
+  if (!el) return;
+  if (activePreviewEl && activePreviewEl !== el) {
+    try {
+      activePreviewEl.pause();
+      activePreviewEl.currentTime = 0;
+    } catch {}
+  }
+  activePreviewEl = el;
+}
+
+export function playSinglePreviewAudio(el: HTMLAudioElement | null) {
+  if (!el) return;
+  registerPreviewAudio(el);
+  try {
+    el.currentTime = 0;
+  } catch {}
+  void el.play().catch(() => {});
+}
 
 function getPlaybackContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;

@@ -212,12 +212,14 @@ def main() -> None:
 
                 _ensure_loaded(repo, req_id=req_id)
                 t0 = time.perf_counter()
+                max_toks = max(240, min(1600, len(text) * 7))
                 wavs, sr = model.generate_custom_voice(
                     text=text,
                     speaker=speaker,
                     language=language,
                     instruct=instruct if instruct else None,
                     non_streaming_mode=True,
+                    max_new_tokens=max_toks,
                 )
                 wav_b64 = _encode_wav_b64(wavs[0], sr) if wavs else ""
                 _emit({
@@ -271,13 +273,17 @@ def main() -> None:
                 _ensure_loaded(repo, req_id=req_id)
                 t0 = time.perf_counter()
                 ref_tuple = _load_wav_tuple(ref_audio_path)
-                clone_kwargs: Dict[str, Any] = {}
+                max_toks = max(240, min(1600, len(text) * 7))
+                clone_kwargs: Dict[str, Any] = {"max_new_tokens": max_toks}
                 if raw_temp is not None:
-                    temp_f = min(max(float(raw_temp), 0.05), 1.3)
-                    clone_kwargs["do_sample"] = temp_f > 0.12
-                    if temp_f > 0.12:
-                        clone_kwargs["temperature"] = temp_f
-                        clone_kwargs["subtalker_temperature"] = max(0.2, min(1.0, temp_f))
+                    # Temperature troppo basse (<0.45) su speech codec causano loop/EOS saltato:
+                    # teniamo >=0.45 con repetition_penalty leggera per stabilita'.
+                    temp_f = min(max(float(raw_temp), 0.45), 1.2)
+                    clone_kwargs["temperature"] = temp_f
+                    clone_kwargs["subtalker_temperature"] = max(0.55, min(1.0, temp_f))
+                    if temp_f <= 0.65:
+                        clone_kwargs["repetition_penalty"] = 1.12
+                        clone_kwargs["top_p"] = 0.88
                 wavs, sr = model.generate_voice_clone(
                     text=text,
                     language=language,

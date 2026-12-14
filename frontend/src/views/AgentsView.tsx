@@ -28,7 +28,7 @@ import {
 import type { ApiUrlResolver } from '../lib/api';
 import { EMPTY_AGENT_FORM, useAgents, type AgentFormState } from '../hooks/useAgents';
 import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
-import { unlockSharedAudioSync } from '../lib/ttsPlayer';
+import { registerPreviewAudio, stopPreviewAudio, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import type { CustomAgent, PersonaSpec, VoiceStyleConfig } from '../types';
 
@@ -58,31 +58,31 @@ const VOICE_STYLE_PRESETS: Array<{
     id: 'tars',
     label: '🤖 TARS (Interstellar)',
     desc: 'Asciutto, pragmatico, humor secco',
-    defaults: { preset: 'tars', humor: 75, speed: 0.98, audio_fx: 'intercom', timbre_only: true, temperature: 0.25, custom_instruct: '' },
+    defaults: { preset: 'tars', humor: 75, speed: 0.96, audio_fx: 'intercom', timbre_only: true, temperature: 0.5, custom_instruct: '' },
   },
   {
     id: 'serio',
     label: '🏛️ Serio',
     desc: 'Grave, posato, fermo',
-    defaults: { preset: 'serio', humor: 0, speed: 0.94, audio_fx: 'warm', timbre_only: true, temperature: 0.3, custom_instruct: '' },
+    defaults: { preset: 'serio', humor: 0, speed: 0.92, audio_fx: 'warm', timbre_only: true, temperature: 0.55, custom_instruct: '' },
   },
   {
     id: 'ironico',
     label: '😏 Ironico',
     desc: 'Sarcasmo pacato (deadpan)',
-    defaults: { preset: 'ironico', humor: 85, speed: 0.98, audio_fx: 'warm', timbre_only: true, temperature: 0.42, custom_instruct: '' },
+    defaults: { preset: 'ironico', humor: 85, speed: 0.96, audio_fx: 'warm', timbre_only: true, temperature: 0.6, custom_instruct: '' },
   },
   {
     id: 'calmo',
     label: '😌 Calmo',
     desc: 'Lento e rilassato',
-    defaults: { preset: 'calmo', humor: 10, speed: 0.9, audio_fx: 'warm', timbre_only: true, temperature: 0.35, custom_instruct: '' },
+    defaults: { preset: 'calmo', humor: 10, speed: 0.88, audio_fx: 'warm', timbre_only: true, temperature: 0.55, custom_instruct: '' },
   },
   {
     id: 'energico',
     label: '⚡ Energico',
     desc: 'Carico stile coach',
-    defaults: { preset: 'energico', humor: 25, speed: 1.07, audio_fx: 'crisp', timbre_only: false, temperature: 0.85, custom_instruct: '' },
+    defaults: { preset: 'energico', humor: 25, speed: 1.08, audio_fx: 'crisp', timbre_only: false, temperature: 0.9, custom_instruct: '' },
   },
 ];
 
@@ -244,6 +244,14 @@ export function AgentsView({
   const [cloneSampleUrl, setCloneSampleUrl] = useState('');
   const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [testVoicePreviewUrl, setTestVoicePreviewUrl] = useState('');
+  const [testSampleText, setTestSampleText] = useState(
+    'Ciao Matteo, dimmi pure cosa dobbiamo analizzare oggi.',
+  );
+
+  useEffect(() => {
+    if (!editingPersona) stopPreviewAudio();
+    return () => stopPreviewAudio();
+  }, [editingPersona]);
 
   useEffect(() => {
     if (personas && personas.length > 0) {
@@ -344,12 +352,11 @@ export function AgentsView({
       const arr = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
       const blob = new Blob([arr], { type: 'audio/wav' });
+      stopPreviewAudio();
       if (vdPreviewUrl) URL.revokeObjectURL(vdPreviewUrl);
       const url = URL.createObjectURL(blob);
       setVdPreviewUrl(url);
       if (!saveNow) {
-        const audio = new Audio(url);
-        void audio.play();
         setImproveNotice('Anteprima VoiceDesign generata! Se ti piace, premi "Salva & Assegna".');
       }
       if (saveNow && data.saved_voice?.id) {
@@ -455,15 +462,19 @@ export function AgentsView({
   const handleTestPersonaVoice = async () => {
     if (testingVoice) return;
     unlockSharedAudioSync();
+    stopPreviewAudio();
     setTestingVoice(true);
     setImproveNotice('Sintesi voce in corso (al 1° utilizzo carica il modello Qwen3-TTS sulla GPU)...');
     try {
       const sampleName = (personaForm.label || editingPersona?.id || 'OmniLocal').replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || 'OmniLocal';
+      const spokenText =
+        testSampleText.trim() ||
+        `Ciao Matteo, sono ${sampleName}. Impostazione umorismo al ${personaForm.voice_style.humor} per cento.`;
       const res = await fetch(getApi('/api/voice/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: `Ciao Matteo, sono ${sampleName}. Impostazione umorismo al ${personaForm.voice_style.humor} per cento.`,
+          text: spokenText,
           voice: personaForm.voice || undefined,
           speed: personaForm.voice_style.speed || 1.0,
           voice_style: personaForm.voice_style,
@@ -474,12 +485,11 @@ export function AgentsView({
         throw new Error(errData?.detail || `HTTP ${res.status}`);
       }
       const blob = await res.blob();
+      stopPreviewAudio();
       if (testVoicePreviewUrl) URL.revokeObjectURL(testVoicePreviewUrl);
       const url = URL.createObjectURL(blob);
       setTestVoicePreviewUrl(url);
       setImproveNotice('Anteprima vocale pronta!');
-      const audio = new Audio(url);
-      await audio.play().catch(() => {});
     } catch (e: any) {
       setImproveNotice(`Errore prova voce: ${e?.message || 'sintesi non riuscita.'}`);
     } finally {
@@ -1360,8 +1370,50 @@ export function AgentsView({
                   </button>
                 </div>
                 {testVoicePreviewUrl && (
-                  <audio controls src={testVoicePreviewUrl} className="mt-2 h-8 w-full" />
+                  <audio
+                    key={testVoicePreviewUrl}
+                    controls
+                    autoPlay
+                    src={testVoicePreviewUrl}
+                    onPlay={e => registerPreviewAudio(e.currentTarget)}
+                    className="mt-2 h-8 w-full"
+                  />
                 )}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="block text-xs font-medium text-zinc-700">Frase di prova (scrivi tu cosa farle dire con Prova)</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTestSampleText(
+                      'Ciao Matteo. Impostazione umorismo al settantacinque per cento. Possiamo evitare le esplosioni oggi?',
+                    )
+                  }
+                  className="text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
+                >
+                  Frase esempio TARS
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  value={testSampleText}
+                  onChange={e => setTestSampleText(e.target.value)}
+                  maxLength={300}
+                  placeholder="Scrivi qui la frase per testare i filtri vocali..."
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-zinc-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleTestPersonaVoice()}
+                  disabled={testingVoice}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  {testingVoice ? 'Sintesi…' : 'Ascolta prova'}
+                </button>
               </div>
             </div>
 
@@ -1492,7 +1544,7 @@ export function AgentsView({
                   </div>
                   <input
                     type="range"
-                    min={0.1}
+                    min={0.45}
                     max={1.0}
                     step={0.05}
                     value={personaForm.voice_style.temperature}
@@ -1589,7 +1641,14 @@ export function AgentsView({
                         Salva &amp; Assegna all&apos;agente
                       </button>
                       {vdPreviewUrl && (
-                        <audio key={vdPreviewUrl} controls src={vdPreviewUrl} className="h-8 max-w-[220px]" />
+                        <audio
+                          key={vdPreviewUrl}
+                          controls
+                          autoPlay
+                          src={vdPreviewUrl}
+                          onPlay={e => registerPreviewAudio(e.currentTarget)}
+                          className="h-8 max-w-[220px]"
+                        />
                       )}
                     </div>
                   </div>
@@ -1723,7 +1782,13 @@ export function AgentsView({
                           : (cloneMode === 'youtube' ? 'Estrai da YouTube & Clona' : "Clona & Assegna all'agente")}
                       </button>
                       {cloneSampleUrl && (
-                        <audio key={cloneSampleUrl} controls src={cloneSampleUrl} className="h-8 max-w-[230px]" />
+                        <audio
+                          key={cloneSampleUrl}
+                          controls
+                          src={cloneSampleUrl}
+                          onPlay={e => registerPreviewAudio(e.currentTarget)}
+                          className="h-8 max-w-[230px]"
+                        />
                       )}
                     </div>
                   </div>

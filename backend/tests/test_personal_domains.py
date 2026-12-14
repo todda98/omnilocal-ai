@@ -339,7 +339,7 @@ def test_voice_style_presets_persistence_and_fx(client, auth):
 
     vs = voice_engine.normalize_voice_style({"preset": "tars", "humor": 80, "speed": 0.96, "audio_fx": "intercom"})
     assert vs["preset"] == "tars" and vs["humor"] == 80 and vs["timbre_only"] is True
-    assert "TARS" in voice_engine.build_qwen3_style_instruct(vs)
+    assert "deadpan" in voice_engine.build_qwen3_style_instruct(vs).lower()
 
     wav = _make_sine_wav_bytes(seconds=1.0)
     fx_wav = voice_engine._apply_voice_style_fx(wav, speed=0.95, audio_fx="intercom")

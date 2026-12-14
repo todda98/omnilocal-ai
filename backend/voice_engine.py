@@ -676,72 +676,72 @@ VOICE_STYLE_PRESETS: Dict[str, Dict[str, Any]] = {
         "audio_fx": "none",
         "timbre_only": False,
         "temperature": 0.70,
-        "qwen3_instruct": "Parla in modo naturale, chiaro e conversazionale, tono equilibrato senza enfasi eccessiva.",
+        "qwen3_instruct": "Speak in a natural, calm, balanced conversational tone without exaggerated excitement.",
     },
     "tars": {
         "id": "tars",
         "label": "🤖 TARS (Interstellar)",
         "description": "Asciutto, imperturbabile, pragmatico e sarcastico al punto giusto",
-        "speed": 0.98,
+        "speed": 0.96,
         "humor": 75,
         "audio_fx": "intercom",
         "timbre_only": True,
-        "temperature": 0.25,
+        "temperature": 0.50,
         "qwen3_instruct": (
-            "Parla con tono calmo, piatto, controllato e imperturbabile stile robot TARS, "
-            "ritmo regolare e asciutto, pause brevi, zero enfasi euforica."
+            "Speak in a deep, calm, deadpan, monotone matter-of-fact robotic voice, "
+            "steady flat cadence, zero excitement, crisp dry articulation."
         ),
     },
     "serio": {
         "id": "serio",
         "label": "🏛️ Serio / Autorevole",
         "description": "Voce ferma, grave, posata e professionale",
-        "speed": 0.94,
+        "speed": 0.92,
         "humor": 0,
         "audio_fx": "warm",
         "timbre_only": True,
-        "temperature": 0.30,
+        "temperature": 0.55,
         "qwen3_instruct": (
-            "Parla con tono serio, autorevole, profondo e posato, ritmo controllato e zero entusiasmo esagerato."
+            "Speak in a deep, serious, calm, authoritative voice with a slow measured pace and zero enthusiasm."
         ),
     },
     "ironico": {
         "id": "ironico",
         "label": "😏 Ironico / Deadpan",
         "description": "Battute asciutte dette con calma e faccia seria",
-        "speed": 0.98,
+        "speed": 0.96,
         "humor": 85,
         "audio_fx": "warm",
         "timbre_only": True,
-        "temperature": 0.42,
+        "temperature": 0.60,
         "qwen3_instruct": (
-            "Parla con tono asciutto, ironico e leggermente sarcastico ma pacato, senza urlare ne' esagerare."
+            "Speak with a dry, calm, understated deadpan sarcastic tone, completely relaxed and unhurried."
         ),
     },
     "calmo": {
         "id": "calmo",
         "label": "😌 Calmo / Rilassato",
         "description": "Voce lenta, calda e rassicurante",
-        "speed": 0.90,
+        "speed": 0.88,
         "humor": 10,
         "audio_fx": "warm",
         "timbre_only": True,
-        "temperature": 0.35,
+        "temperature": 0.55,
         "qwen3_instruct": (
-            "Parla lentamente con voce calda, calma, rassicurante e rilassata, pause morbide tra le frasi."
+            "Speak slowly in a soft, warm, calm, reassuring and relaxed voice with gentle pauses."
         ),
     },
     "energico": {
         "id": "energico",
         "label": "⚡ Energico / Coach",
         "description": "Tono carico, diretto e motivazionale",
-        "speed": 1.07,
+        "speed": 1.08,
         "humor": 25,
         "audio_fx": "crisp",
         "timbre_only": False,
-        "temperature": 0.85,
+        "temperature": 0.90,
         "qwen3_instruct": (
-            "Parla con voce carica, energica, motivazionale e decisa, ritmo dinamico e presente."
+            "Speak with high energy, strong motivational intensity, bright projection, and dynamic fast pace."
         ),
     },
 }
@@ -816,9 +816,9 @@ def build_qwen3_style_instruct(voice_style: Any) -> str:
         return cfg["custom_instruct"]
     base_txt = VOICE_STYLE_PRESETS[cfg["preset"]]["qwen3_instruct"]
     if cfg["humor"] >= 65 and cfg["preset"] not in ("ironico",):
-        return f"{base_txt} Aggiungi una sfumatura di ironia asciutta e sottile."
+        return f"{base_txt} Add dry understated sarcastic wit."
     if cfg["humor"] == 0 and cfg["preset"] in ("tars", "serio"):
-        return f"{base_txt} Massima serieta' operativa, zero ironia."
+        return f"{base_txt} Maximum seriousness, zero humor."
     return base_txt
 
 
@@ -828,12 +828,12 @@ def _apply_voice_style_fx(
     speed: float = 1.0,
     audio_fx: str = "none",
 ) -> bytes:
-    """Applica velocita' (`atempo`) ed effetti EQ/TARS leggeri via FFmpeg preservando il parlato."""
+    """Applica velocita', pitch shift lieve ed effetti EQ/TARS normalizzati via FFmpeg."""
     if not wav_bytes or len(wav_bytes) < 64:
         return wav_bytes
     spd = max(0.75, min(1.30, float(speed or 1.0)))
     fx = (audio_fx or "none").strip().lower()
-    need_speed = abs(spd - 1.0) >= 0.025
+    need_speed = abs(spd - 1.0) >= 0.02
     need_fx = fx in ("warm", "intercom", "crisp")
     if not need_speed and not need_fx:
         return wav_bytes
@@ -843,14 +843,24 @@ def _apply_voice_style_fx(
         return wav_bytes
 
     filters: List[str] = []
-    if need_speed:
-        filters.append(f"atempo={spd:.2f}")
     if fx == "warm":
-        filters.append("equalizer=f=170:width_type=o:width=1.4:g=3.0,equalizer=f=3400:width_type=o:width=1.2:g=-3.0,acompressor=threshold=-20dB:ratio=2.5:attack=10:release=80")
+        # Pitch leggermente piu' grave (-1.4 semitoni) + calore sui bassi + volume costante
+        pitch = 0.92
+        comp_atempo = min(1.5, spd / pitch)
+        filters.append(f"asetrate=24000*{pitch:.3f},aresample=24000,atempo={comp_atempo:.3f}")
+        filters.append("equalizer=f=160:width_type=o:width=1.4:g=4.0,equalizer=f=3200:width_type=o:width=1.2:g=-4.0,loudnorm=I=-16:TP=-1.5:LRA=9")
     elif fx == "intercom":
-        filters.append("highpass=f=240,lowpass=f=3800,acompressor=threshold=-18dB:ratio=3.5:attack=5:release=60,aecho=0.85:0.88:10:0.10")
+        # Pitch leggermente piu' profondo (-1.0 semitoni) + interfono astronave TARS + normalizzazione forte
+        pitch = 0.94
+        comp_atempo = min(1.5, spd / pitch)
+        filters.append(f"asetrate=24000*{pitch:.3f},aresample=24000,atempo={comp_atempo:.3f}")
+        filters.append("highpass=f=260,lowpass=f=3500,aecho=0.85:0.75:7:0.32,acompressor=threshold=-20dB:ratio=4:attack=4:release=50,loudnorm=I=-16:TP=-1.5:LRA=8")
     elif fx == "crisp":
-        filters.append("highpass=f=85,equalizer=f=2600:width_type=o:width=1.2:g=2.5,acompressor=threshold=-16dB:ratio=2.8")
+        if need_speed:
+            filters.append(f"atempo={spd:.3f}")
+        filters.append("highpass=f=85,equalizer=f=2600:width_type=o:width=1.2:g=3.5,acompressor=threshold=-16dB:ratio=3,loudnorm=I=-15:TP=-1.5:LRA=9")
+    elif need_speed:
+        filters.append(f"atempo={spd:.3f}")
 
     if not filters:
         return wav_bytes

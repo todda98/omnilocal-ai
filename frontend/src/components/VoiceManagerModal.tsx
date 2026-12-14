@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ApiUrlResolver } from '../lib/api';
-import { unlockSharedAudioSync } from '../lib/ttsPlayer';
+import { registerPreviewAudio, stopPreviewAudio, unlockSharedAudioSync } from '../lib/ttsPlayer';
 
 interface ManagedVoiceItem {
   id: string;
@@ -82,7 +82,10 @@ export function VoiceManagerModal({
     if (open) {
       setNotice('');
       void loadVoices();
+    } else {
+      stopPreviewAudio();
     }
+    return () => stopPreviewAudio();
   }, [open, loadVoices]);
 
   if (!open) return null;
@@ -163,6 +166,7 @@ export function VoiceManagerModal({
 
   const handleTestVoice = async (v: ManagedVoiceItem) => {
     unlockSharedAudioSync();
+    stopPreviewAudio();
     setBusyId(`play:${v.id}`);
     setNotice(
       v.downloaded === false
@@ -184,13 +188,12 @@ export function VoiceManagerModal({
         throw new Error(errData?.detail || `HTTP ${res.status}`);
       }
       const blob = await res.blob();
+      stopPreviewAudio();
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       const url = URL.createObjectURL(blob);
       setPreviewUrl(url);
       setPreviewLabel(v.label || v.name);
       setNotice(`Audio pronto per "${v.name}".`);
-      const audio = new Audio(url);
-      await audio.play().catch(() => {});
     } catch (e: any) {
       setNotice(`Errore "${v.name}": ${e?.message || 'sintesi non riuscita'}`);
     } finally {
@@ -200,6 +203,7 @@ export function VoiceManagerModal({
 
   const handlePlayCustomSample = async (v: ManagedVoiceItem) => {
     unlockSharedAudioSync();
+    stopPreviewAudio();
     setBusyId(`clip:${v.id}`);
     try {
       const res = await fetch(getApi(`/api/voice/custom-voices/${encodeURIComponent(v.id)}/sample`));
@@ -208,13 +212,12 @@ export function VoiceManagerModal({
         throw new Error(errData?.detail || `HTTP ${res.status}`);
       }
       const blob = await res.blob();
+      stopPreviewAudio();
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       const url = URL.createObjectURL(blob);
       setPreviewUrl(url);
       setPreviewLabel(`Clip originale: ${v.name}`);
       setNotice(`Riproduzione campione estratto per "${v.name}".`);
-      const audio = new Audio(url);
-      await audio.play().catch(() => {});
     } catch (e: any) {
       setNotice(`Errore clip "${v.name}": ${e?.message || 'impossibile caricare'}`);
     } finally {
@@ -361,7 +364,14 @@ export function VoiceManagerModal({
           {previewUrl && (
             <div className="flex items-center gap-2 bg-white border border-zinc-200 rounded-xl px-2.5 py-1.5">
               <span className="text-[11px] font-medium text-zinc-700 truncate max-w-[180px]">{previewLabel}</span>
-              <audio controls src={previewUrl} className="h-8 flex-1" />
+              <audio
+                key={previewUrl}
+                controls
+                autoPlay
+                src={previewUrl}
+                onPlay={e => registerPreviewAudio(e.currentTarget)}
+                className="h-8 flex-1"
+              />
             </div>
           )}
         </div>
