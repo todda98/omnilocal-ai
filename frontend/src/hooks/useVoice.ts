@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { GlobalSettings } from '../types';
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
-import { ensureMicPermission } from '../lib/micPermission';
+import { ensureMicPermission, micBlockReason } from '../lib/micPermission';
 import type { ApiUrlResolver } from '../lib/api';
 
 export function useVoice(deps: {
@@ -62,6 +62,11 @@ export function useVoice(deps: {
       dictationRecRef.current.stop();
       dictationRecRef.current = null;
       setIsDictating(false);
+      return;
+    }
+    const insecureHint = await micBlockReason();
+    if (insecureHint) {
+      alert(insecureHint);
       return;
     }
     const micOk = await ensureMicPermission();

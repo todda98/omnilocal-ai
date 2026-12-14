@@ -5,7 +5,7 @@ import {
   unlockSharedAudioSync,
 } from '../lib/ttsPlayer';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
-import { ensureMicPermission } from '../lib/micPermission';
+import { ensureMicPermission, micBlockReason } from '../lib/micPermission';
 import { getApiToken } from '../lib/token';
 
 export interface VoiceLiveTurnResult {
@@ -507,6 +507,12 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
 
   const openMicAndListen = async () => {
     if (closedRef.current || mutedRef.current) return;
+    const insecureHint = await micBlockReason();
+    if (insecureHint) {
+      updatePhase('blocked');
+      setStatusNote(insecureHint);
+      return;
+    }
     const micOk = await ensureMicPermission();
     if (!micOk) {
       updatePhase('blocked');

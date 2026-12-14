@@ -1,4 +1,4 @@
-# OmniLocal AI - 24/7 Persistent Background Watchdog
+﻿# OmniLocal AI - 24/7 Persistent Background Watchdog
 # Mantiene attivo OmniLocal AI Studio (FastAPI + llama-server) dinamicamente su qualsiasi host
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -8,13 +8,16 @@ $outLog = Join-Path $projectRoot "server.log"
 $errLog = Join-Path $projectRoot "server.err"
 
 $pythonCandidates = @(
+    (Join-Path $repoRoot ".venv\Scripts\pythonw.exe"),
     (Join-Path $repoRoot ".venv\Scripts\python.exe"),
+    (Join-Path $repoRoot "venv\Scripts\pythonw.exe"),
     (Join-Path $repoRoot "venv\Scripts\python.exe"),
+    (Join-Path $repoRoot "engines\media_venv\Scripts\pythonw.exe"),
     (Join-Path $repoRoot "engines\media_venv\Scripts\python.exe")
 )
 $pythonExe = $pythonCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $pythonExe) {
-    $pythonExe = "python"
+    $pythonExe = "pythonw"
 }
 
 function Write-Log($msg) {

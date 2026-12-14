@@ -23,9 +23,16 @@ while ($true) {
         }
         if (-not $daemon) {
             Write-SupLog "[supervisor] Watchdog daemon assente: lo riavvio..."
-            Start-Process powershell.exe `
-                -ArgumentList "-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$watchdog`"" `
-                -WindowStyle Hidden
+            $silentVbs = Join-Path $repoRoot "omnilocal_watchdog_silent.vbs"
+            if (Test-Path $silentVbs) {
+                Start-Process wscript.exe `
+                    -ArgumentList "//B `"$silentVbs`"" `
+                    -WindowStyle Hidden
+            } else {
+                Start-Process powershell.exe `
+                    -ArgumentList "-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$watchdog`"" `
+                    -WindowStyle Hidden
+            }
         }
     } catch {
         Write-SupLog "[supervisor] Eccezione ciclo: $_"
