@@ -736,7 +736,7 @@ export default function App() {
             ...(nextOmniSpk ? { omni_speaker: nextOmniSpk } : {}),
           });
         }}
-        voiceEngine={settings.voice_engine === 'qwen_omni' ? 'qwen_omni' : 'pipeline'}
+        voiceEngine={'pipeline'} // Decisione definitiva 2026-12-14: Live = pipeline Qwen35+Qwen3-TTS (Omni rimosso dal percorso: non sta in VRAM con Strata)
         omniModel={settings.omni_model || 'Qwen/Qwen2.5-Omni-3B'}
         omniSpeaker={settings.omni_speaker || 'edge:it-IT-IsabellaNeural'}
         onChangeVoiceEngine={eng => quickToggleSetting({ voice_engine: eng })}

@@ -229,6 +229,7 @@ omnilocal-ai/
 - [x] **Live voice over WebSocket** (Phase 1: streaming audio in, token streaming + sentence TTS + manual barge-in in Phase 2)
 - [x] **VRAM-aware automatic Qwen-Omni model picking** with graceful fallback to pipeline voices
 - [x] **Hands-free barge-in** (microphone open while the assistant speaks, Phase 3, with opt-out toggle)
+- [x] **Definitive Live pipeline** (2026-12-14): Qwen 35B brain + Qwen3-TTS voice is the only Live mode; the Qwen-Omni end-to-end engine was removed from the Live path because it does not reliably fit in VRAM alongside Strata on this 32 GB GPU
 - [x] **Qwen3-TTS natural speaking style** — end-to-end `instruct` wiring (TTS engine → voice pipeline → API), podcast-style default voice, fp16 zero-quantization; VoiceDesign pilot evaluated as optional upgrade (`voice_samples/vd_*.wav`)
 - [ ] **Quantized 3B (int8)** so end-to-end voice fits on smaller GPUs alongside other models (investigated: on 16 GB-RAM machines the int8 load exhausts system memory while another model is resident; the auto-fallback to Neural voices remains the safe path)
 - [x] **OpenAI image generation gateway** (`/v1/images/generations`, sync poll over the local media job engine, `b64_json`/`url` formats) & burst fallback (sequential `n`)

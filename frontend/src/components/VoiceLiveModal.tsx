@@ -54,7 +54,6 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
     voiceEngine,
     omniModel,
     omniSpeaker,
-    onChangeVoiceEngine,
     onChangeOmniModel,
     onChangeOmniSpeaker,
   } = props;
@@ -78,7 +77,6 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
     setOmniStatus,
     ttsVoiceRef,
     voiceLanguageRef,
-    omniModelRef,
     omniSpeakerRef,
     httpsTargetUrl,
     orbScale,
@@ -126,44 +124,16 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                 ))}
               </select>
 
-              <div className="inline-flex rounded-full bg-[#EFECE6] border border-[#E2DDD4] p-0.5 text-[10px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockSharedAudioSync();
-                    onChangeVoiceEngine('pipeline');
-                    fetch(apiBase('/api/voice/omni/unload?restore_llm=true'), { method: 'POST' }).catch(() => {});
-                    fetch(apiBase(`/api/voice/warmup?voice=${encodeURIComponent(ttsVoiceRef.current)}`), { method: 'POST' }).catch(() => {});
-                    setStatusNote('Modalità Whisper + Voce Neurale attiva');
-                  }}
-                  className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                    voiceEngine === 'pipeline' ? 'bg-white text-blue-700 font-semibold shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
-                  }`}
-                >
-                  Neurale + LLM
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockSharedAudioSync();
-                    onChangeVoiceEngine('qwen_omni');
-                    fetch(apiBase(`/api/voice/omni/warmup?model=${encodeURIComponent(omniModelRef.current)}`), { method: 'POST' })
-                      .then(r => (r.ok ? r.json() : null))
-                      .then(d => {
-                        if (d) {
-                          setOmniStatus(d);
-                          if (d.message) setStatusNote(d.message);
-                        }
-                      })
-                      .catch(() => {});
-                  }}
-                  className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                    voiceEngine === 'qwen_omni' ? 'bg-emerald-600/15 text-emerald-800 font-semibold' : 'text-zinc-600 hover:text-zinc-900'
-                  }`}
-                >
-                  Qwen-Omni
-                </button>
-              </div>
+              {/* Decisione definitiva (2026-12-14): Live solo pipeline
+                  cervello Qwen35 + voce Qwen3-TTS. Il motore end-to-end
+                  Qwen-Omni e' rimosso dal percorso Live: non sta in VRAM
+                  insieme a Strata (32 GB) e la sua ricarica era instabile. */}
+              <span
+                className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-semibold bg-blue-600/12 text-blue-700 border border-blue-600/20"
+                title="Motore definitivo: cervello Qwen 35B + voce Qwen3-TTS"
+              >
+                Neurale + LLM · definitivo
+              </span>
 
               {voiceEngine === 'qwen_omni' ? (
                 <>
