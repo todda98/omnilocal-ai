@@ -254,10 +254,16 @@ export function AgentsView({
     'Ciao Matteo, dimmi pure cosa dobbiamo analizzare oggi.',
   );
 
+  const editingPersonaIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!editingPersona) stopPreviewAudio();
-    return () => stopPreviewAudio();
-  }, [editingPersona]);
+    const nextId = editingPersona?.id || null;
+    if (editingPersonaIdRef.current && editingPersonaIdRef.current !== nextId) {
+      stopPreviewAudio();
+    }
+    editingPersonaIdRef.current = nextId;
+  }, [editingPersona?.id]);
+
+  useEffect(() => () => stopPreviewAudio(), []);
 
   useEffect(() => {
     if (personas && personas.length > 0) {
@@ -423,10 +429,11 @@ export function AgentsView({
       const blob = new Blob([arr], { type: 'audio/wav' });
       setVdLastBlob(blob);
       setVdLastMeta({ instruct: cleanInstruct, text: cleanText });
+      const prevUrl = vdPreviewUrl;
       stopPreviewAudio();
-      if (vdPreviewUrl) URL.revokeObjectURL(vdPreviewUrl);
       const url = URL.createObjectURL(blob);
       setVdPreviewUrl(url);
+      if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 1500);
       if (!saveNow) {
         setImproveNotice('Anteprima generata! Se ti piace, premi "Salva & Assegna all\'agente".');
       }
@@ -534,7 +541,6 @@ export function AgentsView({
 
   const handleTestPersonaVoice = async () => {
     if (testingVoice) return;
-    unlockSharedAudioSync();
     stopPreviewAudio();
     setTestingVoice(true);
     setImproveNotice('Sintesi voce in corso (al 1° utilizzo carica il modello Qwen3-TTS sulla GPU)...');
@@ -542,7 +548,7 @@ export function AgentsView({
       const sampleName = (personaForm.label || editingPersona?.id || 'OmniLocal').replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || 'OmniLocal';
       const spokenText =
         testSampleText.trim() ||
-        `Ciao Matteo, sono ${sampleName}. Impostazione umorismo al ${personaForm.voice_style.humor} per cento.`;
+        `Ciao Matteo, sono ${sampleName}. Questa è una prova della mia voce.`;
       const res = await fetch(getApi('/api/voice/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -558,10 +564,11 @@ export function AgentsView({
         throw new Error(errData?.detail || `HTTP ${res.status}`);
       }
       const blob = await res.blob();
+      const prevUrl = testVoicePreviewUrl;
       stopPreviewAudio();
-      if (testVoicePreviewUrl) URL.revokeObjectURL(testVoicePreviewUrl);
       const url = URL.createObjectURL(blob);
       setTestVoicePreviewUrl(url);
+      if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 1500);
       setImproveNotice('Anteprima vocale pronta!');
     } catch (e: any) {
       setImproveNotice(`Errore prova voce: ${e?.message || 'sintesi non riuscita.'}`);
@@ -1376,19 +1383,81 @@ export function AgentsView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 mb-1">Ruolo / Descrizione (cosa fa)</label>
+              <input
+                value={personaForm.description}
+                onChange={e => setPersonaForm(f => ({ ...f, description: e.target.value }))}
+                maxLength={400}
+                placeholder="Es. Personal Trainer — allenamenti, carichi e recupero"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <span className="text-xs font-semibold text-zinc-900">Carattere &amp; Personalità dell&apos;Agente</span>
+                  <p className="text-[11px] text-zinc-500">
+                    Definisce come pensa e scrive l&apos;agente in chat; la voce ne segue il registro di conseguenza.
+                  </p>
+                </div>
+                <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-white border border-zinc-200 text-zinc-700">
+                  Ironia {personaForm.voice_style.humor}%
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {VOICE_STYLE_PRESETS.map(p => {
+                  const active = personaForm.voice_style.preset === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() =>
+                        setPersonaForm(prev => ({
+                          ...prev,
+                          voice_style: { ...p.defaults, custom_instruct: prev.voice_style.custom_instruct || '' },
+                        }))
+                      }
+                      title={p.desc}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-zinc-900 text-white shadow-xs'
+                          : 'bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Ruolo / Descrizione (cosa fa)</label>
+                <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700 mb-1">
+                  <span>Livello di Ironia / Umorismo</span>
+                  <span className="font-mono">{personaForm.voice_style.humor}%</span>
+                </div>
                 <input
-                  value={personaForm.description}
-                  onChange={e => setPersonaForm(f => ({ ...f, description: e.target.value }))}
-                  maxLength={400}
-                  placeholder="Es. Personal Trainer — allenamenti, carichi e recupero"
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={personaForm.voice_style.humor}
+                  onChange={e =>
+                    setPersonaForm(prev => ({
+                      ...prev,
+                      voice_style: { ...prev.voice_style, humor: Number(e.target.value) },
+                    }))
+                  }
+                  className="w-full accent-zinc-900 cursor-pointer"
                 />
               </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
               <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Voce dell&apos;agente (Ascolta &amp; Live)</label>
+                <label className="block text-xs font-semibold text-zinc-800 mb-1">Voce dell&apos;agente &amp; Resa Audio</label>
                 <div className="flex items-center gap-1.5">
                   <select
                     value={personaForm.voice}
@@ -1407,7 +1476,7 @@ export function AgentsView({
                     type="button"
                     onClick={() => void handleTestPersonaVoice()}
                     disabled={testingVoice}
-                    title="Ascolta una frase di prova con la voce selezionata"
+                    title="Ascolta la frase di prova con questa voce"
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-zinc-300 bg-[#F7F5F0] hover:bg-[#EFECE6] text-xs font-medium text-zinc-800 disabled:opacity-50 cursor-pointer shrink-0"
                   >
                     <Volume2 className="h-3.5 w-3.5" />
@@ -1442,115 +1511,9 @@ export function AgentsView({
                     Gestisci / nascondi voci
                   </button>
                 </div>
-                {testVoicePreviewUrl && (
-                  <audio
-                    key={testVoicePreviewUrl}
-                    controls
-                    autoPlay
-                    src={testVoicePreviewUrl}
-                    onPlay={e => registerPreviewAudio(e.currentTarget)}
-                    className="mt-2 h-8 w-full"
-                  />
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className="block text-xs font-medium text-zinc-700">Frase di prova (scrivi tu cosa farle dire con Prova)</label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTestSampleText(
-                      'Ciao Matteo. Tutti i sistemi sono stabili e pronti per lavorare.',
-                    )
-                  }
-                  className="text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
-                >
-                  Frase esempio neutra
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  value={testSampleText}
-                  onChange={e => setTestSampleText(e.target.value)}
-                  maxLength={300}
-                  placeholder="Scrivi qui la frase per testare i filtri vocali..."
-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-zinc-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleTestPersonaVoice()}
-                  disabled={testingVoice}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium disabled:opacity-50 cursor-pointer shrink-0"
-                >
-                  <Volume2 className="h-3.5 w-3.5" />
-                  {testingVoice ? 'Sintesi…' : 'Ascolta prova'}
-                </button>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div>
-                  <span className="text-xs font-semibold text-zinc-900">Filtri Stile &amp; Carattere</span>
-                  <p className="text-[11px] text-zinc-500">
-                    Regola tono delle risposte, ironia, velocità ed energia della voce (anche sulle voci clonate da YouTube).
-                  </p>
-                </div>
-                <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-white border border-zinc-200 text-zinc-700">
-                  Umorismo {personaForm.voice_style.humor}% · {personaForm.voice_style.speed.toFixed(2)}x
-                </span>
               </div>
 
-              <div className="flex flex-wrap gap-1.5">
-                {VOICE_STYLE_PRESETS.map(p => {
-                  const active = personaForm.voice_style.preset === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() =>
-                        setPersonaForm(prev => ({
-                          ...prev,
-                          voice_style: { ...p.defaults, custom_instruct: prev.voice_style.custom_instruct || '' },
-                        }))
-                      }
-                      title={p.desc}
-                      className={`px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-zinc-900 text-white shadow-xs'
-                          : 'bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700 mb-1">
-                    <span>Ironia / Umorismo</span>
-                    <span className="font-mono">{personaForm.voice_style.humor}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={personaForm.voice_style.humor}
-                    onChange={e =>
-                      setPersonaForm(prev => ({
-                        ...prev,
-                        voice_style: { ...prev.voice_style, humor: Number(e.target.value) },
-                      }))
-                    }
-                    className="w-full accent-zinc-900 cursor-pointer"
-                  />
-                </div>
-
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-200">
                 <div>
                   <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700 mb-1">
                     <span>Ritmo / Velocità</span>
@@ -1573,7 +1536,7 @@ export function AgentsView({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">Filtro Timbro Audio</label>
+                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">Resa Timbro Audio</label>
                   <select
                     value={personaForm.voice_style.audio_fx}
                     onChange={e =>
@@ -1592,7 +1555,7 @@ export function AgentsView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#E2DDD4]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <label className="flex items-center gap-2 text-[11px] text-zinc-800 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -1630,6 +1593,51 @@ export function AgentsView({
                     className="w-full accent-zinc-900 cursor-pointer"
                   />
                 </div>
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-zinc-200">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="block text-xs font-medium text-zinc-700">Frase di prova (scrivi tu cosa farle dire)</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTestSampleText(
+                        'Ciao Matteo. Tutti i sistemi sono stabili e pronti per lavorare.',
+                      )
+                    }
+                    className="text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
+                  >
+                    Frase esempio neutra
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={testSampleText}
+                    onChange={e => setTestSampleText(e.target.value)}
+                    maxLength={300}
+                    placeholder="Scrivi qui la frase per provare voce e carattere..."
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-zinc-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleTestPersonaVoice()}
+                    disabled={testingVoice}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                    {testingVoice ? 'Sintesi…' : 'Ascolta prova'}
+                  </button>
+                </div>
+                {testVoicePreviewUrl && (
+                  <audio
+                    key={testVoicePreviewUrl}
+                    controls
+                    autoPlay
+                    src={testVoicePreviewUrl}
+                    onPlay={e => registerPreviewAudio(e.currentTarget)}
+                    className="mt-2 h-8 w-full"
+                  />
+                )}
               </div>
             </div>
 

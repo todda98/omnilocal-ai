@@ -85,8 +85,9 @@ export function VoiceManagerModal({
     } else {
       stopPreviewAudio();
     }
-    return () => stopPreviewAudio();
   }, [open, loadVoices]);
+
+  useEffect(() => () => stopPreviewAudio(), []);
 
   if (!open) return null;
 
