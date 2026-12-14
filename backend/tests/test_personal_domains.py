@@ -325,3 +325,38 @@ def test_voice_clone_trim_and_youtube_url_endpoints(client, auth, monkeypatch):
     assert yt_data["voice"]["source"] == "youtube"
     assert yt_data["clip_meta"]["title"] == "Mock Interview"
     client.delete(f"/api/voice/custom-voices/{yt_id}", headers=auth)
+
+
+def test_voice_style_presets_persistence_and_fx(client, auth):
+    import personas as personas_mod
+    import voice_engine
+
+    # 1. Preset API + normalizzazione + directive prompt + FX FFmpeg su WAV
+    r_st = client.get("/api/voice/styles", headers=auth)
+    assert r_st.status_code == 200
+    preset_ids = {p["id"] for p in r_st.json()["presets"]}
+    assert {"naturale", "tars", "serio", "ironico", "calmo", "energico"}.issubset(preset_ids)
+
+    vs = voice_engine.normalize_voice_style({"preset": "tars", "humor": 80, "speed": 0.96, "audio_fx": "intercom"})
+    assert vs["preset"] == "tars" and vs["humor"] == 80 and vs["timbre_only"] is True
+    assert "TARS" in voice_engine.build_qwen3_style_instruct(vs)
+
+    wav = _make_sine_wav_bytes(seconds=1.0)
+    fx_wav = voice_engine._apply_voice_style_fx(wav, speed=0.95, audio_fx="intercom")
+    assert fx_wav[:4] == b"RIFF" and len(fx_wav) > 1000
+
+    # 2. Persistenza su profilo agente + direttiva prompt + cleanup
+    r_upd = client.put(
+        "/api/personas/coach",
+        headers=auth,
+        json={"voice_style": vs},
+    )
+    assert r_upd.status_code == 200
+    saved_vs = r_upd.json()["persona"]["voice_style"]
+    assert saved_vs["preset"] == "tars"
+    assert saved_vs["humor"] == 80
+    directive = personas_mod.build_voice_style_prompt_directive(r_upd.json()["persona"])
+    assert "TARS" in directive and "80%" in directive
+
+    r_rst = client.delete("/api/personas/coach", headers=auth)
+    assert r_rst.status_code == 200

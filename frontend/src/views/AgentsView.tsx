@@ -30,7 +30,66 @@ import { EMPTY_AGENT_FORM, useAgents, type AgentFormState } from '../hooks/useAg
 import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
-import type { CustomAgent, PersonaSpec } from '../types';
+import type { CustomAgent, PersonaSpec, VoiceStyleConfig } from '../types';
+
+const DEFAULT_VOICE_STYLE: VoiceStyleConfig = {
+  preset: 'naturale',
+  humor: 20,
+  speed: 1.0,
+  audio_fx: 'none',
+  timbre_only: false,
+  temperature: 0.7,
+  custom_instruct: '',
+};
+
+const VOICE_STYLE_PRESETS: Array<{
+  id: VoiceStyleConfig['preset'];
+  label: string;
+  desc: string;
+  defaults: VoiceStyleConfig;
+}> = [
+  {
+    id: 'naturale',
+    label: '🎙️ Naturale',
+    desc: 'Equilibrato',
+    defaults: { preset: 'naturale', humor: 20, speed: 1.0, audio_fx: 'none', timbre_only: false, temperature: 0.7, custom_instruct: '' },
+  },
+  {
+    id: 'tars',
+    label: '🤖 TARS (Interstellar)',
+    desc: 'Asciutto, pragmatico, humor secco',
+    defaults: { preset: 'tars', humor: 75, speed: 0.98, audio_fx: 'intercom', timbre_only: true, temperature: 0.25, custom_instruct: '' },
+  },
+  {
+    id: 'serio',
+    label: '🏛️ Serio',
+    desc: 'Grave, posato, fermo',
+    defaults: { preset: 'serio', humor: 0, speed: 0.94, audio_fx: 'warm', timbre_only: true, temperature: 0.3, custom_instruct: '' },
+  },
+  {
+    id: 'ironico',
+    label: '😏 Ironico',
+    desc: 'Sarcasmo pacato (deadpan)',
+    defaults: { preset: 'ironico', humor: 85, speed: 0.98, audio_fx: 'warm', timbre_only: true, temperature: 0.42, custom_instruct: '' },
+  },
+  {
+    id: 'calmo',
+    label: '😌 Calmo',
+    desc: 'Lento e rilassato',
+    defaults: { preset: 'calmo', humor: 10, speed: 0.9, audio_fx: 'warm', timbre_only: true, temperature: 0.35, custom_instruct: '' },
+  },
+  {
+    id: 'energico',
+    label: '⚡ Energico',
+    desc: 'Carico stile coach',
+    defaults: { preset: 'energico', humor: 25, speed: 1.07, audio_fx: 'crisp', timbre_only: false, temperature: 0.85, custom_instruct: '' },
+  },
+];
+
+const normalizeUiVoiceStyle = (vs?: Partial<VoiceStyleConfig> | null): VoiceStyleConfig => ({
+  ...DEFAULT_VOICE_STYLE,
+  ...(vs || {}),
+});
 
 const DAY_LABELS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -149,6 +208,7 @@ export function AgentsView({
     local_only: false,
     color: 'zinc',
     voice: '',
+    voice_style: { ...DEFAULT_VOICE_STYLE },
     avatar_url: '',
   });
   const [personaSaving, setPersonaSaving] = useState(false);
@@ -234,6 +294,7 @@ export function AgentsView({
       local_only: Boolean(p.local_only),
       color: p.color || 'zinc',
       voice: p.voice || '',
+      voice_style: normalizeUiVoiceStyle(p.voice_style),
       avatar_url: p.avatar_url || '',
     });
     setImproveNotice('');
@@ -402,9 +463,10 @@ export function AgentsView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: `Ciao Matteo, sono ${sampleName}. Sono pronto ad aiutarti.`,
+          text: `Ciao Matteo, sono ${sampleName}. Impostazione umorismo al ${personaForm.voice_style.humor} per cento.`,
           voice: personaForm.voice || undefined,
-          speed: 1.05,
+          speed: personaForm.voice_style.speed || 1.0,
+          voice_style: personaForm.voice_style,
         }),
       });
       if (!res.ok) {
@@ -502,6 +564,7 @@ export function AgentsView({
             local_only: Boolean(data.persona.local_only),
             color: data.persona.color || 'zinc',
             voice: data.persona.voice || '',
+            voice_style: normalizeUiVoiceStyle(data.persona.voice_style),
             avatar_url: data.persona.avatar_url || '',
           });
           setEditingPersona(data.persona);
@@ -1299,6 +1362,149 @@ export function AgentsView({
                 {testVoicePreviewUrl && (
                   <audio controls src={testVoicePreviewUrl} className="mt-2 h-8 w-full" />
                 )}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <span className="text-xs font-semibold text-zinc-900">Filtri Stile &amp; Carattere (stile TARS)</span>
+                  <p className="text-[11px] text-zinc-500">
+                    Regola tono delle risposte, ironia, velocità ed energia della voce (anche sulle voci clonate da YouTube).
+                  </p>
+                </div>
+                <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-white border border-zinc-200 text-zinc-700">
+                  Umorismo {personaForm.voice_style.humor}% · {personaForm.voice_style.speed.toFixed(2)}x
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {VOICE_STYLE_PRESETS.map(p => {
+                  const active = personaForm.voice_style.preset === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() =>
+                        setPersonaForm(prev => ({
+                          ...prev,
+                          voice_style: { ...p.defaults, custom_instruct: prev.voice_style.custom_instruct || '' },
+                        }))
+                      }
+                      title={p.desc}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-zinc-900 text-white shadow-xs'
+                          : 'bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700 mb-1">
+                    <span>Ironia / Umorismo</span>
+                    <span className="font-mono">{personaForm.voice_style.humor}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={personaForm.voice_style.humor}
+                    onChange={e =>
+                      setPersonaForm(prev => ({
+                        ...prev,
+                        voice_style: { ...prev.voice_style, humor: Number(e.target.value) },
+                      }))
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700 mb-1">
+                    <span>Ritmo / Velocità</span>
+                    <span className="font-mono">{personaForm.voice_style.speed.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.2}
+                    step={0.02}
+                    value={personaForm.voice_style.speed}
+                    onChange={e =>
+                      setPersonaForm(prev => ({
+                        ...prev,
+                        voice_style: { ...prev.voice_style, speed: Number(e.target.value) },
+                      }))
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">Filtro Timbro Audio</label>
+                  <select
+                    value={personaForm.voice_style.audio_fx}
+                    onChange={e =>
+                      setPersonaForm(prev => ({
+                        ...prev,
+                        voice_style: { ...prev.voice_style, audio_fx: e.target.value },
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white text-xs cursor-pointer"
+                  >
+                    <option value="none">Naturale (nessun filtro)</option>
+                    <option value="warm">Caldo / Serio (bassi più pieni)</option>
+                    <option value="intercom">Intercom TARS (astronave)</option>
+                    <option value="crisp">Brillante / Coach</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#E2DDD4]">
+                <label className="flex items-center gap-2 text-[11px] text-zinc-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(personaForm.voice_style.timbre_only)}
+                    onChange={e =>
+                      setPersonaForm(prev => ({
+                        ...prev,
+                        voice_style: { ...prev.voice_style, timbre_only: e.target.checked },
+                      }))
+                    }
+                    className="accent-zinc-900"
+                  />
+                  <span>
+                    <b>Solo timbro</b> (sulle voci clonate ignora la foga della clip YouTube)
+                  </span>
+                </label>
+
+                <div>
+                  <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700 mb-0.5">
+                    <span>Espressività voce clonata (temp.)</span>
+                    <span className="font-mono">{personaForm.voice_style.temperature.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1.0}
+                    step={0.05}
+                    value={personaForm.voice_style.temperature}
+                    onChange={e =>
+                      setPersonaForm(prev => ({
+                        ...prev,
+                        voice_style: { ...prev.voice_style, temperature: Number(e.target.value) },
+                      }))
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                </div>
               </div>
             </div>
 

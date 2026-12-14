@@ -664,6 +664,214 @@ QWEN3_DEFAULT_INSTRUCT = (
     "pause naturali e una leggera enfasi, come il conduttore di un podcast."
 )
 
+VALID_AUDIO_FX = ("none", "warm", "intercom", "crisp")
+
+VOICE_STYLE_PRESETS: Dict[str, Dict[str, Any]] = {
+    "naturale": {
+        "id": "naturale",
+        "label": "🎙️ Naturale",
+        "description": "Tono conversazionale equilibrato senza enfasi forzata",
+        "speed": 1.0,
+        "humor": 20,
+        "audio_fx": "none",
+        "timbre_only": False,
+        "temperature": 0.70,
+        "qwen3_instruct": "Parla in modo naturale, chiaro e conversazionale, tono equilibrato senza enfasi eccessiva.",
+    },
+    "tars": {
+        "id": "tars",
+        "label": "🤖 TARS (Interstellar)",
+        "description": "Asciutto, imperturbabile, pragmatico e sarcastico al punto giusto",
+        "speed": 0.98,
+        "humor": 75,
+        "audio_fx": "intercom",
+        "timbre_only": True,
+        "temperature": 0.25,
+        "qwen3_instruct": (
+            "Parla con tono calmo, piatto, controllato e imperturbabile stile robot TARS, "
+            "ritmo regolare e asciutto, pause brevi, zero enfasi euforica."
+        ),
+    },
+    "serio": {
+        "id": "serio",
+        "label": "🏛️ Serio / Autorevole",
+        "description": "Voce ferma, grave, posata e professionale",
+        "speed": 0.94,
+        "humor": 0,
+        "audio_fx": "warm",
+        "timbre_only": True,
+        "temperature": 0.30,
+        "qwen3_instruct": (
+            "Parla con tono serio, autorevole, profondo e posato, ritmo controllato e zero entusiasmo esagerato."
+        ),
+    },
+    "ironico": {
+        "id": "ironico",
+        "label": "😏 Ironico / Deadpan",
+        "description": "Battute asciutte dette con calma e faccia seria",
+        "speed": 0.98,
+        "humor": 85,
+        "audio_fx": "warm",
+        "timbre_only": True,
+        "temperature": 0.42,
+        "qwen3_instruct": (
+            "Parla con tono asciutto, ironico e leggermente sarcastico ma pacato, senza urlare ne' esagerare."
+        ),
+    },
+    "calmo": {
+        "id": "calmo",
+        "label": "😌 Calmo / Rilassato",
+        "description": "Voce lenta, calda e rassicurante",
+        "speed": 0.90,
+        "humor": 10,
+        "audio_fx": "warm",
+        "timbre_only": True,
+        "temperature": 0.35,
+        "qwen3_instruct": (
+            "Parla lentamente con voce calda, calma, rassicurante e rilassata, pause morbide tra le frasi."
+        ),
+    },
+    "energico": {
+        "id": "energico",
+        "label": "⚡ Energico / Coach",
+        "description": "Tono carico, diretto e motivazionale",
+        "speed": 1.07,
+        "humor": 25,
+        "audio_fx": "crisp",
+        "timbre_only": False,
+        "temperature": 0.85,
+        "qwen3_instruct": (
+            "Parla con voce carica, energica, motivazionale e decisa, ritmo dinamico e presente."
+        ),
+    },
+}
+
+
+def list_voice_style_presets() -> List[Dict[str, Any]]:
+    return [dict(v) for v in VOICE_STYLE_PRESETS.values()]
+
+
+def normalize_voice_style(raw: Any) -> Dict[str, Any]:
+    """Normalizza preset e slider stile vocale (dict o JSON string)."""
+    data: Dict[str, Any] = {}
+    if isinstance(raw, dict):
+        data = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            if raw.strip().lower() in VOICE_STYLE_PRESETS:
+                data = {"preset": raw.strip().lower()}
+
+    preset_id = str(data.get("preset") or "naturale").strip().lower()
+    if preset_id not in VOICE_STYLE_PRESETS:
+        preset_id = "naturale"
+    base = VOICE_STYLE_PRESETS[preset_id]
+
+    try:
+        humor = int(round(float(data.get("humor", base["humor"]))))
+    except (TypeError, ValueError):
+        humor = int(base["humor"])
+    humor = max(0, min(100, humor))
+
+    try:
+        speed = float(data.get("speed", base["speed"]))
+    except (TypeError, ValueError):
+        speed = float(base["speed"])
+    speed = round(max(0.75, min(1.30, speed)), 2)
+
+    audio_fx = str(data.get("audio_fx", base["audio_fx"]) or "none").strip().lower()
+    if audio_fx not in VALID_AUDIO_FX:
+        audio_fx = str(base["audio_fx"])
+
+    if "timbre_only" in data and data["timbre_only"] is not None:
+        timbre_only = bool(data["timbre_only"])
+    else:
+        timbre_only = bool(base["timbre_only"])
+
+    try:
+        temperature = float(data.get("temperature", base["temperature"]))
+    except (TypeError, ValueError):
+        temperature = float(base["temperature"])
+    temperature = round(max(0.10, min(1.20, temperature)), 2)
+
+    custom_instruct = str(data.get("custom_instruct") or "").strip()[:300]
+
+    return {
+        "preset": preset_id,
+        "humor": humor,
+        "speed": speed,
+        "audio_fx": audio_fx,
+        "timbre_only": timbre_only,
+        "temperature": temperature,
+        "custom_instruct": custom_instruct,
+    }
+
+
+def build_qwen3_style_instruct(voice_style: Any) -> str:
+    cfg = normalize_voice_style(voice_style)
+    if cfg["custom_instruct"]:
+        return cfg["custom_instruct"]
+    base_txt = VOICE_STYLE_PRESETS[cfg["preset"]]["qwen3_instruct"]
+    if cfg["humor"] >= 65 and cfg["preset"] not in ("ironico",):
+        return f"{base_txt} Aggiungi una sfumatura di ironia asciutta e sottile."
+    if cfg["humor"] == 0 and cfg["preset"] in ("tars", "serio"):
+        return f"{base_txt} Massima serieta' operativa, zero ironia."
+    return base_txt
+
+
+def _apply_voice_style_fx(
+    wav_bytes: bytes,
+    *,
+    speed: float = 1.0,
+    audio_fx: str = "none",
+) -> bytes:
+    """Applica velocita' (`atempo`) ed effetti EQ/TARS leggeri via FFmpeg preservando il parlato."""
+    if not wav_bytes or len(wav_bytes) < 64:
+        return wav_bytes
+    spd = max(0.75, min(1.30, float(speed or 1.0)))
+    fx = (audio_fx or "none").strip().lower()
+    need_speed = abs(spd - 1.0) >= 0.025
+    need_fx = fx in ("warm", "intercom", "crisp")
+    if not need_speed and not need_fx:
+        return wav_bytes
+
+    ffmpeg_bin = _find_ffmpeg()
+    if not ffmpeg_bin:
+        return wav_bytes
+
+    filters: List[str] = []
+    if need_speed:
+        filters.append(f"atempo={spd:.2f}")
+    if fx == "warm":
+        filters.append("equalizer=f=170:width_type=o:width=1.4:g=3.0,equalizer=f=3400:width_type=o:width=1.2:g=-3.0,acompressor=threshold=-20dB:ratio=2.5:attack=10:release=80")
+    elif fx == "intercom":
+        filters.append("highpass=f=240,lowpass=f=3800,acompressor=threshold=-18dB:ratio=3.5:attack=5:release=60,aecho=0.85:0.88:10:0.10")
+    elif fx == "crisp":
+        filters.append("highpass=f=85,equalizer=f=2600:width_type=o:width=1.2:g=2.5,acompressor=threshold=-16dB:ratio=2.8")
+
+    if not filters:
+        return wav_bytes
+
+    with tempfile.TemporaryDirectory(prefix="omni_fx_") as tmpdir:
+        tmp_path = Path(tmpdir)
+        in_wav = tmp_path / "in.wav"
+        out_wav = tmp_path / "out.wav"
+        in_wav.write_bytes(wav_bytes)
+        cmd = [
+            ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(in_wav),
+            "-af", ",".join(filters),
+            "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le",
+            str(out_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        if res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 44:
+            return out_wav.read_bytes()
+    return wav_bytes
+
 # Preset "TARS": tono piatto, ritmo costante, enfasi zero, pausa tra le frasi.
 # Non e' una clonazione della voce dell'attore: e' uno stile instruct +
 # post-processing audio che rende la voceMaschile Qwen3 (o Edge) "meccanica".
@@ -725,6 +933,7 @@ def synthesize_speech(
     voice: Optional[str] = None,
     language: Optional[str] = None,
     instruct: Optional[str] = None,
+    voice_style: Any = None,
 ) -> bytes:
     clean = " ".join((text or "").strip().split())
     if not clean:
@@ -732,9 +941,13 @@ def synthesize_speech(
 
     lang_code = normalize_language_code(language)
     chosen = (voice or "").strip() or get_default_voice_for_language(lang_code)
+    has_style = bool(voice_style)
+    style_cfg = normalize_voice_style(voice_style) if has_style else None
+    eff_speed = style_cfg["speed"] if style_cfg else float(speed or 1.05)
+    eff_fx = style_cfg["audio_fx"] if style_cfg else "none"
 
     if chosen.startswith("tars:"):
-        # Preset stile TARS: Qwen3 con instruct piatto + effetto robotico,
+        # Preset stile TARS: Qwen3 con instruct piatto + filtro intercom pulito,
         # fallback Edge maschile se Qwen3 non e' disponibile.
         try:
             from qwen3_tts_engine import qwen3_tts_manager
@@ -744,12 +957,12 @@ def synthesize_speech(
                 instruct=TARS_INSTRUCT,
             )
             if wav:
-                return _robotize_wav(wav)
+                return _apply_voice_style_fx(wav, speed=eff_speed, audio_fx="intercom")
         except Exception as e:
             logger.warning(f"Qwen3-TTS TARS non disponibile ({e}); fallback Edge...")
         try:
-            wav = _synthesize_edge_tts_wav(clean[:2500], TARS_EDGE_VOICE.split(":", 1)[1], speed=1.0)
-            return _robotize_wav(wav)
+            wav = _synthesize_edge_tts_wav(clean[:2500], TARS_EDGE_VOICE.split(":", 1)[1], speed=eff_speed)
+            return _apply_voice_style_fx(wav, speed=1.0, audio_fx="intercom")
         except Exception as e:
             logger.warning(f"Edge TARS non disponibile ({e}); fallback Piper...")
         return _synthesize_piper_wav(clean[:2500], "piper:it_IT-riccardo-x_low", speed=0.95)
@@ -761,21 +974,35 @@ def synthesize_speech(
         rec = next((v for v in list_custom_voices() if v["id"] == chosen), None)
         if not rec:
             raise RuntimeError(f"Voce custom non trovata: {chosen}")
-        return qwen3_tts_manager.synthesize_clone(
+        wav = qwen3_tts_manager.synthesize_clone(
             clean[:1800],
             ref_audio_path=rec["wav_path"],
             ref_text=rec.get("ref_text") or "",
             language=qwen_lang,
+            x_vector_only=bool(style_cfg["timbre_only"]) if style_cfg else False,
+            temperature=style_cfg["temperature"] if style_cfg else None,
         )
+        return _apply_voice_style_fx(wav, speed=eff_speed, audio_fx=eff_fx)
 
     if chosen.startswith("qwen3:"):
         from qwen3_tts_engine import qwen3_tts_manager
 
         speaker_name = chosen.split(":", 1)[1].strip() or "serena"
         qwen_lang = get_language_meta(lang_code)["qwen3_name"]
-        style = instruct if instruct is not None else QWEN3_DEFAULT_INSTRUCT
+        if instruct is not None:
+            style = instruct
+        elif style_cfg is not None:
+            style = build_qwen3_style_instruct(style_cfg)
+        else:
+            style = QWEN3_DEFAULT_INSTRUCT
         try:
-            return qwen3_tts_manager.synthesize(clean[:1800], speaker=speaker_name, language=qwen_lang, instruct=style.strip() or None)
+            wav = qwen3_tts_manager.synthesize(
+                clean[:1800],
+                speaker=speaker_name,
+                language=qwen_lang,
+                instruct=style.strip() or None,
+            )
+            return _apply_voice_style_fx(wav, speed=eff_speed, audio_fx=eff_fx)
         except Exception as e:
             logger.warning(f"Qwen3-TTS non pronto o errore ({e}); fallback Edge Neural...")
             chosen = get_default_voice_for_language(lang_code)
@@ -783,12 +1010,14 @@ def synthesize_speech(
     if chosen.startswith("edge:"):
         edge_name = chosen.split(":", 1)[1].strip()
         try:
-            return _synthesize_edge_tts_wav(clean[:2500], edge_name, speed=speed)
+            wav = _synthesize_edge_tts_wav(clean[:2500], edge_name, speed=eff_speed)
+            return _apply_voice_style_fx(wav, speed=1.0, audio_fx=eff_fx)
         except Exception as e:
             logger.warning(f"Edge Neural TTS errore ({edge_name}: {e}); fallback Piper locale...")
             chosen = "piper:it_IT-paola-medium"
 
-    return _synthesize_piper_wav(clean[:2500], chosen, speed=speed)
+    wav = _synthesize_piper_wav(clean[:2500], chosen, speed=eff_speed)
+    return _apply_voice_style_fx(wav, speed=1.0, audio_fx=eff_fx)
 
 
 def truncate_repeated_sentences(text: str, max_repeats: int = 2) -> str:

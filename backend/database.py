@@ -158,12 +158,14 @@ def init_db():
                 color TEXT,
                 voice TEXT DEFAULT '',
                 avatar_url TEXT DEFAULT '',
+                voice_style TEXT DEFAULT '',
                 updated_at TEXT NOT NULL
             )
         """)
         for col_sql in (
             "ALTER TABLE persona_profiles ADD COLUMN voice TEXT DEFAULT ''",
             "ALTER TABLE persona_profiles ADD COLUMN avatar_url TEXT DEFAULT ''",
+            "ALTER TABLE persona_profiles ADD COLUMN voice_style TEXT DEFAULT ''",
         ):
             try:
                 cursor.execute(col_sql)
@@ -1222,7 +1224,7 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
     try:
         with get_connection() as conn:
             rows = conn.execute(
-                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, updated_at FROM persona_profiles"
+                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, updated_at FROM persona_profiles"
             ).fetchall()
             out: Dict[str, Dict[str, Any]] = {}
             for r in rows:
@@ -1231,6 +1233,7 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
                     d["local_only"] = bool(d["local_only"])
                 d["voice"] = str(d.get("voice") or "")
                 d["avatar_url"] = str(d.get("avatar_url") or "")
+                d["voice_style"] = str(d.get("voice_style") or "")
                 out[str(d["id"])] = d
             return out
     except Exception:
@@ -1247,13 +1250,14 @@ def upsert_persona_override(
     color: Optional[str] = None,
     voice: Optional[str] = None,
     avatar_url: Optional[str] = None,
+    voice_style: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Salva o aggiorna la configurazione personalizzata di un profilo agente."""
     pid = (persona_id or "default").strip().lower()
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         existing_row = conn.execute(
-            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url FROM persona_profiles WHERE id = ?",
+            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style FROM persona_profiles WHERE id = ?",
             (pid,),
         ).fetchone()
         cur = dict(existing_row) if existing_row else {}
@@ -1268,10 +1272,11 @@ def upsert_persona_override(
         next_color = color if color is not None else cur.get("color")
         next_voice = voice if voice is not None else (cur.get("voice") or "")
         next_avatar = avatar_url if avatar_url is not None else (cur.get("avatar_url") or "")
+        next_vstyle = voice_style if voice_style is not None else (cur.get("voice_style") or "")
         conn.execute(
             """
-            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 label = excluded.label,
                 description = excluded.description,
@@ -1280,9 +1285,10 @@ def upsert_persona_override(
                 color = excluded.color,
                 voice = excluded.voice,
                 avatar_url = excluded.avatar_url,
+                voice_style = excluded.voice_style,
                 updated_at = excluded.updated_at
             """,
-            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, now),
+            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, next_vstyle, now),
         )
         conn.commit()
     return {
@@ -1294,6 +1300,7 @@ def upsert_persona_override(
         "color": next_color,
         "voice": next_voice,
         "avatar_url": next_avatar,
+        "voice_style": next_vstyle,
         "updated_at": now,
     }
 

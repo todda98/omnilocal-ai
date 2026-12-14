@@ -415,6 +415,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         "domain": active_domain,
         "color": active_profile.get("color") or "zinc",
         "voice": str(active_profile.get("voice") or ""),
+        "voice_style": active_profile.get("voice_style"),
         "avatar_url": str(active_profile.get("avatar_url") or ""),
         "local_only": bool(active_profile.get("local_only")),
         "handoff": bool(handoff_reason),
@@ -533,7 +534,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             f"(ruolo/descrizione: {active_profile.get('description') or active_domain}). "
             f"Presentati e rispondi sempre in coerenza con questo nome e ruolo."
         )
-    combined_persona_block = "\n\n".join(p for p in (identity_banner, persona_prompt) if p)
+    style_directive = personas_mod.build_voice_style_prompt_directive(active_profile)
+    combined_persona_block = "\n\n".join(p for p in (identity_banner, persona_prompt, style_directive) if p)
     if combined_persona_block:
         system_text = f"{combined_persona_block}\n\n{system_text}"
 
@@ -871,6 +873,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         tts_queue: asyncio.Queue = asyncio.Queue()
         tts_tasks: List[asyncio.Task] = []
         tts_voice_name: Optional[str] = None
+        tts_voice_style: Optional[Dict[str, Any]] = None
         tts_lang_code: Optional[str] = None
         if tts_push_enabled:
             _tts_cfg = get_settings()
@@ -882,6 +885,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 or _tts_cfg.get("tts_voice")
                 or voice_engine.get_default_voice_for_language(tts_lang_code)
             ).strip()
+            tts_voice_style = active_profile.get("voice_style")
 
         def _spawn_tts_sentence(sentence: str) -> None:
             async def _run() -> None:
@@ -893,6 +897,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         tts_voice_name,
                         tts_lang_code,
                         None,
+                        tts_voice_style,
                     )
                     await tts_queue.put(("ok", base64.b64encode(wav).decode("ascii"), sentence))
                 except Exception as exc:  # noqa: BLE001

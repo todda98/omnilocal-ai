@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import type { GlobalSettings } from '../types';
+import type { GlobalSettings, VoiceStyleConfig } from '../types';
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { ensureMicPermission, micBlockReason } from '../lib/micPermission';
 import type { ApiUrlResolver } from '../lib/api';
@@ -149,7 +149,12 @@ export function useVoice(deps: {
     }
   };
 
-  const handleSpeakText = (msgId: string, text: string, voiceOverride?: string) => {
+  const handleSpeakText = (
+    msgId: string,
+    text: string,
+    voiceOverride?: string,
+    voiceStyleOverride?: VoiceStyleConfig,
+  ) => {
     unlockSharedAudioSync();
     if (speakingMsgId === msgId) {
       chatTtsRef.current?.stop();
@@ -161,7 +166,7 @@ export function useVoice(deps: {
     const chosenVoice = (voiceOverride || '').trim();
     const q = createStreamingTtsQueue(
       getApi,
-      () => 1.05,
+      () => voiceStyleOverride?.speed || 1.05,
       speaking => {
         if (!speaking) {
           setSpeakingMsgId(prev => (prev === msgId ? null : prev));
@@ -171,6 +176,7 @@ export function useVoice(deps: {
       errMsg => setWebSearchProgress(errMsg),
       () => chosenVoice || settings.tts_voice || 'edge:it-IT-IsabellaNeural',
       () => settings.voice_language || 'it',
+      () => voiceStyleOverride,
     );
     chatTtsRef.current = q;
     const sentences = text.match(/[\s\S]{1,350}?(?:[.!?]+(?:\s+|$)|\n+|$)/g) || [text];

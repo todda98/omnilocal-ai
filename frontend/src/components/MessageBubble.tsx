@@ -5,7 +5,7 @@ import { highlightCode } from '../lib/highlight';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import type { GlobalSettings, Message } from '../types';
+import type { GlobalSettings, Message, VoiceStyleConfig } from '../types';
 import { withApiToken } from '../lib/server';
 import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from './GeminiSparkle';
@@ -38,7 +38,7 @@ interface MessageBubbleProps {
   copiedId: string | null;
   onCopy: (text: string, id: string) => void;
   speakingMsgId: string | null;
-  onSpeakText: (msgId: string, text: string, voiceOverride?: string) => void;
+  onSpeakText: (msgId: string, text: string, voiceOverride?: string, voiceStyleOverride?: VoiceStyleConfig) => void;
   getApi?: (path: string) => string;
   onPreviewPath?: (path: string) => void;
   canRegenerate?: boolean;
@@ -303,7 +303,14 @@ export function MessageBubble({
                 {msg.content && (
                   <button
                     type="button"
-                    onClick={() => onSpeakText(msg.id, msg.content, msg.agent_meta?.voice || undefined)}
+                    onClick={() =>
+                      onSpeakText(
+                        msg.id,
+                        msg.content,
+                        msg.agent_meta?.voice || undefined,
+                        msg.agent_meta?.voice_style || undefined,
+                      )
+                    }
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
                       speakingMsgId === msg.id
                         ? 'bg-blue-600/12 text-blue-700 font-medium'

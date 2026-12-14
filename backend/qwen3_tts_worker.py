@@ -262,6 +262,8 @@ def main() -> None:
                 ref_text = str(req.get("ref_text") or "").strip()
                 language = str(req.get("language") or "Italian").strip()
                 repo = str(req.get("model_id") or "Qwen/Qwen3-TTS-12Hz-1.7B-Base").strip()
+                x_vec = bool(req.get("x_vector_only")) or (not bool(ref_text))
+                raw_temp = req.get("temperature")
                 if not text or not ref_audio_path or not Path(ref_audio_path).is_file():
                     _emit({"id": req_id, "error": "Testo o file campione ref_audio mancante."})
                     continue
@@ -269,13 +271,21 @@ def main() -> None:
                 _ensure_loaded(repo, req_id=req_id)
                 t0 = time.perf_counter()
                 ref_tuple = _load_wav_tuple(ref_audio_path)
+                clone_kwargs: Dict[str, Any] = {}
+                if raw_temp is not None:
+                    temp_f = min(max(float(raw_temp), 0.05), 1.3)
+                    clone_kwargs["do_sample"] = temp_f > 0.12
+                    if temp_f > 0.12:
+                        clone_kwargs["temperature"] = temp_f
+                        clone_kwargs["subtalker_temperature"] = max(0.2, min(1.0, temp_f))
                 wavs, sr = model.generate_voice_clone(
                     text=text,
                     language=language,
                     ref_audio=ref_tuple,
-                    ref_text=ref_text if ref_text else None,
-                    x_vector_only_mode=(not bool(ref_text)),
+                    ref_text=None if x_vec else (ref_text or None),
+                    x_vector_only_mode=x_vec,
                     non_streaming_mode=True,
+                    **clone_kwargs,
                 )
                 wav_b64 = _encode_wav_b64(wavs[0], sr) if wavs else ""
                 _emit({

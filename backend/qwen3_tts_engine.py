@@ -283,15 +283,21 @@ class Qwen3TtsManager:
         ref_text: str = "",
         language: str = "Italian",
         model_id: Optional[str] = None,
+        x_vector_only: bool = False,
+        temperature: Optional[float] = None,
     ) -> bytes:
-        res = self._send_request({
+        payload: Dict[str, Any] = {
             "op": "clone",
             "model_id": (model_id or self.get_clone_repo()),
             "text": text,
             "ref_audio_path": ref_audio_path,
             "ref_text": (ref_text or "").strip(),
             "language": language or "Italian",
-        })
+            "x_vector_only": bool(x_vector_only),
+        }
+        if temperature is not None:
+            payload["temperature"] = float(temperature)
+        res = self._send_request(payload)
         if res.get("error"):
             raise RuntimeError(res["error"])
         with self._lock:

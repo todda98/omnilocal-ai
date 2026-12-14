@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import type { AgentMeta, BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
+import type { AgentMeta, BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent, VoiceStyleConfig } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from '../components/GeminiSparkle';
@@ -50,7 +50,7 @@ interface ChatViewProps {
   copiedId: string | null;
   onCopy: (text: string, id: string) => void;
   speakingMsgId: string | null;
-  onSpeakText: (msgId: string, text: string, voiceOverride?: string) => void;
+  onSpeakText: (msgId: string, text: string, voiceOverride?: string, voiceStyleOverride?: VoiceStyleConfig) => void;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   inputText: string;
   setInputText: (v: string) => void;

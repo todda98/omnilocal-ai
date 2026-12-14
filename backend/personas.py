@@ -220,6 +220,8 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
     if color not in VALID_COLORS:
         color = str(data.get("color") or "zinc")
     local_only = bool(ov["local_only"]) if ov.get("local_only") is not None else bool(data.get("local_only"))
+    import voice_engine
+    vstyle = voice_engine.normalize_voice_style(ov.get("voice_style") or data.get("voice_style"))
     return {
         "id": pid,
         "label": str(ov.get("label") or data["label"]),
@@ -230,12 +232,60 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
         "tier": tier,
         "color": color,
         "voice": str(ov.get("voice") or data.get("voice") or ""),
+        "voice_style": vstyle,
         "avatar_url": str(ov.get("avatar_url") or data.get("avatar_url") or ""),
         "unlocked": licensing.is_feature_unlocked(f"domain:{pid}", tier=tier),
         "description": str(ov["description"]) if ov.get("description") is not None else str(data.get("description") or ""),
         "prompt": str(ov["prompt"]) if ov.get("prompt") is not None else str(data.get("prompt") or ""),
         "customized": bool(ov),
     }
+
+
+def build_voice_style_prompt_directive(profile: Dict[str, Any]) -> str:
+    """Direttiva di regia testuale coerente con i filtri TARS/tono scelti per l'agente."""
+    raw_vs = (profile or {}).get("voice_style")
+    if not raw_vs:
+        return ""
+    import voice_engine
+    vs = voice_engine.normalize_voice_style(raw_vs)
+    preset = vs["preset"]
+    humor = vs["humor"]
+    if preset == "naturale" and humor < 45:
+        return ""
+    if preset == "tars":
+        humor_line = (
+            "Inserisci battute sarcastiche asciutte e impassibili (deadpan) al momento giusto."
+            if humor >= 45
+            else "Mantieni serieta' operativa assoluta senza battute."
+        )
+        return (
+            f"[REGIA CARATTERE & TONO VOCALE — STILE TARS (INTERSTELLAR), UMORISMO {humor}%]: "
+            f"Rispondi in modo diretto, pragmatico, asciutto e sintetico. Zero entusiasmo finto, "
+            f"evita punti esclamativi ed emoji. {humor_line}"
+        )
+    if preset == "serio":
+        return (
+            "[REGIA CARATTERE & TONO VOCALE — SERIO / AUTOREVOLE]: "
+            "Usa un registro fermo, pacato, lucido e professionale. Evita punti esclamativi, enfasi gratuita ed emoji."
+        )
+    if preset == "ironico":
+        return (
+            f"[REGIA CARATTERE & TONO VOCALE — IRONICO / DEADPAN, UMORISMO {humor}%]: "
+            "Rispondi con calma e ironia asciutta, intelligente e pungente, senza toni euforici ne' punti esclamativi."
+        )
+    if preset == "calmo":
+        return (
+            "[REGIA CARATTERE & TONO VOCALE — CALMO / RILASSATO]: "
+            "Tono sereno, pacato, disteso e rassicurante, senza fretta ne' toni concitati."
+        )
+    if preset == "energico":
+        return (
+            "[REGIA CARATTERE & TONO VOCALE — ENERGICO / COACH]: "
+            "Tono carico, diretto, motivazionale e orientato all'azione."
+        )
+    if humor >= 60:
+        return f"[SFUMATURA CARATTERE]: Aggiungi un tocco di ironia intelligente e misurata ({humor}%)."
+    return ""
 
 
 def list_personas() -> List[Dict[str, Any]]:

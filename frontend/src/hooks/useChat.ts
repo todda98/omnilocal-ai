@@ -555,8 +555,9 @@ export function useChat(deps: {
       let finalReasoning = '';
       let finalTools: ToolEvent[] = [];
       let streamAgentMeta: AgentMeta | null = null;
-      const activePersonaVoice =
-        (status?.personas || []).find(p => p.id === (settings.persona || 'default'))?.voice || '';
+      const activePersonaObj = (status?.personas || []).find(p => p.id === (settings.persona || 'default'));
+      const activePersonaVoice = activePersonaObj?.voice || '';
+      const activePersonaVoiceStyle = activePersonaObj?.voice_style;
       let gotDone = false;
       const streamStartMs = performance.now();
       let chunkUnits = 0;
@@ -581,7 +582,7 @@ export function useChat(deps: {
         liveSetSpeakingMsgId(streamMsgId);
         liveChatTtsRef.current = createStreamingTtsQueue(
           getApi,
-          () => 1.05,
+          () => (streamAgentMeta?.voice_style?.speed || activePersonaVoiceStyle?.speed || 1.05),
           speaking => {
             if (!speaking) {
               liveSetSpeakingMsgId(prev => (prev === streamMsgId ? null : prev));
@@ -591,6 +592,7 @@ export function useChat(deps: {
           errMsg => setWebSearchProgress(errMsg),
           () => streamAgentMeta?.voice || activePersonaVoice || settings.tts_voice || 'edge:it-IT-IsabellaNeural',
           () => settings.voice_language || 'it',
+          () => streamAgentMeta?.voice_style || activePersonaVoiceStyle,
         );
       }
 

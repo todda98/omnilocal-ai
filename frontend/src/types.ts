@@ -78,12 +78,23 @@ export interface MessageTelemetry {
   tokens_per_sec: number;
 }
 
+export interface VoiceStyleConfig {
+  preset: 'naturale' | 'tars' | 'serio' | 'ironico' | 'calmo' | 'energico' | string;
+  humor: number;
+  speed: number;
+  audio_fx: 'none' | 'warm' | 'intercom' | 'crisp' | string;
+  timbre_only: boolean;
+  temperature: number;
+  custom_instruct?: string;
+}
+
 export interface AgentMeta {
   persona_id: string;
   label: string;
   domain: string;
   color: string;
   voice?: string;
+  voice_style?: VoiceStyleConfig;
   avatar_url?: string;
   local_only?: boolean;
   handoff?: boolean;
@@ -137,6 +148,7 @@ export interface PersonaSpec {
   tier: 'free' | 'paid' | string;
   color?: string;
   voice?: string;
+  voice_style?: VoiceStyleConfig;
   avatar_url?: string;
   unlocked: boolean;
   description?: string;

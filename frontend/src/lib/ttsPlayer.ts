@@ -1,3 +1,5 @@
+import type { VoiceStyleConfig } from '../types';
+
 let sharedPlaybackCtx: AudioContext | null = null;
 let sharedGainNode: GainNode | null = null;
 
@@ -196,7 +198,8 @@ export function createStreamingTtsQueue(
   onIdle?: () => void,
   onError?: (msg: string) => void,
   getVoice?: () => string,
-  getLanguage?: () => string
+  getLanguage?: () => string,
+  getVoiceStyle?: () => VoiceStyleConfig | undefined,
 ): StreamingTtsQueue {
   const queue: Array<{ text: string; audioPromise: Promise<ArrayBuffer | null> }> = [];
   let running = false;
@@ -369,6 +372,7 @@ export function createStreamingTtsQueue(
             speed: getSpeed(),
             ...(voiceOverride ? { voice: voiceOverride } : getVoice?.() ? { voice: getVoice() } : {}),
             ...(getLanguage?.() ? { language: getLanguage() } : {}),
+            ...(getVoiceStyle?.() ? { voice_style: getVoiceStyle() } : {}),
           }),
           signal: c2.signal,
         });

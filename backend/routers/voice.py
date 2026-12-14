@@ -96,6 +96,7 @@ class TtsRequest(BaseModel):
     voice: Optional[str] = None
     language: Optional[str] = None
     instruct: Optional[str] = None
+    voice_style: Optional[Dict[str, Any]] = None
 
 
 class VoiceDesignRequest(BaseModel):
@@ -108,6 +109,11 @@ class VoiceDesignRequest(BaseModel):
 @router.get("/api/voice/custom-voices")
 def api_list_custom_voices():
     return {"voices": voice_engine.list_custom_voices()}
+
+
+@router.get("/api/voice/styles")
+def api_list_voice_styles():
+    return {"presets": voice_engine.list_voice_style_presets()}
 
 
 @router.post("/api/voice/qwen3/design")
@@ -334,7 +340,15 @@ async def api_voice_tts(req: TtsRequest):
     lang = voice_engine.normalize_language_code(req.language or cfg.get("voice_language", "it"))
     chosen_voice = (req.voice or cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(lang)).strip()
     try:
-        wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, req.text, req.speed, chosen_voice, lang, req.instruct)
+        wav_bytes = await asyncio.to_thread(
+            voice_engine.synthesize_speech,
+            req.text,
+            req.speed,
+            chosen_voice,
+            lang,
+            req.instruct,
+            req.voice_style,
+        )
         return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Errore sintesi vocale: {e}")
