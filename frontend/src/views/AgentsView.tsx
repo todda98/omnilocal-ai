@@ -27,6 +27,8 @@ import {
 import type { ApiUrlResolver } from '../lib/api';
 import { EMPTY_AGENT_FORM, useAgents, type AgentFormState } from '../hooks/useAgents';
 import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
+import { unlockSharedAudioSync } from '../lib/ttsPlayer';
+import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import type { CustomAgent, PersonaSpec } from '../types';
 
 const DAY_LABELS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
@@ -173,6 +175,8 @@ export function AgentsView({
   const [cloneRefText, setCloneRefText] = useState('');
   const [cloneFile, setCloneFile] = useState<File | null>(null);
   const [cloneBusy, setCloneBusy] = useState(false);
+  const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
+  const [testVoicePreviewUrl, setTestVoicePreviewUrl] = useState('');
 
   useEffect(() => {
     if (personas && personas.length > 0) {
@@ -337,7 +341,9 @@ export function AgentsView({
 
   const handleTestPersonaVoice = async () => {
     if (testingVoice) return;
+    unlockSharedAudioSync();
     setTestingVoice(true);
+    setImproveNotice('Sintesi voce in corso (al 1° utilizzo carica il modello Qwen3-TTS sulla GPU)...');
     try {
       const sampleName = (personaForm.label || editingPersona?.id || 'OmniLocal').replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || 'OmniLocal';
       const res = await fetch(getApi('/api/voice/tts'), {
@@ -349,15 +355,19 @@ export function AgentsView({
           speed: 1.05,
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || `HTTP ${res.status}`);
+      }
       const blob = await res.blob();
+      if (testVoicePreviewUrl) URL.revokeObjectURL(testVoicePreviewUrl);
       const url = URL.createObjectURL(blob);
+      setTestVoicePreviewUrl(url);
+      setImproveNotice('Anteprima vocale pronta!');
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      audio.onerror = () => URL.revokeObjectURL(url);
-      await audio.play();
+      await audio.play().catch(() => {});
     } catch (e: any) {
-      setImproveNotice(e?.message || 'Errore test audio voce.');
+      setImproveNotice(`Errore prova voce: ${e?.message || 'sintesi non riuscita.'}`);
     } finally {
       setTestingVoice(false);
     }
@@ -541,13 +551,23 @@ export function AgentsView({
               Assistenti personali per dominio, profili con prompt e memorie dedicate, e task schedulati.
             </p>
           </div>
-          <button
-            onClick={openCreate}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors cursor-pointer shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            Nuovo agente
-          </button>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setVoiceManagerOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-zinc-200 bg-white text-zinc-700 text-sm font-medium hover:bg-zinc-50 transition-colors cursor-pointer shrink-0"
+            >
+              <Volume2 className="h-4 w-4 text-purple-600" />
+              Gestisci voci
+            </button>
+            <button
+              onClick={openCreate}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors cursor-pointer shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              Nuovo agente
+            </button>
+          </div>
         </div>
 
         {/* Agenti Personali per Dominio */}
@@ -1206,14 +1226,27 @@ export function AgentsView({
                     </button>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setVoiceLabOpen(v => !v)}
-                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
-                >
-                  <Wand2 className="h-3 w-3" />
-                  {voiceLabOpen ? 'Chiudi laboratorio voci Qwen3' : '+ Crea voce AI (VoiceDesign / Clona Audio 5-12s)'}
-                </button>
+                <div className="flex items-center gap-3 flex-wrap mt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setVoiceLabOpen(v => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    {voiceLabOpen ? 'Chiudi laboratorio voci' : '+ Crea / Clona voce'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceManagerOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                  >
+                    <Volume2 className="h-3 w-3" />
+                    Gestisci / nascondi voci
+                  </button>
+                </div>
+                {testVoicePreviewUrl && (
+                  <audio controls src={testVoicePreviewUrl} className="mt-2 h-8 w-full" />
+                )}
               </div>
             </div>
 
@@ -1480,6 +1513,13 @@ export function AgentsView({
           </div>
         </div>
       )}
+
+      <VoiceManagerModal
+        open={voiceManagerOpen}
+        onClose={() => setVoiceManagerOpen(false)}
+        getApi={getApi}
+        onVoicesUpdated={() => { void fetchVoices(); }}
+      />
 
       {/* Chat personale dell'agente */}
       {chatAgentId && (

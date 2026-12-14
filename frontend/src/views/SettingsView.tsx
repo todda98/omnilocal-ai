@@ -41,6 +41,7 @@ import { getApiToken, setApiToken } from '../lib/token';
 import { AgentPermissionControls } from '../components/AgentPermissionControls';
 import { PairingQr } from '../components/PairingQr';
 import { PairingScan, type PairingPayload } from '../components/PairingScan';
+import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import {
   APP_BUILD_TS,
   fetchApkVersion,
@@ -267,6 +268,7 @@ export function SettingsView(props: SettingsViewProps) {
   // --- pairing QR (mostra/scansiona) ---
   const [showPairingQr, setShowPairingQr] = React.useState(false);
   const [showPairingScan, setShowPairingScan] = React.useState(false);
+  const [voiceManagerOpen, setVoiceManagerOpen] = React.useState(false);
   const [pairingMsg, setPairingMsg] = React.useState<string | null>(null);
 
   // --- backup & ripristino ---
@@ -1851,9 +1853,17 @@ export function SettingsView(props: SettingsViewProps) {
                 <Volume2 className="h-4 w-4 text-blue-700" />
                 Lingua & Voce AI (Edge Neural / Qwen3-TTS GPU)
               </div>
-              <button
-                type="button"
-                onClick={() => {
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setVoiceManagerOpen(true)}
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 cursor-pointer"
+                >
+                  Gestisci voci
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                   const sampleMap: Record<string, string> = {
                     it: 'Ciao! Questa è la nuova voce neurale naturale su OmniLocal.',
                     en: 'Hello! This is the natural neural voice on OmniLocal.',
@@ -1874,6 +1884,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <Volume2 className="h-3 w-3" />
                 Prova voce
               </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
@@ -2173,7 +2184,12 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
       </div>
 
-      {/* MODALI PAIRING QR */}
+      {/* MODALI PAIRING QR & GESTIONE VOCI */}
+      <VoiceManagerModal
+        open={voiceManagerOpen}
+        onClose={() => setVoiceManagerOpen(false)}
+        getApi={getApi}
+      />
       <PairingQr open={showPairingQr} onClose={() => setShowPairingQr(false)} serverUrl={serverUrl} />
       <PairingScan
         open={showPairingScan}

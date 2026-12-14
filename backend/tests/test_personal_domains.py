@@ -151,6 +151,24 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     r_cv = client.get("/api/voice/custom-voices", headers=auth)
     assert r_cv.status_code == 200
     assert any(v["id"] == saved_v["id"] for v in r_cv.json()["voices"])
+
+    r_cv_upd = client.put(
+        f"/api/voice/custom-voices/{saved_v['id']}",
+        headers=auth,
+        json={"name": "Coach Rock v2", "ref_text": "Nuova trascrizione"},
+    )
+    assert r_cv_upd.status_code == 200
+    assert r_cv_upd.json()["voice"]["name"] == "Coach Rock v2"
+
+    r_vm = client.get("/api/voice/manage", headers=auth)
+    assert r_vm.status_code == 200
+    assert r_vm.json()["qwen3_clone_size"] in ("1.7B", "0.6B")
+
+    r_vis = client.post("/api/voice/visibility", headers=auth, json={"action": "keep_only_italian"})
+    assert r_vis.status_code == 200
+    r_vis_all = client.post("/api/voice/visibility", headers=auth, json={"action": "show_all"})
+    assert r_vis_all.status_code == 200 and r_vis_all.json()["hidden_ids"] == []
+
     r_cv_del = client.delete(f"/api/voice/custom-voices/{saved_v['id']}", headers=auth)
     assert r_cv_del.status_code == 200 and r_cv_del.json()["deleted"] is True
 

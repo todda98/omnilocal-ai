@@ -44,6 +44,18 @@ def _emit(payload: Dict[str, Any]) -> None:
     _PROTO_OUT.flush()
 
 
+def _is_snapshot_complete(snap: Path) -> bool:
+    """Verifica che lo snapshot HF contenga sia i pesi principali sia lo speech_tokenizer completo."""
+    if not (snap / "config.json").is_file():
+        return False
+    has_weights = any(snap.glob("*.safetensors")) or (snap / "model.safetensors.index.json").is_file()
+    tok_dir = snap / "speech_tokenizer"
+    has_tok = (tok_dir / "config.json").is_file() and (
+        any(tok_dir.glob("*.safetensors")) or (tok_dir / "model.safetensors").is_file()
+    )
+    return bool(has_weights and has_tok)
+
+
 def _resolve_cached_snapshot(repo_id: str) -> Optional[str]:
     folder_name = f"models--{repo_id.replace('/', '--')}"
     candidates: List[Path] = []
@@ -57,9 +69,7 @@ def _resolve_cached_snapshot(repo_id: str) -> Optional[str]:
         if not snap_root.is_dir():
             continue
         for snap in sorted(snap_root.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True):
-            if (snap / "config.json").is_file() and (
-                any(snap.glob("*.safetensors")) or (snap / "model.safetensors.index.json").is_file()
-            ):
+            if _is_snapshot_complete(snap):
                 return str(snap)
     return None
 
@@ -138,8 +148,12 @@ def main() -> None:
         })
         snap = _resolve_cached_snapshot(target_repo)
         if not snap:
+            import huggingface_hub.file_download as _hf_fd
             from huggingface_hub import snapshot_download
-            snap = snapshot_download(repo_id=target_repo, resume_download=True)
+            # Su Windows `os.symlink` solleva OSError WinError 1314 (non catturato da PermissionError):
+            # disabilita sempre i symlink in questo processo prima di scaricare.
+            _hf_fd.are_symlinks_supported = lambda *a, **kw: False
+            snap = snapshot_download(repo_id=target_repo)
 
         _emit({
             "event": "progress",
@@ -247,7 +261,7 @@ def main() -> None:
                 ref_audio_path = str(req.get("ref_audio_path") or "").strip()
                 ref_text = str(req.get("ref_text") or "").strip()
                 language = str(req.get("language") or "Italian").strip()
-                repo = str(req.get("model_id") or "Qwen/Qwen3-TTS-12Hz-0.6B-Base").strip()
+                repo = str(req.get("model_id") or "Qwen/Qwen3-TTS-12Hz-1.7B-Base").strip()
                 if not text or not ref_audio_path or not Path(ref_audio_path).is_file():
                     _emit({"id": req_id, "error": "Testo o file campione ref_audio mancante."})
                     continue

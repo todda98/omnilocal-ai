@@ -21,7 +21,9 @@ logger = logging.getLogger("omnilocal.qwen3_tts")
 
 QWEN3_TTS_REPO = os.environ.get("OMNILOCAL_QWEN3_CUSTOM_REPO", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
 QWEN3_VOICE_DESIGN_REPO = os.environ.get("OMNILOCAL_QWEN3_DESIGN_REPO", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign")
-QWEN3_VOICE_CLONE_REPO = os.environ.get("OMNILOCAL_QWEN3_BASE_REPO", "Qwen/Qwen3-TTS-12Hz-0.6B-Base")
+QWEN3_VOICE_CLONE_17B_REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+QWEN3_VOICE_CLONE_06B_REPO = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+QWEN3_VOICE_CLONE_REPO = os.environ.get("OMNILOCAL_QWEN3_BASE_REPO", QWEN3_VOICE_CLONE_17B_REPO)
 WORKER_SCRIPT = Path(__file__).resolve().parent / "qwen3_tts_worker.py"
 TTS_VENV_DIR = PROJECT_ROOT / "engines" / "tts_venv"
 
@@ -44,9 +46,12 @@ def is_qwen3_model_downloaded(repo_id: str = QWEN3_TTS_REPO) -> bool:
         if not snap_root.is_dir():
             continue
         for snap in snap_root.glob("*"):
-            if (snap / "config.json").is_file() and (
-                any(snap.glob("*.safetensors")) or (snap / "model.safetensors.index.json").is_file()
-            ):
+            has_weights = any(snap.glob("*.safetensors")) or (snap / "model.safetensors.index.json").is_file()
+            tok_dir = snap / "speech_tokenizer"
+            has_tok = (tok_dir / "config.json").is_file() and (
+                any(tok_dir.glob("*.safetensors")) or (tok_dir / "model.safetensors").is_file()
+            )
+            if (snap / "config.json").is_file() and has_weights and has_tok:
                 return True
     return False
 
@@ -62,8 +67,9 @@ class Qwen3TtsManager:
         self._error: Optional[str] = None
         self._stderr_tail: deque = deque(maxlen=50)
 
-    def is_ready_or_downloaded(self) -> bool:
-        return bool(get_tts_venv_python()) and is_qwen3_model_downloaded()
+    def is_ready_or_downloaded(self, repo_id: Optional[str] = None) -> bool:
+        target = (repo_id or QWEN3_TTS_REPO).strip()
+        return bool(get_tts_venv_python()) and is_qwen3_model_downloaded(target)
 
     def _cleanup_unlocked(self) -> None:
         if self._proc is not None:
@@ -167,16 +173,33 @@ class Qwen3TtsManager:
         if not worker_alive and self._state == "ready":
             self._state = "idle"
             self._progress_pct = 0
+        clone_repo = self.get_clone_repo()
         return {
             "venv_ready": bool(get_tts_venv_python()),
-            "downloaded": is_qwen3_model_downloaded(),
+            "downloaded": is_qwen3_model_downloaded(QWEN3_TTS_REPO),
+            "design_downloaded": is_qwen3_model_downloaded(QWEN3_VOICE_DESIGN_REPO),
+            "clone_17b_downloaded": is_qwen3_model_downloaded(QWEN3_VOICE_CLONE_17B_REPO),
+            "clone_06b_downloaded": is_qwen3_model_downloaded(QWEN3_VOICE_CLONE_06B_REPO),
             "loaded": bool(worker_alive and self._state == "ready"),
             "state": self._state,
             "progress_pct": self._progress_pct,
             "message": self._message,
             "error": self._error,
             "model_id": QWEN3_TTS_REPO,
+            "design_model_id": QWEN3_VOICE_DESIGN_REPO,
+            "clone_model_id": clone_repo,
         }
+
+    def get_clone_repo(self) -> str:
+        env_override = os.environ.get("OMNILOCAL_QWEN3_BASE_REPO", "").strip()
+        if env_override:
+            return env_override
+        try:
+            import database
+            size = str((database.get_settings() or {}).get("qwen3_clone_size") or "1.7B").strip().upper()
+            return QWEN3_VOICE_CLONE_06B_REPO if size == "0.6B" else QWEN3_VOICE_CLONE_17B_REPO
+        except Exception:
+            return QWEN3_VOICE_CLONE_REPO
 
     def start_warmup(self) -> Dict[str, Any]:
         with self._lock:
@@ -259,10 +282,11 @@ class Qwen3TtsManager:
         ref_audio_path: str,
         ref_text: str = "",
         language: str = "Italian",
+        model_id: Optional[str] = None,
     ) -> bytes:
         res = self._send_request({
             "op": "clone",
-            "model_id": QWEN3_VOICE_CLONE_REPO,
+            "model_id": (model_id or self.get_clone_repo()),
             "text": text,
             "ref_audio_path": ref_audio_path,
             "ref_text": (ref_text or "").strip(),

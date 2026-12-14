@@ -269,6 +269,8 @@ def init_db():
             "tts_voice": "edge:it-IT-IsabellaNeural",
             "voice_language": "it",
             "voice_engine": "pipeline",
+            "hidden_voices": "[]",
+            "qwen3_clone_size": "1.7B",
             "omni_model": "Qwen/Qwen2.5-Omni-3B",
             "omni_speaker": "edge:it-IT-IsabellaNeural",
             "autoload_on_startup": "off",

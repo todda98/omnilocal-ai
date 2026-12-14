@@ -173,6 +173,78 @@ async def api_upload_custom_voice(request: Request, name: str, ref_text: str = "
     return {"ok": True, "voice": saved}
 
 
+class CustomVoiceUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    ref_text: Optional[str] = None
+
+
+class VoiceVisibilityRequest(BaseModel):
+    voice_id: Optional[str] = None
+    hidden: Optional[bool] = None
+    action: Optional[str] = None  # "keep_only_italian" | "show_all"
+
+
+class Qwen3CloneSizeRequest(BaseModel):
+    size: str = "1.7B"  # "1.7B" | "0.6B"
+
+
+@router.get("/api/voice/manage")
+def api_manage_voices():
+    from qwen3_tts_engine import qwen3_tts_manager
+    cfg = get_settings()
+    return {
+        "voices": voice_engine.list_available_voices(include_hidden=True),
+        "hidden_ids": sorted(voice_engine.get_hidden_voice_ids()),
+        "qwen3_status": qwen3_tts_manager.get_status(),
+        "qwen3_clone_size": str(cfg.get("qwen3_clone_size") or "1.7B"),
+    }
+
+
+@router.post("/api/voice/visibility")
+def api_update_voice_visibility(req: VoiceVisibilityRequest):
+    cur = voice_engine.get_hidden_voice_ids()
+    all_v = voice_engine.list_available_voices(include_hidden=True)
+    if req.action == "show_all":
+        next_hidden: List[str] = []
+    elif req.action == "keep_only_italian":
+        next_hidden = [
+            v["id"]
+            for v in all_v
+            if not v.get("is_custom") and v.get("lang") not in ("it", "all")
+        ]
+    elif req.voice_id:
+        if req.hidden:
+            cur.add(req.voice_id.strip())
+        else:
+            cur.discard(req.voice_id.strip())
+        next_hidden = sorted(cur)
+    else:
+        raise HTTPException(status_code=400, detail="Specifica voice_id oppure action.")
+
+    saved_hidden = voice_engine.set_hidden_voice_ids(next_hidden)
+    return {
+        "ok": True,
+        "hidden_ids": saved_hidden,
+        "voices": voice_engine.list_available_voices(include_hidden=True),
+    }
+
+
+@router.post("/api/voice/qwen3/clone-size")
+def api_set_qwen3_clone_size(req: Qwen3CloneSizeRequest):
+    size = "0.6B" if (req.size or "").strip().upper() == "0.6B" else "1.7B"
+    save_settings({"qwen3_clone_size": size})
+    from qwen3_tts_engine import qwen3_tts_manager
+    return {"ok": True, "qwen3_clone_size": size, "qwen3_status": qwen3_tts_manager.get_status()}
+
+
+@router.put("/api/voice/custom-voices/{voice_id}")
+def api_update_custom_voice(voice_id: str, req: CustomVoiceUpdateRequest):
+    updated = voice_engine.update_custom_voice(voice_id, name=req.name, ref_text=req.ref_text)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Voce custom non trovata.")
+    return {"ok": True, "voice": updated}
+
+
 @router.delete("/api/voice/custom-voices/{voice_id}")
 def api_delete_custom_voice(voice_id: str):
     ok = voice_engine.delete_custom_voice(voice_id)

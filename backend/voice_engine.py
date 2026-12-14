@@ -130,14 +130,39 @@ def list_supported_languages() -> List[Dict[str, str]]:
     return SUPPORTED_LANGUAGES
 
 
-def list_available_voices(language: Optional[str] = None) -> List[Dict[str, Any]]:
+def get_hidden_voice_ids() -> set:
+    try:
+        import database
+        raw = (database.get_settings() or {}).get("hidden_voices", "[]")
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+        if isinstance(parsed, list):
+            return {str(x).strip() for x in parsed if str(x).strip()}
+    except Exception:
+        pass
+    return set()
+
+
+def set_hidden_voice_ids(hidden_ids: List[str]) -> List[str]:
+    clean = sorted({str(x).strip() for x in hidden_ids if str(x).strip()})
+    try:
+        import database
+        database.save_settings({"hidden_voices": json.dumps(clean, ensure_ascii=False)})
+    except Exception:
+        pass
+    return clean
+
+
+def list_available_voices(language: Optional[str] = None, include_hidden: bool = False) -> List[Dict[str, Any]]:
     lang = normalize_language_code(language) if language else None
     piper_dir = Path(__file__).resolve().parent.parent / "models" / "piper"
+    hidden_set = get_hidden_voice_ids()
 
     qwen3_installed = False
+    qwen3_clone_installed = False
     try:
         from qwen3_tts_engine import qwen3_tts_manager
         qwen3_installed = qwen3_tts_manager.is_ready_or_downloaded()
+        qwen3_clone_installed = qwen3_tts_manager.is_ready_or_downloaded(qwen3_tts_manager.get_clone_repo())
     except Exception:
         pass
 
@@ -145,31 +170,37 @@ def list_available_voices(language: Optional[str] = None) -> List[Dict[str, Any]
     for item in EDGE_VOICES_CATALOG:
         if lang and item["lang"] != lang:
             continue
-        out.append({**item, "downloaded": True})
+        out.append({**item, "downloaded": True, "is_custom": False})
 
     for item in QWEN3_VOICES_CATALOG:
-        out.append({**item, "downloaded": qwen3_installed})
+        out.append({**item, "downloaded": qwen3_installed, "is_custom": False})
 
     for item in PIPER_VOICES_CATALOG:
         if lang and item["lang"] != lang:
             continue
         raw_vid = item["id"].split(":", 1)[1]
-        out.append({**item, "downloaded": (piper_dir / f"{raw_vid}.onnx").is_file()})
+        out.append({**item, "downloaded": (piper_dir / f"{raw_vid}.onnx").is_file(), "is_custom": False})
 
     for item in TARS_VOICES_CATALOG:
-        out.append({**item, "downloaded": qwen3_installed})
+        out.append({**item, "downloaded": qwen3_installed, "is_custom": False})
 
     for item in list_custom_voices():
-        out.append(item)
+        out.append({**item, "downloaded": qwen3_clone_installed, "is_custom": True})
 
-    return out
+    filtered: List[Dict[str, Any]] = []
+    for v in out:
+        is_hid = v["id"] in hidden_set
+        if not include_hidden and is_hid:
+            continue
+        filtered.append({**v, "hidden": is_hid})
+    return filtered
 
 
 def is_known_voice_id(voice_id: str) -> bool:
     v = (voice_id or "").strip()
     if not v:
         return True
-    return any(item["id"] == v for item in list_available_voices())
+    return any(item["id"] == v for item in list_available_voices(include_hidden=True))
 
 
 def _load_custom_voice_records() -> List[Dict[str, Any]]:
@@ -247,6 +278,24 @@ def save_custom_voice_wav(
     records.insert(0, entry)
     _save_custom_voice_records(records)
     return {**entry, "label": f"{clean_name} · {'VoiceDesign' if source == 'voicedesign' else 'Clonata'} (Qwen3)", "engine": "qwen3_clone"}
+
+
+def update_custom_voice(voice_id: str, *, name: Optional[str] = None, ref_text: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    vid = (voice_id or "").strip()
+    records = _load_custom_voice_records()
+    updated_rec = None
+    for rec in records:
+        if str(rec.get("id") or "") == vid:
+            if name is not None and name.strip():
+                rec["name"] = " ".join(name.strip().split())[:48]
+            if ref_text is not None:
+                rec["ref_text"] = ref_text.strip()
+            updated_rec = rec
+            break
+    if updated_rec is None:
+        return None
+    _save_custom_voice_records(records)
+    return updated_rec
 
 
 def delete_custom_voice(voice_id: str) -> bool:
