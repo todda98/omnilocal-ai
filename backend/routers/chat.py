@@ -578,6 +578,16 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 if snippets:
                     web_context = snippets
 
+        # Meteo reale: la ricerca web generica non porta le previsioni, quindi per
+        # domande di meteo/tempo si usano dati Open-Meteo (citta' + 3 giorni).
+        weather_block = ""
+        if web_search_enabled and re.search(
+            r"\b(meteo|prevision[ei]|che tempo fa|com'?e [eè] il tempo|tempo che fa|tempo oggi|farà pioggia|fa pioggia)\b",
+            effective_prompt.lower(),
+        ):
+            import weather as weather_mod
+            weather_block = await asyncio.to_thread(weather_mod.get_weather_context, effective_prompt)
+
         if slash_meta and agent_enabled:
             agent_banner = f"Agente attivo: /{slash_meta['command']} ({slash_meta['title']})"
             yield f"data: {json.dumps({'type': 'status', 'message': agent_banner})}\n\n"
@@ -674,7 +684,15 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             else ""
         )
 
-        if web_context:
+        if weather_block:
+            enriched_user_message = (
+                f"[DATI METEO REALI E AGGIORNATI AL {today_label} (fonte Open-Meteo) - DA USARE PER RISPONDERE]:\n{weather_block}\n\n"
+                f"[ISTRUZIONE CRITICA: queste previsioni sono reali e a tua disposizione: usale per rispondere. "
+                f"NON dire di non avere accesso alle previsioni o a internet.]\n\n"
+                f"[DOMANDA DELL'UTENTE]:\n{effective_prompt}{correction_hint}\n\n"
+                f"[ISTRUZIONI]:\nRispondi alla domanda dell'utente in italiano in modo completo e focalizzato.\n"
+            )
+        elif web_context:
             enriched_user_message = (
                 f"[DATI AGGIORNATI DA INTERNET ({today_label} - USARE SOLO SE PERTINENTI ALLA DOMANDA)]:\n{web_context}\n\n"
                 f"[DOMANDA DELL'UTENTE]:\n{effective_prompt}{correction_hint}\n\n"
