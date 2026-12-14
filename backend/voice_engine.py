@@ -93,6 +93,14 @@ PIPER_VOICES_CATALOG: List[Dict[str, str]] = [
     {"id": "piper:it_IT-riccardo-x_low", "name": "Riccardo · Piper", "label": "Riccardo · Piper Offline (CPU)", "gender": "M", "lang": "it", "engine": "piper", "quality": "offline"},
 ]
 
+# Preset "TARS" (stile robotico da assistente di astronave): NON e' la voce
+# dell'attore del film, ma una voce maschile generica resa piatta/sintetica
+# (Qwen3 con instruct dedicato, poi effetto audio; fallback Edge maschile).
+TARS_VOICE_ID = "tars:robot"
+TARS_VOICES_CATALOG: List[Dict[str, str]] = [
+    {"id": TARS_VOICE_ID, "name": "TARS · Robot", "label": "TARS · Stile robotico (Qwen3/Edge)", "gender": "M", "lang": "all", "engine": "tars", "quality": "studio"},
+]
+
 
 def normalize_language_code(lang: Optional[str]) -> str:
     code = (lang or "it").strip().lower().split("-")[0].split("_")[0]
@@ -141,6 +149,9 @@ def list_available_voices(language: Optional[str] = None) -> List[Dict[str, Any]
         raw_vid = item["id"].split(":", 1)[1]
         out.append({**item, "downloaded": (piper_dir / f"{raw_vid}.onnx").is_file()})
 
+    for item in TARS_VOICES_CATALOG:
+        out.append({**item, "downloaded": qwen3_installed})
+
     return out
 
 
@@ -152,7 +163,7 @@ def warmup_tts(voice: Optional[str] = None):
     chosen = (voice or "").strip()
     if chosen.startswith("edge:"):
         return
-    if chosen.startswith("qwen3:"):
+    if chosen.startswith(("qwen3:", "tars:")):
         try:
             from qwen3_tts_engine import qwen3_tts_manager
             qwen3_tts_manager.start_warmup()
@@ -248,6 +259,60 @@ QWEN3_DEFAULT_INSTRUCT = (
     "pause naturali e una leggera enfasi, come il conduttore di un podcast."
 )
 
+# Preset "TARS": tono piatto, ritmo costante, enfasi zero, pausa tra le frasi.
+# Non e' una clonazione della voce dell'attore: e' uno stile instruct +
+# post-processing audio che rende la voceMaschile Qwen3 (o Edge) "meccanica".
+TARS_INSTRUCT = (
+    "Parla in modo completamente piatto, monotono e sintetico, come un robot "
+    "assistente: ritmo costante e veloce, nessuna emozione, nessuna enfasi, "
+    "pause brevi e regolari tra le frasi, pronuncia secca e precisa."
+)
+TARS_SPEAKER = "eric"  # speaker Qwen3 maschile neutra; l'instruct cambia il resa
+TARS_EDGE_VOICE = "edge:en-GB-RyanNeural"  # fallback maschile (neutro/UK)
+
+
+def _robotize_wav(wav_bytes: bytes) -> bytes:
+    """Effetto 'assistente robotico' leggero: pitch invariato ma timbro piu'
+    squillante, lieve compressione dinamica e banda piu' stretta. Modifica il
+    WAV PCM mono 24kHz prodotto dai sintetizzatori del progetto."""
+    try:
+        buf = io.BytesIO(wav_bytes)
+        with wave.open(buf, "rb") as wf:
+            if wf.getcomptype() != "NONE":
+                return wav_bytes
+            sr = wf.getframerate()
+            nch = wf.getnchannels()
+            pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+        if nch != 1 or pcm.size == 0:
+            return wav_bytes
+        x = pcm.astype(np.float32) / 32768.0
+        # Envelope a "step" (tenuta robotica): riduce la modulazione naturale
+        win = max(1, int(sr * 0.04))  # 40 ms
+        pad = win - (x.size % win)
+        x2 = np.concatenate([x, np.zeros(pad, dtype=np.float32)])
+        blocks = x2.reshape(-1, win)
+        env = np.maximum(np.abs(blocks).mean(axis=1), 0.05)
+        env = np.repeat(env, win) / max(np.abs(x).max(), 1e-6)
+        env = np.clip(env, 0.15, 1.0)
+        y = x2[: x.size] * env
+        # Ring modulation molto leggera (~110 Hz) per il "twang" metallico
+        t = np.arange(y.size, dtype=np.float32) / sr
+        ring = 0.90 + 0.10 * np.sin(2 * np.pi * 110.0 * t)
+        y = y * ring
+        # Limite morbido + dithering via clipping hard
+        y = np.tanh(y * 1.2) * 0.92
+        out = np.clip(y * 32767.0, -32768, 32767).astype(np.int16)
+        out_buf = io.BytesIO()
+        with wave.open(out_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(out.tobytes())
+        return out_buf.getvalue()
+    except Exception as e:
+        logger.warning(f"Effetto robotico TARS non applicato: {e}")
+        return wav_bytes
+
 
 def synthesize_speech(
     text: str,
@@ -262,6 +327,27 @@ def synthesize_speech(
 
     lang_code = normalize_language_code(language)
     chosen = (voice or "").strip() or get_default_voice_for_language(lang_code)
+
+    if chosen.startswith("tars:"):
+        # Preset stile TARS: Qwen3 con instruct piatto + effetto robotico,
+        # fallback Edge maschile se Qwen3 non e' disponibile.
+        try:
+            from qwen3_tts_engine import qwen3_tts_manager
+            qwen_lang = get_language_meta(lang_code)["qwen3_name"]
+            wav = qwen3_tts_manager.synthesize(
+                clean[:1800], speaker=TARS_SPEAKER, language=qwen_lang,
+                instruct=TARS_INSTRUCT,
+            )
+            if wav:
+                return _robotize_wav(wav)
+        except Exception as e:
+            logger.warning(f"Qwen3-TTS TARS non disponibile ({e}); fallback Edge...")
+        try:
+            wav = _synthesize_edge_tts_wav(clean[:2500], TARS_EDGE_VOICE.split(":", 1)[1], speed=1.0)
+            return _robotize_wav(wav)
+        except Exception as e:
+            logger.warning(f"Edge TARS non disponibile ({e}); fallback Piper...")
+        return _synthesize_piper_wav(clean[:2500], "piper:it_IT-riccardo-x_low", speed=0.95)
 
     if chosen.startswith("qwen3:"):
         from qwen3_tts_engine import qwen3_tts_manager

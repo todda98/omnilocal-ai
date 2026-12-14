@@ -19,6 +19,7 @@ class AgentCreateRequest(BaseModel):
     schedule_time: str = "08:00"
     schedule_day: int = 1
     access_level: str = "standard"
+    voice: str = Field("", max_length=80)
 
 
 class AgentUpdateRequest(BaseModel):
@@ -30,6 +31,27 @@ class AgentUpdateRequest(BaseModel):
     schedule_day: Optional[int] = None
     enabled: Optional[bool] = None
     access_level: Optional[str] = None
+    voice: Optional[str] = Field(None, max_length=80)
+
+
+def _validate_voice(voice: str) -> None:
+    """Accetta solo voci presenti nel catalogo TTS (o stringa vuota = default globale)."""
+    v = (voice or "").strip()
+    if not v:
+        return
+    import voice_engine
+    known = {
+        item["id"]
+        for cat in (
+            voice_engine.EDGE_VOICES_CATALOG,
+            voice_engine.QWEN3_VOICES_CATALOG,
+            voice_engine.PIPER_VOICES_CATALOG,
+            voice_engine.TARS_VOICES_CATALOG,
+        )
+        for item in cat
+    }
+    if v not in known:
+        raise HTTPException(400, f"voce sconosciuta: {v}")
 
 
 def _validate_payload(req: AgentCreateRequest) -> None:
@@ -55,6 +77,7 @@ def list_agents() -> List[Dict[str, Any]]:
 @router.post("/api/agents")
 def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
     _validate_payload(req)
+    _validate_voice(req.voice)
     tasks = [t.strip() for t in req.tasks if t.strip()][:20]
     return database.create_custom_agent(
         name=req.name.strip(),
@@ -64,6 +87,7 @@ def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
         schedule_time=req.schedule_time,
         schedule_day=req.schedule_day,
         access_level=req.access_level,
+        voice=(req.voice or "").strip(),
     )
 
 
@@ -108,6 +132,8 @@ def update_agent(agent_id: str, req: AgentUpdateRequest) -> Dict[str, Any]:
             raise HTTPException(400, "schedule_time deve essere HH:MM")
     if "schedule_day" in data and not (0 <= int(data["schedule_day"]) <= 6):
         raise HTTPException(400, "schedule_day deve essere 0-6")
+    if "voice" in data:
+        _validate_voice(str(data["voice"]))
     if "tasks" in data:
         data["tasks"] = [str(t).strip() for t in (data["tasks"] or []) if str(t).strip()][:20]
     if "name" in data:

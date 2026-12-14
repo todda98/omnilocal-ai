@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentInteraction, AgentMessage, AgentRun, CustomAgent } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
+import { stripMarkdownForSpeech, unlockSharedAudioSync } from '../lib/ttsPlayer';
 
 export interface AgentFormState {
   name: string;
@@ -10,6 +11,15 @@ export interface AgentFormState {
   schedule_time: string;
   schedule_day: number;
   access_level: 'sandbox' | 'standard' | 'full';
+  voice: string;
+}
+
+export interface AgentVoiceOption {
+  id: string;
+  name: string;
+  label?: string;
+  engine?: string;
+  downloaded?: boolean;
 }
 
 export const EMPTY_AGENT_FORM: AgentFormState = {
@@ -20,6 +30,7 @@ export const EMPTY_AGENT_FORM: AgentFormState = {
   schedule_time: '08:00',
   schedule_day: 1,
   access_level: 'standard',
+  voice: '',
 };
 
 export function useAgents(getApi: ApiUrlResolver) {
@@ -34,6 +45,10 @@ export function useAgents(getApi: ApiUrlResolver) {
   const [chatSending, setChatSending] = useState(false);
   // Fase 6c: consultazioni tra agenti
   const [interactions, setInteractions] = useState<AgentInteraction[]>([]);
+  // Catalogo voci + riproduzione messaggi vocali dell'agente
+  const [voiceOptions, setVoiceOptions] = useState<AgentVoiceOption[]>([]);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const fetchAgents = useCallback(async () => {
     setLoading(true);
@@ -65,11 +80,72 @@ export function useAgents(getApi: ApiUrlResolver) {
     }
   }, [getApi]);
 
+  const fetchVoices = useCallback(async () => {
+    try {
+      const res = await fetch(getApi('/api/voice/voices'));
+      if (res.ok) {
+        const d = await res.json();
+        if (d?.voices?.length) setVoiceOptions(d.voices);
+      }
+    } catch {
+      // catalogo non critico: il select resta vuoto
+    }
+  }, [getApi]);
+
   useEffect(() => {
     void fetchAgents();
     void fetchRuns();
     void fetchInteractions();
-  }, [fetchAgents, fetchRuns, fetchInteractions]);
+    void fetchVoices();
+  }, [fetchAgents, fetchRuns, fetchInteractions, fetchVoices]);
+
+  // Riproduce un messaggio dell'agente con la sua voce TTS (/api/voice/tts).
+  const speakMessage = useCallback(
+    async (msg: AgentMessage) => {
+      const agent = agents.find(a => a.id === msg.agent_id);
+      const voice = agent?.voice || '';
+      const text = stripMarkdownForSpeech(msg.content || '').trim();
+      if (!text) return;
+      unlockSharedAudioSync();
+      if (speakingMsgId === msg.id) {
+        audioRef.current?.pause();
+        audioRef.current = null;
+        setSpeakingMsgId(null);
+        return;
+      }
+      setSpeakingMsgId(msg.id);
+      try {
+        const res = await fetch(getApi('/api/voice/tts'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text.slice(0, 2500), voice: voice || undefined }),
+        });
+        if (!res.ok) {
+          setError('Sintesi vocale non disponibile');
+          setSpeakingMsgId(null);
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          setSpeakingMsgId(null);
+          audioRef.current = null;
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          setSpeakingMsgId(null);
+        };
+        await audio.play();
+      } catch (e) {
+        console.error('Errore riproduzione voce agente:', e);
+        setSpeakingMsgId(null);
+      }
+    },
+    [agents, getApi, speakingMsgId],
+  );
 
   const saveAgent = async (form: AgentFormState, editingId: string | null): Promise<boolean> => {
     setError('');
@@ -85,6 +161,7 @@ export function useAgents(getApi: ApiUrlResolver) {
       schedule_time: form.schedule_time,
       schedule_day: form.schedule_day,
       access_level: form.access_level,
+      voice: form.voice,
     };
     try {
       const res = await fetch(
@@ -253,5 +330,8 @@ export function useAgents(getApi: ApiUrlResolver) {
     clearChat,
     interactions,
     fetchInteractions,
+    voiceOptions,
+    speakingMsgId,
+    speakMessage,
   };
 }

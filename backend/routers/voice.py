@@ -265,7 +265,7 @@ async def api_qwen_omni_chat(
     sample_rate = res.get("sample_rate") or 24000
 
     # Voce multilingua naturale (Edge Neural / Qwen3-TTS 1.7B / Piper fallback) sul cervello audio Qwen-Omni
-    if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:")):
+    if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:", "tars:")):
         try:
             wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
             if wav_bytes:
@@ -433,7 +433,7 @@ async def _run_omni_ws_turn(
 
     reply_text = voice_engine.truncate_repeated_sentences((res.get("text") or "").strip())
     wav_bytes = base64.b64decode(res.get("wav_b64")) if res.get("wav_b64") else b""
-    if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:")):
+    if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:", "tars:")):
         try:
             syn = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
             if syn:

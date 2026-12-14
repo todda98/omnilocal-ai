@@ -336,6 +336,7 @@ export interface CustomAgent {
   schedule_day: number;
   enabled: number;
   access_level: 'sandbox' | 'standard' | 'full';
+  voice?: string;
   last_run_at: string | null;
   created_at: string;
 }

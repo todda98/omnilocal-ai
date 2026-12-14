@@ -11,7 +11,9 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Square,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { ApiUrlResolver } from '../lib/api';
@@ -63,6 +65,9 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
     sendChat,
     clearChat,
     interactions,
+    voiceOptions,
+    speakingMsgId,
+    speakMessage,
   } = useAgents(getApi);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -89,6 +94,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
       schedule_time: agent.schedule_time,
       schedule_day: agent.schedule_day,
       access_level: agent.access_level,
+      voice: agent.voice || '',
     });
     setEditingId(agent.id);
     setFormOpen(true);
@@ -177,6 +183,12 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                         )}
                         {ACCESS_LABELS[agent.access_level] ?? agent.access_level}
                       </span>
+                      {agent.voice && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-medium flex items-center gap-1">
+                          <Volume2 className="h-3 w-3" />
+                          {voiceOptions.find(v => v.id === agent.voice)?.label || agent.voice}
+                        </span>
+                      )}
                     </div>
                     {agent.purpose && (
                       <p className="text-sm text-zinc-600 mt-1.5">{agent.purpose}</p>
@@ -472,6 +484,25 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                   Le esecuzioni pianificate usano sempre solo strumenti sicuri (lettura + web + memoria).
                 </p>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">Voce</label>
+                <select
+                  value={form.voice}
+                  onChange={e => setForm(f => ({ ...f, voice: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm bg-white cursor-pointer"
+                >
+                  <option value="">Voce di sistema (predefinita)</option>
+                  {voiceOptions.map(v => (
+                    <option key={v.id} value={v.id}>
+                      {v.label || v.name}
+                      {v.downloaded === false ? ' (non scaricata)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-zinc-400 mt-1">
+                  Voce usata quando ascolti i messaggi di questo agente nella chat. “TARS · Robot” è lo stile robotico piatto.
+                </p>
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 mt-5">
@@ -535,7 +566,7 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                 chatMessages.map(m => (
                   <div
                     key={m.id}
-                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                    className={`flex items-end gap-1.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
                       className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm whitespace-pre-wrap ${
@@ -546,6 +577,20 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                     >
                       {m.content}
                     </div>
+                    {m.role === 'assistant' && !m.id.startsWith('tmp-') && (
+                      <button
+                        onClick={() => void speakMessage(m)}
+                        className="p-1.5 rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-emerald-600 transition-colors cursor-pointer shrink-0"
+                        title={speakingMsgId === m.id ? 'Ferma' : 'Ascolta con la voce dell\'agente'}
+                        aria-label="Ascolta messaggio"
+                      >
+                        {speakingMsgId === m.id ? (
+                          <Square className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    )}
                   </div>
                 ))
               )}

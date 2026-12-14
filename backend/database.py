@@ -155,6 +155,11 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        # Migrazione colonna voice: voce TTS dedicata dell'agente (es. "tars:robot")
+        try:
+            cursor.execute("ALTER TABLE custom_agents ADD COLUMN voice TEXT DEFAULT ''")
+        except Exception:
+            pass
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS agent_runs (
                 id TEXT PRIMARY KEY,
@@ -968,18 +973,20 @@ def get_custom_agent(agent_id: str) -> Optional[Dict[str, Any]]:
 
 
 def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str,
-                        schedule_time: str, schedule_day: int, access_level: str) -> Dict[str, Any]:
+                        schedule_time: str, schedule_day: int, access_level: str,
+                        voice: str = "") -> Dict[str, Any]:
     agent_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         conn.execute(
             """
             INSERT INTO custom_agents (id, name, purpose, tasks, schedule, schedule_time,
-                                       schedule_day, enabled, access_level, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                                       schedule_day, enabled, access_level, voice, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
             """,
             (agent_id, name, purpose, json.dumps(tasks or [], ensure_ascii=False),
-             schedule, schedule_time, int(schedule_day), access_level, now),
+             schedule, schedule_time, int(schedule_day), access_level,
+             (voice or "").strip(), now),
         )
         conn.commit()
     return get_custom_agent(agent_id) or {}
@@ -987,7 +994,7 @@ def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str
 
 def update_custom_agent(agent_id: str, fields: Dict[str, Any]) -> bool:
     allowed = {"name", "purpose", "tasks", "schedule", "schedule_time", "schedule_day",
-               "enabled", "access_level", "last_run_at"}
+               "enabled", "access_level", "last_run_at", "voice"}
     sets, params = [], []
     for k, v in fields.items():
         if k not in allowed:
