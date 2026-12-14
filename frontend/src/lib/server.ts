@@ -53,7 +53,10 @@ export const makeGetApi = (serverUrl: string) => (path: string): string => {
     !isCapacitorNative() &&
     window.location.hostname !== 'localhost' &&
     window.location.hostname !== '127.0.0.1' &&
-    (window.location.port === '8000' || window.location.port === '')
+    // 8000 = backend diretto (http/https), 8443 = Tailscale Serve HTTPS,
+    // 443/'' = Funnel o proxy HTTPS. Su 8443 senza questo ramo le API
+    // finivano in http:// (contenuto misto bloccato: STT/microfono rotti).
+    (window.location.port === '8000' || window.location.port === '8443' || window.location.port === '443' || window.location.port === '')
   ) {
     return path;
   }
