@@ -393,6 +393,47 @@ async def _run_omni_ws_turn(
 
     loop = asyncio.get_running_loop()
 
+    # Meteo a voce: Qwen-Omni non ha accesso a internet e direbbe di "non avere
+    # accesso alle previsioni". Se la domanda riguarda il meteo, la trascriviamo
+    # al volo con Whisper e iniettiamo dati reali Open-Meteo nel system prompt.
+    ws_system_prompt = ""
+    web_on = str(settings_dict.get("web_search", "off")).strip().lower() == "on"
+    if web_on and audio and len(audio) >= 256:
+        try:
+            from ml_client import ml_client as _mlc
+            if _mlc.stt_ready:
+                transcript = ""
+                try:
+                    tr = await asyncio.wait_for(
+                        asyncio.to_thread(voice_engine.transcribe_audio, audio, mime, chosen_lang),
+                        timeout=6.0,
+                    )
+                    transcript = str((tr or {}).get("text") or "").strip()
+                except Exception:
+                    transcript = ""
+                if transcript and re.search(
+                    r"\b(meteo|prevision[ei]|tempo|pioggia|piove|neve|nevica|grandine|tempesta)\b",
+                    transcript.lower(),
+                ):
+                    import weather as weather_mod
+                    try:
+                        wx = await asyncio.wait_for(
+                            asyncio.to_thread(weather_mod.get_weather_context, transcript),
+                            timeout=8.0,
+                        )
+                    except Exception:
+                        wx = ""
+                    if wx:
+                        ws_system_prompt = (
+                            "[DATI METEO REALI E AGGIORNATI (fonte Open-Meteo) - DA USARE PER RISPONDERE]:\n"
+                            f"{wx}\n\n"
+                            "[ISTRUZIONE CRITICA: l'utente ha chiesto del meteo a voce; queste previsioni sono "
+                            "reali e a tua disposizione: usale per rispondere. NON dire di non avere accesso "
+                            "alle previsioni o a internet.]"
+                        )
+        except Exception:
+            ws_system_prompt = ""
+
     def _on_token_event(msg: Dict[str, Any]) -> None:
         if turn_state.get("discard"):
             return
@@ -409,7 +450,7 @@ async def _run_omni_ws_turn(
             "",
             history,
             chosen_speaker,
-            "",
+            ws_system_prompt,
             320,
             chosen_lang,
             on_event=_on_token_event,

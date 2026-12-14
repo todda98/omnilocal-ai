@@ -580,9 +580,12 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         # Meteo reale: la ricerca web generica non porta le previsioni, quindi per
         # domande di meteo/tempo si usano dati Open-Meteo (citta' + 3 giorni).
+        # Regex volutamente larga ("tempo" copre "che tempo fa'/farà'/sarà"): i
+        # falsi positivi sono innocui perche' il modulo meteo ritorna '' se non
+        # trova la citta'.
         weather_block = ""
         if web_search_enabled and re.search(
-            r"\b(meteo|prevision[ei]|che tempo fa|com'?e [eè] il tempo|tempo che fa|tempo oggi|farà pioggia|fa pioggia)\b",
+            r"\b(meteo|prevision[ei]|tempo|pioggia|piove|pioviggine|neve|nevica|grandine|tempesta|umidit[àa])\b",
             effective_prompt.lower(),
         ):
             import weather as weather_mod
