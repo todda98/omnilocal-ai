@@ -668,6 +668,12 @@ class _BgeRerankerScorer:
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+        # Shadow in background: non saturare la CPU della chat (misurato fino
+        # a ~20s/turno a piena potenza). 2 thread + sequenza 256 nello score.
+        try:
+            torch.set_num_threads(2)
+        except Exception:
+            pass
         self._torch = torch
         self._tok = AutoTokenizer.from_pretrained(snapshot, local_files_only=True)
         self._model = AutoModelForSequenceClassification.from_pretrained(
@@ -680,7 +686,7 @@ class _BgeRerankerScorer:
         with torch.no_grad():
             for i in range(0, len(pairs), 16):
                 enc = self._tok(pairs[i:i + 16], padding=True, truncation=True,
-                                max_length=512, return_tensors="pt")
+                                max_length=256, return_tensors="pt")
                 logits = self._model(**enc).logits.squeeze(-1)
                 probs = torch.sigmoid(logits).reshape(-1).tolist()
                 out.extend(float(x) for x in probs)

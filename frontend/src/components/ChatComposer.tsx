@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { AudioWaveform, FileDown, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { useI18n } from '../lib/i18n';
@@ -438,6 +438,24 @@ export function ChatComposer({
               <span className="font-mono font-bold">/</span>
               <span className="hidden sm:inline">Agenti</span>
             </button>
+
+            <span
+              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium bg-[#EFECE6] text-zinc-700 shrink-0 whitespace-nowrap"
+              title="Livello di pensiero del modello (ragionamento)"
+            >
+              <Brain className="h-3.5 w-3.5" />
+              <select
+                value={settings.reasoning_effort || 'medium'}
+                onChange={e => quickToggleSetting({ reasoning_effort: e.target.value as GlobalSettings['reasoning_effort'] })}
+                className="bg-transparent border-0 outline-none font-medium cursor-pointer text-zinc-700"
+                aria-label="Livello di pensiero"
+              >
+                <option value="off">Spento</option>
+                <option value="low">Basso</option>
+                <option value="medium">Medio</option>
+                <option value="high">Alto</option>
+              </select>
+            </span>
 
             <button
               type="button"

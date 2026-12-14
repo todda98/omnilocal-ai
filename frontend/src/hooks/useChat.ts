@@ -65,7 +65,7 @@ export function useChat(deps: {
   const [pendingApprovals, setPendingApprovals] = useState<
     Array<{ call_id: string; tool: string; arguments: Record<string, any> }>
   >([]);
-  const [showThinking, setShowThinking] = useState(true);
+  const [showThinking, setShowThinking] = useState(false); // ripiegato di default: niente finestra pensiero invasiva
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
   const [slashManualOpen, setSlashManualOpen] = useState(false);

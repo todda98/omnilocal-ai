@@ -536,13 +536,22 @@ export function ChatView(props: ChatViewProps) {
 
               {settings.reasoning_effort !== 'off' && streamingReasoning && (
                 <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] overflow-hidden text-xs shadow-2xs">
-                  <div className="flex items-center gap-2 px-3.5 py-2 font-medium text-[12px] text-zinc-700">
+                  <button
+                    type="button"
+                    onClick={() => setShowThinking(!showThinking)}
+                    className="w-full flex items-center gap-2 px-3.5 py-2 font-medium text-[12px] text-zinc-700 cursor-pointer"
+                    title={showThinking ? 'Nascondi il pensiero' : 'Mostra il pensiero in tempo reale'}
+                  >
                     <GeminiSparkle spinning size="sm" />
                     Sto ragionando...
-                  </div>
-                  <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#E2DDD4] whitespace-pre-wrap font-mono">
-                    {streamingReasoning}
-                  </div>
+                    <span className="flex-1" />
+                    <span className="text-[10px] text-zinc-400">{showThinking ? 'Nascondi' : 'Mostra'}</span>
+                  </button>
+                  {showThinking && (
+                    <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#E2DDD4] whitespace-pre-wrap font-mono">
+                      {streamingReasoning}
+                    </div>
+                  )}
                 </div>
               )}
 
