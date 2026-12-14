@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 import wave
 from pathlib import Path
@@ -239,6 +240,33 @@ class QwenOmniManager:
         self._active_model: Optional[str] = None
         self._active_quant: str = ""  # "" = fp16, "int8"/"int4" = quantizzato
         self._stderr_tail: deque = deque(maxlen=60)
+        self._load_started_at: Optional[float] = None
+        threading.Thread(target=self._load_watchdog, daemon=True, name="omni-load-watchdog").start()
+
+    def _load_watchdog(self) -> None:
+        """Se un caricamento resta appeso oltre 240s (es. VRAM insufficiente
+        perche' Strata occupa la GPU), uccide il worker e porta lo stato in
+        errore azionabile invece di un 84% eterno."""
+        while True:
+            time.sleep(10)
+            with self._lock:
+                stuck = (
+                    self._state in ("loading", "downloading")
+                    and self._load_started_at is not None
+                    and (time.time() - self._load_started_at) > 240
+                )
+                if not stuck:
+                    continue
+                self._cleanup_proc_unlocked()
+                self._state = "error"
+                self._error = (
+                    "Caricamento bloccato da oltre 4 minuti: probabile VRAM insufficiente "
+                    "(altre app GPU attive, es. Strata). Libera memoria GPU e riprova."
+                )
+                self._message = f"Errore Qwen-Omni: {self._error}"
+                self._active_model = None
+                self._load_started_at = None
+            logger.error("Watchdog caricamento Qwen-Omni: timeout 240s, worker terminato.")
 
     def _cleanup_proc_unlocked(self) -> None:
         if self._proc is not None:
@@ -389,6 +417,7 @@ class QwenOmniManager:
             downloaded = _is_snapshot_downloaded(chosen)
             self._active_model = None
             self._state = "loading" if downloaded else "downloading"
+            self._load_started_at = time.time()
             self._progress_pct = 15 if downloaded else 5
             self._error = None
             self._message = (
@@ -421,6 +450,7 @@ class QwenOmniManager:
                     self._active_model = res.get("model_id") or chosen
                     self._active_quant = loaded_quant if loaded_quant in ("int8", "int4") else quant
                     self._state = "ready"
+                    self._load_started_at = None
                     self._progress_pct = 100
                     self._error = None
                     self._message = res.get("message") or f"{self._active_model} pronto."
@@ -428,6 +458,7 @@ class QwenOmniManager:
                 logger.error(f"Errore caricamento Qwen-Omni ({chosen}): {e}")
                 with self._lock:
                     self._state = "error"
+                    self._load_started_at = None
                     self._error = str(e)
                     self._message = f"Errore Qwen-Omni: {e}"
                     self._active_model = None
@@ -441,6 +472,7 @@ class QwenOmniManager:
             self._active_model = None
             self._active_quant = ""
             self._state = "idle"
+            self._load_started_at = None
             self._progress_pct = 0
             self._error = None
             self._message = "Qwen-Omni scaricato dalla VRAM"

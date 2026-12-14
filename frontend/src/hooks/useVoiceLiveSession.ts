@@ -560,7 +560,13 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
 
       const dataArr = new Uint8Array(analyser.fftSize);
       updatePhase('listening');
-      setStatusNote('In ascolto... parla naturalmente');
+      setStatusNote(
+        omniStatusRef.current?.loaded
+          ? 'In ascolto... parla naturalmente'
+          : omniStatusRef.current?.state === 'loading' || omniStatusRef.current?.state === 'downloading'
+            ? `Modello vocale in caricamento (${omniStatusRef.current?.progress_pct || 0}%): parla pure, nel frattempo rispondo con la voce classica.`
+            : 'In ascolto... parla naturalmente',
+      );
       startFreshRecorder();
 
       vadTimerRef.current = window.setInterval(() => {

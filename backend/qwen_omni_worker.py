@@ -36,9 +36,13 @@ QWEN_OMNI_IDENTITY = (
 )
 
 
+_EMIT_LOCK = threading.Lock()
+
+
 def _emit(payload: Dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    with _EMIT_LOCK:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
 
 
 def _read_wav_mono_16k(wav_path: str) -> np.ndarray:
@@ -233,7 +237,27 @@ def main() -> None:
                     })
                 else:
                     load_kwargs["dtype"] = load_dtype
-                model = Qwen2_5OmniForConditionalGeneration.from_pretrained(local_snap, **load_kwargs)
+                # Heartbeat: from_pretrained puo' restare minuti su questo passo
+                # (quantizzazione/allocazione GPU) senza eventi: senza battito
+                # la UI resta ferma all'84% per sempre, anche se lavora.
+                _stop_hb = threading.Event()
+
+                def _hb() -> None:
+                    pct = 84 if quant in ("int8", "int4") else 82
+                    while not _stop_hb.wait(15):
+                        pct = min(94, pct + 2)
+                        _emit({
+                            "event": "progress",
+                            "req_id": req_id,
+                            "progress_pct": pct,
+                            "message": f"Caricamento pesi Thinker-Talker {target_id} in corso ({pct}%)...",
+                        })
+
+                threading.Thread(target=_hb, daemon=True, name="omni-load-hb").start()
+                try:
+                    model = Qwen2_5OmniForConditionalGeneration.from_pretrained(local_snap, **load_kwargs)
+                finally:
+                    _stop_hb.set()
 
                 _emit({
                     "event": "progress",
