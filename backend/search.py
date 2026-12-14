@@ -108,6 +108,14 @@ def should_search_web(user_message: str) -> bool:
     ):
         return True
 
+    # B3. Meteo in qualsiasi formulazione ("che tempo fa/farà/sarà", "piove",
+    # "nevica"...): le previsioni si cercano, non si rispondono a memoria.
+    if re.search(
+        r"\b(meteo|prevision[ei]|tempo|pioggia|piove|pioviggine|neve|nevica|grandine|tempesta)\b",
+        text,
+    ):
+        return True
+
     # C. Presenza di link o domini web
     if re.search(r'(https?:\/\/|[a-z0-9\-]+\.(com|org|io|net|it|ai|dev))', text):
         return True

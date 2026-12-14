@@ -18,7 +18,7 @@ _TIMEOUT = 8
 
 # Parole da rimuovere per isolare il nome della citta' dalla domanda.
 _STOPWORDS = re.compile(
-    r"\b(che|com'?e|com'?[eè]|il|la|fa|oggi|domani|dopo|fra|tra|prossim[oi]|"
+    r"\b(che|com'?e|com'?[eè]|il|la|fa|far[àa]|sar[àa]|prevend[ea]|oggi|domani|dopo|fra|tra|prossim[oi]|"
     r"meteo|tempo|prevision[ei]|previsioni|dimmi|dammi|ho|chiesto|chiesti|vuoi|sapere|"
     r"qual[eè]|come|d[']?accordo|[eè]|a|di|per|su|in|d|del|della|dei|delle)\b",
     re.IGNORECASE,
@@ -121,20 +121,32 @@ def _forecast_text(name: str, country: str, lat: float, lon: float) -> str:
 def get_weather_context(query: str) -> str:
     """Blocco meteo per il prompt; '' se non disponibile."""
     city = extract_city(query)
-    if not city or len(city) < 2:
-        # Prova con la query pulita originale (es. "tempo a Roma")
-        city = (query or "").strip()
-    try:
-        placed = _geocode(city)
-    except Exception:
-        placed = None
-    if not placed:
-        return ""
-    name, country, lat, lon = placed
-    try:
-        return _forecast_text(name, country, lat, lon)
-    except Exception:
-        return ""
+    candidates = []
+    if city and len(city) >= 2:
+        candidates.append(city)
+        words = city.split()
+        if len(words) > 1:
+            # Fallback: le stopwords a volte lasciano verbi/pronomi appiccicati
+            # ("farà Preganziol"): proviamo le ultime due poi l'ultima parola.
+            candidates.append(" ".join(words[-2:]))
+            candidates.append(words[-1])
+    if not candidates:
+        raw = (query or "").strip()
+        if raw:
+            candidates.append(raw)
+    for cand in candidates:
+        try:
+            placed = _geocode(cand)
+        except Exception:
+            placed = None
+        if not placed:
+            continue
+        name, country, lat, lon = placed
+        try:
+            return _forecast_text(name, country, lat, lon)
+        except Exception:
+            continue
+    return ""
 
 
 if __name__ == "__main__":
