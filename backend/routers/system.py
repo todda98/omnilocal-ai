@@ -12,7 +12,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import llm_providers
+import licensing
 import memory_manager
+import personas as personas_mod
 import projects_manager
 from llama_manager import llama_manager
 from config import load_config, save_config, scan_discovered_models
@@ -157,9 +159,21 @@ async def get_status():
         "https_configured": bool(projects_manager.get_https_cert_paths()),
         "lan_ip": projects_manager.detect_lan_ip(),
         "auth_required": bool(get_configured_api_token()),
+        "personas": personas_mod.list_personas(),
+        "licensing": licensing.get_licensing_status(),
         "llama_engine": get_llama_engine_status(),
         "media_engine": get_media_engine_status(),
     }
+
+
+@router.get("/api/personas")
+def api_get_personas():
+    return {"personas": personas_mod.list_personas(), "licensing": licensing.get_licensing_status()}
+
+
+@router.get("/api/licensing/status")
+def api_get_licensing_status():
+    return licensing.get_licensing_status()
 
 @router.get("/api/settings")
 def api_get_settings():

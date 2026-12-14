@@ -1095,7 +1095,15 @@ def _tool_fetch_url_sync(url: str) -> str:
 
 
 
-async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "standard", agent_id: Optional[str] = None) -> str:
+async def execute_tool(
+    name: str,
+    args: Dict[str, Any],
+    access_level: str = "standard",
+    agent_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
+    allowed_domains: Optional[List[str]] = None,
+) -> str:
     """Esegue in modo asincrono uno degli strumenti PC Agent e restituisce il risultato testuale."""
     if name == "get_system_info":
         return await asyncio.to_thread(_tool_get_system_info, access_level)
@@ -1176,18 +1184,39 @@ async def execute_tool(name: str, args: Dict[str, Any], access_level: str = "sta
         return await asyncio.to_thread(_tool_vision_describe, str(args.get("path", "")), str(args.get("question", "")))
     if name == "save_memory":
         def _do_save():
+            target_domain = str(args.get("domain") or domain or "global").strip().lower() or "global"
             res = memory_manager.store_memory(
                 content=str(args.get("content", "")),
                 category=str(args.get("category", "fact")),
                 scope=str(args.get("scope", "global")),
                 keywords=str(args.get("keywords", "")),
                 importance=int(args.get("importance", 4) or 4),
+                owner_id=owner_id,
+                domain=target_domain,
             )
-            return f"Memoria salvata ({'aggiornata' if res.get('updated') else 'nuova'}): {res['content']}"
+            return f"Memoria salvata [{target_domain}] ({'aggiornata' if res.get('updated') else 'nuova'}): {res['content']}"
         return await asyncio.to_thread(_do_save)
     if name == "search_memory":
         def _do_search():
             q = str(args.get("query", "")).strip()
+            if allowed_domains:
+                import memory_v2
+                with database.get_connection() as conn:
+                    items = memory_v2.search_memory_v2(
+                        conn,
+                        q,
+                        mode="agent",
+                        owner_id=owner_id,
+                        domains=allowed_domains,
+                        include_all_projects=False,
+                        limit=20,
+                    )
+                if not items:
+                    return f"Nessun ricordo trovato nei domini {', '.join(allowed_domains)}."
+                lines = [f"Ricordi trovati ({', '.join(allowed_domains)}):"]
+                for m in items[:20]:
+                    lines.append(f"- [{m.get('domain', 'global')}/{m.get('category', 'fact')}] {m['content']}")
+                return "\n".join(lines)
             mems = memory_manager.search_memories_semantic(q, limit=20)
             sums = database.list_recent_conversation_summaries(limit=6)
             out = []
@@ -1443,6 +1472,9 @@ async def stream_agent_chat(
     skip_approval: bool = False,
     tool_allowlist: Optional[List[str]] = None,
     agent_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
+    allowed_domains: Optional[List[str]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
@@ -1791,7 +1823,15 @@ async def stream_agent_chat(
                         access_level=access_level,
                     )
                 else:
-                    res_txt = await execute_tool(tc_item["name"], tc_item["arguments"], access_level=access_level, agent_id=agent_id)
+                    res_txt = await execute_tool(
+                        tc_item["name"],
+                        tc_item["arguments"],
+                        access_level=access_level,
+                        agent_id=agent_id,
+                        owner_id=owner_id,
+                        domain=domain,
+                        allowed_domains=allowed_domains,
+                    )
                 seen_calls[sig] = res_txt
                 ms = int((time.perf_counter() - t0) * 1000)
                 return tc_item, res_txt, ms

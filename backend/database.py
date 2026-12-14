@@ -45,11 +45,16 @@ def init_db():
                 updated_at TEXT NOT NULL
             )
         """)
-        # Migrazione colonna project_id se non presente
-        try:
-            cursor.execute("ALTER TABLE conversations ADD COLUMN project_id TEXT")
-        except Exception:
-            pass
+        for col_sql in (
+            "ALTER TABLE conversations ADD COLUMN project_id TEXT",
+            "ALTER TABLE conversations ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default'",
+            "ALTER TABLE conversations ADD COLUMN domain TEXT NOT NULL DEFAULT 'global'",
+            "ALTER TABLE conversations ADD COLUMN persona TEXT NOT NULL DEFAULT ''",
+        ):
+            try:
+                cursor.execute(col_sql)
+            except Exception:
+                pass
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS messages (
                 id TEXT PRIMARY KEY,
@@ -155,11 +160,17 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
-        # Migrazione colonna voice: voce TTS dedicata dell'agente (es. "tars:robot")
-        try:
-            cursor.execute("ALTER TABLE custom_agents ADD COLUMN voice TEXT DEFAULT ''")
-        except Exception:
-            pass
+        for col_sql in (
+            "ALTER TABLE custom_agents ADD COLUMN voice TEXT DEFAULT ''",
+            "ALTER TABLE custom_agents ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default'",
+            "ALTER TABLE custom_agents ADD COLUMN domain TEXT NOT NULL DEFAULT 'global'",
+            "ALTER TABLE custom_agents ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE custom_agents ADD COLUMN allowed_tools TEXT DEFAULT ''",
+        ):
+            try:
+                cursor.execute(col_sql)
+            except Exception:
+                pass
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS agent_runs (
                 id TEXT PRIMARY KEY,
@@ -270,16 +281,24 @@ def save_settings(settings_dict: Dict[str, Any]):
             cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
         conn.commit()
 
-def list_conversations() -> List[Dict[str, Any]]:
+def list_conversations(owner_id: Optional[str] = None) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        sql = """
             SELECT c.id, c.title, c.model, c.project_id, p.name AS project_name,
+                   COALESCE(c.owner_id, 'default') AS owner_id,
+                   COALESCE(c.domain, 'global') AS domain,
+                   COALESCE(c.persona, '') AS persona,
                    c.created_at, c.updated_at
             FROM conversations c
             LEFT JOIN projects p ON p.id = c.project_id
-            ORDER BY c.updated_at DESC
-        """)
+        """
+        params: List[Any] = []
+        if owner_id:
+            sql += " WHERE COALESCE(c.owner_id, 'default') = ?"
+            params.append(owner_id)
+        sql += " ORDER BY c.updated_at DESC"
+        cursor.execute(sql, params)
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
 
@@ -288,6 +307,9 @@ def get_conversation(conv_id: str) -> Optional[Dict[str, Any]]:
         cursor = conn.cursor()
         cursor.execute("""
         SELECT c.id, c.title, c.model, c.project_id, p.name AS project_name,
+               COALESCE(c.owner_id, 'default') AS owner_id,
+               COALESCE(c.domain, 'global') AS domain,
+               COALESCE(c.persona, '') AS persona,
                c.created_at, c.updated_at
         FROM conversations c
         LEFT JOIN projects p ON p.id = c.project_id
@@ -298,17 +320,49 @@ def get_conversation(conv_id: str) -> Optional[Dict[str, Any]]:
             return None
         return dict(row)
 
-def create_conversation(title: str = "Nuova Chat", model: str = "Qwen3.8-27B-ABLITERATED-GGUF", project_id: Optional[str] = None) -> Dict[str, Any]:
+def create_conversation(
+    title: str = "Nuova Chat",
+    model: str = "Qwen3.8-27B-ABLITERATED-GGUF",
+    project_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
+    persona: str = "",
+) -> Dict[str, Any]:
     conv_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
+    clean_owner = (owner_id or "default").strip() or "default"
+    clean_domain = (domain or "global").strip().lower() or "global"
+    clean_persona = (persona or "").strip().lower()
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO conversations (id, title, model, project_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (conv_id, title, model, project_id, now, now))
+            INSERT INTO conversations (id, title, model, project_id, owner_id, domain, persona, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (conv_id, title, model, project_id, clean_owner, clean_domain, clean_persona, now, now))
         conn.commit()
-    return {"id": conv_id, "title": title, "model": model, "project_id": project_id, "created_at": now, "updated_at": now}
+    return {
+        "id": conv_id,
+        "title": title,
+        "model": model,
+        "project_id": project_id,
+        "owner_id": clean_owner,
+        "domain": clean_domain,
+        "persona": clean_persona,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def update_conversation_domain(conv_id: str, domain: str, persona: str = ""):
+    now = datetime.utcnow().isoformat()
+    clean_domain = (domain or "global").strip().lower() or "global"
+    clean_persona = (persona or "").strip().lower()
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE conversations SET domain = ?, persona = ?, updated_at = ? WHERE id = ?",
+            (clean_domain, clean_persona, now, conv_id),
+        )
+        conn.commit()
 
 def update_conversation_project(conv_id: str, project_id: Optional[str]):
     now = datetime.utcnow().isoformat()

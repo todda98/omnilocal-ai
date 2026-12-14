@@ -80,6 +80,8 @@ class ChatMessageRequest(BaseModel):
     reasoning_effort: Optional[str] = None
     voice_mode: bool = False
     language: Optional[str] = None
+    persona: Optional[str] = None
+    owner_id: Optional[str] = None
     attachments: List[ChatAttachment] = Field(default_factory=list)
 
 @router.get("/api/conversations")
@@ -292,6 +294,25 @@ def _trim_degenerate_output(text: str) -> str:
         out += "\n\n_(risposta interrotta: il modello è entrato in un loop di ripetizione — riprova, o scegli un modello più grande)_"
     return out
 
+
+_NO_ACCESS_RE = re.compile(
+    r"(non ho accesso|non ho la possibilit|non posso\s+(consultare|accedere|cercare|trovare|darti|dirti|risponderti)|"
+    r"non dispongo di|non sono (sicuro|certo)|non ho (dati|informazioni)\s+(aggiornat\w*|recent\w*|in tempo reale)|"
+    r"non ho modo di (consultare|verificare|accedere)|ti consiglio di (consultare|dare|verificare|controllare)|"
+    r"dare un[’']?occhiata|verifica su|controlla su|ti rimando a)",
+    re.IGNORECASE,
+)
+
+
+def _admits_no_answer(text: str) -> bool:
+    """True se la risposta ammette di non aver saputo rispondere (nessun accesso
+    ai dati, nessuna certezza, rimando a siti esterni). Usato dalla rete di
+    sicurezza "se non sa, cerca": in quel caso si cerca su internet e si rigenera."""
+    if not text:
+        return False
+    return bool(_NO_ACCESS_RE.search(text))
+
+
 def _smart_route_local(message: str, has_images: bool, settings: Dict[str, Any]) -> Dict[str, Any]:
     """Fase 5.1: routing intelligente locale (se l'impostazione smart_router è on).
     Restituisce la proposta di smart_router.route_query; in caso di errore il
@@ -326,15 +347,33 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     if not conv:
         raise HTTPException(status_code=404, detail="Conversazione non trovata")
 
-    # Carica impostazioni globali e salva subito il messaggio utente nel DB
+    # Carica impostazioni globali e profilo dominio/persona attivo
     global_settings = get_settings()
     temperature = float(global_settings.get("temperature", 0.7))
     max_tokens = int(global_settings.get("max_tokens", 4096))
     reasoning_effort = global_settings.get("reasoning_effort", "medium")
     slash_meta, effective_prompt = pc_agent.resolve_slash_command(req.message)
+    active_persona_id = str(
+        (slash_meta or {}).get("persona")
+        or req.persona
+        or conv.get("persona")
+        or global_settings.get("persona")
+        or "default"
+    ).strip().lower()
+    active_profile = personas_mod.get_persona_profile(active_persona_id)
+    active_domain = str(active_profile.get("domain") or "global")
+    active_owner_id = (req.owner_id or conv.get("owner_id") or "default").strip() or "default"
+    if (slash_meta and slash_meta.get("persona")) or req.persona:
+        try:
+            database.update_conversation_domain(conv_id, active_domain, active_profile["id"])
+        except Exception:
+            pass
     web_search_enabled = req.web_search if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
     if slash_meta and slash_meta.get("enable_web"):
         web_search_enabled = True
+    if active_domain == "health" and slash_meta and slash_meta.get("command") == "salute":
+        # In /salute la ricerca web parte solo se richiesta dall'utente, mai forzata
+        web_search_enabled = bool(req.web_search) if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
     agent_enabled = (
         (
             True
@@ -437,8 +476,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     else:
         system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi in italiano in modo strutturato."
 
-    # Fase 5.5: persona selezionata dall'utente (prompt di ruolo aggiuntivo)
-    persona_prompt = personas_mod.get_persona_prompt(str(global_settings.get("persona") or ""))
+    # Profilo dominio unificato (personas.py): inietta direttive + regole locali
+    persona_prompt = active_profile.get("prompt") or personas_mod.get_persona_prompt(str(global_settings.get("persona") or ""))
     if persona_prompt:
         system_text = f"{persona_prompt}\n\n{system_text}"
 
@@ -461,6 +500,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             req.message,
             conv_id=conv_id,
             project_id=proj_id,
+            owner_id=active_owner_id,
+            domain=active_domain,
         )
 
     history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
@@ -482,11 +523,32 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 )
         except Exception as e:
             logger.debug(f"Smart router: errore, uso il modello corrente: {e}")
-    llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req_model_for_target)
+    raw_llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req_model_for_target)
+    privacy_check = llm_providers.enforce_local_only_target(
+        raw_llm_target,
+        global_settings,
+        llama_manager,
+        require_local_only=bool(active_profile.get("local_only")),
+        requested_model=req_model_for_target,
+    )
+    llm_target = privacy_check["target"]
+    privacy_blocked = bool(privacy_check["blocked"])
+    privacy_notice = str(privacy_check["notice"] or "")
     model_id = llm_target["model_id"]
     chat_kwargs = {"preserve_thinking": False} if (reasoning_effort == "off" and llm_target["is_local_llama"]) else {}
 
     async def event_generator():
+        if not active_profile.get("unlocked", True):
+            err_lic = f"Il profilo '{active_profile['label']}' richiede una licenza add-on attiva."
+            yield f"data: {json.dumps({'type': 'error', 'error': err_lic})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': f'🔒 {err_lic}', 'reasoning': None, 'model': model_id})}\n\n"
+            return
+        if privacy_blocked:
+            yield f"data: {json.dumps({'type': 'error', 'error': privacy_notice})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': privacy_notice, 'reasoning': None, 'model': model_id})}\n\n"
+            return
+        if privacy_notice:
+            yield f"data: {json.dumps({'type': 'status', 'message': privacy_notice})}\n\n"
         collected_content = []
         collected_reasoning = []
         collected_tool_events: List[Dict[str, Any]] = []
@@ -584,7 +646,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         # falsi positivi sono innocui perche' il modulo meteo ritorna '' se non
         # trova la citta'.
         weather_block = ""
-        if web_search_enabled and re.search(
+        if web_search_enabled and active_domain != "health" and re.search(
             r"\b(meteo|prevision[ei]|tempo|pioggia|piove|pioviggine|neve|nevica|grandine|tempesta|umidit[àa])\b",
             effective_prompt.lower(),
         ):
@@ -608,6 +670,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 conv_id=conv_id,
                 project_id=proj_id,
                 web_focus=is_web_focus,
+                owner_id=active_owner_id,
+                domains=active_profile.get("read_domains"),
             )
             if mem_ctx:
                 final_system_prompt += mem_ctx
@@ -820,6 +884,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     max_steps=pc_agent.MAX_AGENT_STEPS,
                     web_focus=is_web_focus,
                     extra_headers=llm_target["headers"],
+                    tool_allowlist=active_profile.get("allowed_tools"),
+                    owner_id=active_owner_id,
+                    domain=active_domain,
+                    allowed_domains=active_profile.get("read_domains"),
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":
@@ -933,6 +1001,72 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                                     pass
                     finally:
                         await stream_ctx.__aexit__(None, None, None)
+
+                # --- RETE DI SICUREZZA "SE NON SA, CERCA" ---
+                # Se la risposta ammette di non aver saputo rispondere (niente
+                # accesso ai dati, niente certezza, rimando a siti) e la ricerca
+                # web è attiva, cerca davvero e chiede di nuovo usando i risultati.
+                # Il messaggio finale (done.content + cronologia) conterrà SOLO la
+                # risposta corretta, senza il "non ho accesso".
+                direct_answer = "".join(collected_content).strip()
+                if web_search_enabled and direct_answer and _admits_no_answer(direct_answer):
+                    yield f"data: {json.dumps({'type': 'status', 'message': '🔎 Risposta non certa: cerco su internet...'})}\n\n"
+                    retry_context = ""
+                    try:
+                        retry_context = await asyncio.to_thread(search_web, effective_prompt, 6) or ""
+                    except Exception:
+                        retry_context = ""
+                    if retry_context:
+                        retry_messages = list(llm_messages) + [
+                            {"role": "assistant", "content": direct_answer},
+                            {"role": "user", "content": (
+                                f"[RISULTATI RICERCA WEB AGGIORNATI ({today_label})]:\n{retry_context}\n\n"
+                                f"Rispondi di nuovo a questa domanda: '{effective_prompt}'. "
+                                "Usa i risultati di ricerca sopra se rilevanti. Rispondi in italiano, "
+                                "in modo diretto e completo, senza menzionare una risposta precedente."
+                            )},
+                        ]
+                        corrected_parts: List[str] = []
+                        try:
+                            async with httpx.AsyncClient(timeout=180.0) as retry_client:
+                                retry_payload: Dict[str, Any] = {
+                                    "model": model_id,
+                                    "messages": retry_messages,
+                                    "stream": True,
+                                    "temperature": temperature,
+                                    "max_tokens": max_tokens,
+                                }
+                                if chat_kwargs:
+                                    retry_payload["chat_template_kwargs"] = chat_kwargs
+                                async with retry_client.stream(
+                                    "POST",
+                                    f"{llm_target['v1_url']}/chat/completions",
+                                    json=retry_payload,
+                                    headers=llm_target["headers"],
+                                ) as retry_response:
+                                    if retry_response.status_code == 200:
+                                        async for line in retry_response.aiter_lines():
+                                            if not line or not line.startswith("data: "):
+                                                continue
+                                            raw = line[6:].strip()
+                                            if raw == "[DONE]":
+                                                break
+                                            try:
+                                                chunk = json.loads(raw)
+                                            except Exception:
+                                                continue
+                                            for choice in chunk.get("choices", []):
+                                                piece = (choice.get("delta") or {}).get("content")
+                                                if piece:
+                                                    corrected_parts.append(piece)
+                                                    yield f"data: {json.dumps({'type': 'content', 'delta': piece})}\n\n"
+                        except Exception:
+                            corrected_parts = []
+                        corrected_text = "".join(corrected_parts).strip()
+                        if corrected_text:
+                            # La risposta salvata conterrà solo la versione corretta.
+                            collected_content.clear()
+                            collected_content.append(corrected_text)
 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"

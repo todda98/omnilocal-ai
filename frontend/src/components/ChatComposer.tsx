@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
-import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
-import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ServerStatus, SlashCommandSpec } from '../types';
+import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
+import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, PersonaSpec, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
@@ -98,6 +98,18 @@ export function ChatComposer({
     onSendMessage();
   };
   const lastBtwAnswer = [...btwMessages].reverse().find(m => m.role === 'assistant')?.content || '';
+  const personaOptions: PersonaSpec[] = (status?.personas && status.personas.length > 0)
+    ? status.personas
+    : [
+        { id: 'default', label: 'Predefinita', domain: 'global', local_only: false, tier: 'free', unlocked: true },
+        { id: 'salute', label: '🩺 Salute', domain: 'health', local_only: true, tier: 'free', unlocked: true },
+        { id: 'coach', label: '🏋️ Personal Trainer', domain: 'fitness', local_only: true, tier: 'free', unlocked: true },
+        { id: 'casa', label: '🏠 Casa', domain: 'home', local_only: false, tier: 'paid', unlocked: true },
+        { id: 'mail', label: '📬 Mail & Agenda', domain: 'mail', local_only: true, tier: 'paid', unlocked: true },
+        { id: 'assistente', label: 'Assistente personale', domain: 'profile', local_only: false, tier: 'free', unlocked: true },
+        { id: 'programmatore', label: '💻 Programmatore senior', domain: 'dev', local_only: false, tier: 'free', unlocked: true },
+      ];
+  const activePersonaSpec = personaOptions.find(p => p.id === (settings.persona || 'default')) || personaOptions[0];
   return (
     <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
       {(() => {
@@ -438,6 +450,29 @@ export function ChatComposer({
               <span className="font-mono font-bold">/</span>
               <span className="hidden sm:inline">Agenti</span>
             </button>
+
+            <span
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium shrink-0 whitespace-nowrap ${
+                activePersonaSpec?.local_only
+                  ? 'bg-emerald-600/12 text-emerald-800 border border-emerald-600/25'
+                  : 'bg-[#EFECE6] text-zinc-700'
+              }`}
+              title={activePersonaSpec?.local_only ? `${activePersonaSpec.label} (🔒 Privacy Lock 100% locale)` : 'Seleziona profilo dominio o persona'}
+            >
+              {activePersonaSpec?.local_only ? <Lock className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0 text-purple-600" />}
+              <select
+                value={settings.persona || 'default'}
+                onChange={e => quickToggleSetting({ persona: e.target.value })}
+                className="bg-transparent border-0 outline-none font-medium cursor-pointer text-current max-w-[125px] truncate"
+                aria-label="Profilo dominio assistente"
+              >
+                {personaOptions.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </span>
 
             <span
               className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium bg-[#EFECE6] text-zinc-700 shrink-0 whitespace-nowrap"

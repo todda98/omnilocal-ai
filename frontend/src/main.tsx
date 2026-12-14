@@ -4,6 +4,7 @@ import './index.css'
 import 'katex/dist/katex.min.css'
 import App from './App.tsx'
 import { installApiTokenFetch, getApiToken, setApiToken } from './lib/token'
+import { isCapacitorNative } from './lib/server'
 import { I18nProvider } from './lib/i18n'
 import { initTheme } from './lib/theme'
 
@@ -13,8 +14,10 @@ installApiTokenFetch()
 
 // Spec Fase 2: al primo avvio la web UI servita dal server stesso recupera
 // automaticamente il token API auto-generato (endpoint /api/local-token,
-// visibile solo dal loopback del server). I client remoti usano il QR pairing.
+// visibile solo dal loopback del server). L'APK Capacitor e i client remoti
+// usano QR pairing o inserimento manuale.
 if (
+  !isCapacitorNative() &&
   !getApiToken() &&
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')

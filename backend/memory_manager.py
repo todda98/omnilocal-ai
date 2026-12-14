@@ -142,8 +142,13 @@ def _compute_embedding_blob(text: str) -> Tuple[bytes, str]:
     return _fast_multilingual_vec(text).tobytes(), "numpy-hybrid-384"
 
 
-def _mirror_memory_v2(item: Dict[str, Any], confidence: float = 0.85,
-                      source_type: str = "explicit") -> None:
+def _mirror_memory_v2(
+    item: Dict[str, Any],
+    confidence: float = 0.85,
+    source_type: str = "explicit",
+    owner_id: str = "default",
+    domain: str = "global",
+) -> None:
     """Fase E: doppia scrittura del ricordo v1 appena salvato nella v2.
 
     Stesso ``public_id`` dell'id v1, embedding E5 se disponibile (altrimenti
@@ -162,13 +167,20 @@ def _mirror_memory_v2(item: Dict[str, Any], confidence: float = 0.85,
 
         scope_type = "project" if (item.get("scope") == "project" and item.get("project_id")) else "global"
         category = str(item.get("category") or "fact").lower()
+        clean_domain = (domain or "global").strip().lower() or "global"
+        sensitivity = (
+            "sensitive"
+            if clean_domain in ("health", "mail")
+            else ("personal" if clean_domain in ("fitness", "home", "profile") else "normal")
+        )
         with database.get_connection() as conn:
             memory_v2.ensure_memory_v2_schema(conn)
             existing = memory_v2.get_memory_v2(conn, pid)
             if (existing
                     and " ".join(str(existing.get("content") or "").split()) == " ".join(str(item["content"]).split())
                     and int(existing.get("importance") or 3) == int(item.get("importance") or 3)
-                    and str(existing.get("keywords") or "") == str(item.get("keywords") or "")):
+                    and str(existing.get("keywords") or "") == str(item.get("keywords") or "")
+                    and str(existing.get("domain") or "global") == clean_domain):
                 return
             if existing:
                 memory_v2.delete_memory_v2(conn, pid, hard=True, actor="mirror")
@@ -180,12 +192,15 @@ def _mirror_memory_v2(item: Dict[str, Any], confidence: float = 0.85,
                 category=category,
                 scope_type=scope_type,
                 project_id=item.get("project_id"),
+                owner_id=(owner_id or "default").strip() or "default",
+                domain=clean_domain,
                 keywords=item.get("keywords") or "",
                 importance=int(item.get("importance") or 3),
                 confidence=confidence,
                 status="active",
                 source_type=source_type,
                 source_conv_id=item.get("source_conv_id"),
+                sensitivity=sensitivity,
                 embedder=_get_v2_embedder(),
                 actor="mirror",
                 deduplicate=False,
@@ -204,6 +219,8 @@ def store_memory(
     source_conv_id: Optional[str] = None,
     v2_confidence: float = 0.85,
     v2_source_type: str = "explicit",
+    owner_id: str = "default",
+    domain: str = "global",
 ) -> Dict[str, Any]:
     """Salva o aggiorna un ricordo calcolando subito il vettore semantico locale.
 
@@ -224,7 +241,13 @@ def store_memory(
         embedding=emb_bytes,
         embed_model=emb_tag,
     )
-    _mirror_memory_v2(item, confidence=v2_confidence, source_type=v2_source_type)
+    _mirror_memory_v2(
+        item,
+        confidence=v2_confidence,
+        source_type=v2_source_type,
+        owner_id=owner_id,
+        domain=domain,
+    )
     return item
 
 
@@ -385,6 +408,8 @@ def capture_explicit_memory_fast(
     user_message: str,
     conv_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
 ) -> Dict[str, Any]:
     """
     Cattura istantanea (<1ms) di istruzioni esplicite di memoria prima ancora che il modello risponda.
@@ -436,6 +461,8 @@ def capture_explicit_memory_fast(
                         keywords=f"nome utente {cand.lower()} identita",
                         importance=5,
                         source_conv_id=conv_id,
+                        owner_id=owner_id,
+                        domain="profile",
                     )
                     saved.append(fact)
 
@@ -486,6 +513,8 @@ def capture_explicit_memory_fast(
                     keywords=" ".join(sorted(_tokenize_query(fact_text))[:10]),
                     importance=5,
                     source_conv_id=conv_id,
+                    owner_id=owner_id,
+                    domain=(domain or "global"),
                 )
                 saved.append(fact_text)
 
@@ -504,6 +533,8 @@ def capture_explicit_memory_fast(
                     keywords=" ".join(sorted(_tokenize_query(pref_body))[:10]),
                     importance=4,
                     source_conv_id=conv_id,
+                    owner_id=owner_id,
+                    domain=(domain or "global"),
                 )
                 saved.append(pref_body)
 
@@ -601,8 +632,13 @@ def _get_v2_embedder():
     return _V2_EMBEDDER
 
 
-def _memory_v2_live_context(query: str, project_id: Optional[str] = None,
-                            web_focus: bool = False) -> Optional[str]:
+def _memory_v2_live_context(
+    query: str,
+    project_id: Optional[str] = None,
+    web_focus: bool = False,
+    owner_id: str = "default",
+    domains: Optional[List[str]] = None,
+) -> Optional[str]:
     """Contesto v2 primario (Fase B live). None -> il chiamante usa il v1.
 
     Attivo solo con ``memory_v2_live=on``. Se la v2 non trova nulla o fallisce,
@@ -617,6 +653,7 @@ def _memory_v2_live_context(query: str, project_id: Optional[str] = None,
 
         t0 = time.time()
         emb = _get_v2_embedder()
+        is_personal_domain = bool(domains and any(d in ("health", "fitness", "home", "mail") for d in domains))
         with database.get_connection() as conn:
             if emb is not None:
                 # Una tantum: embeddings E5 per i ricordi importati da v1
@@ -628,7 +665,9 @@ def _memory_v2_live_context(query: str, project_id: Optional[str] = None,
                     logger.warning("memory_v2 backfill E5 fallito (ignorato): %s", be)
             ctx = memory_v2.build_memory_context_v2(
                 conn, query, debug=True, mode="chat", project_id=project_id,
-                include_all_projects=True, record_access=False, embedder=emb,
+                owner_id=owner_id, domains=domains,
+                include_all_projects=(not is_personal_domain),
+                record_access=False, embedder=emb,
                 top1_vector_threshold=0.81,
             )
         logger.info("memory_v2_live query=%r ms=%.1f ctx_chars=%d e5=%s",
@@ -636,7 +675,7 @@ def _memory_v2_live_context(query: str, project_id: Optional[str] = None,
         _rerank_shadow_v2(query, project_id=project_id)  # Fase D: solo log, mai altera ctx
         if not ctx:
             return None
-        if not web_focus:
+        if not web_focus and not is_personal_domain:
             try:
                 summaries = database.list_recent_conversation_summaries(limit=5)
             except Exception:
@@ -867,6 +906,8 @@ def build_memory_context(
     web_focus: bool = False,
     max_facts: int = 24,
     max_summaries: int = 5,
+    owner_id: str = "default",
+    domains: Optional[List[str]] = None,
 ) -> str:
     """
     Costruisce il blocco di memoria persistente cross-chat & cross-progetto unendo:
@@ -878,9 +919,19 @@ def build_memory_context(
     ricordi pertinenti, il contesto primario e' quello v2; in caso contrario
     (vuoto, errore, flag off) si prosegue con il percorso v1 qui sotto.
     """
-    v2_ctx = _memory_v2_live_context(query, project_id=project_id, web_focus=web_focus)
+    v2_ctx = _memory_v2_live_context(
+        query,
+        project_id=project_id,
+        web_focus=web_focus,
+        owner_id=owner_id,
+        domains=domains,
+    )
     if v2_ctx:
         return v2_ctx
+    is_personal_domain = bool(domains and any(d in ("health", "fitness", "home", "mail") for d in domains))
+    if is_personal_domain:
+        # Nei domini personali isolati evita il fallback v1 cross-chat non filtrato per dominio
+        return ""
     all_memories = database.list_memories(limit=500, include_embeddings=True)
     summaries = [] if web_focus else database.list_recent_conversation_summaries(exclude_conv_id=conv_id, limit=max_summaries)
 

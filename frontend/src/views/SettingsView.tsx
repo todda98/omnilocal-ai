@@ -1955,14 +1955,28 @@ export function SettingsView(props: SettingsViewProps) {
                 onChange={e => onQuickToggleSetting({ persona: e.target.value })}
                 className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
               >
-                <option value="default">Predefinita (nessuna persona)</option>
-                <option value="assistente">Assistente personale — pratico e orientato all'azione</option>
-                <option value="programmatore">Programmatore senior — codice completo e commentato</option>
-                <option value="traduttore">Traduttore professionale — accuratezza e sfumature</option>
-                <option value="creativo">Scrittore creativo — ricco di immagini e ritmo</option>
-                <option value="docente">Docente — spiegazioni passo per passo con esempi</option>
-                <option value="analista">Analista — dati, pro e contro, grado di confidenza</option>
+                {(status?.personas && status.personas.length > 0
+                  ? status.personas
+                  : [
+                      { id: 'default', label: 'Predefinita', description: 'Assistente generale OmniLocal', local_only: false, tier: 'free' },
+                      { id: 'salute', label: '🩺 Salute', description: 'Referti medici, esami e sintomi (100% locale)', local_only: true, tier: 'free' },
+                      { id: 'coach', label: '🏋️ Personal Trainer', description: 'Allenamenti, carichi e recupero', local_only: true, tier: 'free' },
+                      { id: 'casa', label: '🏠 Casa', description: 'Domotica, stanze e routine', local_only: false, tier: 'paid' },
+                      { id: 'mail', label: '📬 Mail & Agenda', description: 'Email e scadenze (solo locale)', local_only: true, tier: 'paid' },
+                      { id: 'assistente', label: 'Assistente personale', description: 'Pratico e orientato all\'azione', local_only: false, tier: 'free' },
+                      { id: 'programmatore', label: '💻 Programmatore senior', description: 'Codice completo e commentato', local_only: false, tier: 'free' },
+                    ]
+                ).map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}{p.description ? ` — ${p.description}` : ''}{p.local_only ? ' 🔒' : ''}
+                  </option>
+                ))}
               </select>
+              {status?.licensing && (
+                <p className="text-[10px] text-zinc-500">
+                  Licenza: <span className="font-mono font-semibold text-emerald-700">{status.licensing.tier}</span> ({status.licensing.dev_unlock ? 'tutti i profili sbloccati in test' : 'modalità strict'})
+                </p>
+              )}
             </div>
           </div>
 

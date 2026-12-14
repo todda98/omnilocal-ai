@@ -17,6 +17,10 @@ export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'research', title: 'Deep Web Researcher', badge: 'Web Search', description: 'Cerca fonti e documentazione online aggiornata con URL reali.', placeholder: 'argomento o docs da cercare...' },
   { command: 'terminal', title: 'Direct Shell Executor', badge: 'Shell', description: 'Esegue comandi reali PowerShell/Bash e spiega l’output.', placeholder: 'comando da eseguire...' },
   { command: 'loop', title: 'Supervised Agent Loop (Cord.md)', badge: 'Worker+Sup', description: 'Worker locale Qwen4 supervisionato da OpenRouter API o Antigravity/Codex via Cord.md.', placeholder: '[--openrouter | --inbox] obiettivo da completare...' },
+  { command: 'salute', title: 'Assistente Salute (100% Locale)', badge: 'Salute', description: 'Referti medici, esami e salute in modalità 100% locale e isolata.', placeholder: 'domanda sui tuoi esami o allega un referto...' },
+  { command: 'coach', title: 'Personal Trainer & Fitness', badge: 'Coach', description: 'Schede allenamento, progressioni, recupero e obiettivi fisici.', placeholder: 'obiettivo o allenamento di oggi...' },
+  { command: 'casa', title: 'Controllo Casa & Domotica', badge: 'Casa', description: 'Dispositivi smart home, stanze e routine domestiche.', placeholder: 'comando o controllo per la casa...' },
+  { command: 'mail', title: 'Segretario Email & Agenda', badge: 'Mail', description: 'Email, scadenze e bozze (sempre locale, conferma invio).', placeholder: 'cerca email, riassumi messaggi o prepara bozza...' },
 ];
 
 export function useModels(deps: {

@@ -114,6 +114,18 @@ export interface StrataInstance {
   alive: boolean;
 }
 
+export interface PersonaSpec {
+  id: string;
+  label: string;
+  domain: string;
+  read_domains?: string[];
+  allowed_tools?: string[] | null;
+  local_only: boolean;
+  tier: 'free' | 'paid' | string;
+  unlocked: boolean;
+  description?: string;
+}
+
 export interface ServerStatus {
   status: string;
   engine_online: boolean;
@@ -130,6 +142,15 @@ export interface ServerStatus {
   https_configured?: boolean;
   lan_ip: string;
   auth_required?: boolean;
+  personas?: PersonaSpec[];
+  licensing?: {
+    mode: string;
+    dev_unlock: boolean;
+    has_license_key: boolean;
+    license_valid: boolean;
+    features: string[];
+    tier: string;
+  };
   llama_engine?: {
     installed: boolean;
     status: string;

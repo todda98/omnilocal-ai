@@ -16,6 +16,7 @@ import {
 import type { GlobalSettings, ImageModel, ModelItem } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { getServerBaseUrl } from '../lib/server';
+import { getApiToken, setApiToken } from '../lib/token';
 import { AgentPermissionControls } from './AgentPermissionControls';
 
 interface SettingsModalProps {
@@ -83,6 +84,8 @@ export function SettingsModal({
   phoneFullAccess,
   setPhoneFullAccess,
 }: SettingsModalProps) {
+  const [tokenDraft, setTokenDraft] = React.useState<string>(() => getApiToken());
+  const [tokenSavedNotice, setTokenSavedNotice] = React.useState<string>('');
   if (!settingsOpen) return null;
 
   return (
@@ -128,6 +131,32 @@ export function SettingsModal({
           <p className="text-[10px] text-zinc-500">
             Inserisci l&apos;IP LAN o Tailscale dell&apos;host GPU (es. <code>http://&lt;ip-host&gt;:8000</code>).
           </p>
+          <div className="pt-2 mt-1.5 border-t border-[#E2DDD4] space-y-1">
+            <label className="text-[11px] font-medium text-zinc-800 flex items-center justify-between">
+              <span>Token API Server (opzionale / per 401 da APK)</span>
+              {tokenSavedNotice && <span className="text-[10px] text-emerald-700 font-semibold">{tokenSavedNotice}</span>}
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={tokenDraft}
+                onChange={e => setTokenDraft(e.target.value)}
+                placeholder="Incolla OMNILOCAL_API_TOKEN (se attivo)"
+                className="flex-1 bg-white border border-[#D6D0C4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-900 font-mono outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setApiToken(tokenDraft);
+                  setTokenSavedNotice('Salvato');
+                  setTimeout(() => setTokenSavedNotice(''), 2000);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-[10px] text-white font-medium cursor-pointer"
+              >
+                Salva Token
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* SELEZIONE MODELLI PREDEFINITI & GESTIONE MANUALE */}

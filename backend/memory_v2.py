@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence, Tuple
 
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 DEFAULT_EMBED_MODEL = "intfloat/multilingual-e5-small"
 DEFAULT_EMBED_DIM = 384
 # Le cosine E5 sono compresse verso l'alto (nel dataset italiano sintetico:
@@ -414,6 +414,8 @@ def ensure_memory_v2_schema(conn: sqlite3.Connection) -> Dict[str, Any]:
                     CHECK (scope_type IN ('global','project','agent','session')),
                 project_id TEXT,
                 agent_id TEXT,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                domain TEXT NOT NULL DEFAULT 'global',
                 subject TEXT,
                 content TEXT NOT NULL,
                 normalized_content TEXT NOT NULL,
@@ -450,6 +452,8 @@ def ensure_memory_v2_schema(conn: sqlite3.Connection) -> Dict[str, Any]:
                 ON memory_items(content_hash);
             CREATE INDEX IF NOT EXISTS idx_memory_v2_subject
                 ON memory_items(subject, status);
+            CREATE INDEX IF NOT EXISTS idx_memory_v2_owner_domain
+                ON memory_items(owner_id, domain, status);
 
             CREATE TABLE IF NOT EXISTS memory_events (
                 id INTEGER PRIMARY KEY,
@@ -540,6 +544,19 @@ def ensure_memory_v2_schema(conn: sqlite3.Connection) -> Dict[str, Any]:
                 fts_count = -1
             if item_count != fts_count:
                 conn.execute("INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')")
+
+        existing_cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(memory_items)").fetchall()
+        }
+        if "owner_id" not in existing_cols:
+            conn.execute("ALTER TABLE memory_items ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default'")
+        if "domain" not in existing_cols:
+            conn.execute("ALTER TABLE memory_items ADD COLUMN domain TEXT NOT NULL DEFAULT 'global'")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_v2_owner_domain "
+            "ON memory_items(owner_id, domain, status)"
+        )
 
         conn.execute(
             "INSERT INTO memory_schema_meta(key, value) VALUES ('schema_version', ?) "
@@ -652,6 +669,8 @@ def create_memory_v2(
     scope_type: str = "global",
     project_id: Optional[str] = None,
     agent_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
     subject: Optional[str] = None,
     keywords: str = "",
     importance: int = 3,
@@ -685,6 +704,8 @@ def create_memory_v2(
     if sensitivity == "secret":
         raise ValueError("I segreti non devono essere salvati come memorie")
     category = (category or "fact").strip().lower() or "fact"
+    clean_owner = (owner_id or "default").strip() or "default"
+    clean_domain = (domain or "global").strip().lower() or "global"
     if status is None:
         status = _default_status(source_type, category, sensitivity)
     status = _validate_choice("status", status, STATUSES)
@@ -708,11 +729,13 @@ def create_memory_v2(
             WHERE content_hash = ? AND scope_type = ?
               AND COALESCE(project_id, '') = COALESCE(?, '')
               AND COALESCE(agent_id, '') = COALESCE(?, '')
+              AND COALESCE(owner_id, 'default') = ?
+              AND COALESCE(domain, 'global') = ?
               AND status IN ('active', 'candidate')
             ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC
             LIMIT 1
             """,
-            (digest, scope_type, project_id, agent_id),
+            (digest, scope_type, project_id, agent_id, clean_owner, clean_domain),
         ).fetchone()
         if row:
             result = _row_to_dict(row)
@@ -725,18 +748,18 @@ def create_memory_v2(
             """
             INSERT INTO memory_items(
                 public_id, layer, category, scope_type, project_id, agent_id,
-                subject, content, normalized_content, keywords, importance,
-                confidence, status, source_type, source_conv_id,
+                owner_id, domain, subject, content, normalized_content, keywords,
+                importance, confidence, status, source_type, source_conv_id,
                 source_message_id, source_quote, sensitivity, valid_from,
                 valid_until, supersedes_id, content_hash, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 public_id, layer, category, scope_type, project_id, agent_id,
-                subject, clean, normalize_text(clean), keywords or "", importance,
-                confidence, status, source_type, source_conv_id,
-                source_message_id, source_quote, sensitivity, valid_from,
-                valid_until, supersedes_id, digest, created_at, updated_at,
+                clean_owner, clean_domain, subject, clean, normalize_text(clean),
+                keywords or "", importance, confidence, status, source_type,
+                source_conv_id, source_message_id, source_quote, sensitivity,
+                valid_from, valid_until, supersedes_id, digest, created_at, updated_at,
             ),
         )
         memory_id = int(cursor.lastrowid)
@@ -1229,6 +1252,8 @@ def search_memory_v2(
     mode: str = "chat",
     project_id: Optional[str] = None,
     agent_id: Optional[str] = None,
+    owner_id: str = "default",
+    domains: Optional[Iterable[str]] = None,
     include_global: bool = True,
     include_all_projects: bool = False,
     layers: Optional[Iterable[str]] = None,
@@ -1302,11 +1327,22 @@ def search_memory_v2(
         "(m.valid_until IS NULL OR m.valid_until > ?)",
         # Fase F: i segreti non entrano mai in un contesto, nemmeno importati.
         "m.sensitivity != 'secret'",
+        "COALESCE(m.owner_id, 'default') = ?",
     ]
     if agent_id is not None and not allow_sensitive:
         filters.append("m.sensitivity NOT IN ('personal', 'sensitive')")
     params.extend(statuses)
     params.extend([now_iso, now_iso])
+    params.append((owner_id or "default").strip() or "default")
+    if domains is not None:
+        dom_values = [str(d).strip().lower() for d in domains if str(d).strip()]
+        if not dom_values:
+            return []
+        filters.append("LOWER(COALESCE(m.domain, 'global')) IN (%s)" % ",".join("?" for _ in dom_values))
+        params.extend(dom_values)
+    else:
+        # Isolamento automatico domini sensibili quando la chat e' generica
+        filters.append("LOWER(COALESCE(m.domain, 'global')) NOT IN ('health', 'mail')")
     if layers:
         layer_values = [str(v).lower() for v in layers]
         filters.append("m.layer IN (%s)" % ",".join("?" for _ in layer_values))

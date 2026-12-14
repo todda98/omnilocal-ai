@@ -272,6 +272,70 @@ def resolve_active_llm_target(
     }
 
 
+def _is_loopback_v1_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    return (
+        low.startswith("http://127.0.0.1")
+        or low.startswith("http://localhost")
+        or low.startswith("http://[::1]")
+    )
+
+
+def enforce_local_only_target(
+    llm_target: Dict[str, Any],
+    settings_dict: Dict[str, Any],
+    llama_manager,
+    *,
+    require_local_only: bool,
+    requested_model: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Garantisce che i domini sensibili (`local_only=True`, es. /salute o /mail)
+    non inviino mai dati personali verso API cloud esterne. Se il provider attivo
+    e' esterno (es. OpenRouter/OpenAI), tenta fallback automatico su Strata attivo
+    o llama.cpp locale; altrimenti segnala `blocked=True`.
+    """
+    if not require_local_only:
+        return {"target": llm_target, "blocked": False, "notice": ""}
+    if llm_target.get("is_local_llama") or llm_target.get("provider") == "strata":
+        return {"target": llm_target, "blocked": False, "notice": ""}
+    if _is_loopback_v1_url(str(llm_target.get("v1_url") or "")):
+        return {"target": llm_target, "blocked": False, "notice": ""}
+
+    # Tenta dirottamento sicuro verso Strata locale attivo
+    instances = detect_strata_instances()
+    if instances:
+        strata_cfg = dict(settings_dict or {})
+        strata_cfg["llm_provider"] = "strata"
+        safe_target = resolve_active_llm_target(strata_cfg, llama_manager, requested_model=None)
+        return {
+            "target": safe_target,
+            "blocked": False,
+            "notice": f"🔒 Privacy Lock: profilo solo-locale dirottato su {safe_target['label']} (API cloud bloccata).",
+        }
+
+    # Oppure verso llama.cpp locale se gia' pronto su GPU
+    if llama_manager.check_health():
+        local_cfg = dict(settings_dict or {})
+        local_cfg["llm_provider"] = "local"
+        safe_target = resolve_active_llm_target(local_cfg, llama_manager, requested_model=requested_model)
+        return {
+            "target": safe_target,
+            "blocked": False,
+            "notice": "🔒 Privacy Lock: profilo solo-locale dirottato su Locale GPU (API cloud bloccata).",
+        }
+
+    return {
+        "target": llm_target,
+        "blocked": True,
+        "notice": (
+            f"🔒 Privacy Lock attivo: questo dominio richiede inferenza 100% locale e blocca "
+            f"l'invio di dati verso {llm_target.get('v1_url') or 'API esterne'}. "
+            "Attiva Strata oppure carica un modello GGUF locale."
+        ),
+    }
+
+
 async def probe_provider_models(v1_url: str, api_key: str = "", timeout_s: float = 6.0) -> Dict[str, Any]:
     """Interroga `GET {v1_url}/models` per verificare connettività e leggere i modelli reali disponibili."""
     norm = _normalize_v1_url(v1_url)
