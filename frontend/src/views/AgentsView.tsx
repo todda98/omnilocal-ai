@@ -254,8 +254,9 @@ export function AgentsView({
 
   const handleVoiceDesignGenerate = async (saveNow: boolean) => {
     if (vdBusy || !vdInstruct.trim() || !vdSampleText.trim()) return;
+    unlockSharedAudioSync();
     setVdBusy(true);
-    setImproveNotice('');
+    setImproveNotice('Generazione VoiceDesign (1.7B) in corso (~10-20s)...');
     try {
       const res = await fetch(getApi('/api/voice/qwen3/design'), {
         method: 'POST',
@@ -1331,7 +1332,7 @@ export function AgentsView({
                         Salva &amp; Assegna all&apos;agente
                       </button>
                       {vdPreviewUrl && (
-                        <audio controls src={vdPreviewUrl} className="h-8 max-w-[220px]" />
+                        <audio key={vdPreviewUrl} controls src={vdPreviewUrl} className="h-8 max-w-[220px]" />
                       )}
                     </div>
                   </div>
