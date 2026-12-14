@@ -77,7 +77,10 @@ def main():
     embed_model = None
     embed_dim = 384
     whisper_model = None
-    whisper_name = os.environ.get("OMNILOCAL_WHISPER_MODEL", "base").strip() or "base"
+    # "small" di default (non "base"): dal telefono i nomi propri esteri
+    # (es. "Kimi Antonelli" -> "Chimio Antonelle" con base) si trascrivono
+    # molto meglio; costo ~2x su frasi brevi, accettabile per la dettatura.
+    whisper_name = os.environ.get("OMNILOCAL_WHISPER_MODEL", "small").strip() or "small"
     tts_voices = {}
     tts_default_voice = os.environ.get("OMNILOCAL_PIPER_VOICE", "it_IT-paola-medium").strip() or "it_IT-paola-medium"
 

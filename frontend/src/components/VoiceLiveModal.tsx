@@ -229,11 +229,11 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = props => {
                     {omniStatus?.loaded
                       ? 'GPU Pronto'
                       : omniStatus?.state === 'downloading'
-                        ? `Download ${omniStatus.progress_pct || 0}%`
+                        ? `Download ${omniStatus.progress_pct || 0}% · voce classica`
                         : omniStatus?.state === 'loading'
-                          ? `Caricamento ${omniStatus.progress_pct || 0}%`
+                          ? `Omni in avvio ${omniStatus.progress_pct || 0}% · voce classica`
                           : omniStatus?.state === 'error'
-                            ? 'Errore'
+                            ? 'Errore · voce classica'
                             : 'In avvio...'}
                   </span>
                 </>
