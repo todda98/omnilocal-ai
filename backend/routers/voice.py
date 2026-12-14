@@ -149,8 +149,8 @@ async def api_upload_custom_voice(request: Request, name: str, ref_text: str = "
     raw_bytes = await request.body()
     if not raw_bytes or len(raw_bytes) < 256:
         raise HTTPException(status_code=400, detail="File audio troppo piccolo o vuoto.")
-    if len(raw_bytes) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File audio massimo 25 MB (usa una clip pulita di 5-12 secondi).")
+    if len(raw_bytes) > 60 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File massimo 60 MB (usa una clip pulita di 5-15 secondi).")
     try:
         wav_bytes = await asyncio.to_thread(voice_engine.normalize_audio_to_wav24k, raw_bytes, 15.0)
     except Exception as e:

@@ -1305,7 +1305,7 @@ export function AgentsView({
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-[11px] text-zinc-600">
-                      Carica un audio pulito di 5–12 secondi (WAV, MP3, M4A, WebM, voce senza musica). Se lasci vuoto il testo parlato, OmniLocal prova a trascriverlo con Whisper.
+                      Carica un file audio o video pulito di 5–12 secondi (WAV, MP3, M4A, MP4, MOV, WebM — solo voce senza musica). Se lasci vuoto il testo parlato, OmniLocal prova a trascriverlo con Whisper.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
@@ -1318,10 +1318,10 @@ export function AgentsView({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">File audio (5–12s) *</label>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">File audio/video (MP4/MP3/WAV) *</label>
                         <input
                           type="file"
-                          accept="audio/*"
+                          accept="audio/*,video/mp4,video/webm,.mp4,.mov,.mkv"
                           onChange={e => setCloneFile(e.target.files?.[0] || null)}
                           className="w-full text-[11px] text-zinc-700 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:text-purple-800 file:font-medium cursor-pointer"
                         />
