@@ -404,6 +404,126 @@ def startup_memory_services():
     threading.Thread(target=_init_projects, daemon=True).start()
 
 
+def resolve_memory_domain(text: str, fallback_domain: str = "global") -> str:
+    """Determina il dominio in cui salvare un ricordo: `@tag` esplicito > dominio attivo > auto-classificazione."""
+    import personas as personas_mod
+
+    mentioned = personas_mod.detect_explicit_agent_mention(text or "")
+    if mentioned:
+        return str(personas_mod.get_persona_profile(mentioned).get("domain") or "global")
+
+    fb = (fallback_domain or "global").strip().lower() or "global"
+    if fb not in ("global", "profile"):
+        return fb
+
+    auto_dom, score, _ = personas_mod.classify_domain_from_text(text or "")
+    if score >= 2 and auto_dom != "global":
+        return auto_dom
+    return fb
+
+
+def detect_cross_domain_memory_handoff(
+    query: str,
+    *,
+    owner_id: str = "default",
+    candidate_domains: Tuple[str, ...] = ("health", "fitness", "home", "mail"),
+) -> Optional[Dict[str, Any]]:
+    """Cerca nei domini personali se la domanda in chat generica intercetta un ricordo di dominio."""
+    q = (query or "").strip()
+    if len(q) < 4:
+        return None
+    try:
+        import memory_v2
+        import personas as personas_mod
+
+        q_tokens = _tokenize_query(q)
+        emb = _V2_EMBEDDER  # usa solo se gia' caldo in memoria per latenza < 5ms
+        with database.get_connection() as conn:
+            memory_v2.ensure_memory_v2_schema(conn)
+            hits = memory_v2.search_memory_v2(
+                conn,
+                q,
+                mode="chat",
+                owner_id=owner_id,
+                domains=list(candidate_domains),
+                include_all_projects=True,
+                limit=6,
+                record_access=False,
+                embedder=emb,
+            )
+            # Se E5 e' freddo/assente e FTS non ha trovato, fallback leggero su overlap token per i ricordi personali
+            if not hits and q_tokens:
+                rows = conn.execute(
+                    f"""
+                    SELECT public_id, domain, content, keywords, importance
+                    FROM memory_items
+                    WHERE status = 'active' AND owner_id = ?
+                      AND domain IN ({','.join('?' for _ in candidate_domains)})
+                    ORDER BY updated_at DESC LIMIT 80
+                    """,
+                    (owner_id, *candidate_domains),
+                ).fetchall()
+                fallback_hits = []
+                for r in rows:
+                    txt = f"{r['content']} {r['keywords'] or ''}"
+                    m_toks = _tokenize_query(txt)
+                    overlap = len(q_tokens & m_toks)
+                    if overlap >= 1:
+                        fallback_hits.append({
+                            "public_id": r["public_id"],
+                            "domain": r["domain"],
+                            "content": r["content"],
+                            "score": float(overlap) + (int(r["importance"] or 3) * 0.1),
+                            "overlap": overlap,
+                        })
+                if fallback_hits:
+                    fallback_hits.sort(key=lambda x: x["score"], reverse=True)
+                    top = fallback_hits[0]
+                    dom = str(top.get("domain") or "global")
+                    if dom in candidate_domains:
+                        return {
+                            "domain": dom,
+                            "persona_id": personas_mod.persona_for_domain(dom),
+                            "score": top["score"],
+                            "reason": f"ricordo {dom}",
+                            "content_preview": str(top.get("content") or "")[:90],
+                        }
+                return None
+
+        if not hits:
+            return None
+        domain_scores: Dict[str, float] = {}
+        top_by_domain: Dict[str, Dict[str, Any]] = {}
+        for h in hits:
+            dom = str(h.get("domain") or "global")
+            if dom not in candidate_domains:
+                continue
+            txt_toks = _tokenize_query(f"{h.get('content', '')} {h.get('keywords', '')}")
+            overlap = len(q_tokens & txt_toks) if q_tokens else 0
+            adm = h.get("admission") or {}
+            fts_rank = float(adm.get("fts") or 0.0)
+            vec_sim = float(adm.get("vector") or 0.0)
+            if overlap == 0 and fts_rank <= 0.0 and vec_sim < 0.80:
+                continue
+            w = float(h.get("score") or 0.0) + (overlap * 0.45) + (fts_rank * 0.5)
+            domain_scores[dom] = domain_scores.get(dom, 0.0) + w
+            if dom not in top_by_domain:
+                top_by_domain[dom] = h
+        if not domain_scores:
+            return None
+        best_dom, best_score = max(domain_scores.items(), key=lambda kv: kv[1])
+        return {
+            "domain": best_dom,
+            "persona_id": personas_mod.persona_for_domain(best_dom),
+            "score": round(best_score, 3),
+            "reason": f"ricordo {best_dom}",
+            "content_preview": str((top_by_domain[best_dom] or {}).get("content") or "")[:90],
+        }
+    except Exception as e:
+        logger.debug("detect_cross_domain_memory_handoff ignorato: %s", e)
+        return None
+
+
 def capture_explicit_memory_fast(
     user_message: str,
     conv_id: Optional[str] = None,
@@ -491,20 +611,34 @@ def capture_explicit_memory_fast(
                 )
                 saved.append(bot_fact)
 
-    # 3. Istruzioni dirette
-    if "?" not in text:
+    # 3. Istruzioni dirette o `@agente <fatto>`
+    is_question = "?" in text or bool(re.match(r"^\s*(?:chi|come|cosa|quale|quando|quanto|dove|perch[eé])\b", lower))
+    if not is_question:
         m_rem = re.search(
             r"\b(?:ricordati(?:\s+che|\s+sempre(?:\s+che)?)?|ricorda(?:\s+che|\s+sempre(?:\s+che)?)?|tieni\s+a\s+mente(?:\s+che)?|non\s+dimenticare(?:\s+che)?|memorizza(?:\s+che)?|salva\s+in\s+memoria(?:\s+che)?|annota(?:\s+che)?)\s+(.{4,260})",
             text,
             re.IGNORECASE,
         )
-        if m_rem:
-            raw_fact = m_rem.group(1).strip(" .!?\n\t")
+        m_tag_fact = None
+        if not m_rem:
+            m_tag_fact = re.match(
+                r"^\s*@(?:salute|medico|health|coach|trainer|fitness|palestra|casa|home|domotica|mail|email|agenda|calendario)\b[\s,:;-]+(.{6,260})$",
+                text,
+                re.IGNORECASE,
+            )
+        if m_rem or m_tag_fact:
+            raw_fact = (m_rem.group(1) if m_rem else m_tag_fact.group(1)).strip(" .!?\n\t")
             raw_fact = re.sub(r"^(?:che|di)\s+", "", raw_fact, flags=re.IGNORECASE).strip()
-            if len(raw_fact) >= 4:
+            # Evita di salvare richieste di azione/comando taggate (es. "@casa accendi la luce")
+            is_imperative_cmd = bool(
+                m_tag_fact
+                and re.match(r"^(?:dimmi|spiega|calcola|trova|cerca|riassumi|accendi|spegni|apri|chiudi|scrivi|prepara|controlla|fammi|crea)\b", raw_fact.lower())
+            )
+            if len(raw_fact) >= 4 and not is_imperative_cmd:
                 is_pref = bool(re.search(r"\b(preferisc|rispond|stile|lingua|sempre|mai|usa\s+sempre)\b", raw_fact.lower()))
                 cat = "preference" if is_pref else ("rule" if "sempre" in raw_fact.lower() or "mai" in raw_fact.lower() else "fact")
                 fact_text = raw_fact[0].upper() + raw_fact[1:]
+                target_domain = resolve_memory_domain(f"{text} {fact_text}", fallback_domain=domain)
                 store_memory(
                     content=fact_text,
                     category=cat,
@@ -514,7 +648,7 @@ def capture_explicit_memory_fast(
                     importance=5,
                     source_conv_id=conv_id,
                     owner_id=owner_id,
-                    domain=(domain or "global"),
+                    domain=target_domain,
                 )
                 saved.append(fact_text)
 
@@ -523,7 +657,7 @@ def capture_explicit_memory_fast(
             text,
             re.IGNORECASE,
         )
-        if m_pref and not m_rem:
+        if m_pref and not m_rem and not m_tag_fact:
             pref_body = text.strip(" .!?\n\t")
             if len(pref_body) <= 220:
                 store_memory(
@@ -534,7 +668,7 @@ def capture_explicit_memory_fast(
                     importance=4,
                     source_conv_id=conv_id,
                     owner_id=owner_id,
-                    domain=(domain or "global"),
+                    domain=resolve_memory_domain(pref_body, fallback_domain=domain),
                 )
                 saved.append(pref_body)
 
@@ -1061,6 +1195,8 @@ async def extract_and_store_memories_async(
     server_url: str,
     model_id: str,
     headers: Optional[Dict[str, str]] = None,
+    owner_id: str = "default",
+    domain: str = "global",
 ):
     """
     Estrazione automatica asincrona stile Mem0 eseguita DOPO la fine dello streaming SSE.
@@ -1092,8 +1228,8 @@ async def extract_and_store_memories_async(
         f"RISPOSTA ASSISTENTE:\n{a_txt[:1800]}\n\n"
         "Rispondi ESCLUSIVAMENTE con un JSON valido con questa struttura esatta:\n"
         "{\n"
-        '  "facts": [\n'
-        '    {"content": "Fatto sintetico in italiano", "category": "identity|preference|project|fact|rule", "scope": "global|project", "importance": 1-5, "keywords": "parole chiave"}\n'
+        "  \"facts\": [\n"
+        '    {"content": "Fatto sintetico in italiano", "category": "identity|preference|project|fact|rule", "scope": "global|project", "domain": "global|profile|health|fitness|home|mail|work|dev", "importance": 1-5, "keywords": "parole chiave"}\n'
         "  ],\n"
         '  "forget": ["eventuali concetti che l\'utente ha chiesto di dimenticare"],\n'
         '  "session_summary": "1 frase concisa (max 25 parole) sullo stato attuale di questa chat/progetto"\n'
@@ -1137,6 +1273,9 @@ async def extract_and_store_memories_async(
                 continue
             raw_scope = str(item.get("scope") or "global").lower()
             scope = "project" if (raw_scope == "project" and project_id) else "global"
+            llm_dom = str(item.get("domain") or "").strip().lower()
+            valid_llm_dom = llm_dom if llm_dom in ("health", "fitness", "home", "mail", "work", "dev", "profile") else domain
+            final_dom = resolve_memory_domain(f"{u_txt} {fact_txt}", fallback_domain=valid_llm_dom)
             store_memory(
                 content=fact_txt,
                 category=str(item.get("category") or "fact"),
@@ -1147,6 +1286,8 @@ async def extract_and_store_memories_async(
                 source_conv_id=conv_id,
                 v2_confidence=0.65,
                 v2_source_type="inferred",
+                owner_id=owner_id,
+                domain=final_dom,
             )
 
         summary = str(parsed.get("session_summary") or "").strip()

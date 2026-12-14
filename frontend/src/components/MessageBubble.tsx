@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Pencil, RefreshCw, Square, Trash2, Volume2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Lock, Pencil, RefreshCw, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { highlightCode } from '../lib/highlight';
 import remarkGfm from 'remark-gfm';
@@ -7,6 +7,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { GlobalSettings, Message } from '../types';
 import { withApiToken } from '../lib/server';
+import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from './GeminiSparkle';
 import { ToolTraceList } from './ToolTraceList';
 
@@ -128,6 +129,23 @@ export function MessageBubble({
             <GeminiSparkle size="md" />
           </div>
           <div className="flex-1 min-w-0">
+            {msg.agent_meta && msg.agent_meta.persona_id !== 'default' && (() => {
+              const theme = getPersonaColorTheme(msg.agent_meta.color);
+              return (
+                <div className="mb-2 flex items-center gap-1.5 flex-wrap">
+                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${theme.badge}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${theme.swatch}`} />
+                    {msg.agent_meta.local_only ? <Lock className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0" />}
+                    <span>{msg.agent_meta.label}</span>
+                  </span>
+                  {msg.agent_meta.handoff && (
+                    <span className="text-[10.5px] text-zinc-500">
+                      risposta automatica{msg.agent_meta.handoff_reason ? ` · ${msg.agent_meta.handoff_reason}` : ''}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             <ToolTraceList
               events={msg.tool_events}
               prefix={msg.id}

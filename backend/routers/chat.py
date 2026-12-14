@@ -341,6 +341,35 @@ def _smart_route_local(message: str, has_images: bool, settings: Dict[str, Any])
         pass
     return smart_router.route_query(message, models=models, has_images=has_images, current_model_id=current)
 
+def _resolve_turn_persona(
+    raw_message: str,
+    effective_prompt: str,
+    base_persona_id: str,
+    *,
+    has_slash: bool = False,
+    has_project: bool = False,
+    owner_id: str = "default",
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Risolve profilo/agente del turno supportando `@agente`, memoria cross-dominio e contesto."""
+    mentioned = personas_mod.detect_explicit_agent_mention(raw_message or "")
+    if mentioned:
+        return personas_mod.get_persona_profile(mentioned), f"tag @{mentioned}"
+
+    if base_persona_id == "default" and not has_slash and not has_project:
+        mem_hit = memory_manager.detect_cross_domain_memory_handoff(
+            effective_prompt or raw_message,
+            owner_id=owner_id,
+        )
+        if mem_hit and mem_hit.get("persona_id"):
+            return personas_mod.get_persona_profile(mem_hit["persona_id"]), str(mem_hit.get("reason") or "memoria dominio")
+
+        dom, score, reason = personas_mod.classify_domain_from_text(effective_prompt or raw_message)
+        if score >= 2 and dom in ("health", "fitness", "home", "mail"):
+            return personas_mod.get_persona_profile(personas_mod.persona_for_domain(dom)), reason
+
+    return personas_mod.get_persona_profile(base_persona_id), None
+
+
 @router.post("/api/conversations/{conv_id}/chat")
 async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     conv = get_conversation(conv_id)
@@ -353,17 +382,43 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     max_tokens = int(global_settings.get("max_tokens", 4096))
     reasoning_effort = global_settings.get("reasoning_effort", "medium")
     slash_meta, effective_prompt = pc_agent.resolve_slash_command(req.message)
-    active_persona_id = str(
+    req_persona_clean = (req.persona or "").strip().lower()
+    base_persona_id = str(
         (slash_meta or {}).get("persona")
-        or req.persona
+        or (req_persona_clean if req_persona_clean else "")
         or conv.get("persona")
         or global_settings.get("persona")
         or "default"
     ).strip().lower()
-    active_profile = personas_mod.get_persona_profile(active_persona_id)
-    active_domain = str(active_profile.get("domain") or "global")
     active_owner_id = (req.owner_id or conv.get("owner_id") or "default").strip() or "default"
-    if (slash_meta and slash_meta.get("persona")) or req.persona:
+    proj_id = conv.get("project_id")
+    if not proj_id and conv["title"].startswith("Progetto: "):
+        candidate_name = conv["title"].replace("Progetto: ", "").strip()
+        for p in projects_manager.list_db_projects():
+            if p["name"] == candidate_name:
+                proj_id = p["id"]
+                update_conversation_project(conv_id, proj_id)
+                break
+
+    active_profile, handoff_reason = _resolve_turn_persona(
+        req.message,
+        effective_prompt,
+        base_persona_id,
+        has_slash=bool(slash_meta),
+        has_project=bool(proj_id),
+        owner_id=active_owner_id,
+    )
+    active_domain = str(active_profile.get("domain") or "global")
+    agent_meta: Dict[str, Any] = {
+        "persona_id": active_profile["id"],
+        "label": active_profile["label"],
+        "domain": active_domain,
+        "color": active_profile.get("color") or "zinc",
+        "local_only": bool(active_profile.get("local_only")),
+        "handoff": bool(handoff_reason),
+        "handoff_reason": handoff_reason or "",
+    }
+    if (slash_meta and slash_meta.get("persona")) or (req_persona_clean and req_persona_clean != "default"):
         try:
             database.update_conversation_domain(conv_id, active_domain, active_profile["id"])
         except Exception:
@@ -445,16 +500,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         update_conversation_title(conv_id, short_title)
 
     # 2. System prompt
-    proj_id = conv.get("project_id")
     proj_name: Optional[str] = None
-    if not proj_id and conv["title"].startswith("Progetto: "):
-        candidate_name = conv["title"].replace("Progetto: ", "").strip()
-        all_p = projects_manager.list_db_projects()
-        for p in all_p:
-            if p["name"] == candidate_name:
-                proj_id = p["id"]
-                update_conversation_project(conv_id, proj_id)
-                break
 
     if proj_id:
         try:
@@ -549,6 +595,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             return
         if privacy_notice:
             yield f"data: {json.dumps({'type': 'status', 'message': privacy_notice})}\n\n"
+        if active_profile["id"] != "default" or handoff_reason:
+            yield f"data: {json.dumps({'type': 'agent_handoff', 'agent_meta': agent_meta})}\n\n"
         collected_content = []
         collected_reasoning = []
         collected_tool_events: List[Dict[str, Any]] = []
@@ -1118,8 +1166,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     model=model_id,
                     tool_events=collected_tool_events or None,
                     telemetry=response_telemetry,
+                    agent_meta=agent_meta if (active_profile["id"] != "default" or handoff_reason) else None,
                 )
-            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry, 'model': model_id})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry, 'model': model_id, 'agent_meta': agent_meta})}\n\n"
 
             if memory_enabled and full_text and not is_worker_role():
                 asyncio.create_task(
@@ -1133,6 +1182,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                         server_url=llm_target["v1_url"],
                         headers=llm_target.get("headers"),
                         model_id=model_id,
+                        owner_id=active_owner_id,
+                        domain=active_domain,
                     )
                 )
 

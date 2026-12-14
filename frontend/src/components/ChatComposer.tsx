@@ -1,8 +1,9 @@
 import React, { useRef } from 'react';
-import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
-import type { ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, PersonaSpec, ServerStatus, SlashCommandSpec } from '../types';
+import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import type { AgentMeta, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, PersonaSpec, ServerStatus, SlashCommandSpec } from '../types';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { useI18n } from '../lib/i18n';
+import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from './GeminiSparkle';
 
 interface ChatComposerProps {
@@ -17,6 +18,8 @@ interface ChatComposerProps {
   settings: GlobalSettings;
   status: ServerStatus | null;
   quickToggleSetting: (patch: Partial<GlobalSettings>) => void;
+  lastTurnAgentMeta?: AgentMeta | null;
+  onClearLastTurnAgentMeta?: () => void;
   autoVoiceReply: boolean;
   onToggleAutoVoice: () => void;
   isDictating: boolean;
@@ -56,6 +59,8 @@ export function ChatComposer({
   settings,
   status,
   quickToggleSetting,
+  lastTurnAgentMeta = null,
+  onClearLastTurnAgentMeta,
   autoVoiceReply,
   onToggleAutoVoice,
   isDictating,
@@ -110,6 +115,15 @@ export function ChatComposer({
         { id: 'programmatore', label: '💻 Programmatore senior', domain: 'dev', local_only: false, tier: 'free', unlocked: true },
       ];
   const activePersonaSpec = personaOptions.find(p => p.id === (settings.persona || 'default')) || personaOptions[0];
+  const isAutoHandoffPill =
+    (settings.persona || 'default') === 'default' &&
+    Boolean(lastTurnAgentMeta && lastTurnAgentMeta.persona_id && lastTurnAgentMeta.persona_id !== 'default');
+  const displayPersonaId = isAutoHandoffPill ? lastTurnAgentMeta!.persona_id : activePersonaSpec.id;
+  const displayPersonaSpec = personaOptions.find(p => p.id === displayPersonaId) || activePersonaSpec;
+  const displayColorTheme = getPersonaColorTheme(
+    isAutoHandoffPill ? (lastTurnAgentMeta?.color || displayPersonaSpec.color) : displayPersonaSpec.color,
+  );
+  const displayLocalOnly = isAutoHandoffPill ? Boolean(lastTurnAgentMeta?.local_only ?? displayPersonaSpec.local_only) : displayPersonaSpec.local_only;
   return (
     <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
       {(() => {
@@ -452,23 +466,28 @@ export function ChatComposer({
             </button>
 
             <span
-              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium shrink-0 whitespace-nowrap ${
-                activePersonaSpec?.local_only
-                  ? 'bg-emerald-600/12 text-emerald-800 border border-emerald-600/25'
-                  : 'bg-[#EFECE6] text-zinc-700'
-              }`}
-              title={activePersonaSpec?.local_only ? `${activePersonaSpec.label} (🔒 Privacy Lock 100% locale)` : 'Seleziona profilo dominio o persona'}
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium shrink-0 whitespace-nowrap transition-colors ${displayColorTheme.pill}`}
+              title={
+                isAutoHandoffPill
+                  ? `Ha risposto ${displayPersonaSpec.label} in automatico — seleziona Predefinita o un altro agente per cambiare`
+                  : displayLocalOnly
+                    ? `${displayPersonaSpec.label} (🔒 Privacy Lock 100% locale)`
+                    : 'Seleziona profilo dominio o agente'
+              }
             >
-              {activePersonaSpec?.local_only ? <Lock className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0 text-purple-600" />}
+              {displayLocalOnly ? <Lock className="h-3 w-3 shrink-0" /> : <span className={`h-2 w-2 rounded-full shrink-0 ${displayColorTheme.swatch}`} />}
               <select
-                value={settings.persona || 'default'}
-                onChange={e => quickToggleSetting({ persona: e.target.value })}
-                className="bg-transparent border-0 outline-none font-medium cursor-pointer text-current max-w-[125px] truncate"
+                value={displayPersonaId}
+                onChange={e => {
+                  onClearLastTurnAgentMeta?.();
+                  quickToggleSetting({ persona: e.target.value });
+                }}
+                className="bg-transparent border-0 outline-none font-medium cursor-pointer text-current max-w-[140px] truncate"
                 aria-label="Profilo dominio assistente"
               >
                 {personaOptions.map(p => (
                   <option key={p.id} value={p.id}>
-                    {p.label}
+                    {isAutoHandoffPill && p.id === displayPersonaId ? `⚡ ${p.label}` : p.label}
                   </option>
                 ))}
               </select>

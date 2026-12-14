@@ -466,6 +466,9 @@ export default function App() {
             streamingTools={streamingTools}
             streamingPlanSteps={chatState.streamingPlanSteps}
             streamingStats={streamingStats}
+            streamingAgentMeta={chatState.streamingAgentMeta}
+            lastTurnAgentMeta={chatState.lastTurnAgentMeta}
+            onClearLastTurnAgentMeta={chatState.clearLastTurnAgentMeta}
             webSearchProgress={chatState.webSearchProgress}
             pendingApprovals={pendingApprovals}
             resolveApproval={resolveApproval}
@@ -624,7 +627,18 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'agents' && <AgentsView getApi={getApi} />}
+        {activeTab === 'agents' && (
+          <AgentsView
+            getApi={getApi}
+            personas={status?.personas}
+            onRefreshPersonas={() => { void fetchStatus(); }}
+            onOpenPersonaInChat={personaId => {
+              chatState.clearLastTurnAgentMeta();
+              quickToggleSetting({ persona: personaId });
+              setActiveTab('chat');
+            }}
+          />
+        )}
 
         {activeTab === 'settings' && (
           <SettingsView

@@ -108,3 +108,90 @@ def test_personas_and_licensing_endpoints(client, auth):
     rl = client.get("/api/licensing/status", headers=auth)
     assert rl.status_code == 200
     assert rl.json()["dev_unlock"] is True
+
+
+def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
+    import memory_manager
+
+    # 1. Aggiorna profilo agente salute + verifica colore e prompt personalizzato
+    r_upd = client.put(
+        "/api/personas/salute",
+        headers=auth,
+        json={
+            "description": "Esami tiroide e referti familiari",
+            "prompt": "Controlla sempre TSH e ferritina nei miei referti.",
+            "color": "rose",
+        },
+    )
+    assert r_upd.status_code == 200
+    upd_p = r_upd.json()["persona"]
+    assert upd_p["description"] == "Esami tiroide e referti familiari"
+    assert "TSH e ferritina" in upd_p["prompt"]
+    assert upd_p["color"] == "rose"
+    assert upd_p["customized"] is True
+
+    # 2. Migliora prompt (via LLM locale attivo o fallback template)
+    r_imp = client.post(
+        "/api/personas/improve-prompt",
+        headers=auth,
+        json={
+            "persona_id": "salute",
+            "name": "Salute",
+            "description": "Controllo esami",
+            "raw_prompt": "Voglio che confronti i miei esami rispetto al range.",
+            "domain": "health",
+            "local_only": True,
+        },
+    )
+    assert r_imp.status_code == 200
+    imp_data = r_imp.json()
+    assert imp_data["source"] in ("llm", "template")
+    assert len(imp_data["improved_prompt"].strip()) > 40
+
+    # 3. Auto-classificazione memoria + `@tag` + recupero per singolo agente e handoff
+    memory_manager.capture_explicit_memory_fast(
+        "Ricordati che negli esami del sangue la mia ferritina e' 19 ng/mL",
+        domain="global",
+    )
+    memory_manager.capture_explicit_memory_fast(
+        "@coach Il mio massimale di squat attuale e' 125 kg",
+        domain="global",
+    )
+
+    r_mem = client.get("/api/personas/salute/memories", headers=auth)
+    assert r_mem.status_code == 200
+    mems = r_mem.json()["memories"]
+    assert any("ferritina" in m["content"].lower() for m in mems)
+
+    r_coach_mem = client.get("/api/personas/coach/memories", headers=auth)
+    assert r_coach_mem.status_code == 200
+    assert any("125 kg" in m["content"] for m in r_coach_mem.json()["memories"])
+
+    # Handoff automatico da chat generica usando la memoria di dominio!
+    from routers import chat as chat_router
+
+    prof, reason = chat_router._resolve_turn_persona(
+        "Quanto avevo di ferritina negli esami?",
+        "Quanto avevo di ferritina negli esami?",
+        "default",
+    )
+    assert prof["id"] == "salute"
+    assert reason
+
+    # Handoff tramite tag esplicito `@casa`
+    prof_tag, tag_reason = chat_router._resolve_turn_persona(
+        "@casa quali prese smart ho configurato?",
+        "@casa quali prese smart ho configurato?",
+        "default",
+    )
+    assert prof_tag["id"] == "casa"
+    assert "@casa" in (tag_reason or "")
+
+    # 4. Ripristina profilo predefinito + cleanup memoria
+    target_id = next(m["id"] for m in mems if "ferritina" in m["content"].lower())
+    r_del_m = client.delete(f"/api/personas/salute/memories/{target_id}", headers=auth)
+    assert r_del_m.status_code == 200 and r_del_m.json()["deleted"] is True
+
+    r_rst = client.delete("/api/personas/salute", headers=auth)
+    assert r_rst.status_code == 200
+    assert r_rst.json()["persona"]["customized"] is False

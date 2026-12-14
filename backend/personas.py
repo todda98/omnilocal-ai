@@ -2,9 +2,11 @@
 
 Unifica le personas di chat esistenti con i profili di dominio isolati
 (`/salute`, `/coach`, `/casa`, `/mail`, `/coder`): ogni profilo definisce
-dominio memoria, whitelist tool consentiti, vincolo `local_only` e tier open-core.
+dominio memoria, whitelist tool consentiti, vincolo `local_only`, colore UI e
+tier open-core, con supporto a personalizzazione salvata su DB.
 """
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 import licensing
 
@@ -20,6 +22,20 @@ VALID_DOMAINS = (
     "dev",
 )
 
+VALID_COLORS = (
+    "emerald",
+    "amber",
+    "sky",
+    "violet",
+    "blue",
+    "indigo",
+    "rose",
+    "teal",
+    "cyan",
+    "slate",
+    "zinc",
+)
+
 PERSONAS: Dict[str, Dict[str, Any]] = {
     "default": {
         "label": "Predefinita",
@@ -28,6 +44,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": None,
         "local_only": False,
         "tier": "free",
+        "color": "zinc",
         "description": "Assistente generale OmniLocal",
         "prompt": "",
     },
@@ -38,6 +55,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["ocr_image", "vision_describe", "save_memory", "search_memory"],
         "local_only": True,
         "tier": "free",
+        "color": "emerald",
         "description": "Referti, esami medici e sintomi (100% locale)",
         "prompt": (
             "[PROFILO DOMINIO: ASSISTENTE SALUTE PERSONALE - 100% LOCALE E PRIVATO]\n"
@@ -55,6 +73,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["ocr_image", "vision_describe", "save_memory", "search_memory", "web_search"],
         "local_only": True,
         "tier": "free",
+        "color": "amber",
         "description": "Allenamenti, carichi, recupero e obiettivi fisici",
         "prompt": (
             "[PROFILO DOMINIO: PERSONAL TRAINER & COACH]\n"
@@ -69,6 +88,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["save_memory", "search_memory"],
         "local_only": False,
         "tier": "paid",
+        "color": "sky",
         "description": "Domotica, dispositivi, stanze e routine domestiche",
         "prompt": (
             "[PROFILO DOMINIO: CONTROLLO CASA & DOMOTICA]\n"
@@ -84,6 +104,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["save_memory", "search_memory"],
         "local_only": True,
         "tier": "paid",
+        "color": "violet",
         "description": "Email, appuntamenti, scadenze e bozze (con conferma invio)",
         "prompt": (
             "[PROFILO DOMINIO: SEGRETARIO PERSONALE, EMAIL & AGENDA]\n"
@@ -98,6 +119,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": None,
         "local_only": False,
         "tier": "free",
+        "color": "slate",
         "description": "Pratico, sintetico e orientato all'azione",
         "prompt": (
             "Agisci come assistente personale pragmatico: rispondi in modo breve, concreto e orientato "
@@ -111,6 +133,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": None,
         "local_only": False,
         "tier": "free",
+        "color": "blue",
         "description": "Codice completo, idiomatico e debugging PC",
         "prompt": (
             "Agisci come programmatore senior: codice completo, idiomatico e commentato, spiega le "
@@ -124,6 +147,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["save_memory", "search_memory"],
         "local_only": False,
         "tier": "free",
+        "color": "indigo",
         "description": "Traduzioni fedeli con note su registro",
         "prompt": (
             "Agisci come traduttore professionale: traduci con accuratezza mantenendo registro e "
@@ -137,6 +161,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["save_memory", "search_memory"],
         "local_only": False,
         "tier": "free",
+        "color": "rose",
         "description": "Stile narrativo ricco e alternative di tono",
         "prompt": (
             "Agisci come scrittore creativo: ricco di immagini e ritmo, ma chiaro. Proponi sempre "
@@ -150,6 +175,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["save_memory", "search_memory", "web_search"],
         "local_only": False,
         "tier": "free",
+        "color": "teal",
         "description": "Spiegazioni passo-passo con esempi chiari",
         "prompt": (
             "Agisci come docente paziente: spiega i concetti passo per passo con esempi semplici, "
@@ -163,6 +189,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "allowed_tools": ["read_file", "grep_search", "web_search", "fetch_url", "save_memory", "search_memory"],
         "local_only": False,
         "tier": "free",
+        "color": "cyan",
         "description": "Analisi strutturate pro/contro basate sui dati",
         "prompt": (
             "Agisci come analista rigoroso: struttura la risposta con dati, pro e contro, stime "
@@ -172,25 +199,40 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
 }
 
 
+def _load_override(persona_id: str) -> Dict[str, Any]:
+    try:
+        import database
+        return database.list_persona_overrides().get(persona_id) or {}
+    except Exception:
+        return {}
+
+
 def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
-    """Restituisce i metadati completi del profilo/persona (fallback sicuro su default)."""
+    """Restituisce i metadati completi del profilo/persona (con eventuali override utente)."""
     pid = (persona_id or "default").strip().lower() or "default"
     data = PERSONAS.get(pid)
     if data is None:
         pid = "default"
         data = PERSONAS["default"]
+    ov = _load_override(pid)
     tier = str(data.get("tier") or "free")
+    color = str(ov.get("color") or data.get("color") or "zinc")
+    if color not in VALID_COLORS:
+        color = str(data.get("color") or "zinc")
+    local_only = bool(ov["local_only"]) if ov.get("local_only") is not None else bool(data.get("local_only"))
     return {
         "id": pid,
-        "label": data["label"],
+        "label": str(ov.get("label") or data["label"]),
         "domain": str(data.get("domain") or "global"),
         "read_domains": list(data.get("read_domains") or ["global", "profile"]),
         "allowed_tools": list(data["allowed_tools"]) if data.get("allowed_tools") is not None else None,
-        "local_only": bool(data.get("local_only")),
+        "local_only": local_only,
         "tier": tier,
+        "color": color,
         "unlocked": licensing.is_feature_unlocked(f"domain:{pid}", tier=tier),
-        "description": str(data.get("description") or ""),
-        "prompt": str(data.get("prompt") or ""),
+        "description": str(ov["description"]) if ov.get("description") is not None else str(data.get("description") or ""),
+        "prompt": str(ov["prompt"]) if ov.get("prompt") is not None else str(data.get("prompt") or ""),
+        "customized": bool(ov),
     }
 
 
@@ -200,6 +242,147 @@ def list_personas() -> List[Dict[str, Any]]:
 
 
 def get_persona_prompt(persona_id: str) -> str:
-    """Prompt di ruolo per l'id richiesto ('' se sconosciuto o default)."""
-    data = PERSONAS.get((persona_id or "").strip().lower())
-    return str(data["prompt"]) if data else ""
+    """Prompt di ruolo per l'id richiesto ('' se sconosciuto o default senza override)."""
+    pid = (persona_id or "").strip().lower()
+    if pid not in PERSONAS:
+        return ""
+    return str(get_persona_profile(pid).get("prompt") or "")
+
+
+_MENTION_ALIASES: Dict[str, str] = {
+    "salute": "salute",
+    "medico": "salute",
+    "health": "salute",
+    "coach": "coach",
+    "trainer": "coach",
+    "fitness": "coach",
+    "palestra": "coach",
+    "casa": "casa",
+    "home": "casa",
+    "domotica": "casa",
+    "mail": "mail",
+    "email": "mail",
+    "agenda": "mail",
+    "calendario": "mail",
+    "assistente": "assistente",
+    "programmatore": "programmatore",
+    "coder": "programmatore",
+    "dev": "programmatore",
+    "traduttore": "traduttore",
+    "creativo": "creativo",
+    "docente": "docente",
+    "analista": "analista",
+}
+
+_DOMAIN_TO_PERSONA: Dict[str, str] = {
+    "health": "salute",
+    "fitness": "coach",
+    "home": "casa",
+    "mail": "mail",
+    "dev": "programmatore",
+    "work": "analista",
+    "profile": "assistente",
+}
+
+_DOMAIN_PATTERNS: Dict[str, List[Tuple[str, int]]] = {
+    "health": [
+        (r"\b(refert[oi]|esam[ei]\s+(?:del\s+)?sangue|analisi\s+(?:del\s+)?sangue|emocromo|ferritina|sideremia|colesterolo|trigliceridi|glicemia|emoglobina|tsh|transaminasi|creatinina|vitamina\s+[a-z0-9]+|pressione\s+arteriosa|battiti|frequenza\s+cardiaca|ecg|elettrocardiogramma|ecografia|risonanza|radiografia)\b", 3),
+        (r"\b(farmac[oi]|medicin[ae]|terapia|posologia|dosaggio|integrator[ei]|allergi[ae]|intolleranz[ae]|sintom[oi]|febbre|dolore\s+(?:alla|al|di)|mal\s+di\s+(?:testa|schiena|stomaco)|visita\s+medica|medico\s+di\s+base|cardiologo|dermatologo|gruppo\s+sanguigno)\b", 2),
+    ],
+    "fitness": [
+        (r"\b(scheda\s+(?:palestra|allenamento)|allenament[oi]|workout|panca\s+piana|squat|stacco|rematore|trazioni|push[\s-]?up|hypertrophy|ipertrofia|massimale|1rm|serie\s+e\s+ripetizioni|set\s+x\s+rep)\b", 3),
+        (r"\b(palestra|pesi|bilanciere|manubri|cardio|corsa|running|maratona|recupero\s+muscolare|massa\s+(?:muscolare|magra)|definizione|bulk|cut|fabbisogno\s+calorico|macro(?:nutrienti)?|proteine\s+al\s+giorno|peso\s+corporeo)\b", 2),
+    ],
+    "home": [
+        (r"\b(home\s+assistant|shelly|tado|zigbee|z-wave|mqtt|domotica|smart\s+home|presa\s+smart|termostato|tapparell[ae]|caldaia|condizionatore|sensor[ei]\s+(?:di|in)\s+casa)\b", 3),
+        (r"\b(luc[ei]\s+(?:del|della|in)\s+(?:salotto|cucina|camera|bagno|corridoio|garage)|accendi|spegni|riscaldamento|allarme\s+casa|contatore\s+elettrico|fotovoltaico|wifi\s+di\s+casa)\b", 2),
+    ],
+    "mail": [
+        (r"\b(gmail|imap|smtp|casella\s+(?:di\s+)?posta|inoltra\s+(?:la\s+)?mail|bozza\s+(?:di\s+)?(?:mail|email)|scrivi\s+una\s+email|riassumi\s+le\s+mail|appuntament[oi]\s+in\s+agenda)\b", 3),
+        (r"\b(email|e-mail|mail|posta\s+elettronica|calendario|riunione|meeting|call\s+con|bolletta\s+in\s+scadenza|scadenza\s+fiscale|promemoria\s+(?:appuntamento|riunione))\b", 2),
+    ],
+    "dev": [
+        (r"\b(python|typescript|javascript|fastapi|react|sqlite|pytest|docker|git\s+(?:commit|branch|merge)|stacktrace|traceback|refactoring|api\s+rest|endpoint)\b", 2),
+    ],
+}
+
+
+def persona_for_domain(domain: Optional[str]) -> str:
+    """Restituisce l'id persona associato a un dominio (default se sconosciuto)."""
+    d = (domain or "").strip().lower()
+    return _DOMAIN_TO_PERSONA.get(d, "default")
+
+
+def detect_explicit_agent_mention(text: str) -> Optional[str]:
+    """Riconosce menzioni esplicite `@agente` (es. `@salute`, `@coach`, `@casa`, `@mail`)."""
+    if not text:
+        return None
+    for m in re.finditer(r"(?:^|\s)@([a-zA-Z0-9_-]{2,28})\b", text):
+        token = m.group(1).strip().lower()
+        if token in _MENTION_ALIASES:
+            return _MENTION_ALIASES[token]
+        if token in PERSONAS:
+            return token
+    return None
+
+
+def classify_domain_from_text(text: str) -> Tuple[str, int, str]:
+    """Classifica rapidamente testo libero in un dominio personale (`global` se ambiguo/neutro)."""
+    raw = (text or "").strip()
+    if not raw:
+        return ("global", 0, "")
+    mentioned = detect_explicit_agent_mention(raw)
+    if mentioned:
+        dom = str(PERSONAS.get(mentioned, {}).get("domain") or "global")
+        return (dom, 10, f"tag @{mentioned}")
+
+    lower = raw.lower()
+    scores: Dict[str, int] = {}
+    for dom, rules in _DOMAIN_PATTERNS.items():
+        total = 0
+        for pattern, weight in rules:
+            if re.search(pattern, lower):
+                total += weight
+        if total > 0:
+            scores[dom] = total
+    if not scores:
+        return ("global", 0, "")
+
+    ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+    best_dom, best_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) > 1 else 0
+    if best_score < 2 or (second_score >= best_score):
+        return ("global", 0, "")
+    return (best_dom, best_score, f"contesto {best_dom}")
+
+
+def fallback_improve_prompt(
+    *,
+    name: str,
+    description: str,
+    raw_prompt: str,
+    domain: str = "global",
+    local_only: bool = False,
+) -> str:
+    """Miglioramento deterministico di riserva se nessun LLM e' raggiungibile."""
+    clean_name = (name or "Agente").strip()
+    clean_desc = (description or "").strip()
+    clean_raw = (raw_prompt or "").strip()
+    privacy_line = (
+        "Elabora sempre i dati in locale e mantieni massima riservatezza sulle informazioni personali.\n"
+        if local_only
+        else ""
+    )
+    parts = [f"[PROFILO AGENTE: {clean_name.upper()} | DOMINIO: {domain}]"]
+    if clean_desc:
+        parts.append(f"Ruolo: {clean_desc}")
+    if clean_raw:
+        parts.append(f"Istruzioni specifiche:\n{clean_raw}")
+    parts.append(
+        privacy_line
+        + "Regole operative:\n"
+        "1. Basi ogni risposta su fatti, ricordi salvati nel dominio e documenti forniti dall'utente.\n"
+        "2. Se un dato manca o non e' verificabile nei ricordi, dichiaralo chiaramente senza inventare.\n"
+        "3. Rispondi in italiano chiaro, strutturato e orientato alla pratica."
+    )
+    return "\n\n".join(parts).strip()

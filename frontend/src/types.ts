@@ -78,6 +78,16 @@ export interface MessageTelemetry {
   tokens_per_sec: number;
 }
 
+export interface AgentMeta {
+  persona_id: string;
+  label: string;
+  domain: string;
+  color: string;
+  local_only?: boolean;
+  handoff?: boolean;
+  handoff_reason?: string;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;
@@ -86,6 +96,7 @@ export interface Message {
   reasoning_content?: string | null;
   tool_events?: ToolEvent[];
   telemetry?: MessageTelemetry | null;
+  agent_meta?: AgentMeta | null;
   model?: string;
   created_at: string;
 }
@@ -122,8 +133,11 @@ export interface PersonaSpec {
   allowed_tools?: string[] | null;
   local_only: boolean;
   tier: 'free' | 'paid' | string;
+  color?: string;
   unlocked: boolean;
   description?: string;
+  prompt?: string;
+  customized?: boolean;
 }
 
 export interface ServerStatus {

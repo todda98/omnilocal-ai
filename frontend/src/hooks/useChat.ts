@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  AgentMeta,
   ChatAttachmentItem,
   Conversation,
   ExtensionClipItem,
@@ -60,6 +61,8 @@ export function useChat(deps: {
   const [streamingTools, setStreamingTools] = useState<ToolEvent[]>([]);
   const [streamingPlanSteps, setStreamingPlanSteps] = useState<PlanStepItem[]>([]);
   const [streamingStats, setStreamingStats] = useState<{ elapsedS: number; estTokens: number; tps: number } | null>(null);
+  const [streamingAgentMeta, setStreamingAgentMeta] = useState<AgentMeta | null>(null);
+  const [lastTurnAgentMeta, setLastTurnAgentMeta] = useState<AgentMeta | null>(null);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [webSearchProgress, setWebSearchProgress] = useState<string>('');
   const [pendingApprovals, setPendingApprovals] = useState<
@@ -223,8 +226,11 @@ export function useChat(deps: {
       const res = await fetch(getApi(`/api/conversations/${id}`));
       if (res.ok) {
         const data = await res.json();
+        const loadedMsgs: Message[] = data.messages || [];
         setActiveConvId(id);
-        setMessages(data.messages || []);
+        setMessages(loadedMsgs);
+        const lastAsstWithMeta = [...loadedMsgs].reverse().find(m => m.role === 'assistant' && m.agent_meta);
+        setLastTurnAgentMeta(lastAsstWithMeta?.agent_meta || null);
         if (data.model && (settings.llm_provider || 'local') === 'local') {
           setSelectedModel(data.model);
         }
@@ -243,6 +249,7 @@ export function useChat(deps: {
       setConversations(prev => [newConv, ...prev]);
       setActiveConvId(newConv.id);
       setMessages([]);
+      setLastTurnAgentMeta(null);
       setSidebarOpen(false);
     } catch (e) {
       console.error('Errore creazione chat:', e);
@@ -414,6 +421,7 @@ export function useChat(deps: {
     setStreamingContent('');
     setStreamingReasoning('');
     setStreamingPlanSteps([]);
+    setStreamingAgentMeta(null);
     setWebSearchProgress('');
 
     let liveWebContext = '';
@@ -546,6 +554,7 @@ export function useChat(deps: {
       let finalContent = '';
       let finalReasoning = '';
       let finalTools: ToolEvent[] = [];
+      let streamAgentMeta: AgentMeta | null = null;
       let gotDone = false;
       const streamStartMs = performance.now();
       let chunkUnits = 0;
@@ -586,6 +595,10 @@ export function useChat(deps: {
       await consumeSseJsonStream<ChatSseEvent>(response, data => {
         if (data.type === 'status') {
           setWebSearchProgress(data.message || '');
+        } else if (data.type === 'agent_handoff' && data.agent_meta) {
+          streamAgentMeta = data.agent_meta;
+          setStreamingAgentMeta(data.agent_meta);
+          setLastTurnAgentMeta(data.agent_meta);
         } else if (data.type === 'plan_steps' && Array.isArray(data.steps)) {
           setStreamingPlanSteps(data.steps);
         } else if (data.type === 'tool_progress') {
@@ -675,6 +688,7 @@ export function useChat(deps: {
             completion_tokens: estTokensFallback,
             tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
           };
+          const resolvedAgentMeta = data.agent_meta || streamAgentMeta || null;
           const assistantMsg: Message = {
             id: streamMsgId,
             conversation_id: targetConvId!,
@@ -683,10 +697,13 @@ export function useChat(deps: {
             reasoning_content: settings.reasoning_effort !== 'off' ? data.reasoning || finalReasoning : undefined,
             tool_events: data.tool_events && data.tool_events.length > 0 ? data.tool_events : finalTools,
             telemetry: resolvedTelemetry,
+            agent_meta: resolvedAgentMeta,
             model: data.model || effectiveChatModel,
             created_at: new Date().toISOString(),
           };
           setMessages(prev => [...prev, assistantMsg]);
+          setLastTurnAgentMeta(resolvedAgentMeta && resolvedAgentMeta.persona_id !== 'default' ? resolvedAgentMeta : null);
+          setStreamingAgentMeta(null);
           setStreamingContent('');
           setStreamingReasoning('');
           setStreamingTools([]);
@@ -964,6 +981,9 @@ export function useChat(deps: {
     streamingTools,
     streamingPlanSteps,
     streamingStats,
+    streamingAgentMeta,
+    lastTurnAgentMeta,
+    clearLastTurnAgentMeta: () => setLastTurnAgentMeta(null),
     expandedTools,
     setExpandedTools,
     webSearchProgress,

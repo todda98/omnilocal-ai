@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, ShieldAlert, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
+import { Lock, CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, ShieldAlert, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import type { BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
+import type { AgentMeta, BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
+import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from '../components/GeminiSparkle';
 import { ToolTraceList } from '../components/ToolTraceList';
 import { MessageBubble } from '../components/MessageBubble';
@@ -36,6 +37,9 @@ interface ChatViewProps {
   streamingTools: ToolEvent[];
   streamingPlanSteps?: PlanStepItem[];
   streamingStats: { elapsedS: number; estTokens: number; tps: number } | null;
+  streamingAgentMeta?: AgentMeta | null;
+  lastTurnAgentMeta?: AgentMeta | null;
+  onClearLastTurnAgentMeta?: () => void;
   webSearchProgress: string;
   pendingApprovals?: Array<{ call_id: string; tool: string; arguments: Record<string, any> }>;
   resolveApproval: (callId: string, approve: boolean, session?: boolean) => void;
@@ -108,6 +112,9 @@ export function ChatView(props: ChatViewProps) {
     streamingTools,
     streamingPlanSteps = [],
     streamingStats,
+    streamingAgentMeta = null,
+    lastTurnAgentMeta = null,
+    onClearLastTurnAgentMeta,
     webSearchProgress,
     pendingApprovals = [],
     resolveApproval,
@@ -446,6 +453,23 @@ export function ChatView(props: ChatViewProps) {
               <GeminiSparkle spinning size="md" />
             </div>
             <div className="flex-1 min-w-0">
+              {streamingAgentMeta && streamingAgentMeta.persona_id !== 'default' && (() => {
+                const stTheme = getPersonaColorTheme(streamingAgentMeta.color);
+                return (
+                  <div className="mb-2 flex items-center gap-1.5 flex-wrap">
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${stTheme.badge}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${stTheme.swatch}`} />
+                      {streamingAgentMeta.local_only ? <Lock className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0" />}
+                      <span>{streamingAgentMeta.label}</span>
+                    </span>
+                    {streamingAgentMeta.handoff && (
+                      <span className="text-[10.5px] text-zinc-500">
+                        instradamento automatico{streamingAgentMeta.handoff_reason ? ` · ${streamingAgentMeta.handoff_reason}` : ''}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
               {webSearchProgress && (
                 <div className="mb-3 rounded-full bg-white border border-[#E2DDD4] shadow-2xs px-3.5 py-1.5 text-xs text-blue-700 inline-flex items-center gap-2">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-600 shrink-0" />
@@ -592,6 +616,8 @@ export function ChatView(props: ChatViewProps) {
         settings={settings}
         status={status}
         quickToggleSetting={quickToggleSetting}
+        lastTurnAgentMeta={lastTurnAgentMeta}
+        onClearLastTurnAgentMeta={onClearLastTurnAgentMeta}
         autoVoiceReply={autoVoiceReply}
         onToggleAutoVoice={onToggleAutoVoice}
         isDictating={isDictating}

@@ -1,16 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bot,
+  Brain,
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  Lock,
   MessageCircle,
   Pencil,
   Play,
   Plus,
+  RotateCcw,
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -18,7 +22,8 @@ import {
 } from 'lucide-react';
 import type { ApiUrlResolver } from '../lib/api';
 import { EMPTY_AGENT_FORM, useAgents, type AgentFormState } from '../hooks/useAgents';
-import type { CustomAgent } from '../types';
+import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
+import type { CustomAgent, PersonaSpec } from '../types';
 
 const DAY_LABELS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -45,7 +50,28 @@ function formatDateTime(iso: string | null): string {
   }
 }
 
-export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
+interface AgentMemoryEntry {
+  id: string;
+  domain: string;
+  category: string;
+  content: string;
+  importance: number;
+  updated_at: string;
+}
+
+const PRIMARY_PERSONAL_IDS = new Set(['salute', 'coach', 'casa', 'mail']);
+
+export function AgentsView({
+  getApi,
+  personas = [],
+  onRefreshPersonas,
+  onOpenPersonaInChat,
+}: {
+  getApi: ApiUrlResolver;
+  personas?: PersonaSpec[];
+  onRefreshPersonas?: () => void;
+  onOpenPersonaInChat?: (personaId: string) => void;
+}) {
   const {
     agents,
     runs,
@@ -77,6 +103,206 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
+
+  // Profili personali (Salute, Personal Trainer, Casa, Mail, ecc.)
+  const [localPersonas, setLocalPersonas] = useState<PersonaSpec[]>(personas);
+  const [showAllPersonas, setShowAllPersonas] = useState(false);
+  const [editingPersona, setEditingPersona] = useState<PersonaSpec | null>(null);
+  const [personaForm, setPersonaForm] = useState({
+    label: '',
+    description: '',
+    prompt: '',
+    local_only: false,
+    color: 'zinc',
+  });
+  const [personaSaving, setPersonaSaving] = useState(false);
+  const [personaImproving, setPersonaImproving] = useState(false);
+  const [customImproving, setCustomImproving] = useState(false);
+  const [improveNotice, setImproveNotice] = useState('');
+  const [personaMemories, setPersonaMemories] = useState<AgentMemoryEntry[]>([]);
+  const [memoriesLoading, setMemoriesLoading] = useState(false);
+
+  useEffect(() => {
+    if (personas && personas.length > 0) {
+      setLocalPersonas(personas);
+      return;
+    }
+    let cancelled = false;
+    void fetch(getApi('/api/personas'))
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!cancelled && d && Array.isArray(d.personas)) {
+          setLocalPersonas(d.personas);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [personas, getApi]);
+
+  const domainPersonas = localPersonas.filter(p =>
+    p.id !== 'default' && (showAllPersonas || PRIMARY_PERSONAL_IDS.has(p.id)),
+  );
+
+  const loadPersonaMemories = async (personaId: string) => {
+    setMemoriesLoading(true);
+    try {
+      const res = await fetch(getApi(`/api/personas/${encodeURIComponent(personaId)}/memories`));
+      if (res.ok) {
+        const data = await res.json();
+        setPersonaMemories(Array.isArray(data.memories) ? data.memories : []);
+      } else {
+        setPersonaMemories([]);
+      }
+    } catch {
+      setPersonaMemories([]);
+    } finally {
+      setMemoriesLoading(false);
+    }
+  };
+
+  const openPersonaEditor = (p: PersonaSpec) => {
+    setEditingPersona(p);
+    setPersonaForm({
+      label: p.label || p.id,
+      description: p.description || '',
+      prompt: p.prompt || '',
+      local_only: Boolean(p.local_only),
+      color: p.color || 'zinc',
+    });
+    setImproveNotice('');
+    setPersonaMemories([]);
+    void loadPersonaMemories(p.id);
+  };
+
+  const handleImprovePersonaPrompt = async () => {
+    if (!editingPersona || personaImproving) return;
+    setPersonaImproving(true);
+    setImproveNotice('');
+    try {
+      const res = await fetch(getApi('/api/personas/improve-prompt'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          persona_id: editingPersona.id,
+          name: personaForm.label || editingPersona.id,
+          description: personaForm.description,
+          raw_prompt: personaForm.prompt,
+          domain: editingPersona.domain,
+          local_only: personaForm.local_only,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.improved_prompt) {
+        setPersonaForm(prev => ({ ...prev, prompt: data.improved_prompt }));
+        setImproveNotice(
+          data.source === 'llm'
+            ? `Prompt migliorato con ${data.model || 'LLM locale'} — rivedi e clicca Salva profilo.`
+            : (data.notice || 'Prompt strutturato generato — rivedi e clicca Salva profilo.'),
+        );
+      }
+    } catch (e: any) {
+      setImproveNotice(e?.message || 'Impossibile migliorare il prompt ora.');
+    } finally {
+      setPersonaImproving(false);
+    }
+  };
+
+  const handleSavePersonaProfile = async () => {
+    if (!editingPersona || personaSaving) return;
+    setPersonaSaving(true);
+    try {
+      const res = await fetch(getApi(`/api/personas/${encodeURIComponent(editingPersona.id)}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(personaForm),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data.personas)) {
+        setLocalPersonas(data.personas);
+      }
+      onRefreshPersonas?.();
+      setEditingPersona(null);
+    } catch (e: any) {
+      setError(e?.message || 'Errore salvataggio profilo agente.');
+    } finally {
+      setPersonaSaving(false);
+    }
+  };
+
+  const handleResetPersonaProfile = async () => {
+    if (!editingPersona || personaSaving) return;
+    setPersonaSaving(true);
+    try {
+      const res = await fetch(getApi(`/api/personas/${encodeURIComponent(editingPersona.id)}`), {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.personas)) {
+          setLocalPersonas(data.personas);
+        }
+        if (data.persona) {
+          setPersonaForm({
+            label: data.persona.label || data.persona.id,
+            description: data.persona.description || '',
+            prompt: data.persona.prompt || '',
+            local_only: Boolean(data.persona.local_only),
+            color: data.persona.color || 'zinc',
+          });
+          setEditingPersona(data.persona);
+        }
+        onRefreshPersonas?.();
+        setImproveNotice('Profilo ripristinato ai valori predefiniti.');
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Errore ripristino profilo.');
+    } finally {
+      setPersonaSaving(false);
+    }
+  };
+
+  const handleDeletePersonaMemory = async (memId: string) => {
+    if (!editingPersona) return;
+    try {
+      const res = await fetch(
+        getApi(`/api/personas/${encodeURIComponent(editingPersona.id)}/memories/${encodeURIComponent(memId)}`),
+        { method: 'DELETE' },
+      );
+      if (res.ok) {
+        setPersonaMemories(prev => prev.filter(m => m.id !== memId));
+      }
+    } catch {}
+  };
+
+  const handleImproveCustomPurpose = async () => {
+    if (customImproving) return;
+    setCustomImproving(true);
+    try {
+      const res = await fetch(getApi('/api/personas/improve-prompt'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name.trim() || 'Agente Custom',
+          description: form.purpose.trim(),
+          raw_prompt: form.purpose.trim(),
+          domain: 'global',
+          local_only: form.access_level !== 'full',
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.improved_prompt) {
+          setForm(f => ({ ...f, purpose: String(data.improved_prompt).slice(0, 2000) }));
+        }
+      }
+    } finally {
+      setCustomImproving(false);
+    }
+  };
 
   const openCreate = () => {
     setForm(EMPTY_AGENT_FORM);
@@ -116,24 +342,116 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
     <div className="flex-1 overflow-y-auto pb-24 md:pb-8">
       <div className="max-w-3xl mx-auto px-4 pt-6">
         {/* Header */}
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-5 gap-3">
           <div>
             <h1 className="text-xl font-semibold text-zinc-900 flex items-center gap-2">
               <Bot className="h-5 w-5 text-emerald-600" />
-              I miei agenti
+              Agenti
             </h1>
             <p className="text-sm text-zinc-500 mt-1">
-              Agenti personalizzati con scopo, task ricorrenti e chat personale.
+              Assistenti personali per dominio, profili con prompt e memorie dedicate, e task schedulati.
             </p>
           </div>
           <button
             onClick={openCreate}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors cursor-pointer shrink-0"
           >
             <Plus className="h-4 w-4" />
             Nuovo agente
           </button>
         </div>
+
+        {/* Agenti Personali per Dominio */}
+        {localPersonas.length > 0 && (
+          <div className="mb-8">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-800 flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-purple-600" />
+                  Agenti Personali (Domini)
+                </h2>
+                <p className="text-[11px] text-zinc-500">
+                  Puoi modificare cosa fa ciascun agente, migliorare il prompt e gestirne le memorie. In chat puoi taggarli con <code className="font-mono bg-zinc-100 px-1 rounded">@salute</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@coach</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@casa</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@mail</code> o chiedere liberamente.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllPersonas(v => !v)}
+                className="text-xs px-3 py-1 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 shrink-0 cursor-pointer"
+              >
+                {showAllPersonas ? 'Solo principali' : 'Mostra tutti'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {domainPersonas.map(p => {
+                const theme = getPersonaColorTheme(p.color);
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded-2xl border bg-white p-4 shadow-xs transition-colors flex flex-col justify-between gap-3 ${theme.cardAccent}`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${theme.badge}`}>
+                          <span className={`h-2 w-2 rounded-full ${theme.swatch}`} />
+                          {p.label}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {p.local_only && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium"
+                              title="100% Locale — bloccato su cloud esterni"
+                            >
+                              <Lock className="h-2.5 w-2.5" />
+                              Locale
+                            </span>
+                          )}
+                          {p.customized && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                              Modificato
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-zinc-700 mt-2">
+                        {p.description || 'Assistente specializzato di dominio'}
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-zinc-400 font-mono">
+                        <span>@{p.id}</span>
+                        <span>•</span>
+                        <span>dominio: {p.domain}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-2 border-t border-zinc-100">
+                      {onOpenPersonaInChat && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPersonaInChat(p.id)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Apri in Chat
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openPersonaEditor(p)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-[#F7F5F0] hover:bg-[#EFECE6] text-zinc-800 text-xs font-medium cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Profilo & Memorie
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <h2 className="text-sm font-semibold text-zinc-800 mb-3">Agenti Schedulati &amp; Custom</h2>
 
         {error && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between">
@@ -400,14 +718,25 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Scopo</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-zinc-600">Scopo / Prompt</label>
+                  <button
+                    type="button"
+                    onClick={() => void handleImproveCustomPurpose()}
+                    disabled={customImproving}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {customImproving ? 'Miglioro…' : 'Migliora il prompt'}
+                  </button>
+                </div>
                 <textarea
                   value={form.purpose}
                   onChange={e => setForm(f => ({ ...f, purpose: e.target.value }))}
                   maxLength={2000}
-                  rows={2}
-                  placeholder="Es. Tenere d'occhio le notizie di tecnologia AI e fare riassunti brevi."
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                  rows={3}
+                  placeholder="Scrivi cosa deve fare questo agente, poi clicca 'Migliora il prompt' se vuoi rifinirlo."
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y"
                 />
               </div>
               <div>
@@ -519,6 +848,203 @@ export function AgentsView({ getApi }: { getApi: ApiUrlResolver }) {
               >
                 {saving ? 'Salvo…' : 'Salva'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale Editor Profilo & Memorie Agente */}
+      {editingPersona && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-zinc-100">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${getPersonaColorTheme(personaForm.color).badge}`}>
+                    <span className={`h-2 w-2 rounded-full ${getPersonaColorTheme(personaForm.color).swatch}`} />
+                    {personaForm.label || editingPersona.id}
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    @{editingPersona.id} · dominio {editingPersona.domain}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Personalizza comportamento, descrizione, colore in chat e gestisci le memorie del dominio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPersona(null)}
+                className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 cursor-pointer shrink-0"
+                aria-label="Chiudi editor profilo"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">Nome visibile in chat</label>
+                <input
+                  value={personaForm.label}
+                  onChange={e => setPersonaForm(f => ({ ...f, label: e.target.value }))}
+                  maxLength={60}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 mb-1">Colore tendina &amp; badge in chat</label>
+                <div className="flex items-center gap-1.5 flex-wrap py-1">
+                  {PERSONA_COLOR_LIST.map(c => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setPersonaForm(f => ({ ...f, color: c.id }))}
+                      title={c.label}
+                      className={`h-6 w-6 rounded-full ${c.swatch} cursor-pointer transition-transform ${
+                        personaForm.color === c.id ? 'ring-2 ring-offset-2 ring-zinc-900 scale-110' : 'opacity-75 hover:opacity-100'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 mb-1">Descrizione breve (cosa fa l&apos;agente)</label>
+              <input
+                value={personaForm.description}
+                onChange={e => setPersonaForm(f => ({ ...f, description: e.target.value }))}
+                maxLength={400}
+                placeholder="Es. Controlla esami del sangue, valori tiroide e storico terapie."
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                <label className="block text-xs font-medium text-zinc-700">
+                  Istruzioni dell&apos;agente (scrivi come vuoi che lavori)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleImprovePersonaPrompt()}
+                  disabled={personaImproving}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50 cursor-pointer shadow-2xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {personaImproving ? 'Miglioramento in corso…' : 'Migliora il prompt'}
+                </button>
+              </div>
+              <textarea
+                value={personaForm.prompt}
+                onChange={e => setPersonaForm(f => ({ ...f, prompt: e.target.value }))}
+                rows={6}
+                placeholder="Scrivi liberamente le istruzioni e poi premi 'Migliora il prompt'..."
+                className="w-full px-3 py-2.5 rounded-xl border border-zinc-300 text-sm font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-purple-500 resize-y"
+              />
+              {improveNotice && (
+                <p className="text-[11px] text-purple-700 mt-1">{improveNotice}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-emerald-700" />
+                  Privacy Lock 100% Locale
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  Impedisce l&apos;invio di domande o ricordi di questo agente verso API cloud esterne (es. OpenRouter).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPersonaForm(f => ({ ...f, local_only: !f.local_only }))}
+                className={`w-11 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                  personaForm.local_only ? 'bg-emerald-600' : 'bg-zinc-300'
+                }`}
+              >
+                <div className={`w-5 h-5 rounded-full bg-white transition-transform ${personaForm.local_only ? 'translate-x-5' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+              <div>
+                {editingPersona.customized && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResetPersonaProfile()}
+                    disabled={personaSaving}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border border-zinc-300 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Ripristina predefinito
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPersona(null)}
+                  className="px-4 py-2 rounded-full text-xs border border-zinc-300 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                >
+                  Chiudi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSavePersonaProfile()}
+                  disabled={personaSaving}
+                  className="px-4 py-2 rounded-full text-xs bg-zinc-900 hover:bg-zinc-800 text-white font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {personaSaving ? 'Salvataggio…' : 'Salva profilo'}
+                </button>
+              </div>
+            </div>
+
+            {/* Memorie dell'agente */}
+            <div className="pt-3 border-t border-zinc-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
+                  <Brain className="h-3.5 w-3.5 text-blue-600" />
+                  Memorie dell&apos;agente ({personaMemories.length})
+                </h3>
+                <span className="text-[10.5px] text-zinc-500">
+                  Dominio isolato: <code className="font-mono">{editingPersona.domain}</code>
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Scrivi in chat <code className="font-mono bg-zinc-100 px-1 rounded">@{editingPersona.id} ricordati...</code> oppure scrivi naturalmente in contesto: le memorie finiscono qui e vengono richiamate anche da domande generiche.
+              </p>
+              {memoriesLoading ? (
+                <p className="text-xs text-zinc-400 py-2">Carico memorie…</p>
+              ) : personaMemories.length === 0 ? (
+                <p className="text-xs text-zinc-400 py-2">Nessuna memoria ancora salvata per questo agente.</p>
+              ) : (
+                <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                  {personaMemories.map(mem => (
+                    <div
+                      key={mem.id}
+                      className="flex items-start justify-between gap-2 px-3 py-2 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-zinc-800 break-words">{mem.content}</p>
+                        <span className="text-[10px] text-zinc-400 font-mono">
+                          {mem.category} · {formatDateTime(mem.updated_at)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePersonaMemory(mem.id)}
+                        className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
+                        title="Elimina ricordo"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

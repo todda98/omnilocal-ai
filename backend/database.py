@@ -77,6 +77,10 @@ def init_db():
             cursor.execute("ALTER TABLE messages ADD COLUMN telemetry TEXT")
         except Exception:
             pass
+        try:
+            cursor.execute("ALTER TABLE messages ADD COLUMN agent_meta TEXT")
+        except Exception:
+            pass
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)")
         # Spec Fase 2: pulizia orfani accumulati prima dell'attivazione di
         # PRAGMA foreign_keys=ON (message senza conversation esistente).
@@ -143,6 +147,17 @@ def init_db():
         cursor.execute("""
             DELETE FROM conversation_summaries
             WHERE conversation_id NOT IN (SELECT id FROM conversations)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS persona_profiles (
+                id TEXT PRIMARY KEY,
+                label TEXT,
+                description TEXT,
+                prompt TEXT,
+                local_only INTEGER,
+                color TEXT,
+                updated_at TEXT NOT NULL
+            )
         """)
         # Fase 6: agenti personalizzati (nome, scopo, task ricorrenti) + storico esecuzioni
         cursor.execute("""
@@ -428,7 +443,7 @@ def get_messages(conv_id: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, created_at
+            SELECT id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, agent_meta, created_at
             FROM messages
             WHERE conversation_id = ?
             ORDER BY created_at ASC
@@ -437,7 +452,7 @@ def get_messages(conv_id: str) -> List[Dict[str, Any]]:
         result: List[Dict[str, Any]] = []
         for row in rows:
             item = dict(row)
-            for col, empty_val in (("tool_events", []), ("telemetry", None)):
+            for col, empty_val in (("tool_events", []), ("telemetry", None), ("agent_meta", None)):
                 raw_val = item.get(col)
                 if raw_val:
                     try:
@@ -457,17 +472,19 @@ def add_message(
     model: Optional[str] = None,
     tool_events: Optional[List[Dict[str, Any]]] = None,
     telemetry: Optional[Dict[str, Any]] = None,
+    agent_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     msg_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     tool_events_json = json.dumps(tool_events, ensure_ascii=False) if tool_events else None
     telemetry_json = json.dumps(telemetry, ensure_ascii=False) if telemetry else None
+    agent_meta_json = json.dumps(agent_meta, ensure_ascii=False) if agent_meta else None
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO messages (id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (msg_id, conv_id, role, content, reasoning_content, model, tool_events_json, telemetry_json, now))
+            INSERT INTO messages (id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, agent_meta, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (msg_id, conv_id, role, content, reasoning_content, model, tool_events_json, telemetry_json, agent_meta_json, now))
         cursor.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conv_id))
         conn.commit()
     return {
@@ -479,6 +496,7 @@ def add_message(
         "model": model,
         "tool_events": tool_events or [],
         "telemetry": telemetry,
+        "agent_meta": agent_meta,
         "created_at": now
     }
 
@@ -1181,4 +1199,90 @@ def list_agent_interactions(agent_id: Optional[str] = None, limit: int = 50) -> 
                 "SELECT * FROM agent_interactions ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Personal AI OS: override profili agente / dominio modificabili da UI
+# ---------------------------------------------------------------------------
+
+def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
+    """Restituisce gli override salvati per ciascuna persona/dominio indicizzati per id."""
+    try:
+        with get_connection() as conn:
+            rows = conn.execute(
+                "SELECT id, label, description, prompt, local_only, color, updated_at FROM persona_profiles"
+            ).fetchall()
+            out: Dict[str, Dict[str, Any]] = {}
+            for r in rows:
+                d = dict(r)
+                if d.get("local_only") is not None:
+                    d["local_only"] = bool(d["local_only"])
+                out[str(d["id"])] = d
+            return out
+    except Exception:
+        return {}
+
+
+def upsert_persona_override(
+    persona_id: str,
+    *,
+    label: Optional[str] = None,
+    description: Optional[str] = None,
+    prompt: Optional[str] = None,
+    local_only: Optional[bool] = None,
+    color: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Salva o aggiorna la configurazione personalizzata di un profilo agente."""
+    pid = (persona_id or "default").strip().lower()
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        existing_row = conn.execute(
+            "SELECT id, label, description, prompt, local_only, color FROM persona_profiles WHERE id = ?",
+            (pid,),
+        ).fetchone()
+        cur = dict(existing_row) if existing_row else {}
+        next_label = label if label is not None else cur.get("label")
+        next_desc = description if description is not None else cur.get("description")
+        next_prompt = prompt if prompt is not None else cur.get("prompt")
+        next_local = (
+            (1 if local_only else 0)
+            if local_only is not None
+            else cur.get("local_only")
+        )
+        next_color = color if color is not None else cur.get("color")
+        conn.execute(
+            """
+            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label,
+                description = excluded.description,
+                prompt = excluded.prompt,
+                local_only = excluded.local_only,
+                color = excluded.color,
+                updated_at = excluded.updated_at
+            """,
+            (pid, next_label, next_desc, next_prompt, next_local, next_color, now),
+        )
+        conn.commit()
+    return {
+        "id": pid,
+        "label": next_label,
+        "description": next_desc,
+        "prompt": next_prompt,
+        "local_only": bool(next_local) if next_local is not None else None,
+        "color": next_color,
+        "updated_at": now,
+    }
+
+
+def delete_persona_override(persona_id: str) -> bool:
+    """Ripristina un profilo agente alle impostazioni predefinite."""
+    pid = (persona_id or "").strip().lower()
+    if not pid:
+        return False
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM persona_profiles WHERE id = ?", (pid,))
+        conn.commit()
+        return cur.rowcount > 0
 

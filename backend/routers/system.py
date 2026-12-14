@@ -9,11 +9,13 @@ from typing import Any, Dict, Optional
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+import database
 import llm_providers
 import licensing
 import memory_manager
+import memory_v2
 import personas as personas_mod
 import projects_manager
 from llama_manager import llama_manager
@@ -60,6 +62,23 @@ def api_get_local_token(request: Request):
 @router.get("/api/system/gpu")
 async def api_get_gpu_telemetry():
     return llama_manager.get_gpu_telemetry()
+
+class PersonaUpdateRequest(BaseModel):
+    label: Optional[str] = Field(None, min_length=1, max_length=60)
+    description: Optional[str] = Field(None, max_length=400)
+    prompt: Optional[str] = Field(None, max_length=8000)
+    local_only: Optional[bool] = None
+    color: Optional[str] = Field(None, max_length=24)
+
+
+class ImprovePromptRequest(BaseModel):
+    persona_id: Optional[str] = None
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str = Field("", max_length=500)
+    raw_prompt: str = Field("", max_length=6000)
+    domain: str = "global"
+    local_only: bool = False
+
 
 class SettingsUpdateRequest(BaseModel):
     temperature: float = 0.7
@@ -169,6 +188,190 @@ async def get_status():
 @router.get("/api/personas")
 def api_get_personas():
     return {"personas": personas_mod.list_personas(), "licensing": licensing.get_licensing_status()}
+
+
+@router.put("/api/personas/{persona_id}")
+def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
+    pid = (persona_id or "").strip().lower()
+    if pid not in personas_mod.PERSONAS:
+        raise HTTPException(status_code=404, detail="Profilo agente non trovato.")
+    color = req.color.strip().lower() if req.color is not None else None
+    if color is not None and color not in personas_mod.VALID_COLORS:
+        raise HTTPException(status_code=400, detail="Colore non valido.")
+    database.upsert_persona_override(
+        pid,
+        label=req.label.strip() if req.label is not None else None,
+        description=req.description.strip() if req.description is not None else None,
+        prompt=req.prompt.strip() if req.prompt is not None else None,
+        local_only=req.local_only,
+        color=color,
+    )
+    return {
+        "persona": personas_mod.get_persona_profile(pid),
+        "personas": personas_mod.list_personas(),
+    }
+
+
+@router.delete("/api/personas/{persona_id}")
+def api_reset_persona(persona_id: str):
+    pid = (persona_id or "").strip().lower()
+    if pid not in personas_mod.PERSONAS:
+        raise HTTPException(status_code=404, detail="Profilo agente non trovato.")
+    database.delete_persona_override(pid)
+    return {
+        "persona": personas_mod.get_persona_profile(pid),
+        "personas": personas_mod.list_personas(),
+    }
+
+
+@router.get("/api/personas/{persona_id}/memories")
+def api_get_persona_memories(persona_id: str, limit: int = 80):
+    pid = (persona_id or "").strip().lower()
+    if pid not in personas_mod.PERSONAS:
+        raise HTTPException(status_code=404, detail="Profilo agente non trovato.")
+    profile = personas_mod.get_persona_profile(pid)
+    dom = str(profile.get("domain") or "global")
+    safe_limit = max(1, min(int(limit), 200))
+    items = []
+    try:
+        with database.get_connection() as conn:
+            memory_v2.ensure_memory_v2_schema(conn)
+            rows = conn.execute(
+                """
+                SELECT public_id, domain, category, content, importance, confidence, status, updated_at
+                FROM memory_items
+                WHERE status IN ('active', 'candidate') AND domain = ?
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (dom, safe_limit),
+            ).fetchall()
+            items = [
+                {
+                    "id": str(r["public_id"]),
+                    "domain": str(r["domain"]),
+                    "category": str(r["category"]),
+                    "content": str(r["content"]),
+                    "importance": int(r["importance"] or 3),
+                    "confidence": float(r["confidence"] or 0.8),
+                    "status": str(r["status"]),
+                    "updated_at": str(r["updated_at"]),
+                }
+                for r in rows
+            ]
+    except Exception:
+        items = []
+    if not items and dom in ("global", "profile"):
+        items = [
+            {
+                "id": str(m["id"]),
+                "domain": dom,
+                "category": str(m.get("category") or "fact"),
+                "content": str(m.get("content") or ""),
+                "importance": int(m.get("importance") or 3),
+                "confidence": 0.85,
+                "status": "active",
+                "updated_at": str(m.get("updated_at") or ""),
+            }
+            for m in database.list_memories(limit=safe_limit)
+        ]
+    return {"persona_id": pid, "domain": dom, "memories": items}
+
+
+@router.delete("/api/personas/{persona_id}/memories/{memory_id}")
+def api_delete_persona_memory(persona_id: str, memory_id: str):
+    pid = (persona_id or "").strip().lower()
+    if pid not in personas_mod.PERSONAS:
+        raise HTTPException(status_code=404, detail="Profilo agente non trovato.")
+    deleted = False
+    try:
+        with database.get_connection() as conn:
+            memory_v2.ensure_memory_v2_schema(conn)
+            deleted = memory_v2.delete_memory_v2(conn, memory_id, hard=True, actor="user")
+            conn.commit()
+    except Exception:
+        deleted = False
+    v1_deleted = False
+    try:
+        v1_deleted = database.delete_memory(memory_id)
+    except Exception:
+        v1_deleted = False
+    return {"deleted": bool(deleted or v1_deleted), "id": memory_id}
+
+
+@router.post("/api/personas/improve-prompt")
+async def api_improve_persona_prompt(req: ImprovePromptRequest):
+    """Migliora un prompt di agente usando il modello LLM attivo (o fallback strutturato)."""
+    cfg = get_settings()
+    raw_target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
+    privacy = llm_providers.enforce_local_only_target(
+        raw_target,
+        cfg,
+        llama_manager,
+        require_local_only=bool(req.local_only),
+    )
+    target = privacy["target"]
+    base_fallback = personas_mod.fallback_improve_prompt(
+        name=req.name,
+        description=req.description,
+        raw_prompt=req.raw_prompt,
+        domain=req.domain,
+        local_only=req.local_only,
+    )
+    if privacy["blocked"] or not target.get("configured"):
+        return {
+            "improved_prompt": base_fallback,
+            "source": "template",
+            "notice": privacy.get("notice") or "Modello LLM offline: usato schema strutturato.",
+        }
+
+    if target["is_local_llama"] and not llama_manager.check_health():
+        return {
+            "improved_prompt": base_fallback,
+            "source": "template",
+            "notice": "Motore locale non avviato: usato schema strutturato.",
+        }
+
+    meta_system = (
+        "Sei un esperto prompt engineer per assistenti AI personali. "
+        "Trasforma le note grezze dell'utente in un system prompt chiaro, ordinato ed efficace in italiano.\n"
+        "Regole:\n"
+        "- Mantieni esattamente l'intento, il dominio e i vincoli indicati dall'utente senza inventare capacità false.\n"
+        "- Includi 3-5 regole operative concise (es. fedelta' ai ricordi/documenti, non inventare dati mancanti, formato risposta).\n"
+        "- Restituisci SOLO il testo del prompt migliorato, senza preamboli o virgolette."
+    )
+    user_brief = (
+        f"Nome agente: {req.name}\n"
+        f"Dominio: {req.domain} | Privacy solo locale: {'SI' if req.local_only else 'NO'}\n"
+        f"Descrizione breve: {req.description or '(non specificata)'}\n"
+        f"Bozza / istruzioni utente:\n{req.raw_prompt or '(vuoto — genera un ottimo prompt iniziale dal ruolo e dalla descrizione)'}"
+    )
+    try:
+        payload: Dict[str, Any] = {
+            "model": target["model_id"],
+            "messages": [
+                {"role": "system", "content": meta_system},
+                {"role": "user", "content": user_brief},
+            ],
+            "temperature": 0.4,
+            "max_tokens": 900,
+        }
+        if target["is_local_llama"] or target["provider"] == "strata":
+            payload["chat_template_kwargs"] = {"preserve_thinking": False}
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            resp = await client.post(
+                f"{target['v1_url']}/chat/completions",
+                json=payload,
+                headers=target.get("headers") or {},
+            )
+        if resp.status_code == 200:
+            raw_out = str(resp.json()["choices"][0]["message"].get("content") or "")
+            cleaned = re.sub(r"<think>.*?</think>", "", raw_out, flags=re.DOTALL).strip()
+            if len(cleaned) >= 20:
+                return {"improved_prompt": cleaned, "source": "llm", "model": target["model_id"]}
+    except Exception:
+        pass
+    return {"improved_prompt": base_fallback, "source": "template"}
 
 
 @router.get("/api/licensing/status")

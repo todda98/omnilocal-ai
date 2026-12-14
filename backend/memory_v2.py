@@ -452,8 +452,6 @@ def ensure_memory_v2_schema(conn: sqlite3.Connection) -> Dict[str, Any]:
                 ON memory_items(content_hash);
             CREATE INDEX IF NOT EXISTS idx_memory_v2_subject
                 ON memory_items(subject, status);
-            CREATE INDEX IF NOT EXISTS idx_memory_v2_owner_domain
-                ON memory_items(owner_id, domain, status);
 
             CREATE TABLE IF NOT EXISTS memory_events (
                 id INTEGER PRIMARY KEY,

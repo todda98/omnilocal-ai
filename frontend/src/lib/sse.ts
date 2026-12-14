@@ -1,7 +1,8 @@
-import type { MessageTelemetry, PlanStepItem } from '../types';
+import type { AgentMeta, MessageTelemetry, PlanStepItem } from '../types';
 
 export type ChatSseEvent =
   | { type: 'status'; message?: string }
+  | { type: 'agent_handoff'; agent_meta?: AgentMeta }
   | { type: 'tool_progress'; name?: string; delta_chars?: number; total_chars?: number }
   | { type: 'plan_steps'; steps?: PlanStepItem[] }
   | { type: 'tool_call'; id: string; step?: number; name: string; arguments?: Record<string, any> }
@@ -18,6 +19,7 @@ export type ChatSseEvent =
       tool_events?: any[];
       telemetry?: MessageTelemetry;
       model?: string;
+      agent_meta?: AgentMeta;
     };
 
 /**

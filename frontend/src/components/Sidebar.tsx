@@ -400,7 +400,7 @@ export function Sidebar({
             >
               {lang === 'it' ? 'IT' : 'EN'}
             </button>
-            <span className="text-zinc-400">v2.6.0</span>
+            <span className="text-zinc-400">v2.7.0</span>
           </span>
         </div>
       </aside>
