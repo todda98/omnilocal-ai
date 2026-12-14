@@ -75,6 +75,14 @@ def build_agent_system_prompt(agent: Dict[str, Any], allow_web_search: bool, acc
     base += pc_agent.build_agent_system_addition(
         allow_web_search=allow_web_search, access_level=access_level
     )
+    if allow_web_search:
+        base += (
+            "RICERCA WEB DI DEFAULT: se non sei sicuro di una risposta o ti servono "
+            "informazioni attuali (meteo, notizie, prezzi, classifiche, eventi recenti), "
+            "usa SUBITO web_search o fetch_url prima di rispondere. Non dire mai di non "
+            "avere accesso a internet o alle previsioni: la ricerca web e' disponibile, "
+            "cercala di tua iniziativa quando non sai o hai dubbi.\n"
+        )
     # Elenco degli altri agenti personali: consente consultazioni incrociate (ask_agent).
     try:
         others = [

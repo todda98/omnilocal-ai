@@ -93,13 +93,13 @@ PIPER_VOICES_CATALOG: List[Dict[str, str]] = [
     {"id": "piper:it_IT-riccardo-x_low", "name": "Riccardo · Piper", "label": "Riccardo · Piper Offline (CPU)", "gender": "M", "lang": "it", "engine": "piper", "quality": "offline"},
 ]
 
-# Preset "TARS" (stile robotico da assistente di astronave): NON e' la voce
-# dell'attore del film, ma una voce maschile generica resa piatta/sintetica
-# (Qwen3 con instruct dedicato, poi effetto audio; fallback Edge maschile).
+# Preset "TARS" (stile robotico da assistente di astronave): RIMOSSO dal
+# catalogo su richiesta utente 2026-12-14 (resa audio scarsa: mescolava
+# inglese/italiano e ometteva parole). Il motore di sintesi resta pronto
+# (sintesi TARS + effetto robotico) ma non viene piu' offerto: per ripristinare
+# basta riaggiungere l'entry qui sotto.
 TARS_VOICE_ID = "tars:robot"
-TARS_VOICES_CATALOG: List[Dict[str, str]] = [
-    {"id": TARS_VOICE_ID, "name": "TARS · Robot", "label": "TARS · Stile robotico (Qwen3/Edge)", "gender": "M", "lang": "all", "engine": "tars", "quality": "studio"},
-]
+TARS_VOICES_CATALOG: List[Dict[str, str]] = []
 
 
 def normalize_language_code(lang: Optional[str]) -> str:
