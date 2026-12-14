@@ -335,11 +335,12 @@ def test_voice_style_presets_persistence_and_fx(client, auth):
     r_st = client.get("/api/voice/styles", headers=auth)
     assert r_st.status_code == 200
     preset_ids = {p["id"] for p in r_st.json()["presets"]}
-    assert {"naturale", "tars", "serio", "ironico", "calmo", "energico"}.issubset(preset_ids)
+    assert {"naturale", "neutro", "serio", "ironico", "calmo", "energico"}.issubset(preset_ids)
 
+    # Verifica anche retro-compatibilita' alias 'tars' -> 'neutro'
     vs = voice_engine.normalize_voice_style({"preset": "tars", "humor": 80, "speed": 0.96, "audio_fx": "intercom"})
-    assert vs["preset"] == "tars" and vs["humor"] == 80 and vs["timbre_only"] is True
-    assert "deadpan" in voice_engine.build_qwen3_style_instruct(vs).lower()
+    assert vs["preset"] == "neutro" and vs["humor"] == 80 and vs["timbre_only"] is True
+    assert "neutral" in voice_engine.build_qwen3_style_instruct(vs).lower()
 
     wav = _make_sine_wav_bytes(seconds=1.0)
     fx_wav = voice_engine._apply_voice_style_fx(wav, speed=0.95, audio_fx="intercom")
@@ -353,10 +354,10 @@ def test_voice_style_presets_persistence_and_fx(client, auth):
     )
     assert r_upd.status_code == 200
     saved_vs = r_upd.json()["persona"]["voice_style"]
-    assert saved_vs["preset"] == "tars"
+    assert saved_vs["preset"] == "neutro"
     assert saved_vs["humor"] == 80
     directive = personas_mod.build_voice_style_prompt_directive(r_upd.json()["persona"])
-    assert "TARS" in directive and "80%" in directive
+    assert "NEUTRO" in directive and "80%" in directive
 
     r_rst = client.delete("/api/personas/coach", headers=auth)
     assert r_rst.status_code == 200

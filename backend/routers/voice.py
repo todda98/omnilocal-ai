@@ -158,6 +158,8 @@ async def api_upload_custom_voice(
     start_time: str = "0",
     duration: float = 10.0,
     clean_audio: bool = True,
+    source: str = "upload",
+    instruct: str = "",
 ):
     raw_bytes = await request.body()
     if not raw_bytes or len(raw_bytes) < 256:
@@ -188,11 +190,13 @@ async def api_upload_custom_voice(
         except Exception:
             transcript = ""
 
+    clean_src = "voicedesign" if (source or "").strip().lower() == "voicedesign" else "upload"
     saved = voice_engine.save_custom_voice_wav(
         name,
         wav_bytes,
-        source="upload",
+        source=clean_src,
         ref_text=transcript,
+        instruct=(instruct or "").strip(),
     )
     return {"ok": True, "voice": saved}
 

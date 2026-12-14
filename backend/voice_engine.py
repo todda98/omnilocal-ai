@@ -678,18 +678,18 @@ VOICE_STYLE_PRESETS: Dict[str, Dict[str, Any]] = {
         "temperature": 0.70,
         "qwen3_instruct": "Speak in a natural, calm, balanced conversational tone without exaggerated excitement.",
     },
-    "tars": {
-        "id": "tars",
-        "label": "🤖 TARS (Interstellar)",
-        "description": "Asciutto, imperturbabile, pragmatico e sarcastico al punto giusto",
+    "neutro": {
+        "id": "neutro",
+        "label": "🧊 Neutro / Asciutto",
+        "description": "Tono piatto, pragmatico, controllato e zero entusiasmo",
         "speed": 0.96,
-        "humor": 75,
+        "humor": 50,
         "audio_fx": "intercom",
         "timbre_only": True,
         "temperature": 0.50,
         "qwen3_instruct": (
-            "Speak in a deep, calm, deadpan, monotone matter-of-fact robotic voice, "
-            "steady flat cadence, zero excitement, crisp dry articulation."
+            "Speak in a deep, calm, flat, neutral matter-of-fact voice, "
+            "steady even cadence, zero excitement, crisp dry articulation."
         ),
     },
     "serio": {
@@ -766,6 +766,8 @@ def normalize_voice_style(raw: Any) -> Dict[str, Any]:
                 data = {"preset": raw.strip().lower()}
 
     preset_id = str(data.get("preset") or "naturale").strip().lower()
+    if preset_id == "tars":
+        preset_id = "neutro"
     if preset_id not in VOICE_STYLE_PRESETS:
         preset_id = "naturale"
     base = VOICE_STYLE_PRESETS[preset_id]
@@ -817,7 +819,7 @@ def build_qwen3_style_instruct(voice_style: Any) -> str:
     base_txt = VOICE_STYLE_PRESETS[cfg["preset"]]["qwen3_instruct"]
     if cfg["humor"] >= 65 and cfg["preset"] not in ("ironico",):
         return f"{base_txt} Add dry understated sarcastic wit."
-    if cfg["humor"] == 0 and cfg["preset"] in ("tars", "serio"):
+    if cfg["humor"] == 0 and cfg["preset"] in ("neutro", "serio"):
         return f"{base_txt} Maximum seriousness, zero humor."
     return base_txt
 
@@ -828,7 +830,7 @@ def _apply_voice_style_fx(
     speed: float = 1.0,
     audio_fx: str = "none",
 ) -> bytes:
-    """Applica velocita', pitch shift lieve ed effetti EQ/TARS normalizzati via FFmpeg."""
+    """Applica velocita', pitch shift lieve ed effetti EQ/interfono normalizzati via FFmpeg."""
     if not wav_bytes or len(wav_bytes) < 64:
         return wav_bytes
     spd = max(0.75, min(1.30, float(speed or 1.0)))
@@ -850,7 +852,7 @@ def _apply_voice_style_fx(
         filters.append(f"asetrate=24000*{pitch:.3f},aresample=24000,atempo={comp_atempo:.3f}")
         filters.append("equalizer=f=160:width_type=o:width=1.4:g=4.0,equalizer=f=3200:width_type=o:width=1.2:g=-4.0,loudnorm=I=-16:TP=-1.5:LRA=9")
     elif fx == "intercom":
-        # Pitch leggermente piu' profondo (-1.0 semitoni) + interfono astronave TARS + normalizzazione forte
+        # Pitch leggermente piu' profondo (-1.0 semitoni) + effetto interfono pulito + normalizzazione forte
         pitch = 0.94
         comp_atempo = min(1.5, spd / pitch)
         filters.append(f"asetrate=24000*{pitch:.3f},aresample=24000,atempo={comp_atempo:.3f}")

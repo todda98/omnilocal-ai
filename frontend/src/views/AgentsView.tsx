@@ -55,10 +55,10 @@ const VOICE_STYLE_PRESETS: Array<{
     defaults: { preset: 'naturale', humor: 20, speed: 1.0, audio_fx: 'none', timbre_only: false, temperature: 0.7, custom_instruct: '' },
   },
   {
-    id: 'tars',
-    label: '🤖 TARS (Interstellar)',
-    desc: 'Asciutto, pragmatico, humor secco',
-    defaults: { preset: 'tars', humor: 75, speed: 0.96, audio_fx: 'intercom', timbre_only: true, temperature: 0.5, custom_instruct: '' },
+    id: 'neutro',
+    label: '🧊 Neutro / Asciutto',
+    desc: 'Tono piatto, pragmatico e diretto',
+    defaults: { preset: 'neutro', humor: 50, speed: 0.96, audio_fx: 'intercom', timbre_only: true, temperature: 0.5, custom_instruct: '' },
   },
   {
     id: 'serio',
@@ -86,10 +86,14 @@ const VOICE_STYLE_PRESETS: Array<{
   },
 ];
 
-const normalizeUiVoiceStyle = (vs?: Partial<VoiceStyleConfig> | null): VoiceStyleConfig => ({
-  ...DEFAULT_VOICE_STYLE,
-  ...(vs || {}),
-});
+const normalizeUiVoiceStyle = (vs?: Partial<VoiceStyleConfig> | null): VoiceStyleConfig => {
+  const merged = {
+    ...DEFAULT_VOICE_STYLE,
+    ...(vs || {}),
+  };
+  if (merged.preset === 'tars') merged.preset = 'neutro';
+  return merged;
+};
 
 const DAY_LABELS = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 
@@ -232,6 +236,8 @@ export function AgentsView({
   const [vdVoiceName, setVdVoiceName] = useState('');
   const [vdBusy, setVdBusy] = useState(false);
   const [vdPreviewUrl, setVdPreviewUrl] = useState('');
+  const [vdLastBlob, setVdLastBlob] = useState<Blob | null>(null);
+  const [vdLastMeta, setVdLastMeta] = useState<{ instruct: string; text: string } | null>(null);
   const [cloneName, setCloneName] = useState('');
   const [cloneMode, setCloneMode] = useState<'youtube' | 'file'>('youtube');
   const [cloneUrl, setCloneUrl] = useState('');
@@ -328,20 +334,83 @@ export function AgentsView({
     }
   };
 
+  const persistAssignedVoiceToPersona = async (voiceId: string) => {
+    if (!editingPersona || !voiceId) return;
+    try {
+      const pRes = await fetch(getApi(`/api/personas/${encodeURIComponent(editingPersona.id)}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice: voiceId }),
+      });
+      if (pRes.ok) {
+        const pData = await pRes.json().catch(() => null);
+        if (Array.isArray(pData?.personas)) {
+          setLocalPersonas(pData.personas);
+        }
+        if (pData?.persona) {
+          setEditingPersona(pData.persona);
+        }
+        onRefreshPersonas?.();
+      }
+    } catch {
+      // L'utente può comunque premere Salva profilo manualmente
+    }
+  };
+
   const handleVoiceDesignGenerate = async (saveNow: boolean) => {
-    if (vdBusy || !vdInstruct.trim() || !vdSampleText.trim()) return;
+    const cleanInstruct = vdInstruct.trim();
+    const cleanText = vdSampleText.trim();
+    if (vdBusy || !cleanInstruct || !cleanText) return;
     unlockSharedAudioSync();
     setVdBusy(true);
-    setImproveNotice('Generazione VoiceDesign (1.7B) in corso (~10-20s)...');
+    const chosenSaveName = vdVoiceName.trim() || personaForm.label || 'VoiceDesign';
+    const canReusePreview =
+      saveNow &&
+      vdLastBlob &&
+      vdLastMeta &&
+      vdLastMeta.instruct === cleanInstruct &&
+      vdLastMeta.text === cleanText;
+
+    setImproveNotice(
+      canReusePreview
+        ? `Salvataggio voce "${chosenSaveName}" in corso...`
+        : 'Generazione VoiceDesign (1.7B) in corso (~10-20s)...',
+    );
     try {
+      if (canReusePreview && vdLastBlob) {
+        const buf = await vdLastBlob.arrayBuffer();
+        const qs = new URLSearchParams({
+          name: chosenSaveName,
+          ref_text: cleanText,
+          source: 'voicedesign',
+          instruct: cleanInstruct,
+          clean_audio: 'false',
+          duration: '15',
+        });
+        const res = await fetch(getApi(`/api/voice/custom-voices?${qs.toString()}`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'audio/wav' },
+          body: buf,
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.voice?.id) {
+          throw new Error(data?.detail || `HTTP ${res.status}`);
+        }
+        await fetchVoices();
+        setPersonaForm(prev => ({ ...prev, voice: data.voice.id }));
+        await persistAssignedVoiceToPersona(data.voice.id);
+        setImproveNotice(`Voce "${data.voice.name}" salvata e assegnata all'agente!`);
+        return;
+      }
+
       const res = await fetch(getApi('/api/voice/qwen3/design'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          instruct: vdInstruct.trim(),
-          text: vdSampleText.trim(),
+          instruct: cleanInstruct,
+          text: cleanText,
           language: 'it',
-          save_name: saveNow ? (vdVoiceName.trim() || personaForm.label || 'VoiceDesign') : '',
+          save_name: saveNow ? chosenSaveName : '',
         }),
       });
       const data = await res.json().catch(() => null);
@@ -352,17 +421,20 @@ export function AgentsView({
       const arr = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
       const blob = new Blob([arr], { type: 'audio/wav' });
+      setVdLastBlob(blob);
+      setVdLastMeta({ instruct: cleanInstruct, text: cleanText });
       stopPreviewAudio();
       if (vdPreviewUrl) URL.revokeObjectURL(vdPreviewUrl);
       const url = URL.createObjectURL(blob);
       setVdPreviewUrl(url);
       if (!saveNow) {
-        setImproveNotice('Anteprima VoiceDesign generata! Se ti piace, premi "Salva & Assegna".');
+        setImproveNotice('Anteprima generata! Se ti piace, premi "Salva & Assegna all\'agente".');
       }
       if (saveNow && data.saved_voice?.id) {
         await fetchVoices();
         setPersonaForm(prev => ({ ...prev, voice: data.saved_voice.id }));
-        setImproveNotice(`Voce "${data.saved_voice.name}" creata e selezionata — ricorda di salvare il profilo!`);
+        await persistAssignedVoiceToPersona(data.saved_voice.id);
+        setImproveNotice(`Voce "${data.saved_voice.name}" salvata e assegnata all'agente!`);
       }
     } catch (e: any) {
       setImproveNotice(e?.message || 'Errore VoiceDesign Qwen3-TTS.');
@@ -421,6 +493,7 @@ export function AgentsView({
 
       await fetchVoices();
       setPersonaForm(prev => ({ ...prev, voice: data.voice.id }));
+      await persistAssignedVoiceToPersona(data.voice.id);
       if (!cloneRefText.trim() && data.voice.ref_text) {
         setCloneRefText(String(data.voice.ref_text));
       }
@@ -437,7 +510,7 @@ export function AgentsView({
       }
 
       const clipTitle = data?.clip_meta?.title ? ` da "${String(data.clip_meta.title).slice(0, 42)}"` : '';
-      setImproveNotice(`Campione "${data.voice.name}" estratto${clipTitle} e assegnato — ascolta la clip e salva il profilo!`);
+      setImproveNotice(`Campione "${data.voice.name}" estratto${clipTitle}, salvato e assegnato all'agente!`);
     } catch (e: any) {
       setImproveNotice(e?.message || 'Errore estrazione o clonazione voce.');
     } finally {
@@ -1176,7 +1249,7 @@ export function AgentsView({
                   ))}
                 </select>
                 <p className="text-[11px] text-zinc-400 mt-1">
-                  Voce usata quando ascolti i messaggi di questo agente nella chat. “TARS · Robot” è lo stile robotico piatto.
+                  Voce usata quando ascolti i messaggi di questo agente nella chat.
                 </p>
               </div>
             </div>
@@ -1389,12 +1462,12 @@ export function AgentsView({
                   type="button"
                   onClick={() =>
                     setTestSampleText(
-                      'Ciao Matteo. Impostazione umorismo al settantacinque per cento. Possiamo evitare le esplosioni oggi?',
+                      'Ciao Matteo. Tutti i sistemi sono stabili e pronti per lavorare.',
                     )
                   }
                   className="text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
                 >
-                  Frase esempio TARS
+                  Frase esempio neutra
                 </button>
               </div>
               <div className="flex items-center gap-2">
@@ -1420,7 +1493,7 @@ export function AgentsView({
             <div className="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <span className="text-xs font-semibold text-zinc-900">Filtri Stile &amp; Carattere (stile TARS)</span>
+                  <span className="text-xs font-semibold text-zinc-900">Filtri Stile &amp; Carattere</span>
                   <p className="text-[11px] text-zinc-500">
                     Regola tono delle risposte, ironia, velocità ed energia della voce (anche sulle voci clonate da YouTube).
                   </p>
@@ -1513,7 +1586,7 @@ export function AgentsView({
                   >
                     <option value="none">Naturale (nessun filtro)</option>
                     <option value="warm">Caldo / Serio (bassi più pieni)</option>
-                    <option value="intercom">Intercom TARS (astronave)</option>
+                    <option value="intercom">Interfono / Sintetico</option>
                     <option value="crisp">Brillante / Coach</option>
                   </select>
                 </div>
@@ -1597,7 +1670,7 @@ export function AgentsView({
                       </label>
                       <input
                         value={vdInstruct}
-                        onChange={e => setVdInstruct(e.target.value)}
+                        onChange={e => { setVdInstruct(e.target.value); setVdLastBlob(null); }}
                         placeholder="Es. Deep resonant baritone male voice, energetic athletic coach, clear warm studio tone"
                         className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
                       />
@@ -1607,7 +1680,7 @@ export function AgentsView({
                         <label className="block text-[11px] font-medium text-zinc-700 mb-1">Frase campione</label>
                         <input
                           value={vdSampleText}
-                          onChange={e => setVdSampleText(e.target.value)}
+                          onChange={e => { setVdSampleText(e.target.value); setVdLastBlob(null); }}
                           className="w-full px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs"
                         />
                       </div>

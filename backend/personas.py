@@ -242,7 +242,7 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
 
 
 def build_voice_style_prompt_directive(profile: Dict[str, Any]) -> str:
-    """Direttiva di regia testuale coerente con i filtri TARS/tono scelti per l'agente."""
+    """Direttiva di regia testuale coerente con i filtri tono/carattere scelti per l'agente."""
     raw_vs = (profile or {}).get("voice_style")
     if not raw_vs:
         return ""
@@ -252,14 +252,14 @@ def build_voice_style_prompt_directive(profile: Dict[str, Any]) -> str:
     humor = vs["humor"]
     if preset == "naturale" and humor < 45:
         return ""
-    if preset == "tars":
+    if preset in ("neutro", "tars"):
         humor_line = (
-            "Inserisci battute sarcastiche asciutte e impassibili (deadpan) al momento giusto."
+            "Inserisci sottili battute di ironia asciutta e pacata quando pertinente."
             if humor >= 45
-            else "Mantieni serieta' operativa assoluta senza battute."
+            else "Mantieni neutralita' e serieta' operativa assoluta."
         )
         return (
-            f"[REGIA CARATTERE & TONO VOCALE — STILE TARS (INTERSTELLAR), UMORISMO {humor}%]: "
+            f"[REGIA CARATTERE & TONO VOCALE — NEUTRO / ASCIUTTO, UMORISMO {humor}%]: "
             f"Rispondi in modo diretto, pragmatico, asciutto e sintetico. Zero entusiasmo finto, "
             f"evita punti esclamativi ed emoji. {humor_line}"
         )

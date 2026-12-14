@@ -79,7 +79,7 @@ export interface MessageTelemetry {
 }
 
 export interface VoiceStyleConfig {
-  preset: 'naturale' | 'tars' | 'serio' | 'ironico' | 'calmo' | 'energico' | string;
+  preset: 'naturale' | 'neutro' | 'serio' | 'ironico' | 'calmo' | 'energico' | string;
   humor: number;
   speed: number;
   audio_fx: 'none' | 'warm' | 'intercom' | 'crisp' | string;
