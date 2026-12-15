@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Eye,
@@ -78,16 +78,22 @@ export function VoiceManagerModal({
     }
   }, [getApi]);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
     if (open) {
+      wasOpenRef.current = true;
       setNotice('');
       void loadVoices();
-    } else {
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
       stopPreviewAudio();
     }
   }, [open, loadVoices]);
 
-  useEffect(() => () => stopPreviewAudio(), []);
+  useEffect(() => () => {
+    if (wasOpenRef.current) stopPreviewAudio();
+  }, []);
 
   if (!open) return null;
 

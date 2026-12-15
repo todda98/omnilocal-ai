@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { GlobalSettings } from '../types';
 import { getServerBaseUrl, makeGetApi } from '../lib/server';
 
@@ -49,7 +49,7 @@ export function useSettings() {
     }
   });
 
-  const getApi = makeGetApi(serverUrl);
+  const getApi = useMemo(() => makeGetApi(serverUrl), [serverUrl]);
 
   const refreshPhoneAccess = () => {
     try {
