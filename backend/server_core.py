@@ -85,6 +85,8 @@ def get_gpu_status() -> Dict[str, Any]:
         "temp_c": int(tel.get("temperature_c") or 0),
         "utilization_pct": int(tel.get("gpu_util_percent") or 0),
         "backend": tel.get("backend", "cpu"),
+        "compute_cap": str(tel.get("compute_cap") or ""),
+        "vram_warning": str(tel.get("vram_warning") or ""),
     }
 
 def _sanitize_settings_for_client(raw: Dict[str, Any]) -> Dict[str, Any]:

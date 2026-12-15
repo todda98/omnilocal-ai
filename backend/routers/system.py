@@ -115,6 +115,10 @@ class SettingsUpdateRequest(BaseModel):
     loop_max_corrections: int = 2
     smart_router: str = "off"   # Fase 5.1: "on" = instrada ogni richiesta al modello piu' adatto
     persona: str = "default"    # Fase 5.5: prompt di ruolo (vedi backend/personas.py)
+    llama_flash_attn: str = "auto"
+    llama_kv_cache: str = "auto"
+    llama_ple_mtp: str = "auto"
+    llama_extra_args: str = ""
 
 @router.get("/api/status")
 async def get_status():
@@ -413,11 +417,23 @@ async def api_save_settings(req: SettingsUpdateRequest):
         payload["strata_api_key"] = prev.get("strata_api_key", "")
     save_settings(payload)
     new_ctx = int(req.context_window or 51200)
+    llama_flags_changed = any(
+        str(prev.get(k, d) or d).strip() != str(payload.get(k, d) or d).strip()
+        for k, d in (
+            ("llama_flash_attn", "auto"),
+            ("llama_kv_cache", "auto"),
+            ("llama_ple_mtp", "auto"),
+            ("llama_extra_args", ""),
+        )
+    )
+    ctx_changed = (
+        llama_manager.current_model_info
+        and abs(int(llama_manager.current_model_info.get("ctx_size") or 0) - new_ctx) > 256
+    )
     if (
         (req.llm_provider or "local") == "local"
-        and new_ctx != prev_ctx
         and llama_manager.current_model_info
-        and abs(int(llama_manager.current_model_info.get("ctx_size") or 0) - new_ctx) > 256
+        and (ctx_changed or llama_flags_changed)
     ):
         cur_path = llama_manager.current_model_info.get("path")
         cur_mmproj = llama_manager.current_model_info.get("mmproj")
@@ -451,20 +467,35 @@ class ProviderSelectRequest(BaseModel):
     unload_gpu: bool = False
 
 
+def _active_llama_port() -> int:
+    proc = getattr(llama_manager, "proc", None)
+    if proc is not None and proc.poll() is None:
+        return int(getattr(llama_manager, "port", 0) or 0)
+    return 0
+
+
 @router.get("/api/providers/status")
 async def api_providers_status():
     cfg = get_settings()
     strata_raw = llm_providers.detect_strata_instances()
     strata_safe = [{k: v for k, v in inst.items() if k != "api_key"} for inst in strata_raw]
+    local_engines = await llm_providers.detect_local_llm_servers(active_llama_port=_active_llama_port())
     target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
     return {
         "presets": llm_providers.API_PROVIDER_PRESETS,
         "strata_instances": strata_safe,
+        "local_engines": local_engines,
         "active_provider": target["provider"],
         "active_label": target["label"],
         "autoload_on_startup": cfg.get("autoload_on_startup", "off"),
         "settings": _sanitize_settings_for_client(cfg),
     }
+
+
+@router.get("/api/providers/discover")
+async def api_providers_discover():
+    engines = await llm_providers.detect_local_llm_servers(active_llama_port=_active_llama_port())
+    return {"local_engines": engines}
 
 
 @router.post("/api/providers/test")

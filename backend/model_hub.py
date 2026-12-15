@@ -65,14 +65,23 @@ def _pick_best_gguf_file(siblings: List[Dict[str, Any]], repo_id: str) -> Option
         for s in (siblings or [])
         if str(s.get("rfilename") or "").lower().endswith(".gguf")
     ]
-    # Filtra via mmproj, imatrix e shard multipli se esiste un file singolo
-    singles = [
+    # Filtra via mmproj, imatrix, lora/ngram ausiliari e shard secondari
+    primary_pool = [
         f for f in gguf_files
         if "mmproj" not in f.lower()
         and "imatrix" not in f.lower()
-        and not re.search(r"-\d{5}-of-\d{5}\.gguf$", f.lower())
+        and "repair-lora" not in f.lower()
+        and "-ngram-" not in f.lower()
     ]
-    pool = singles or [f for f in gguf_files if "mmproj" not in f.lower()]
+    singles = [
+        f for f in primary_pool
+        if not re.search(r"-\d{5}-of-\d{5}\.gguf$", f.lower())
+    ]
+    first_shards = [
+        f for f in primary_pool
+        if re.search(r"-00001-of-\d{5}\.gguf$", f.lower())
+    ]
+    pool = singles or first_shards or primary_pool or [f for f in gguf_files if "mmproj" not in f.lower()]
     if not pool:
         return None
     for q in _PREFERRED_GGUF_QUANTS:

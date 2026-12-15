@@ -92,6 +92,7 @@ export default function App() {
     slashCommands,
     providerPresets,
     strataInstances,
+    localEngines,
     apiKeyDraft,
     setApiKeyDraft,
     apiShowKey,
@@ -787,6 +788,7 @@ export default function App() {
             phoneFullAccess={phoneFullAccess}
             setPhoneFullAccess={setPhoneFullAccess}
             strataInstances={strataInstances}
+            localEngines={localEngines}
             providerPresets={providerPresets}
             apiKeyDraft={apiKeyDraft}
             setApiKeyDraft={setApiKeyDraft}

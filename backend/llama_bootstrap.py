@@ -5,6 +5,7 @@ nella cartella locale ./bin/ al primo avvio, eliminando la necessità di install
 """
 
 import os
+import re
 import sys
 import stat
 import time
@@ -388,6 +389,23 @@ LLM_GGUF_CATALOG: List[Dict[str, Any]] = [
         "badge": "Flagship Alta Qualità (16+ GB VRAM)",
         "recommended": False,
     },
+    {
+        "id": "atomicchat-qwen4-35b-iq4-xs",
+        "name": "Qwen 4 35B-A3B Uncensored (AD-IQ4_XS + Vision)",
+        "repo_id": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+        "revision": "v6",
+        "subdir": "Qwen4-35B-A3B-Uncensored-v6",
+        "filename": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+        "extra_files": [
+            "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf",
+            "mmproj-Qwen4-35B-A3B-BF16.gguf",
+            "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
+        ],
+        "size_gb": 33.9,
+        "min_vram_gb": 24,
+        "badge": "32GB VRAM / V100 PLE + Repair-LoRA + Vision",
+        "recommended": False,
+    },
 ]
 
 _gguf_dl_lock = threading.Lock()
@@ -422,13 +440,33 @@ def get_gguf_catalog_with_status() -> List[Dict[str, Any]]:
     return out
 
 
+def _expand_gguf_download_files(target: Dict[str, Any]) -> List[str]:
+    """Restituisce l'elenco ordinato di file GGUF da scaricare (primario + shard fratelli + extra)."""
+    primary = os.path.basename(str(target.get("filename") or "").strip())
+    files: List[str] = [primary] if primary else []
+    m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", primary, flags=re.IGNORECASE)
+    if m:
+        prefix, _, total_s = m.groups()
+        total = int(total_s)
+        if 2 <= total <= 16:
+            for idx in range(1, total + 1):
+                shard_name = f"{prefix}-{idx:05d}-of-{total:05d}.gguf"
+                if shard_name not in files:
+                    files.append(shard_name)
+    for extra in target.get("extra_files") or []:
+        ex_name = os.path.basename(str(extra or "").strip())
+        if ex_name and ex_name not in files:
+            files.append(ex_name)
+    return files
+
+
 def download_gguf_model(
     model_id: str,
     repo_id: Optional[str] = None,
     filename: Optional[str] = None,
     size_gb: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Scarica un modello GGUF da catalogo starter o da qualsiasi repo Hugging Face in ./models/llm/."""
+    """Scarica un modello GGUF (anche multi-shard / companion PLE / mmproj) in ./models/llm/."""
     global _gguf_dl_state
     target = next((m for m in LLM_GGUF_CATALOG if m["id"] == model_id), None)
     if not target:
@@ -449,16 +487,22 @@ def download_gguf_model(
         if _gguf_dl_state.get("status") == "downloading":
             return {"success": False, "error": "Un altro download GGUF è già in corso.", "state": dict(_gguf_dl_state)}
 
-        dest_dir = PROJECT_ROOT / "models" / "llm"
+        subdir = os.path.basename(str(target.get("subdir") or "").strip())
+        dest_dir = (PROJECT_ROOT / "models" / "llm" / subdir) if subdir else (PROJECT_ROOT / "models" / "llm")
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest_file = dest_dir / target["filename"]
-        part_file = dest_dir / f"{target['filename']}.part"
+        files_to_download = _expand_gguf_download_files(target)
+        dest_file = dest_dir / files_to_download[0]
+        revision = str(target.get("revision") or "main").strip() or "main"
 
-        if dest_file.is_file() and dest_file.stat().st_size > 10 * 1024 * 1024:
+        missing_files = [
+            fn for fn in files_to_download
+            if not ((dest_dir / fn).is_file() and (dest_dir / fn).stat().st_size > 1024 * 1024)
+        ]
+        if not missing_files:
             _gguf_dl_state.update({
                 "status": "done",
                 "model_id": model_id,
-                "filename": target["filename"],
+                "filename": files_to_download[0],
                 "progress_pct": 100,
                 "message": f"{target['name']} già presente su disco.",
                 "error": None,
@@ -466,52 +510,93 @@ def download_gguf_model(
             })
             return {"success": True, "state": dict(_gguf_dl_state)}
 
-        url = f"https://huggingface.co/{target['repo_id']}/resolve/main/{target['filename']}"
+        estimated_total_mb = round(float(target["size_gb"]) * 1024, 1)
         _gguf_dl_state.update({
             "status": "downloading",
             "model_id": model_id,
-            "filename": target["filename"],
+            "filename": files_to_download[0],
             "progress_pct": 1,
             "downloaded_mb": 0.0,
-            "total_mb": round(target["size_gb"] * 1024, 1),
-            "message": f"Avvio download {target['name']}...",
+            "total_mb": estimated_total_mb,
+            "message": f"Avvio download {target['name']} ({len(files_to_download)} file)...",
             "error": None,
             "dest_path": None,
         })
 
+        active_part: Optional[Path] = None
         try:
             headers = {"User-Agent": "OmniLocal-AI/2.0"}
-            with httpx.Client(timeout=httpx.Timeout(30.0, read=120.0), follow_redirects=True) as client:
-                with client.stream("GET", url, headers=headers) as stream:
-                    stream.raise_for_status()
-                    total_bytes = int(stream.headers.get("content-length") or int(target["size_gb"] * (1024 ** 3)))
-                    total_mb = round(total_bytes / (1024 * 1024), 1)
-                    dl_bytes = 0
-                    sha = hashlib.sha256()
-                    with open(part_file, "wb") as f:
-                        for chunk in stream.iter_bytes(chunk_size=1024 * 1024):
-                            if not chunk:
-                                continue
-                            f.write(chunk)
-                            sha.update(chunk)
-                            dl_bytes += len(chunk)
-                            pct = min(99, max(1, int((dl_bytes / max(total_bytes, 1)) * 100)))
-                            dl_mb = round(dl_bytes / (1024 * 1024), 1)
-                            _gguf_dl_state.update({
-                                "downloaded_mb": dl_mb,
-                                "total_mb": total_mb,
-                                "progress_pct": pct,
-                                "message": f"Download {target['name']}: {dl_mb}/{total_mb} MB ({pct}%)",
-                            })
-            # Spec Fase 1.4: verifica integrita SHA-256 (se il catalogo dichiara un digest)
-            computed_hex = sha.hexdigest()
-            if not verify_asset_digest(computed_hex, str(target.get("sha256") or "")):
-                raise RuntimeError(
-                    f"Digest SHA-256 non corrispondente per {target['filename']}: "
-                    "file scaricato corrotto o manomesso, download annullato."
-                )
-            _gguf_dl_state["sha256"] = computed_hex
-            part_file.replace(dest_file)
+            completed_bytes = 0
+            primary_sha = ""
+            with httpx.Client(timeout=httpx.Timeout(30.0, read=180.0), follow_redirects=True) as client:
+                # Calcola dimensione reale complessiva via HEAD quando disponibile
+                file_sizes: Dict[str, int] = {}
+                for fn in files_to_download:
+                    fdest = dest_dir / fn
+                    if fdest.is_file() and fdest.stat().st_size > 1024 * 1024:
+                        sz = int(fdest.stat().st_size)
+                        file_sizes[fn] = sz
+                        completed_bytes += sz
+                    else:
+                        try:
+                            hr = client.head(
+                                f"https://huggingface.co/{target['repo_id']}/resolve/{revision}/{fn}",
+                                headers=headers,
+                            )
+                            file_sizes[fn] = int(hr.headers.get("content-length") or 0)
+                        except Exception:
+                            file_sizes[fn] = 0
+                total_bytes = sum(file_sizes.values()) or int(float(target["size_gb"]) * (1024 ** 3))
+                total_mb = round(total_bytes / (1024 * 1024), 1)
+
+                for idx, fn in enumerate(files_to_download, start=1):
+                    fdest = dest_dir / fn
+                    if fdest.is_file() and fdest.stat().st_size > 1024 * 1024:
+                        continue
+                    part_file = dest_dir / f"{fn}.part"
+                    active_part = part_file
+                    url = f"https://huggingface.co/{target['repo_id']}/resolve/{revision}/{fn}"
+                    with client.stream("GET", url, headers=headers) as stream:
+                        stream.raise_for_status()
+                        if not file_sizes.get(fn):
+                            clen = int(stream.headers.get("content-length") or 0)
+                            if clen > 0:
+                                file_sizes[fn] = clen
+                                total_bytes = max(total_bytes, sum(file_sizes.values()))
+                                total_mb = round(total_bytes / (1024 * 1024), 1)
+                        sha = hashlib.sha256()
+                        file_bytes = 0
+                        with open(part_file, "wb") as f:
+                            for chunk in stream.iter_bytes(chunk_size=1024 * 1024):
+                                if not chunk:
+                                    continue
+                                f.write(chunk)
+                                sha.update(chunk)
+                                file_bytes += len(chunk)
+                                cur_total_dl = completed_bytes + file_bytes
+                                pct = min(99, max(1, int((cur_total_dl / max(total_bytes, 1)) * 100)))
+                                dl_mb = round(cur_total_dl / (1024 * 1024), 1)
+                                prefix_lbl = f"[{idx}/{len(files_to_download)}] " if len(files_to_download) > 1 else ""
+                                _gguf_dl_state.update({
+                                    "downloaded_mb": dl_mb,
+                                    "total_mb": total_mb,
+                                    "progress_pct": pct,
+                                    "message": f"{prefix_lbl}{fn}: {dl_mb}/{total_mb} MB ({pct}%)",
+                                })
+                        computed_hex = sha.hexdigest()
+                        if idx == 1:
+                            if not verify_asset_digest(computed_hex, str(target.get("sha256") or "")):
+                                raise RuntimeError(
+                                    f"Digest SHA-256 non corrispondente per {fn}: "
+                                    "file scaricato corrotto o manomesso, download annullato."
+                                )
+                            primary_sha = computed_hex
+                        part_file.replace(fdest)
+                        active_part = None
+                        completed_bytes += file_bytes
+
+            if primary_sha:
+                _gguf_dl_state["sha256"] = primary_sha
             _gguf_dl_state.update({
                 "status": "done",
                 "progress_pct": 100,
@@ -521,9 +606,9 @@ def download_gguf_model(
             })
             return {"success": True, "state": dict(_gguf_dl_state)}
         except Exception as e:
-            if part_file.is_file():
+            if active_part and active_part.is_file():
                 try:
-                    part_file.unlink()
+                    active_part.unlink()
                 except Exception:
                     pass
             _gguf_dl_state.update({

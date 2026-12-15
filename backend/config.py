@@ -5,6 +5,7 @@ senza dipendenze fisse o percorsi hardcoded legati a un singolo utente o vendor.
 """
 
 import os
+import re
 import sys
 import json
 import secrets
@@ -275,7 +276,10 @@ def scan_discovered_models() -> Dict[str, Any]:
                         "is_flux": "flux" in fn_l,
                     })
                     continue
-                if any(k in fn_l for k in ("dflash", "dspark")) or "engram" in fn_l or "engram" in parts_l:
+                if any(k in fn_l for k in ("dflash", "dspark", "repair-lora", "-lora.gguf", "ngram")) or "engram" in fn_l or "engram" in parts_l:
+                    continue
+                shard_m = re.search(r"-(\d{5})-of-\d{5}\.gguf$", fn_l)
+                if shard_m and shard_m.group(1) != "00001":
                     continue
 
                 llm_models.append({

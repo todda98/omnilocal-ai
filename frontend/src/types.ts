@@ -117,11 +117,25 @@ export interface Message {
 export interface GpuStatus {
   available: boolean;
   name: string;
+  compute_cap?: string;
   memory_total_mb: number;
   memory_used_mb: number;
   memory_free_mb: number;
   temp_c: number;
   utilization_pct: number;
+  vram_warning?: string;
+}
+
+export interface LocalEngineItem {
+  id: string;
+  name: string;
+  provider_type: 'strata' | 'api';
+  preset_id: string;
+  base_url: string;
+  port: number;
+  online: boolean;
+  models: string[];
+  note?: string;
 }
 
 export interface StrataInstance {
@@ -245,6 +259,10 @@ export interface GlobalSettings {
   loop_max_corrections?: number;
   smart_router?: 'on' | 'off';
   persona?: string;
+  llama_flash_attn?: 'auto' | 'on' | 'off';
+  llama_kv_cache?: 'auto' | 'f16' | 'q8_0' | 'q4_0';
+  llama_ple_mtp?: 'auto' | 'on' | 'off';
+  llama_extra_args?: string;
 }
 
 export interface MemoryItem {

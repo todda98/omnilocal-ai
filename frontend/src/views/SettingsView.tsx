@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   Camera,
   Check,
   CheckCircle2,
@@ -30,6 +31,7 @@ import type {
   ConversationSummaryItem,
   GlobalSettings,
   ImageModel,
+  LocalEngineItem,
   MemoryItem,
   ModelItem,
   ServerStatus,
@@ -113,6 +115,7 @@ interface SettingsViewProps {
   phoneFullAccess: boolean;
   setPhoneFullAccess: (v: boolean) => void;
   strataInstances: NonNullable<ServerStatus['strata_instances']>;
+  localEngines: LocalEngineItem[];
   providerPresets: Array<{ id: string; name: string; base_url: string; sample_model: string }>;
   apiKeyDraft: string;
   setApiKeyDraft: (v: string) => void;
@@ -124,7 +127,16 @@ interface SettingsViewProps {
   setProviderTestMsg: (msg: string | null) => void;
   onFetchProvidersStatus: () => void;
   onTestProvider: (prov: 'strata' | 'api') => void;
-  onActivateProvider: (prov: 'local' | 'strata' | 'api', opts?: { model_id?: string; unload_gpu?: boolean }) => void;
+  onActivateProvider: (
+    prov: 'local' | 'strata' | 'api',
+    opts?: {
+      model_id?: string;
+      unload_gpu?: boolean;
+      api_provider_preset?: string;
+      api_base_url?: string;
+      strata_url?: string;
+    },
+  ) => void;
   onUnloadGpuAll: () => void;
   availableVoices: Array<{ id: string; name: string; label: string; gender?: string; lang?: string; engine?: string; quality?: string; downloaded?: boolean }>;
   availableLanguages: Array<{ code: string; name: string; native: string; flag: string }>;
@@ -255,6 +267,7 @@ export function SettingsView(props: SettingsViewProps) {
     phoneFullAccess,
     setPhoneFullAccess,
     strataInstances,
+    localEngines,
     providerPresets,
     apiKeyDraft,
     setApiKeyDraft,
@@ -795,6 +808,22 @@ export function SettingsView(props: SettingsViewProps) {
               {models.length} Modelli Disponibili
             </span>
           </div>
+
+          {(gpuTelemetry?.vram_warning || status?.gpu?.vram_warning) && (
+            <div className="flex items-start justify-between gap-3 p-3 rounded-2xl bg-amber-50/90 border border-amber-500/40 text-xs text-amber-900">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{gpuTelemetry?.vram_warning || status?.gpu?.vram_warning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onUnloadGpuAll}
+                className="px-2.5 py-1 rounded-lg bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 text-amber-900 text-[11px] font-semibold shrink-0 cursor-pointer"
+              >
+                Libera VRAM
+              </button>
+            </div>
+          )}
 
           {models.length === 0 ? (
             <div className="p-4 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] text-center space-y-3">
@@ -1366,6 +1395,96 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
 
+          {(gpuTelemetry?.vram_warning || status?.gpu?.vram_warning) && (
+            <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-amber-50/90 border border-amber-500/40 text-[11px] text-amber-900">
+              <div className="flex items-start gap-1.5 min-w-0">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <span>{gpuTelemetry?.vram_warning || status?.gpu?.vram_warning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onUnloadGpuAll}
+                className="px-2 py-0.5 rounded bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 text-amber-900 text-[10px] font-semibold shrink-0 cursor-pointer"
+              >
+                Libera VRAM
+              </button>
+            </div>
+          )}
+
+          {/* PROFILO HARDWARE & OTTIMIZZAZIONI QWEN4 / LLAMA.CPP */}
+          <div className="pt-2 border-t border-[#ECE9E2] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold text-zinc-800">
+                Profilo Hardware &amp; Flag Avvio (universale V100 / RTX / Apple / CPU)
+              </span>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700 border border-[#ECE9E2]">
+                {gpuTelemetry?.compute_cap || status?.gpu?.compute_cap
+                  ? `CUDA sm_${(gpuTelemetry?.compute_cap || status?.gpu?.compute_cap || '').replace('.', '')}`
+                  : (gpuTelemetry?.gpu_name || status?.gpu?.name || 'Auto')}
+                {activeModelInfo?.runtime_profile ? ` • ${activeModelInfo.runtime_profile}` : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="block space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">Flash Attention (-fa)</span>
+                <select
+                  value={settings.llama_flash_attn || 'auto'}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_flash_attn: e.target.value as 'auto' | 'on' | 'off' }))}
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
+                >
+                  <option value="auto">Auto (on su GPU sm_70+ / Metal)</option>
+                  <option value="on">Sempre Attivo (-fa on)</option>
+                  <option value="off">Disattivo (-fa off)</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">KV Cache Quant (-ctk / -ctv)</span>
+                <select
+                  value={settings.llama_kv_cache || 'auto'}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_kv_cache: e.target.value as 'auto' | 'f16' | 'q8_0' | 'q4_0' }))}
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
+                >
+                  <option value="auto">Auto (q8_0 su ctx ≥ 16K)</option>
+                  <option value="q8_0">Q8_0 (risparmia VRAM)</option>
+                  <option value="f16">FP16 (massima precisione)</option>
+                  <option value="q4_0">Q4_0 (ultra compatto)</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">Qwen4 PLE &amp; Draft-MTP</span>
+                <select
+                  value={settings.llama_ple_mtp || 'auto'}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_ple_mtp: e.target.value as 'auto' | 'on' | 'off' }))}
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
+                >
+                  <option value="auto">Auto (PLE mmap + Draft-MTP)</option>
+                  <option value="on">Forza PLE / MTP Attivi</option>
+                  <option value="off">Disattiva PLE / MTP</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex items-end gap-2 flex-wrap sm:flex-nowrap">
+              <label className="block flex-1 min-w-0 space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">Argomenti Extra CLI (opzionale)</span>
+                <input
+                  type="text"
+                  value={settings.llama_extra_args || ''}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_extra_args: e.target.value }))}
+                  placeholder="es. --batch-size 2048 --ubatch-size 512"
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-800"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={() => onSaveGlobalSettings(settings)}
+                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {savingSettings ? 'Salvo...' : 'Applica Profilo'}
+              </button>
+            </div>
+          </div>
+
           {ggufCatalog.length > 0 && (
             <div className="pt-2 border-t border-[#ECE9E2] space-y-2">
               <div className="flex items-center justify-between text-[11px] text-zinc-700 font-medium">
@@ -1631,6 +1750,69 @@ export function SettingsView(props: SettingsViewProps) {
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.autoload_on_startup === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
               </button>
+            </div>
+
+            {/* AUTO-DISCOVERY MOTORI LOCALI (STRATA / OLLAMA / LM STUDIO / NINFER-V100 / VLLM) */}
+            <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold text-zinc-800">Motori Locali Rilevati (Auto-Discovery)</span>
+                  <p className="text-[10px] text-zinc-500">
+                    Scansiona Strata (:18500), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) e vLLM (:8001).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onFetchProvidersStatus}
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 cursor-pointer flex items-center gap-1 shrink-0"
+                >
+                  <RefreshCw className="h-3 w-3" /> Rileva
+                </button>
+              </div>
+              {localEngines.length > 0 ? (
+                <div className="space-y-1.5">
+                  {localEngines.map(eng => (
+                    <div key={eng.id} className="flex items-center justify-between gap-2 rounded-lg bg-white border border-[#ECE9E2] px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                          <span className="text-xs font-semibold text-zinc-900 truncate">{eng.name}</span>
+                          {eng.models[0] && (
+                            <span className="text-[10px] font-mono text-emerald-700 truncate">• {eng.models[0]}</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-mono text-zinc-500 truncate">{eng.base_url} — {eng.note}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (eng.provider_type === 'strata') {
+                            onActivateProvider('strata', {
+                              model_id: eng.models[0] || undefined,
+                              strata_url: eng.base_url.replace(/\/v1\/?$/, ''),
+                              unload_gpu: true,
+                            });
+                          } else {
+                            onActivateProvider('api', {
+                              api_provider_preset: eng.preset_id,
+                              api_base_url: eng.base_url,
+                              model_id: eng.models[0] || undefined,
+                              unload_gpu: true,
+                            });
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                      >
+                        Attiva
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-zinc-500">
+                  Nessun motore esterno rilevato sulle porte standard. Avvia Strata, Ollama, LM Studio o ninfer-v100 e premi Rileva.
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2">

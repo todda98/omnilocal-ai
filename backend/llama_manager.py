@@ -6,6 +6,8 @@ la telemetria hardware in tempo reale.
 """
 
 import os
+import re
+import shlex
 import sys
 import time
 import socket
@@ -110,13 +112,28 @@ class LlamaServerManager:
             "power_w": 0,
             "cuda_available": False,
             "backend": "cpu",
+            "compute_cap": "",
+            "vram_warning": "",
         }
+
+        def _attach_vram_warning(tel: Dict[str, Any]) -> Dict[str, Any]:
+            used_mb = int(tel.get("vram_used_mb") or 0)
+            tot_mb = int(tel.get("vram_total_mb") or 0)
+            llama_running = bool(self.proc is not None and self.proc.poll() is None)
+            if tot_mb > 0 and used_mb > 4096 and not llama_running:
+                used_gb = round(used_mb / 1024, 1)
+                free_gb = round(int(tel.get("vram_free_mb") or 0) / 1024, 1)
+                tel["vram_warning"] = (
+                    f"Un altro motore/processo sta occupando {used_gb} GB di VRAM ({free_gb} GB liberi). "
+                    "Chiudi l'altro runtime (es. Strata, ninfer o Diffusers) prima di caricare un modello grande."
+                )
+            return tel
 
         # Tentativo 1: nvidia-smi veloce (NVIDIA CUDA)
         try:
             cmd = [
                 "nvidia-smi",
-                "--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw",
+                "--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw,compute_cap",
                 "--format=csv,noheader,nounits"
             ]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2)
@@ -135,9 +152,11 @@ class LlamaServerManager:
                     telemetry["gpu_util_percent"] = _safe_int(parts[4])
                     telemetry["temperature_c"] = _safe_int(parts[5])
                     telemetry["power_w"] = _safe_int(parts[6])
+                    if len(parts) >= 8 and parts[7] and parts[7].lower() not in ("[n/a]", "n/a"):
+                        telemetry["compute_cap"] = parts[7]
                     telemetry["cuda_available"] = True
                     telemetry["backend"] = "cuda"
-                    return telemetry
+                    return _attach_vram_warning(telemetry)
         except Exception:
             pass
 
@@ -169,12 +188,14 @@ class LlamaServerManager:
                 telemetry["name"] = torch.cuda.get_device_name(0)
                 tot = torch.cuda.get_device_properties(0).total_memory // (1024 * 1024)
                 alloc = torch.cuda.memory_allocated(0) // (1024 * 1024)
+                cap = torch.cuda.get_device_capability(0)
+                telemetry["compute_cap"] = f"{cap[0]}.{cap[1]}"
                 telemetry["vram_total_mb"] = tot
                 telemetry["vram_used_mb"] = alloc
                 telemetry["vram_free_mb"] = max(0, tot - alloc)
                 telemetry["cuda_available"] = True
                 telemetry["backend"] = "cuda"
-                return telemetry
+                return _attach_vram_warning(telemetry)
             if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
                 import psutil
                 vm = psutil.virtual_memory()
@@ -283,6 +304,59 @@ class LlamaServerManager:
             pass
         return int(total_bytes // (1024 * 1024))
 
+    @staticmethod
+    def _inspect_gguf_ple_layout(model_path: str) -> Dict[str, Any]:
+        """Rileva shard PLE (per_layer_token_embd.weight), file ngram separati e Repair-LoRA per Qwen4."""
+        p = Path(model_path)
+        parent = p.parent
+        info: Dict[str, Any] = {
+            "vram_model_mb": 0,
+            "total_disk_mb": 0,
+            "shard2_is_ple": False,
+            "ple_shard_path": None,
+            "ngram_path": None,
+            "repair_lora_path": None,
+            "is_qwen4": "qwen4" in p.name.lower() or "qwen-4" in p.name.lower(),
+        }
+        try:
+            shard1_mb = int(p.stat().st_size // (1024 * 1024))
+            info["vram_model_mb"] = shard1_mb
+            info["total_disk_mb"] = shard1_mb
+            if "-00001-of-" in p.name.lower():
+                prefix = p.name.split("-00001-of-")[0]
+                siblings = sorted(parent.glob(f"{prefix}-*-of-*.gguf"))
+                non_first = [s for s in siblings if s.resolve() != p.resolve() and s.is_file()]
+                if len(non_first) == 1:
+                    s2 = non_first[0]
+                    s2_mb = int(s2.stat().st_size // (1024 * 1024))
+                    info["total_disk_mb"] += s2_mb
+                    try:
+                        with open(s2, "rb") as fh:
+                            head = fh.read(524288)
+                        if b"per_layer_token_embd" in head:
+                            info["shard2_is_ple"] = True
+                            info["ple_shard_path"] = str(s2)
+                            info["is_qwen4"] = True
+                        else:
+                            info["vram_model_mb"] += s2_mb
+                    except OSError:
+                        info["vram_model_mb"] += s2_mb
+                elif non_first:
+                    extra_mb = sum(int(s.stat().st_size // (1024 * 1024)) for s in non_first)
+                    info["total_disk_mb"] += extra_mb
+                    info["vram_model_mb"] += extra_mb
+
+            for cand in sorted(parent.glob("*.gguf")):
+                low = cand.name.lower()
+                if "ngram" in low and not re.search(r"-\d{5}-of-\d{5}\.gguf$", low):
+                    info["ngram_path"] = str(cand)
+                    info["is_qwen4"] = True
+                elif "repair" in low and "lora" in low:
+                    info["repair_lora_path"] = str(cand)
+        except OSError:
+            pass
+        return info
+
     def _get_supported_flags(self, llama_bin: Optional[str]) -> set:
         """Cache dei flag CLI supportati dal binario llama-server (compatibilita' build Unsloth/upstream)."""
         if not llama_bin:
@@ -293,7 +367,10 @@ class LlamaServerManager:
         try:
             res = subprocess.run([llama_bin, "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=8)
             txt = res.stdout or ""
-            for flag in ("--fit", "-fitc", "--moe-cache-mib", "--load-mode", "--lazy-mode", "--cache-ram"):
+            for flag in (
+                "--fit", "-fitc", "--moe-cache-mib", "--load-mode", "--lazy-mode", "--cache-ram",
+                "-fa", "--flash-attn", "-ctk", "-ctv", "--ple", "--spec-type", "--spec-draft-n-max", "--lora",
+            ):
                 if flag in txt:
                     supported.add(flag)
         except Exception:
@@ -309,8 +386,9 @@ class LlamaServerManager:
         ctx_size: int,
         requested_ngl: int,
         supported_flags: Optional[set] = None,
+        shard2_is_ple: bool = False,
     ) -> List[str]:
-        """Calcola i flag llama-server per SSD mmap + lazy-mode (Engram) e fit dinamico su VRAM/RAM."""
+        """Calcola i flag llama-server per SSD mmap + lazy-mode (PLE) e fit dinamico su VRAM/RAM."""
         flags = supported_flags if supported_flags is not None else {
             "--fit", "-fitc", "--moe-cache-mib", "--load-mode", "--lazy-mode", "--cache-ram"
         }
@@ -318,7 +396,7 @@ class LlamaServerManager:
         needs_offload = model_size_mb > max(4096, vram_free_mb - 2048)
 
         if needs_offload:
-            fit_ctx = min(ctx_size, 8192)
+            fit_ctx = min(ctx_size, 32768 if vram_free_mb >= 16000 else 8192)
             args = ["-ngl", "auto" if "--fit" in flags else str(requested_ngl)]
             if "--fit" in flags:
                 args.extend(["--fit", "on"])
@@ -334,23 +412,109 @@ class LlamaServerManager:
                 args.extend(["--cache-ram", "auto"])
         else:
             effective_ngl = requested_ngl
-            if effective_ngl >= 50 and vram_free_mb < 24000:
+            if effective_ngl >= 50 and vram_free_mb < 20000:
                 effective_ngl = 35
                 logger.info(
-                    f"VRAM libera ({vram_free_mb} MB) < 24GB: calibrazione n_gpu_layers impostata a {effective_ngl}."
+                    f"VRAM libera ({vram_free_mb} MB) < 20GB: calibrazione n_gpu_layers impostata a {effective_ngl}."
                 )
             args = ["-ngl", str(effective_ngl)]
             if "--load-mode" in flags:
                 args.extend(["--load-mode", "mmap"])
             if "--lazy-mode" in flags:
-                args.extend(["--lazy-mode", "auto"])
+                # Per Qwen4 PLE shard 2 in RAM/streaming: lazy-mode=on evita di saturare la VRAM con la tabella per-layer
+                args.extend(["--lazy-mode", "on" if shard2_is_ple else "auto"])
             if "--cache-ram" in flags:
                 args.extend(["--cache-ram", "auto"])
 
         logger.info(
-            f"Strategia memoria llama-server (model={model_size_mb}MB, vram_free={vram_free_mb}MB, offload={needs_offload}): {' '.join(args)}"
+            f"Strategia memoria llama-server (vram_model={model_size_mb}MB, vram_free={vram_free_mb}MB, ple_shard={shard2_is_ple}, offload={needs_offload}): {' '.join(args)}"
         )
         return args
+
+    @staticmethod
+    def _build_hardware_runtime_args(
+        *,
+        ctx_size: int,
+        free_mb: int,
+        vram_model_mb: int,
+        telemetry: Dict[str, Any],
+        supported_flags: set,
+        layout_info: Dict[str, Any],
+        settings_dict: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[List[str], Dict[str, Any]]:
+        """Costruisce i flag ottimali per la GPU/OS rilevati e per eventuali override utente."""
+        cfg = settings_dict or {}
+        fa_pref = str(cfg.get("llama_flash_attn") or "auto").strip().lower()
+        kv_pref = str(cfg.get("llama_kv_cache") or "auto").strip().lower()
+        ple_pref = str(cfg.get("llama_ple_mtp") or "auto").strip().lower()
+        extra_raw = str(cfg.get("llama_extra_args") or "").strip()
+
+        backend = str(telemetry.get("backend") or "cpu").lower()
+        cc_raw = str(telemetry.get("compute_cap") or "").strip()
+        try:
+            cc_val = float(cc_raw) if cc_raw else 0.0
+        except ValueError:
+            cc_val = 0.0
+
+        # Auto Flash Attention: Volta sm_70 (V100) o superiore + Apple Metal
+        if fa_pref in ("on", "off"):
+            eff_fa = fa_pref
+        else:
+            eff_fa = "on" if ((backend == "cuda" and cc_val >= 7.0) or backend == "mps") else "auto"
+
+        # Auto KV Cache: su contesti >= 16K o margine VRAM ridotto usa q8_0 per dimezzare la memoria KV
+        if kv_pref in ("f16", "q8_0", "q4_0"):
+            eff_kv = kv_pref
+        else:
+            tight_vram = vram_model_mb > 0 and free_mb < (vram_model_mb + 10240)
+            if eff_fa == "on" and (ctx_size >= 16384 or tight_vram):
+                eff_kv = "q8_0"
+            else:
+                eff_kv = "f16"
+
+        # Quantizzazione KV in llama.cpp richiede Flash Attention attiva
+        if eff_kv != "f16":
+            eff_fa = "on"
+
+        args: List[str] = []
+        if "-fa" in supported_flags or "--flash-attn" in supported_flags:
+            args.extend(["-fa", eff_fa])
+        if eff_kv != "f16" and "-ctk" in supported_flags and "-ctv" in supported_flags:
+            args.extend(["-ctk", eff_kv, "-ctv", eff_kv])
+
+        use_ple_mtp = ple_pref == "on" or (ple_pref == "auto" and bool(layout_info.get("is_qwen4")))
+        applied_mtp = False
+        if use_ple_mtp:
+            if layout_info.get("ngram_path") and "--ple" in supported_flags:
+                args.extend(["--ple", str(layout_info["ngram_path"])])
+            if layout_info.get("repair_lora_path") and "--lora" in supported_flags:
+                args.extend(["--lora", str(layout_info["repair_lora_path"])])
+            if "--spec-type" in supported_flags:
+                args.extend(["--spec-type", "draft-mtp"])
+                if "--spec-draft-n-max" in supported_flags:
+                    args.extend(["--spec-draft-n-max", "2"])
+                applied_mtp = True
+
+        # Flag extra avanzati dell'utente (whitelist token safe, no metacaratteri shell)
+        if extra_raw:
+            try:
+                parsed_extra = shlex.split(extra_raw)
+                safe_extra: List[str] = []
+                for tok in parsed_extra:
+                    if len(tok) > 200 or any(ch in tok for ch in (";", "&", "|", "`", "$", ">", "<")):
+                        continue
+                    safe_extra.append(tok)
+                args.extend(safe_extra)
+            except ValueError:
+                pass
+
+        meta = {
+            "flash_attn": eff_fa,
+            "kv_cache": eff_kv,
+            "spec_mtp": applied_mtp,
+            "compute_cap": cc_raw or backend,
+        }
+        return args, meta
 
     def _find_available_port(self, preferred: int = 8080) -> int:
         """Restituisce una porta libera partendo da preferred (es. 8080 -> 8081...), evitando collisioni su 0.0.0.0."""
@@ -500,17 +664,36 @@ class LlamaServerManager:
         if self.port != 8080:
             logger.info(f"Porta 8080 occupata da altro servizio: llama-server verrà avviato su porta {self.port}.")
 
-        # Rilevamento dinamico strati GPU + SSD mmap / lazy-mode (Engram) in base a VRAM libera e peso modello
+        # Rilevamento dinamico strati GPU + PLE Qwen4 + ottimizzazioni hardware/VRAM
         telemetry = self.get_gpu_telemetry()
         free_mb = int(telemetry.get("vram_free_mb") or 32768)
-        model_size_mb = self._estimate_model_bundle_mb(str(model_path))
+        if telemetry.get("vram_warning"):
+            logger.warning(telemetry["vram_warning"])
+        supported_flags = self._get_supported_flags(llama_bin)
+        layout_info = self._inspect_gguf_ple_layout(str(model_path))
+        model_vram_mb = layout_info["vram_model_mb"] or self._estimate_model_bundle_mb(str(model_path))
         mem_args = self._build_memory_offload_args(
             str(model_path),
-            model_size_mb=model_size_mb,
+            model_size_mb=model_vram_mb,
             vram_free_mb=free_mb,
             ctx_size=ctx_size,
             requested_ngl=n_gpu_layers,
-            supported_flags=self._get_supported_flags(llama_bin),
+            supported_flags=supported_flags,
+            shard2_is_ple=bool(layout_info.get("shard2_is_ple")),
+        )
+        try:
+            from database import get_settings
+            runtime_cfg = get_settings()
+        except Exception:
+            runtime_cfg = {}
+        runtime_args, runtime_meta = self._build_hardware_runtime_args(
+            ctx_size=ctx_size,
+            free_mb=free_mb,
+            vram_model_mb=model_vram_mb,
+            telemetry=telemetry,
+            supported_flags=supported_flags,
+            layout_info=layout_info,
+            settings_dict=runtime_cfg,
         )
 
         # Preparazione ambiente PATH per garantire il caricamento di ggml-cuda.dll
@@ -529,7 +712,7 @@ class LlamaServerManager:
             "-c", str(ctx_size),
             "--host", "127.0.0.1",
             "--port", str(self.port),
-            "-fa", "off",
+            *runtime_args,
         ]
 
         matched_mmproj = self._find_matching_mmproj(model_path, mmproj_path)
@@ -554,7 +737,9 @@ class LlamaServerManager:
             "mmproj": str(mmproj_path) if mmproj_path else None,
             "ctx_size": ctx_size,
             "n_gpu_layers": n_gpu_layers,
-            "started_at": time.time()
+            "started_at": time.time(),
+            "runtime_profile": runtime_meta,
+            "vram_warning": telemetry.get("vram_warning") or "",
         }
         self.active_log = []
 

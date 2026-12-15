@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import type { GlobalSettings, ModelItem, ServerStatus, SlashCommandSpec } from '../types';
+import type { GlobalSettings, LocalEngineItem, ModelItem, ServerStatus, SlashCommandSpec } from '../types';
 import {
   WEBLLM_DEVICE_MODELS,
   type ClientHardwareInfo,
@@ -69,9 +69,12 @@ export function useModels(deps: {
     { id: 'together', name: 'Together AI', base_url: 'https://api.together.xyz/v1', sample_model: 'Qwen/Qwen2.5-72B-Instruct-Turbo' },
     { id: 'ollama', name: 'Ollama Locale', base_url: 'http://127.0.0.1:11434/v1', sample_model: 'qwen2.5:14b' },
     { id: 'lmstudio', name: 'LM Studio Locale', base_url: 'http://127.0.0.1:1234/v1', sample_model: 'local-model' },
+    { id: 'ninfer_v100', name: 'ninfer-v100 (CUDA sm_70 / :8080)', base_url: 'http://127.0.0.1:8080/v1', sample_model: 'qwen4-35b-a3b' },
+    { id: 'vllm', name: 'vLLM / SGLang Locale (:8001)', base_url: 'http://127.0.0.1:8001/v1', sample_model: 'Qwen/Qwen3-32B' },
     { id: 'custom', name: 'Endpoint Custom (OpenAI API)', base_url: '', sample_model: '' },
   ]);
   const [strataInstances, setStrataInstances] = useState<NonNullable<ServerStatus['strata_instances']>>([]);
+  const [localEngines, setLocalEngines] = useState<LocalEngineItem[]>([]);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [apiShowKey, setApiShowKey] = useState(false);
   const [providerModelsList, setProviderModelsList] = useState<Array<{ id: string; name: string; context_length?: number }>>([]);
@@ -484,6 +487,7 @@ export function useModels(deps: {
         const d = await r.json();
         if (Array.isArray(d.presets) && d.presets.length) setProviderPresets(d.presets);
         if (Array.isArray(d.strata_instances)) setStrataInstances(d.strata_instances);
+        if (Array.isArray(d.local_engines)) setLocalEngines(d.local_engines);
       }
     } catch {}
   };
@@ -517,19 +521,28 @@ export function useModels(deps: {
 
   const handleActivateProvider = async (
     prov: 'local' | 'strata' | 'api',
-    opts?: { model_id?: string; unload_gpu?: boolean },
+    opts?: {
+      model_id?: string;
+      unload_gpu?: boolean;
+      api_provider_preset?: string;
+      api_base_url?: string;
+      strata_url?: string;
+    },
   ) => {
     try {
+      const nextPreset = opts?.api_provider_preset ?? settings.api_provider_preset;
+      const nextApiUrl = opts?.api_base_url ?? settings.api_base_url;
+      const nextStrataUrl = opts?.strata_url ?? settings.strata_url;
       const res = await fetch(getApi('/api/providers/select'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           llm_provider: prov,
           model_id: opts?.model_id,
-          api_provider_preset: settings.api_provider_preset,
-          api_base_url: settings.api_base_url,
+          api_provider_preset: nextPreset,
+          api_base_url: nextApiUrl,
           api_key: apiKeyDraft || settings.api_key || undefined,
-          strata_url: settings.strata_url || undefined,
+          strata_url: nextStrataUrl || undefined,
           strata_api_key: settings.strata_api_key || undefined,
           unload_gpu: Boolean(opts?.unload_gpu ?? prov !== 'local'),
         }),
@@ -540,6 +553,9 @@ export function useModels(deps: {
         setSettings(prev => ({
           ...prev,
           llm_provider: prov,
+          api_provider_preset: s.api_provider_preset ?? nextPreset ?? prev.api_provider_preset,
+          api_base_url: s.api_base_url ?? nextApiUrl ?? prev.api_base_url,
+          strata_url: s.strata_url ?? nextStrataUrl ?? prev.strata_url,
           api_model: s.api_model ?? prev.api_model,
           strata_model: s.strata_model ?? prev.strata_model,
           has_api_key: s.has_api_key ?? prev.has_api_key,
@@ -603,6 +619,7 @@ export function useModels(deps: {
     slashCommands,
     providerPresets,
     strataInstances,
+    localEngines,
     apiKeyDraft,
     setApiKeyDraft,
     apiShowKey,

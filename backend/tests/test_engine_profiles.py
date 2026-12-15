@@ -1,0 +1,204 @@
+"""Test profili hardware llama.cpp, layout PLE Qwen4, preset ninfer/vLLM e catalogo multi-shard."""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import patch
+
+from config import scan_discovered_models
+from llama_bootstrap import LLM_GGUF_CATALOG, _expand_gguf_download_files
+from llama_manager import LlamaServerManager
+import llm_providers
+
+
+def test_qwen4_ple_layout_and_offload_args(tmp_path):
+    s1 = tmp_path / "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"
+    s2 = tmp_path / "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf"
+    lora = tmp_path / "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"
+    ngram = tmp_path / "Qwen4-35B-A3B-ngram-BF16.gguf"
+
+    # 20 MB shard 1, 10 MB shard 2 (with PLE tensor marker)
+    s1.write_bytes(b"GGUF" + b"\x00" * (20 * 1024 * 1024))
+    s2.write_bytes(b"GGUF\x00\x00per_layer_token_embd.weight\x00" + b"\x00" * (10 * 1024 * 1024))
+    lora.write_bytes(b"GGUF" + b"\x00" * 1024)
+    ngram.write_bytes(b"GGUF" + b"\x00" * 1024)
+
+    layout = LlamaServerManager._inspect_gguf_ple_layout(str(s1))
+    assert layout["shard2_is_ple"] is True
+    assert layout["is_qwen4"] is True
+    assert layout["ple_shard_path"] == str(s2)
+    assert layout["ngram_path"] == str(ngram)
+    assert layout["repair_lora_path"] == str(lora)
+    # vram_model_mb excludes shard-2 PLE table
+    assert 19 <= layout["vram_model_mb"] <= 21
+    assert layout["total_disk_mb"] >= 29
+
+    # Fit check on 32GB V100: 21GB trunk fits without heavy offload, sets lazy-mode=on for PLE
+    args_fit = LlamaServerManager._build_memory_offload_args(
+        str(s1),
+        model_size_mb=21000,
+        vram_free_mb=30900,
+        ctx_size=32768,
+        requested_ngl=99,
+        shard2_is_ple=True,
+    )
+    assert args_fit[:2] == ["-ngl", "99"]
+    assert "--lazy-mode" in args_fit
+    assert args_fit[args_fit.index("--lazy-mode") + 1] == "on"
+
+    # When VRAM is tighter (e.g. 22GB free on 32GB card), -fitc allows 32768 instead of dropping to 8192
+    args_offload = LlamaServerManager._build_memory_offload_args(
+        str(s1),
+        model_size_mb=21500,
+        vram_free_mb=22000,
+        ctx_size=32768,
+        requested_ngl=99,
+        shard2_is_ple=True,
+    )
+    assert "-fitc" in args_offload
+    assert args_offload[args_offload.index("-fitc") + 1] == "32768"
+
+
+def test_v100_auto_runtime_flags_and_user_overrides():
+    supported = {
+        "-fa", "-ctk", "-ctv", "--ple", "--lora",
+        "--spec-type", "--spec-draft-n-max", "--fit", "-fitc", "--lazy-mode",
+    }
+    layout = {
+        "is_qwen4": True,
+        "shard2_is_ple": True,
+        "ngram_path": "/models/Qwen4-ngram-BF16.gguf",
+        "repair_lora_path": "/models/Qwen4-Repair-LoRA.gguf",
+    }
+    telemetry_v100 = {"backend": "cuda", "compute_cap": "7.0", "gpu_name": "Tesla V100-PCIE-32GB"}
+
+    args, meta = LlamaServerManager._build_hardware_runtime_args(
+        ctx_size=32768,
+        free_mb=30900,
+        vram_model_mb=21500,
+        telemetry=telemetry_v100,
+        supported_flags=supported,
+        layout_info=layout,
+        settings_dict={"llama_flash_attn": "auto", "llama_kv_cache": "auto", "llama_ple_mtp": "auto"},
+    )
+    assert "-fa" in args and args[args.index("-fa") + 1] == "on"
+    assert "-ctk" in args and args[args.index("-ctk") + 1] == "q8_0"
+    assert "-ctv" in args and args[args.index("-ctv") + 1] == "q8_0"
+    assert "--ple" in args and "--lora" in args
+    assert "--spec-type" in args and args[args.index("--spec-type") + 1] == "draft-mtp"
+    assert meta["flash_attn"] == "on"
+    assert meta["kv_cache"] == "q8_0"
+    assert meta["spec_mtp"] is True
+
+    # Override off + extra args with dangerous shell token dropped
+    args_off, meta_off = LlamaServerManager._build_hardware_runtime_args(
+        ctx_size=8192,
+        free_mb=30900,
+        vram_model_mb=8000,
+        telemetry=telemetry_v100,
+        supported_flags=supported,
+        layout_info=layout,
+        settings_dict={
+            "llama_flash_attn": "off",
+            "llama_kv_cache": "f16",
+            "llama_ple_mtp": "off",
+            "llama_extra_args": "--batch-size 2048 ;badtoken",
+        },
+    )
+    assert args_off[args_off.index("-fa") + 1] == "off"
+    assert "-ctk" not in args_off
+    assert "--ple" not in args_off
+    assert "--spec-type" not in args_off
+    assert "--batch-size" in args_off and "2048" in args_off
+    assert ";badtoken" not in args_off
+    assert meta_off["spec_mtp"] is False
+
+
+def test_scan_discovered_models_skips_secondary_shards_and_lora(tmp_path):
+    llm_dir = tmp_path / "llm"
+    llm_dir.mkdir()
+    (llm_dir / "Qwen4-AD-IQ4_XS-00001-of-00002.gguf").write_bytes(b"a" * 1024)
+    (llm_dir / "Qwen4-AD-IQ4_XS-00002-of-00002.gguf").write_bytes(b"a" * 1024)
+    (llm_dir / "Qwen4-Repair-LoRA.gguf").write_bytes(b"a" * 1024)
+    (llm_dir / "Qwen4-ngram-BF16.gguf").write_bytes(b"a" * 1024)
+    (llm_dir / "mmproj-Qwen4-BF16.gguf").write_bytes(b"a" * 1024)
+
+    with patch("config.get_all_models_dirs", return_value=[llm_dir]):
+        res = scan_discovered_models()
+    names = [m["name"] for m in res["llm_models"]]
+    assert "Qwen4-AD-IQ4_XS-00001-of-00002.gguf" in names
+    assert "Qwen4-AD-IQ4_XS-00002-of-00002.gguf" not in names
+    assert "Qwen4-Repair-LoRA.gguf" not in names
+    assert "Qwen4-ngram-BF16.gguf" not in names
+
+
+def test_catalog_contains_qwen4_uncensored_and_expands_files():
+    entry = next((m for m in LLM_GGUF_CATALOG if m["id"] == "atomicchat-qwen4-35b-iq4-xs"), None)
+    assert entry is not None
+    assert entry["revision"] == "v6"
+    files = _expand_gguf_download_files(entry)
+    assert "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf" in files
+    assert "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf" in files
+    assert "mmproj-Qwen4-35B-A3B-BF16.gguf" in files
+    assert "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf" in files
+
+
+def test_provider_presets_and_local_engine_discovery():
+    preset_ids = {p["id"] for p in llm_providers.API_PROVIDER_PRESETS}
+    assert "ninfer_v100" in preset_ids
+    assert "vllm" in preset_ids
+
+    async def fake_probe(v1_url, api_key="", timeout_s=0.45):
+        if ":8080" in v1_url:
+            return {"online": True, "models": [{"id": "qwen4-35b-a3b"}], "error": None}
+        return {"online": False, "models": [], "error": "down"}
+
+    with patch.object(llm_providers, "detect_strata_instances", return_value=[]), \
+         patch.object(llm_providers, "probe_provider_models", side_effect=fake_probe):
+        engines = asyncio.run(llm_providers.detect_local_llm_servers())
+
+    assert len(engines) == 1
+    assert engines[0]["preset_id"] == "ninfer_v100"
+    assert engines[0]["models"] == ["qwen4-35b-a3b"]
+
+
+def test_vram_warning_attached_when_other_engine_occupies_gpu():
+    from types import SimpleNamespace
+
+    mgr = LlamaServerManager()
+    orig_proc = mgr.proc
+    mgr.proc = None
+    fake_res = SimpleNamespace(returncode=0, stdout="Tesla V100-PCIE-32GB, 32768, 22500, 10268, 25, 38, 45.2, 7.0\n", stderr="")
+    try:
+        with patch("llama_manager.subprocess.run", return_value=fake_res):
+            tel = mgr.get_gpu_telemetry()
+        assert tel["compute_cap"] == "7.0"
+        assert "22.0 GB" in tel["vram_warning"]
+    finally:
+        mgr.proc = orig_proc
+
+
+def test_settings_persists_llama_hardware_fields(client, auth):
+    orig = client.get("/api/settings", headers=auth).json()
+    try:
+        payload = {**orig, "llama_flash_attn": "on", "llama_kv_cache": "q8_0", "llama_ple_mtp": "on", "llama_extra_args": "--batch-size 2048"}
+        r = client.post("/api/settings", json=payload, headers=auth)
+        assert r.status_code == 200
+        saved = r.json()["settings"]
+        assert saved["llama_flash_attn"] == "on"
+        assert saved["llama_kv_cache"] == "q8_0"
+        assert saved["llama_ple_mtp"] == "on"
+        assert saved["llama_extra_args"] == "--batch-size 2048"
+    finally:
+        client.post("/api/settings", json=orig, headers=auth)
+
+
+def test_providers_status_and_discover_endpoints(client, auth):
+    r1 = client.get("/api/providers/status", headers=auth)
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert isinstance(d1.get("local_engines"), list)
+    assert any(p.get("id") == "ninfer_v100" for p in d1.get("presets", []))
+
+    r2 = client.get("/api/providers/discover", headers=auth)
+    assert r2.status_code == 200
+    assert isinstance(r2.json().get("local_engines"), list)

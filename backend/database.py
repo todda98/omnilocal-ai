@@ -394,6 +394,10 @@ def init_db():
             "loop_supervisor_mode": "openrouter",
             "loop_worker_provider": "auto",
             "loop_max_corrections": "2",
+            "llama_flash_attn": "auto",
+            "llama_kv_cache": "auto",
+            "llama_ple_mtp": "auto",
+            "llama_extra_args": "",
         }
         for k, v in defaults.items():
             cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))

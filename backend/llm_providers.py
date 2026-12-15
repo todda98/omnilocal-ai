@@ -5,6 +5,7 @@ istanze locali Strata (auto-rilevate da AppData/Local/Strata + ~/.strata) oppure
 come OpenRouter, OpenAI, Groq, Together, DeepSeek, Ollama/LM Studio/vLLM o endpoint custom.
 """
 
+import asyncio
 import glob
 import json
 import logging
@@ -25,6 +26,8 @@ API_PROVIDER_PRESETS: List[Dict[str, str]] = [
     {"id": "gemini_openai", "name": "Google Gemini (OpenAI Compat)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "sample_model": "gemini-2.5-flash"},
     {"id": "ollama", "name": "Ollama Locale", "base_url": "http://127.0.0.1:11434/v1", "sample_model": "qwen2.5:14b"},
     {"id": "lmstudio", "name": "LM Studio Locale", "base_url": "http://127.0.0.1:1234/v1", "sample_model": "local-model"},
+    {"id": "ninfer_v100", "name": "ninfer-v100 (CUDA sm_70 / :8080)", "base_url": "http://127.0.0.1:8080/v1", "sample_model": "qwen4-35b-a3b"},
+    {"id": "vllm", "name": "vLLM / SGLang Locale (:8001)", "base_url": "http://127.0.0.1:8001/v1", "sample_model": "Qwen/Qwen3-32B"},
     {"id": "custom", "name": "Endpoint Custom (OpenAI API)", "base_url": "", "sample_model": ""},
 ]
 
@@ -362,3 +365,61 @@ async def probe_provider_models(v1_url: str, api_key: str = "", timeout_s: float
             return {"online": True, "models": models, "error": None}
     except Exception as e:
         return {"online": False, "error": str(e), "models": []}
+
+
+_LOCAL_ENGINE_CANDIDATES: List[Tuple[str, str, str, str, int, str]] = [
+    ("ollama", "Ollama Locale", "ollama", "http://127.0.0.1:11434/v1", 11434, "Server Ollama locale (:11434)"),
+    ("lmstudio", "LM Studio Locale", "lmstudio", "http://127.0.0.1:1234/v1", 1234, "Server LM Studio locale (:1234)"),
+    ("ninfer_v100", "ninfer-v100 / Server (:8080)", "ninfer_v100", "http://127.0.0.1:8080/v1", 8080, "Motore CUDA V100 (ninfer) o server OpenAI su :8080"),
+    ("vllm", "vLLM / SGLang (:8001)", "vllm", "http://127.0.0.1:8001/v1", 8001, "Server OpenAI-compatibile su :8001"),
+]
+
+
+async def detect_local_llm_servers(own_port: int = 8000, active_llama_port: int = 0) -> List[Dict[str, Any]]:
+    """Scopre motori LLM locali attivi (Strata, Ollama, LM Studio, ninfer-v100, vLLM) in parallelo."""
+    engines: List[Dict[str, Any]] = []
+    used_ports = {int(own_port or 0), int(active_llama_port or 0)}
+
+    for idx, inst in enumerate(detect_strata_instances()):
+        port = int(inst.get("port") or 0)
+        if port:
+            used_ports.add(port)
+        model_id = str(inst.get("model") or "").strip()
+        gpu_label = str(inst.get("gpu") or "").strip()
+        engines.append({
+            "id": f"strata_{idx}" if idx > 0 else "strata",
+            "name": str(inst.get("name") or f"Strata (:{port})"),
+            "provider_type": "strata",
+            "preset_id": "strata",
+            "base_url": str(inst.get("v1_url") or ""),
+            "port": port,
+            "online": True,
+            "models": [model_id] if model_id else [],
+            "note": f"Strata rilevato ({gpu_label})" if gpu_label else "Istanza Strata locale attiva",
+        })
+
+    async def _probe_candidate(cand: Tuple[str, str, str, str, int, str]) -> Optional[Dict[str, Any]]:
+        eng_id, name, preset_id, base_url, port, note = cand
+        if port in used_ports:
+            return None
+        res = await probe_provider_models(base_url, "", timeout_s=0.45)
+        if not res.get("online"):
+            return None
+        model_ids = [str(m.get("id")) for m in (res.get("models") or []) if m.get("id")]
+        return {
+            "id": eng_id,
+            "name": name,
+            "provider_type": "api",
+            "preset_id": preset_id,
+            "base_url": base_url,
+            "port": port,
+            "online": True,
+            "models": model_ids[:20],
+            "note": note,
+        }
+
+    probed = await asyncio.gather(*[_probe_candidate(c) for c in _LOCAL_ENGINE_CANDIDATES], return_exceptions=True)
+    for item in probed:
+        if isinstance(item, dict):
+            engines.append(item)
+    return engines
