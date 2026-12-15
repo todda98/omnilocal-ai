@@ -93,7 +93,7 @@ export function MessageBubble({
                 },
               }}
             >
-              {msg.content}
+              {msg.content.replace(/(^|[\s])@([A-Za-z0-9_-]{2,28})\b/g, '$1**@$2**')}
             </ReactMarkdown>
           </div>
           {(onEdit || onDelete) && (

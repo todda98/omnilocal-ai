@@ -337,6 +337,8 @@ _MENTION_ALIASES: Dict[str, str] = {
     "trainer": "coach",
     "fitness": "coach",
     "palestra": "coach",
+    "therock": "coach",
+    "rock": "coach",
     "casa": "casa",
     "home": "casa",
     "domotica": "casa",

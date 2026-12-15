@@ -199,6 +199,17 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
         "@coach Il mio massimale di squat attuale e' 125 kg",
         domain="global",
     )
+    # Alias personale @TheRock -> coach (nome proprio dell'agente fitness)
+    assert personas.detect_explicit_agent_mention("@TheRock ci sei?") == "coach"
+    memory_manager.capture_explicit_memory_fast(
+        "@TheRock Il mio massimale di panca testtherock e' 99 kg",
+        domain="global",
+    )
+    # Info dichiarative su di sé nel dominio attivo: salvataggio deterministico
+    memory_manager.capture_explicit_memory_fast(
+        "Mi alleno 4 volte a settimana e peso circa 81 kg testfitness81",
+        domain="fitness",
+    )
 
     r_mem = client.get("/api/personas/salute/memories", headers=auth)
     assert r_mem.status_code == 200
@@ -208,6 +219,8 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     r_coach_mem = client.get("/api/personas/coach/memories", headers=auth)
     assert r_coach_mem.status_code == 200
     assert any("125 kg" in m["content"] for m in r_coach_mem.json()["memories"])
+    assert any("99 kg" in m["content"] for m in r_coach_mem.json()["memories"])
+    assert any("81 kg" in m["content"] for m in r_coach_mem.json()["memories"])
 
     # Handoff automatico da chat generica usando la memoria di dominio!
     from routers import chat as chat_router
@@ -230,6 +243,9 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     assert "@casa" in (tag_reason or "")
 
     # 4. Ripristina profilo predefinito + cleanup memoria
+    import database
+    database.delete_memories_matching("testtherock")
+    database.delete_memories_matching("testfitness81")
     target_id = next(m["id"] for m in mems if "ferritina" in m["content"].lower())
     r_del_m = client.delete(f"/api/personas/salute/memories/{target_id}", headers=auth)
     assert r_del_m.status_code == 200 and r_del_m.json()["deleted"] is True

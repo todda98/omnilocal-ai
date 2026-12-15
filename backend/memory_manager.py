@@ -621,11 +621,17 @@ def capture_explicit_memory_fast(
         )
         m_tag_fact = None
         if not m_rem:
-            m_tag_fact = re.match(
-                r"^\s*@(?:salute|medico|health|coach|trainer|fitness|palestra|casa|home|domotica|mail|email|agenda|calendario)\b[\s,:;-]+(.{6,260})$",
-                text,
-                re.IGNORECASE,
-            )
+            # Tag generico a qualsiasi agente/persona nota (id fisso, alias o nome
+            # proprio personalizzato tipo @TheRock / @therock): la risoluzione
+            # passa da detect_explicit_agent_mention, non da una lista fissa.
+            import personas as _personas_mod
+
+            if _personas_mod.detect_explicit_agent_mention(text):
+                m_tag_fact = re.match(
+                    r"^\s*@[a-zA-Z0-9_-]{2,28}\b[\s,:;-]+(.{6,260})$",
+                    text,
+                    re.IGNORECASE,
+                )
         if m_rem or m_tag_fact:
             raw_fact = (m_rem.group(1) if m_rem else m_tag_fact.group(1)).strip(" .!?\n\t")
             raw_fact = re.sub(r"^(?:che|di)\s+", "", raw_fact, flags=re.IGNORECASE).strip()
@@ -671,6 +677,32 @@ def capture_explicit_memory_fast(
                     domain=resolve_memory_domain(pref_body, fallback_domain=domain),
                 )
                 saved.append(pref_body)
+
+        # 4. Info dichiarative su di sé dentro un dominio personale attivo
+        #    (es. blocco anagrafico/fisico dato al @coach): senza un salvataggio
+        #    deterministico qui, l'estrazione LLM asincrona puo' perderle e la
+        #    sezione "Ricordi" del profilo resta vuota.
+        clean_domain = (domain or "global").strip().lower()
+        if (
+            not saved
+            and clean_domain in ("fitness", "health", "profile")
+            and not is_question
+            and 40 <= len(text) <= 600
+            and not re.match(r"^\s*(dimmi|spiega|calcola|trova|cerca|riassumi|accendi|spegni|apri|chiudi|scrivi|prepara|controlla|fammi|crea|come\s+va)\b", lower)
+            and re.search(r"\b(mi\s+alleno|allenament|peso|alto|altezza|nato|non\s+(ho|mangio|bevo|amo)|il\s+mio|la\s+mia|sono|ho\s+\d+|in intolleranz|intolleranz|allergi|preferisco|di\s+solito|ogni\s+giorno|settimana)\b", lower)
+        ):
+            fact_text = text.strip(" .!?\n\t")[:500]
+            store_memory(
+                content=fact_text[0].upper() + fact_text[1:],
+                category="fact",
+                scope="global",
+                keywords=" ".join(sorted(_tokenize_query(fact_text))[:10]),
+                importance=4,
+                source_conv_id=conv_id,
+                owner_id=owner_id,
+                domain=clean_domain,
+            )
+            saved.append(fact_text)
 
     return {"saved": saved, "deleted": deleted}
 
@@ -1274,7 +1306,14 @@ async def extract_and_store_memories_async(
             raw_scope = str(item.get("scope") or "global").lower()
             scope = "project" if (raw_scope == "project" and project_id) else "global"
             llm_dom = str(item.get("domain") or "").strip().lower()
-            valid_llm_dom = llm_dom if llm_dom in ("health", "fitness", "home", "mail", "work", "dev", "profile") else domain
+            # Il dominio del profilo attivo vince su quello proposto dall'LLM:
+            # un fatto dato al @coach deve finire in 'fitness' (e comparire nei
+            # suoi ricordi), anche se l'estrazione lo classifica 'profile'.
+            active_dom = (domain or "global").strip().lower()
+            if active_dom not in ("global", "profile"):
+                valid_llm_dom = active_dom
+            else:
+                valid_llm_dom = llm_dom if llm_dom in ("health", "fitness", "home", "mail", "work", "dev", "profile") else domain
             final_dom = resolve_memory_domain(f"{u_txt} {fact_txt}", fallback_domain=valid_llm_dom)
             store_memory(
                 content=fact_txt,

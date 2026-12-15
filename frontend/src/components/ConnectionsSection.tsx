@@ -635,6 +635,9 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       const d = await res.json();
       if (!res.ok) throw new Error(d.detail || 'Impossibile avviare il login Google');
       setGoogleLastState(d.state || '');
+      // Da APK/telefono il redirect di Google va su 127.0.0.1 del telefono e non
+      // raggiunge il PC: il completamento manuale (incolla URL) e' la via reale.
+      setGoogleShowManualBox(true);
       const initialCount = googleAccounts.length;
       const popup = window.open(d.auth_url, 'omnilocal_google_oauth', 'width=540,height=720');
       if (!popup) {
@@ -644,7 +647,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       let ticks = 0;
       googlePollRef.current = window.setInterval(async () => {
         ticks += 1;
-        if (ticks > 45) {
+        if (ticks > 150) {
           if (googlePollRef.current) {
             window.clearInterval(googlePollRef.current);
             googlePollRef.current = null;
@@ -671,7 +674,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       }, 2000);
       setStatusBanner({
         kind: 'ok',
-        text: 'Finestra Google aperta! Accetta i permessi nel popup: la schermata si aggiornerà da sola in pochi secondi.',
+        text: 'Finestra Google aperta! Accetta i permessi. Dal telefono la pagina finale può non caricarsi: copia l’URL completo dalla barra degli indirizzi e incollalo nel box qui sotto (compare in automatico).',
       });
     } catch (err: any) {
       setStatusBanner({ kind: 'err', text: String(err?.message || err) });
@@ -967,7 +970,13 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             </div>
 
             {googleShowManualBox && (
-              <form onSubmit={handleCompleteManualGoogle} className="pt-2 border-t border-[#E2DDD4] flex gap-2 flex-wrap">
+              <div className="pt-2 border-t border-[#E2DDD4] space-y-2">
+              <p className="text-[11px] text-zinc-600">
+                Dopo aver accettato i permessi Google, se la pagina non si carica (normale da APK/telefono):
+                copia l’URL completo dalla barra del browser — deve contenere <code className="font-mono">?code=...</code> —
+                e incollalo qui.
+              </p>
+              <form onSubmit={handleCompleteManualGoogle} className="flex gap-2 flex-wrap">
                 <input
                   type="text"
                   value={googleManualUrl}
@@ -983,6 +992,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   Completa collegamento
                 </button>
               </form>
+              </div>
             )}
           </div>
 

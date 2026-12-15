@@ -124,6 +124,43 @@ export function ChatComposer({
     isAutoHandoffPill ? (lastTurnAgentMeta?.color || displayPersonaSpec.color) : displayPersonaSpec.color,
   );
   const displayLocalOnly = isAutoHandoffPill ? Boolean(lastTurnAgentMeta?.local_only ?? displayPersonaSpec.local_only) : displayPersonaSpec.local_only;
+
+  // --- Tag agente con @ (es. @coach, @TheRock): palette come quella `/...` ---
+  const mentionTokenForPersona = (p: PersonaSpec): string => {
+    if (p.customized) {
+      const joined = (p.label || '').replace(/^[^\wÀ-ÿ]+/, '').replace(/[^A-Za-z0-9_-]+/g, '');
+      if (joined.length >= 2) return joined;
+    }
+    return p.id;
+  };
+  const mentionMatch = (() => {
+    const m = inputText.match(/(^|\s)@([A-Za-z0-9_-]*)$/);
+    return m ? { start: inputText.length - (m[0].length - m[1].length), token: m[2].toLowerCase() } : null;
+  })();
+  const mentionAliases: Record<string, string> = {
+    salute: 'salute medico health',
+    coach: 'coach trainer fitness palestra therock rock',
+    casa: 'casa home domotica',
+    mail: 'mail email agenda calendario',
+    programmatore: 'programmatore coder dev codice',
+  };
+  const matchedMentions = mentionMatch
+    ? personaOptions.filter(p => {
+        if (p.id === 'default') return false;
+        const hay = `${p.id} ${p.label} ${p.domain} ${mentionTokenForPersona(p)} ${mentionAliases[p.id] || ''}`
+          .toLowerCase();
+        return !mentionMatch.token || hay.includes(mentionMatch.token);
+      })
+    : [];
+  const showMentionPalette = Boolean(mentionMatch && matchedMentions.length > 0);
+  const applyMention = (p: PersonaSpec) => {
+    if (!mentionMatch) return;
+    const next = `${inputText.slice(0, mentionMatch.start)}@${mentionTokenForPersona(p)} `;
+    setInputText(next);
+    onClearLastTurnAgentMeta?.();
+    quickToggleSetting({ persona: p.id });
+    setTimeout(() => chatInputRef.current?.focus(), 20);
+  };
   return (
     <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
       {(() => {
@@ -192,6 +229,34 @@ export function ChatComposer({
           </div>
         );
       })()}
+
+      {showMentionPalette && (
+        <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#E2DDD4] bg-white shadow-xl overflow-hidden">
+          <div className="px-4 py-2 border-b border-[#E2DDD4] text-[11px] text-zinc-500">
+            Tagga un agente — comparirà come <span className="font-mono font-semibold text-blue-700">@nome</span> nel messaggio
+          </div>
+          <div className="max-h-60 overflow-y-auto divide-y divide-[#EFECE6]">
+            {matchedMentions.map((p, i) => (
+              <button
+                key={p.id}
+                type="button"
+                onMouseDown={e => { e.preventDefault(); applyMention(p); }}
+                className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  i === Math.min(slashActiveIdx, matchedMentions.length - 1) ? 'bg-[#EFECE6] text-zinc-900' : 'hover:bg-[#F7F5F0] text-zinc-800'
+                }`}
+              >
+                <span className="min-w-0 flex items-center gap-2">
+                  <span className="font-mono text-xs font-semibold text-blue-700">@{mentionTokenForPersona(p)}</span>
+                  <span className="text-xs font-medium text-zinc-900 truncate">{p.label}</span>
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#F7F5F0] text-zinc-600 shrink-0">
+                  {p.domain}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {extensionClip && (
         <div className="max-w-3xl mx-auto mb-2 px-3.5 py-2 rounded-2xl bg-white border border-blue-200 shadow-2xs flex items-center justify-between gap-2 text-xs">
@@ -394,6 +459,28 @@ export function ChatComposer({
             }
           }}
           onKeyDown={e => {
+            if (showMentionPalette) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSlashActiveIdx(prev => (prev + 1) % matchedMentions.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSlashActiveIdx(prev => (prev - 1 + matchedMentions.length) % matchedMentions.length);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                applyMention(matchedMentions[Math.min(slashActiveIdx, matchedMentions.length - 1)]);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setInputText(inputText.replace(/@([A-Za-z0-9_-]*)$/, ''));
+                return;
+              }
+            }
             const trimmed = inputText.trimStart();
             const autoSlash =
               trimmed.startsWith('/') &&
@@ -463,6 +550,24 @@ export function ChatComposer({
             >
               <span className="font-mono font-bold">/</span>
               <span className="hidden sm:inline">Agenti</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setInputText(inputText && !/\s$/.test(inputText) ? `${inputText} @` : `${inputText}@`);
+                setSlashActiveIdx(0);
+                setTimeout(() => chatInputRef.current?.focus(), 20);
+              }}
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                showMentionPalette
+                  ? 'bg-blue-600/15 text-blue-700'
+                  : 'bg-[#EFECE6] text-zinc-700 hover:bg-[#E5E0D6]'
+              }`}
+              title="Tagga un agente con @ (es. @coach, @TheRock)"
+            >
+              <span className="font-mono font-bold">@</span>
+              <span className="hidden sm:inline">Tagga agente</span>
             </button>
 
             <span
