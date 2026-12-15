@@ -5,7 +5,7 @@ import {
   type ClientHardwareInfo,
 } from '../lib/webllm';
 import type { ApiUrlResolver } from '../lib/api';
-import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL, isCapacitorNative } from '../lib/server';
+import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL, LAST_LAN_URL_KEY, isCapacitorNative } from '../lib/server';
 
 export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
@@ -220,12 +220,21 @@ export function useModels(deps: {
     }
   };
 
+  // Ricorda l'IP LAN corrente del PC da ogni /api/status riuscito: cosi' il
+  // fallback LAN funziona anche a freddo e con Tailscale spento sul telefono.
+  const rememberLanFromStatus = (data: any) => {
+    if (data?.lan_ip) {
+      try { localStorage.setItem(LAST_LAN_URL_KEY, `http://${data.lan_ip}:8000`); } catch {}
+    }
+  };
+
   const fetchStatus = async () => {
     try {
       const res = await fetch(getApi('/api/status'));
       if (res.ok) {
         const data = await res.json();
         setStatus(data);
+        rememberLanFromStatus(data);
         if (Array.isArray(data.strata_instances)) {
           setStrataInstances(data.strata_instances);
         }
@@ -317,6 +326,7 @@ export function useModels(deps: {
             setServerUrl(manualTarget);
             localStorage.setItem('omnilocal_server_url', manualTarget);
             setStatus(data);
+            rememberLanFromStatus(data);
             setServerOnline(true);
             fetchModels();
             onDiscovered?.();
@@ -340,6 +350,8 @@ export function useModels(deps: {
 
     const tailscaleCandidate = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : '';
     const lanCandidate = status?.lan_ip ? `http://${status.lan_ip}:8000` : '';
+    let rememberedLan = '';
+    try { rememberedLan = localStorage.getItem(LAST_LAN_URL_KEY) || ''; } catch {}
     const safeServerUrl = nativeApp && /^https?:\/\/localhost(:\d+)?$/i.test(serverUrl) ? '' : serverUrl;
 
     const candidates = Array.from(
@@ -348,6 +360,7 @@ export function useModels(deps: {
         safeServerUrl,
         tailscaleCandidate,
         lanCandidate,
+        rememberedLan,
         DEFAULT_TAILSCALE_URL,
         DEFAULT_LAN_URL,
         'http://100.122.252.89',
@@ -366,6 +379,7 @@ export function useModels(deps: {
           const data = await res.json();
           if (data && (data.engine_online !== undefined || data.status)) {
             setStatus(data);
+            rememberLanFromStatus(data);
             return url;
           }
         }

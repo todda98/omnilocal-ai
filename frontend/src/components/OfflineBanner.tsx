@@ -1,5 +1,5 @@
 import { Globe, RefreshCw, Server } from 'lucide-react';
-import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL } from '../lib/server';
+import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL, LAST_LAN_URL_KEY } from '../lib/server';
 import { useI18n } from '../lib/i18n';
 import type { ServerStatus } from '../types';
 
@@ -17,7 +17,9 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, a
   if (!serverOnline) {
     const tsUrl = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : DEFAULT_TAILSCALE_URL;
     const tsLabel = status?.tailscale_ip || DEFAULT_TAILSCALE_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
-    const lanUrl = status?.lan_ip ? `http://${status.lan_ip}:8000` : DEFAULT_LAN_URL;
+    let rememberedLan = '';
+    try { rememberedLan = localStorage.getItem(LAST_LAN_URL_KEY) || ''; } catch {}
+    const lanUrl = status?.lan_ip ? `http://${status.lan_ip}:8000` : (rememberedLan || DEFAULT_LAN_URL);
     const lanLabel = status?.lan_ip || DEFAULT_LAN_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
 
     return (

@@ -6,7 +6,10 @@
 import { getApiToken } from './token';
 
 export const DEFAULT_TAILSCALE_URL = 'http://100.122.252.89:8000';
-export const DEFAULT_LAN_URL = 'http://192.168.1.13:8000';
+// Ultimo IP LAN noto del PC (verificato da /api/status): il vecchio .13 era
+// stale (DHCP) e rendeva irraggiungibile il fallback LAN senza Tailscale.
+export const DEFAULT_LAN_URL = 'http://192.168.1.18:8000';
+export const LAST_LAN_URL_KEY = 'omnilocal_last_lan_url';
 
 export const isCapacitorNative = (): boolean => {
   if (typeof window === 'undefined') return false;
