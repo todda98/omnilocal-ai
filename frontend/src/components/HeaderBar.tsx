@@ -64,7 +64,7 @@ export function HeaderBar({
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
 
   // Etichetta compatta del pill modello mobile
-  const mobileModelLabel =
+  const activeBaseLabel =
     activeTab === 'media'
       ? (imageModels.find(m => m.id === selectedImageModel)?.name.split('(')[0].trim() || 'Immagine')
       : settings.llm_provider === 'strata'
@@ -73,10 +73,12 @@ export function HeaderBar({
           ? ((settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase()))
           : ((deviceTarget === 'device' ? deviceModels : models).find(m => m.id === selectedModel)
               ?.name.split('(')[0].trim() ||
-            status?.active_model ||
+            (status?.active_model ? status.active_model.split(/[/\\]/).pop()?.replace(/\.gguf$/i, '') : '') ||
             'Modello');
+  const mobileModelLabel = activeBaseLabel.replace(/-00001-of-\d+$/i, '');
 
   return (
+    <>
     <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#ECE9E2]">
       <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -95,7 +97,7 @@ export function HeaderBar({
               }`}
             >
               {activeTab === 'chat' && 'OmniLocal'}
-              {activeTab === 'hub' && 'Hub dei modelli'}
+              {activeTab === 'hub' && <><span className="sm:hidden">Hub</span><span className="hidden sm:inline">Hub dei modelli</span></>}
               {activeTab === 'media' && 'Media Studio'}
               {activeTab === 'projects' && 'Workspace'}
               {activeTab === 'agents' && t('navAgents')}
@@ -242,7 +244,7 @@ export function HeaderBar({
         {/* CONTROLLI DESTRA HEADER */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 sm:flex-initial justify-end">
           {/* Mobile model & provider picker (Fase 4: pill + bottom sheet) */}
-          <div className="relative sm:hidden min-w-0 flex-1 max-w-[165px]">
+          <div className="relative sm:hidden min-w-0 flex-1 max-w-[195px]">
             <button
               type="button"
               onClick={() => setModelSheetOpen(true)}
@@ -260,38 +262,6 @@ export function HeaderBar({
               <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
             </button>
           </div>
-
-          <ModelPickerSheet
-            open={modelSheetOpen && (activeTab === 'chat' || activeTab === 'media')}
-            onClose={() => setModelSheetOpen(false)}
-            activeTab={activeTab}
-            settings={settings}
-            strataInstances={strataInstances}
-            isLoadingModel={isLoadingModel}
-            selectedModel={selectedModel}
-            models={models}
-            deviceModels={deviceModels}
-            deviceTarget={deviceTarget}
-            selectedImageModel={selectedImageModel}
-            imageModels={imageModels}
-            onSelectModel={async val => {
-              if ((settings.llm_provider || 'local') !== 'local') {
-                await onActivateProvider('local', { unload_gpu: false });
-              }
-              setSelectedModel(val);
-              if (deviceTarget === 'server') onLoadModelToGpu(val);
-            }}
-            onActivateProvider={onActivateProvider}
-            onSelectImageModel={id => {
-              setSelectedImageModel(id);
-              const found = imageModels.find(m => m.id === id);
-              if (found) {
-                setMediaSteps(found.default_steps);
-                setMediaGuidance(found.default_guidance);
-              }
-            }}
-            onOpenSettings={() => setActiveTab('settings')}
-          />
 
           {/* PILL STATO CONTESTO & HARDWARE */}
           <button
@@ -348,5 +318,38 @@ export function HeaderBar({
         </div>
       </div>
     </header>
+
+    <ModelPickerSheet
+      open={modelSheetOpen && (activeTab === 'chat' || activeTab === 'media' || activeTab === 'hub')}
+      onClose={() => setModelSheetOpen(false)}
+      activeTab={activeTab}
+      settings={settings}
+      strataInstances={strataInstances}
+      isLoadingModel={isLoadingModel}
+      selectedModel={selectedModel}
+      models={models}
+      deviceModels={deviceModels}
+      deviceTarget={deviceTarget}
+      selectedImageModel={selectedImageModel}
+      imageModels={imageModels}
+      onSelectModel={async val => {
+        if ((settings.llm_provider || 'local') !== 'local') {
+          await onActivateProvider('local', { unload_gpu: false });
+        }
+        setSelectedModel(val);
+        if (deviceTarget === 'server') onLoadModelToGpu(val);
+      }}
+      onActivateProvider={onActivateProvider}
+      onSelectImageModel={id => {
+        setSelectedImageModel(id);
+        const found = imageModels.find(m => m.id === id);
+        if (found) {
+          setMediaSteps(found.default_steps);
+          setMediaGuidance(found.default_guidance);
+        }
+      }}
+      onOpenSettings={() => setActiveTab('settings')}
+    />
+    </>
   );
 }

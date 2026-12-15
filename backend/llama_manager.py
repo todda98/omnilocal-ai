@@ -723,10 +723,7 @@ class LlamaServerManager:
         mmproj_path = matched_mmproj
 
         stem = Path(model_path).stem
-        if "qwen3.8" in str(model_path).lower() or len(stem) > 32:
-            model_name = "Qwen 3.8 27B Vision"
-        else:
-            model_name = stem
+        model_name = re.sub(r"-\d{5}-of-\d{5}$", "", stem, flags=re.IGNORECASE)
 
         self.status = "loading"
         gpu_name = telemetry.get("name", "GPU Server")
@@ -868,6 +865,7 @@ class LlamaServerManager:
             "current_model": self.current_model_info.get("name") if self.current_model_info else None,
             "model_path": self.current_model_info.get("path") if self.current_model_info else None,
             "mmproj_path": self.current_model_info.get("mmproj") if self.current_model_info else None,
+            "runtime_profile": self.current_model_info.get("runtime_profile") if self.current_model_info else None,
             "gpu": telemetry,
             "logs_tail": self.active_log[-10:] if self.active_log else []
         }

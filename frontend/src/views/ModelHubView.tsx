@@ -896,11 +896,26 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="shrink-0">
+                          <div className="shrink-0 flex items-center gap-2">
                             {v.is_downloaded ? (
-                              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-xs font-semibold">
-                                ✓ Già scaricato
-                              </span>
+                              <>
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-[11px] font-semibold">
+                                  ✓ Scaricato
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isLoadingModel}
+                                  onClick={() => {
+                                    const baseFn = v.filename.split(/[/\\]/).pop() || v.filename;
+                                    const foundLocal = models.find(m => m.id.endsWith(baseFn));
+                                    onLoadModelToGpu(foundLocal?.id || baseFn, foundLocal?.id);
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                                >
+                                  <Play className="h-3.5 w-3.5" />
+                                  <span>Carica su GPU</span>
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"

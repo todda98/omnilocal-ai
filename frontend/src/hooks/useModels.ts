@@ -435,6 +435,14 @@ export function useModels(deps: {
 
       if (res.ok) {
         const data = await res.json();
+        const loadedPath = data.model_path || modelId;
+        const loadedFile = String(loadedPath).split(/[/\\]/).pop() || '';
+        setSelectedModel(loadedPath);
+        setSettings(prev => ({
+          ...prev,
+          llm_provider: 'local',
+          ...(loadedFile ? { default_chat_model: loadedFile } : {}),
+        }));
         setModelLoadingMessage(data.message || 'Inizializzazione VRAM in corso...');
 
         let attempts = 0;
@@ -451,6 +459,7 @@ export function useModels(deps: {
                 clearInterval(interval);
                 setIsLoadingModel(false);
                 setModelLoadingMessage('');
+                fetchStatus();
                 fetchModels();
               } else if (st.status === 'error') {
                 clearInterval(interval);

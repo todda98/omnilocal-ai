@@ -291,3 +291,36 @@ def test_download_dirs_validation_and_cancel_endpoint(client, auth, tmp_path):
     with patch("config.load_config", return_value=fake_cfg), \
          patch("config._extra_drive_model_dirs", return_value=[]):
         assert config.get_default_llm_download_dir() == (tmp_path / "Modelli" / "LLM")
+
+
+def test_long_qwen4_model_name_is_not_aliased_to_qwen38(tmp_path):
+    from unittest.mock import MagicMock
+
+    mgr = LlamaServerManager()
+    orig_proc = mgr.proc
+    orig_info = mgr.current_model_info
+    orig_status = mgr.status
+    orig_msg = mgr.status_message
+
+    m_file = tmp_path / "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"
+    m_file.write_bytes(b"GGUF" + b"\x00" * 1024)
+
+    fake_proc = MagicMock()
+    fake_proc.poll.return_value = 0
+    fake_proc.stdout.readline.return_value = ""
+    try:
+        with patch.object(mgr, "stop_model"), \
+             patch.object(mgr, "get_binary_path", return_value="llama-server.exe"), \
+             patch.object(mgr, "_get_supported_flags", return_value={"-fa", "-ctk", "-ctv"}), \
+             patch.object(mgr, "get_gpu_telemetry", return_value={"name": "Tesla V100", "vram_total_mb": 32768, "vram_free_mb": 30000, "backend": "cuda", "compute_cap": "7.0"}), \
+             patch("llama_manager.subprocess.Popen", return_value=fake_proc):
+            ok = mgr.start_model(model_path=str(m_file), ctx_size=32768)
+        assert ok is True
+        assert mgr.current_model_info["name"] == "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS"
+        assert "Qwen 3.8" not in mgr.status_message
+        assert mgr.get_status()["runtime_profile"] is not None
+    finally:
+        mgr.proc = orig_proc
+        mgr.current_model_info = orig_info
+        mgr.status = orig_status
+        mgr.status_message = orig_msg

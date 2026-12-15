@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Check, Cpu, Globe, X, Zap } from 'lucide-react';
 import type { AppTab, GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
 
@@ -53,16 +54,16 @@ export function ModelPickerSheet({
 
   const close = () => onClose();
 
-  return (
-    <div className="fixed inset-0 z-50 sm:hidden" role="dialog" aria-modal="true">
+  const content = (
+    <div className="fixed inset-0 z-[100] sm:hidden" role="dialog" aria-modal="true">
       {/* backdrop */}
       <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
         onClick={close}
         aria-hidden="true"
       />
       {/* sheet */}
-      <div className="ol-sheet absolute inset-x-0 bottom-0 max-h-[72vh] flex flex-col rounded-t-2xl bg-[#FFFFFF] border-t border-[#ECE9E2] shadow-2xl">
+      <div className="ol-sheet absolute inset-x-0 bottom-0 max-h-[78dvh] flex flex-col rounded-t-3xl bg-[#FFFFFF] border-t border-[#ECE9E2] shadow-2xl">
         <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-[#F3F1EA]">
           <div className="flex items-center gap-2">
             <span className="h-1 w-8 rounded-full bg-[#E3E0D6]" aria-hidden="true" />
@@ -179,6 +180,7 @@ export function ModelPickerSheet({
                   </p>
                   {localModels.map(m => {
                     const active = m.id === selectedModel;
+                    const cleanLabel = m.name.replace(/-00001-of-\d+/i, '');
                     return (
                       <button
                         key={m.id}
@@ -188,15 +190,19 @@ export function ModelPickerSheet({
                           onSelectModel(m.id);
                           close();
                         }}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm transition-colors cursor-pointer disabled:opacity-50 ${
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-left text-[13px] transition-colors cursor-pointer disabled:opacity-50 ${
                           active
                             ? 'bg-violet-600/10 text-violet-800 font-semibold'
                             : 'text-zinc-800 hover:bg-[#F3F1EA]'
                         }`}
                       >
-                        <span className="truncate">
-                          {m.name.split('(')[0].trim()} {m.active ? '●' : ''}
-                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="break-all leading-snug">{cleanLabel}</div>
+                          <div className="text-[10px] text-zinc-500 flex items-center gap-1.5 mt-0.5">
+                            {m.vram_mb ? <span>{(m.vram_mb / 1024).toFixed(1)} GB</span> : null}
+                            {m.active && <span className="text-emerald-700 font-semibold">• Attivo su GPU</span>}
+                          </div>
+                        </div>
                         {active && <Check className="h-4 w-4 shrink-0" />}
                       </button>
                     );
@@ -209,4 +215,6 @@ export function ModelPickerSheet({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

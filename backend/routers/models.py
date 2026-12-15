@@ -76,10 +76,6 @@ async def api_load_model(req: LoadModelRequest):
     if not target_path or not os.path.isfile(target_path):
         raise HTTPException(status_code=404, detail=f"File del modello {req.model_id} non trovato sul filesystem.")
 
-    # Se è un modello Qwen e non abbiamo un mmproj esplicito, cerchiamo se c'è un mmproj abbinato
-    if not target_mmproj and "qwen" in target_path.lower():
-        _, target_mmproj = llama_manager.find_flagship_model()
-
     success = llama_manager.start_model(
         model_path=target_path,
         mmproj_path=target_mmproj,
@@ -89,6 +85,8 @@ async def api_load_model(req: LoadModelRequest):
 
     if not success:
         raise HTTPException(status_code=500, detail=llama_manager.status_message)
+
+    save_settings({"llm_provider": "local", "default_chat_model": Path(target_path).name})
 
     return {
         "success": True,
