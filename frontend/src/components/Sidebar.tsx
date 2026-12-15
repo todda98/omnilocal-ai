@@ -1,14 +1,19 @@
 import React from 'react';
 import {
   Bot,
+  ChevronDown,
+  Database,
+  DatabaseBackup,
+  Download,
   Edit2,
   FolderGit2,
   Image as ImageIcon,
   MessageSquare,
-  Plus,
+  MoreHorizontal,
+  QrCode,
+  Search,
   Server,
   Settings,
-  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -45,6 +50,8 @@ interface SidebarProps {
   onLoadConversation: (id: string) => void;
   onSaveTitle: (id: string) => void;
   onDeleteConversation: (id: string, e: React.MouseEvent) => void;
+  onOpenPersonaInChat?: (personaId: string) => void;
+  onOpenSettingsModal?: () => void;
 }
 
 export function Sidebar({
@@ -75,8 +82,29 @@ export function Sidebar({
   onLoadConversation,
   onSaveTitle,
   onDeleteConversation,
+  onOpenPersonaInChat,
+  onOpenSettingsModal,
 }: SidebarProps) {
   const { t, lang, setLang } = useI18n();
+  // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
+  const [agentsMenuOpen, setAgentsMenuOpen] = React.useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
+  const goToSettingsSection = (sectionId: string) => {
+    setActiveTab('settings');
+    setSidebarOpen(false);
+    setTimeout(
+      () => document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+      90,
+    );
+  };
+  const navItemCls = (active: boolean) =>
+    `w-full flex items-center gap-3 px-3.5 py-2 rounded-full text-sm transition-colors cursor-pointer ${
+      active
+        ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+        : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
+    }`;
+  const subItemCls =
+    'w-full flex items-center gap-2.5 pl-11 pr-3 py-1.5 rounded-full text-[13px] text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer text-left';
   return (
     <>
       {/* SIDEBAR OVERLAY MOBILE */}
@@ -107,12 +135,22 @@ export function Sidebar({
                 </p>
               </div>
             </div>
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] md:hidden"
-            >
-              <X className="h-5 w-5" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
+                className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
+                title="Cerca nelle impostazioni"
+              >
+                <Search className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => setSidebarOpen(false)}
+                className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] md:hidden"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
           </div>
 
           {/* TELEMETRIA HARDWARE COMPATTA */}
@@ -202,79 +240,117 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* NAV TABS */}
-        <div className="p-2.5 space-y-1">
+        {/* NAV PRINCIPALE — stile Unsloth: Nuova chat in testa, voci con sottomenu espandibili */}
+        <div className="p-2.5 space-y-0.5">
           <button
-            onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors ${
-              activeTab === 'chat'
-                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-            }`}
+            type="button"
+            onClick={() => { onNewChat(); setSidebarOpen(false); }}
+            className={navItemCls(false)}
           >
-            <MessageSquare className="h-4 w-4" />
+            <Edit2 className="h-4 w-4 shrink-0" />
+            {t('newChat')}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'chat')}
+          >
+            <MessageSquare className="h-4 w-4 shrink-0" />
             {t('navChat')}
           </button>
           <button
+            type="button"
             onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors ${
-              activeTab === 'media'
-                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-            }`}
+            className={navItemCls(activeTab === 'media')}
           >
-            <ImageIcon className="h-4 w-4" />
+            <ImageIcon className="h-4 w-4 shrink-0" />
             {t('navMedia')}
           </button>
           <button
+            type="button"
             onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'projects'
-                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-            }`}
+            className={navItemCls(activeTab === 'projects')}
           >
-            <FolderGit2 className="h-4 w-4" />
+            <FolderGit2 className="h-4 w-4 shrink-0" />
             {t('navProjects')}
           </button>
-          <button
-            onClick={() => { setActiveTab('agents'); setSidebarOpen(false); }}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'agents'
-                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-            }`}
-          >
-            <Bot className="h-4 w-4" />
-            {t('navAgents')}
-          </button>
-          <button
-            onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'settings'
-                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-            }`}
-          >
-            <span className="flex items-center gap-3">
-              <Settings className="h-4 w-4" />
-              {t('navSettings')}
-            </span>
-            <span className="text-[10px] text-zinc-600 bg-[#F1EFE9] px-2 py-0.5 rounded-full font-mono">
-              {Math.round((settings.context_window || 51200) / 1024)}K
-            </span>
-          </button>
-        </div>
 
-        {/* NUOVA CHAT */}
-        <div className="px-3 pt-1">
-          <button
-            onClick={onNewChat}
-            className="w-full flex items-center justify-center gap-2 rounded-full bg-[#18181B] hover:bg-zinc-800 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            {t('newChat')}
-          </button>
+          {/* Agenti: voce principale + sottomenu con i profili (@tag) */}
+          <div>
+            <div className={navItemCls(activeTab === 'agents')}>
+              <button
+                type="button"
+                className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
+                onClick={() => { setActiveTab('agents'); setSidebarOpen(false); }}
+              >
+                <Bot className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t('navAgents')}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Sottomenu agenti"
+                onClick={() => setAgentsMenuOpen(v => !v)}
+                className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${agentsMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+            {agentsMenuOpen && (
+              <div className="mt-0.5 space-y-0.5">
+                {(status?.personas || []).filter(p => p.id !== 'default').map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={subItemCls}
+                    onClick={() => {
+                      if (onOpenPersonaInChat) onOpenPersonaInChat(p.id);
+                      else setActiveTab('agents');
+                      setSidebarOpen(false);
+                    }}
+                  >
+                    <Bot className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    <span className="truncate">{p.label}</span>
+                    <span className="ml-auto text-[10px] text-zinc-400 font-mono">@{p.id}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Altro: sottomenu rapido alle sezioni chiave (come "Altro → Audio" in Unsloth) */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen(v => !v)}
+              className={navItemCls(activeTab === 'settings')}
+            >
+              <MoreHorizontal className="h-4 w-4 shrink-0" />
+              <span className="flex-1 text-left">Altro</span>
+              <ChevronDown className={`h-4 w-4 text-zinc-400 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {moreMenuOpen && (
+              <div className="mt-0.5 space-y-0.5">
+                <button type="button" className={subItemCls} onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}>
+                  <Settings className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Impostazioni
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-apk')}>
+                  <Download className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Aggiorna app
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-memoria')}>
+                  <Database className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Memoria
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-connessioni')}>
+                  <Server className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Connessioni esterne
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-server')}>
+                  <QrCode className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Pairing telefono
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-backup')}>
+                  <DatabaseBackup className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Backup
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* CRONOLOGIA CHAT (raggruppata per progetto, stile Strata) */}
@@ -311,7 +387,7 @@ export function Sidebar({
               >
                 <div className="flex items-center gap-2 overflow-hidden pr-6">
                   {conv.project_id
-                    ? <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    ? <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                     : <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-700" />}
                   {editingTitleId === conv.id ? (
                     <input
@@ -321,7 +397,7 @@ export function Sidebar({
                       onKeyDown={e => e.key === 'Enter' && onSaveTitle(conv.id)}
                       onBlur={() => onSaveTitle(conv.id)}
                       autoFocus
-                      className="w-full bg-white px-1 py-0.5 text-xs text-zinc-900 rounded-sm border border-blue-600 outline-none"
+                      className="w-full bg-white px-1 py-0.5 text-xs text-zinc-900 rounded-sm border border-zinc-400 outline-none"
                       onClick={e => e.stopPropagation()}
                     />
                   ) : (
@@ -353,16 +429,19 @@ export function Sidebar({
             );
             return (
               <>
+                {groups.length > 0 && (
+                  <div className="px-2 pt-1 pb-1 text-[12px] text-zinc-400">Progetti</div>
+                )}
                 {groups.map(g => (
                   <React.Fragment key={g.id}>
-                    <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1">
-                      <FolderGit2 className="h-3 w-3 text-amber-600 shrink-0" />
+                    <div className="px-2 pt-1.5 pb-1 text-[13px] font-medium text-zinc-700 flex items-center gap-1.5">
+                      <FolderGit2 className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
                       <span className="truncate">{g.name}</span>
                     </div>
                     {g.convs.map(renderConv)}
                   </React.Fragment>
                 ))}
-                <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <div className="px-2 pt-3 pb-1 text-[12px] text-zinc-400">
                   {t('history')}
                 </div>
                 {plain.map(renderConv)}
@@ -376,32 +455,38 @@ export function Sidebar({
           })()}
         </div>
 
-        {/* FOOTER DISPOSITIVO */}
-        <div className="safe-bottom-padding p-3 border-t border-[#ECE9E2] text-[11px] text-zinc-500 flex items-center justify-between">
-          <span className="flex items-center gap-1.5">
-            {deviceTarget === 'device' ? (
-              <>
-                <Smartphone className="h-3.5 w-3.5 text-blue-600" />
-                <span className="text-blue-700 font-medium">{clientDevice.short} {t('localDevice')} (~{phoneRam.modelGb} GB RAM)</span>
-              </>
-            ) : (
-              <>
-                <Server className="h-3.5 w-3.5 text-emerald-600" />
-                <span>{serverGpuName} {t('online')}</span>
-              </>
-            )}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setLang(lang === 'it' ? 'en' : 'it')}
-              className="px-2.5 py-1 rounded-full border border-[#ECE9E2] hover:bg-[#F3F1EA] font-mono font-semibold text-[11px] text-zinc-600 cursor-pointer"
-              title={lang === 'it' ? 'Passa a English' : 'Passa a Italiano'}
-            >
-              {lang === 'it' ? 'IT' : 'EN'}
-            </button>
-            <span className="text-zinc-400">v2.7.6</span>
-          </span>
+        {/* FOOTER UTENTE — stile Unsloth: avatar + nome/stato, lingua, ingranaggio */}
+        <div className="safe-bottom-padding px-3 py-2.5 border-t border-[#ECE9E2] flex items-center gap-2.5">
+          <div className="relative shrink-0">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 text-white text-xs font-semibold">
+              O
+            </div>
+            <span className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white ${serverOnline ? 'bg-emerald-500' : 'bg-zinc-300'}`} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-medium text-zinc-900 truncate">
+              {deviceTarget === 'device' ? clientDevice.short : serverGpuName}
+            </div>
+            <div className="text-[11px] text-zinc-400 truncate">
+              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.7
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLang(lang === 'it' ? 'en' : 'it')}
+            className="px-2 py-1 rounded-full border border-[#ECE9E2] hover:bg-[#F3F1EA] font-mono font-semibold text-[11px] text-zinc-600 cursor-pointer shrink-0"
+            title={lang === 'it' ? 'Passa a English' : 'Passa a Italiano'}
+          >
+            {lang === 'it' ? 'IT' : 'EN'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenSettingsModal?.()}
+            className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer shrink-0"
+            title="Impostazioni rapide"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
         </div>
       </aside>
     </>

@@ -447,6 +447,12 @@ export default function App() {
         onLoadConversation={loadConversation}
         onSaveTitle={handleSaveTitle}
         onDeleteConversation={handleDeleteConversation}
+        onOpenPersonaInChat={personaId => {
+          chatState.clearLastTurnAgentMeta();
+          quickToggleSetting({ persona: personaId });
+          setActiveTab('chat');
+        }}
+        onOpenSettingsModal={() => setSettingsOpen(true)}
       />
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#FBFAF7] relative pb-14 md:pb-0">
