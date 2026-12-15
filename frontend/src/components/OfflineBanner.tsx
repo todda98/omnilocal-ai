@@ -1,5 +1,5 @@
 import { Globe, RefreshCw, Server } from 'lucide-react';
-import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL, LAST_LAN_URL_KEY } from '../lib/server';
+import { getRememberedServerUrls } from '../lib/server';
 import { useI18n } from '../lib/i18n';
 import type { ServerStatus } from '../types';
 
@@ -15,12 +15,14 @@ interface OfflineBannerProps {
 export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, authFailed, onOpenSettings }: OfflineBannerProps) {
   const { t } = useI18n();
   if (!serverOnline) {
-    const tsUrl = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : DEFAULT_TAILSCALE_URL;
-    const tsLabel = status?.tailscale_ip || DEFAULT_TAILSCALE_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
-    let rememberedLan = '';
-    try { rememberedLan = localStorage.getItem(LAST_LAN_URL_KEY) || ''; } catch {}
-    const lanUrl = status?.lan_ip ? `http://${status.lan_ip}:8000` : (rememberedLan || DEFAULT_LAN_URL);
-    const lanLabel = status?.lan_ip || DEFAULT_LAN_URL.replace(/^https?:\/\//, '').replace(/:8000$/, '');
+    // Indirizzi scoperti in precedenza (mai IP personali hardcodati: vale per
+    // qualunque utente/installazione). I pulsanti compaiono solo se noti;
+    // la scansione rete parte comunque dal pulsante di retry.
+    const remembered = getRememberedServerUrls();
+    const tsUrl = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : remembered.tailscale;
+    const tsLabel = tsUrl.replace(/^https?:\/\//, '').replace(/:8000$/, '');
+    const lanUrl = status?.lan_ip ? `http://${status.lan_ip}:8000` : remembered.lan;
+    const lanLabel = lanUrl.replace(/^https?:\/\//, '').replace(/:8000$/, '');
 
     return (
       <div
@@ -38,22 +40,26 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, a
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap justify-end">
-          <button
-            type="button"
-            onClick={() => onAutoDetect(tsUrl)}
-            className="px-2.5 py-1 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-700 border border-blue-600/25 text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
-          >
-            <Globe className="h-3 w-3 text-blue-600" />
-            <span>Tailscale ({tsLabel})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onAutoDetect(lanUrl)}
-            className="px-2.5 py-1 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 border border-[#D6D0C4] text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
-          >
-            <Server className="h-3 w-3 text-zinc-600" />
-            <span>LAN ({lanLabel})</span>
-          </button>
+          {tsUrl && (
+            <button
+              type="button"
+              onClick={() => onAutoDetect(tsUrl)}
+              className="px-2.5 py-1 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-700 border border-blue-600/25 text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+            >
+              <Globe className="h-3 w-3 text-blue-600" />
+              <span>Tailscale ({tsLabel})</span>
+            </button>
+          )}
+          {lanUrl && (
+            <button
+              type="button"
+              onClick={() => onAutoDetect(lanUrl)}
+              className="px-2.5 py-1 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 border border-[#D6D0C4] text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+            >
+              <Server className="h-3 w-3 text-zinc-600" />
+              <span>LAN ({lanLabel})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onAutoDetect()}

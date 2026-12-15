@@ -5,7 +5,7 @@ import {
   type ClientHardwareInfo,
 } from '../lib/webllm';
 import type { ApiUrlResolver } from '../lib/api';
-import { DEFAULT_LAN_URL, DEFAULT_TAILSCALE_URL, LAST_LAN_URL_KEY, isCapacitorNative } from '../lib/server';
+import { getRememberedServerUrls, rememberServerAddresses, scanLocalNetworkForServer, isCapacitorNative } from '../lib/server';
 
 export const DEFAULT_SLASH_COMMANDS: SlashCommandSpec[] = [
   { command: 'plan', title: 'Planner & Architetto', badge: 'Pianifica', description: 'Ispeziona file e progetta un piano operativo passo-passo.', placeholder: 'obiettivo o feature da progettare...' },
@@ -220,13 +220,9 @@ export function useModels(deps: {
     }
   };
 
-  // Ricorda l'IP LAN corrente del PC da ogni /api/status riuscito: cosi' il
-  // fallback LAN funziona anche a freddo e con Tailscale spento sul telefono.
-  const rememberLanFromStatus = (data: any) => {
-    if (data?.lan_ip) {
-      try { localStorage.setItem(LAST_LAN_URL_KEY, `http://${data.lan_ip}:8000`); } catch {}
-    }
-  };
+  // Ricorda LAN/Tailscale del server da ogni /api/status riuscito (generico:
+  // nessun IP hardcodato, vale per qualunque installazione/utente).
+  const rememberLanFromStatus = (data: any) => rememberServerAddresses(data);
 
   const fetchStatus = async () => {
     try {
@@ -350,8 +346,7 @@ export function useModels(deps: {
 
     const tailscaleCandidate = status?.tailscale_ip ? `http://${status.tailscale_ip}:8000` : '';
     const lanCandidate = status?.lan_ip ? `http://${status.lan_ip}:8000` : '';
-    let rememberedLan = '';
-    try { rememberedLan = localStorage.getItem(LAST_LAN_URL_KEY) || ''; } catch {}
+    const remembered = getRememberedServerUrls();
     const safeServerUrl = nativeApp && /^https?:\/\/localhost(:\d+)?$/i.test(serverUrl) ? '' : serverUrl;
 
     const candidates = Array.from(
@@ -360,10 +355,8 @@ export function useModels(deps: {
         safeServerUrl,
         tailscaleCandidate,
         lanCandidate,
-        rememberedLan,
-        DEFAULT_TAILSCALE_URL,
-        DEFAULT_LAN_URL,
-        'http://100.122.252.89',
+        remembered.lan,
+        remembered.tailscale,
         'http://127.0.0.1:8000',
         'http://10.0.2.2:8000',
       ]),
@@ -400,6 +393,25 @@ export function useModels(deps: {
         return winner;
       }
     } catch {
+      // Ultima istanza (solo app nativa su WiFi, es. Tailscale spento e IP
+      // cambiato): scansione delle sottoreti private piu' comuni. Generica,
+      // nessun indirizzo personale e' codificato.
+      if (nativeApp) {
+        try {
+          const found = await scanLocalNetworkForServer(remembered.lan || lanCandidate);
+          if (found) {
+            setStatus(found.data);
+            rememberLanFromStatus(found.data);
+            setServerUrl(found.url);
+            localStorage.setItem('omnilocal_server_url', found.url);
+            setServerOnline(true);
+            fetchModels();
+            scanSystemModels();
+            onDiscovered?.();
+            return found.url;
+          }
+        } catch {}
+      }
       setServerOnline(false);
     }
     return null;

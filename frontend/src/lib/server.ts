@@ -5,11 +5,100 @@
 
 import { getApiToken } from './token';
 
-export const DEFAULT_TAILSCALE_URL = 'http://100.122.252.89:8000';
-// Ultimo IP LAN noto del PC (verificato da /api/status): il vecchio .13 era
-// stale (DHCP) e rendeva irraggiungibile il fallback LAN senza Tailscale.
-export const DEFAULT_LAN_URL = 'http://192.168.1.18:8000';
+// NOTA: nessun IP personale hardcodato — OmniLocal deve funzionare per
+// chiunque lo installi. Gli indirizzi del server vengono scoperti (stato
+// salvato, /api/status, scansione rete locale) e ricordati in localStorage.
 export const LAST_LAN_URL_KEY = 'omnilocal_last_lan_url';
+export const LAST_SERVER_URLS_KEY = 'omnilocal_last_server_urls';
+
+export interface RememberedServerUrls {
+  lan: string;
+  tailscale: string;
+}
+
+/** Indirizzi server scoperti in sessioni precedenti (da salvare/provare per primi). */
+export const getRememberedServerUrls = (): RememberedServerUrls => {
+  const out: RememberedServerUrls = { lan: '', tailscale: '' };
+  try {
+    const raw = localStorage.getItem(LAST_SERVER_URLS_KEY) || '';
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        if (typeof parsed.lan === 'string') out.lan = parsed.lan;
+        if (typeof parsed.tailscale === 'string') out.tailscale = parsed.tailscale;
+      }
+    }
+    if (!out.lan) out.lan = localStorage.getItem(LAST_LAN_URL_KEY) || '';
+  } catch {}
+  return out;
+};
+
+/** Ricorda LAN/Tailscale del server da ogni /api/status riuscito: la prossima
+ *  volta (anche a freddo, anche con Tailscale spento) sono i primi candidati. */
+export const rememberServerAddresses = (data: any): void => {
+  if (!data || typeof window === 'undefined') return;
+  const cur = getRememberedServerUrls();
+  let changed = false;
+  if (data.lan_ip) {
+    const url = `http://${data.lan_ip}:8000`;
+    if (cur.lan !== url) { cur.lan = url; changed = true; }
+  }
+  if (data.tailscale_ip) {
+    const url = `http://${data.tailscale_ip}:8000`;
+    if (cur.tailscale !== url) { cur.tailscale = url; changed = true; }
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(LAST_SERVER_URLS_KEY, JSON.stringify(cur));
+    if (cur.lan) localStorage.setItem(LAST_LAN_URL_KEY, cur.lan);
+  } catch {}
+};
+
+/**
+ * Scansione di ultima istanza della rete locale (solo app nativa, quando ogni
+ * indirizzo noto ha fallito): prova /api/status sugli host delle sottoreti
+ * private piu' comuni, a batch, con timeout breve ed uscita anticipata.
+ * Nessun IP personale e' codificato: funziona su qualunque WiFi domestico.
+ */
+export const scanLocalNetworkForServer = async (
+  preferredLanUrl: string = '',
+): Promise<{ url: string; data: any } | null> => {
+  const prefixes: string[] = [];
+  const addPrefix = (p: string) => { if (p && !prefixes.includes(p)) prefixes.push(p); };
+  const m = (preferredLanUrl || '').match(/https?:\/\/(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}/);
+  if (m) addPrefix(m[1]);
+  ['192.168.1', '192.168.0', '192.168.2', '10.0.0'].forEach(addPrefix);
+
+  const probe = async (url: string): Promise<{ url: string; data: any }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 650);
+    try {
+      const res = await fetch(`${url}/api/status`, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('bad status');
+      const data = await res.json();
+      if (data && (data.engine_online !== undefined || data.status)) return { url, data };
+      throw new Error('not omnilocal');
+    } catch (e) {
+      clearTimeout(timer);
+      throw e;
+    }
+  };
+
+  const BATCH = 32;
+  for (const prefix of prefixes) {
+    const hosts: string[] = [];
+    for (let i = 1; i <= 254; i++) hosts.push(`http://${prefix}.${i}:8000`);
+    for (let s = 0; s < hosts.length; s += BATCH) {
+      try {
+        return await Promise.any(hosts.slice(s, s + BATCH).map(probe));
+      } catch {
+        // batch intero irraggiungibile: continua col successivo
+      }
+    }
+  }
+  return null;
+};
 
 export const isCapacitorNative = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -21,7 +110,8 @@ export const isCapacitorNative = (): boolean => {
 
 /**
  * Base URL del backend: origine corrente se servito dal server (LAN/Tailscale),
- * altrimenti localStorage salvato, con fallback su Tailscale (APK) o 127.0.0.1:8000 (dev).
+ * altrimenti localStorage salvato / ultimo indirizzo scoperto (APK), o
+ * 127.0.0.1:8000 in dev. Nessun indirizzo personale hardcodato (open per tutti).
  */
 export const getServerBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
@@ -39,7 +129,11 @@ export const getServerBaseUrl = (): string => {
       return saved;
     }
     if (nativeApp) {
-      return DEFAULT_TAILSCALE_URL;
+      // Nessun IP personale di default: riusa l'ultimo indirizzo funzionante
+      // scoperto (Tailscale poi LAN). Se non c'e' nulla, stringa vuota:
+      // sara' autoDetectServer (con scansione di rete) a trovare il server.
+      const remembered = getRememberedServerUrls();
+      return remembered.tailscale || remembered.lan || '';
     }
   }
   return 'http://127.0.0.1:8000';
