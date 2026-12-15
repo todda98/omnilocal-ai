@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { ChevronDown, Menu, Moon, Settings, Sun } from 'lucide-react';
-import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
+import type { AppTab, GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getTheme, toggleTheme } from '../lib/theme';
 import { OmniLogo } from './OmniLogo';
 import { ModelPickerSheet } from './ModelPickerSheet';
 
 interface HeaderBarProps {
-  activeTab: 'chat' | 'media' | 'projects' | 'agents' | 'settings';
-  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'agents' | 'settings') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   setSidebarOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   settings: GlobalSettings;
@@ -95,6 +95,7 @@ export function HeaderBar({
               }`}
             >
               {activeTab === 'chat' && 'OmniLocal'}
+              {activeTab === 'hub' && 'Hub dei modelli'}
               {activeTab === 'media' && 'Media Studio'}
               {activeTab === 'projects' && 'Workspace'}
               {activeTab === 'agents' && t('navAgents')}

@@ -465,6 +465,8 @@ def download_gguf_model(
     repo_id: Optional[str] = None,
     filename: Optional[str] = None,
     size_gb: Optional[float] = None,
+    revision: Optional[str] = None,
+    extra_files: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Scarica un modello GGUF (anche multi-shard / companion PLE / mmproj) in ./models/llm/."""
     global _gguf_dl_state
@@ -475,11 +477,20 @@ def download_gguf_model(
         safe_fname = os.path.basename(filename.strip())
         if not safe_fname or ".." in safe_fname:
             return {"success": False, "error": "Nome file GGUF non valido."}
+        safe_extras = [
+            os.path.basename(str(x).strip())
+            for x in (extra_files or [])
+            if x and os.path.basename(str(x).strip()).lower().endswith(".gguf") and ".." not in str(x)
+        ]
+        safe_repo_dir = re.sub(r"[^a-zA-Z0-9._-]", "_", repo_id.strip().split("/")[-1])
         target = {
             "id": model_id or repo_id,
             "name": repo_id.split("/")[-1],
             "repo_id": repo_id.strip(),
+            "revision": (revision or "main").strip() or "main",
+            "subdir": safe_repo_dir,
             "filename": safe_fname,
+            "extra_files": safe_extras,
             "size_gb": float(size_gb or 4.5),
         }
 

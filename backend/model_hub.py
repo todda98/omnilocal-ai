@@ -59,36 +59,91 @@ def _parse_params_billions(repo_id: str, params_total: Optional[int]) -> Optiona
     return None
 
 
-def _pick_best_gguf_file(siblings: List[Dict[str, Any]], repo_id: str) -> Optional[str]:
+def _collect_gguf_variants(siblings: List[Dict[str, Any]]) -> Dict[str, Any]:
     gguf_files = [
         str(s.get("rfilename") or "")
         for s in (siblings or [])
         if str(s.get("rfilename") or "").lower().endswith(".gguf")
     ]
-    # Filtra via mmproj, imatrix, lora/ngram ausiliari e shard secondari
+    mmproj_files = sorted(f for f in gguf_files if "mmproj" in f.lower())
+    #Preferisci BF16/F16 mmproj se disponibile
+    best_mmproj = next((f for f in mmproj_files if "bf16" in f.lower() or "f16" in f.lower()), mmproj_files[0] if mmproj_files else None)
+    aux_files = [
+        f for f in gguf_files
+        if "repair-lora" in f.lower()
+        or "-ngram-" in f.lower()
+        or re.search(r"[-_.]lora\.gguf$", f.lower())
+    ]
+
     primary_pool = [
         f for f in gguf_files
         if "mmproj" not in f.lower()
         and "imatrix" not in f.lower()
-        and "repair-lora" not in f.lower()
-        and "-ngram-" not in f.lower()
+        and f not in aux_files
     ]
-    singles = [
-        f for f in primary_pool
-        if not re.search(r"-\d{5}-of-\d{5}\.gguf$", f.lower())
-    ]
-    first_shards = [
-        f for f in primary_pool
-        if re.search(r"-00001-of-\d{5}\.gguf$", f.lower())
-    ]
-    pool = singles or first_shards or primary_pool or [f for f in gguf_files if "mmproj" not in f.lower()]
-    if not pool:
-        return None
-    for q in _PREFERRED_GGUF_QUANTS:
-        for f in pool:
-            if q in f.lower():
-                return f
-    return pool[0]
+    singles = [f for f in primary_pool if not re.search(r"-\d{5}-of-\d{5}\.gguf$", f.lower())]
+    first_shards = [f for f in primary_pool if re.search(r"-00001-of-\d{5}\.gguf$", f.lower())]
+    candidates = (singles + first_shards) or primary_pool
+
+    def _quant_rank(fname: str) -> int:
+        low = fname.lower()
+        for idx, q in enumerate(_PREFERRED_GGUF_QUANTS):
+            if q in low:
+                return idx
+        return len(_PREFERRED_GGUF_QUANTS) + 1
+
+    ordered = sorted(dict.fromkeys(candidates), key=_quant_rank)
+    return {
+        "best_file": ordered[0] if ordered else None,
+        "available_files": ordered[:14],
+        "mmproj_file": best_mmproj,
+        "aux_files": aux_files[:4],
+    }
+
+
+def list_hf_repo_files(repo_id: str, revision: str = "main") -> Dict[str, Any]:
+    """Elenca i file GGUF (quant, mmproj, Repair-LoRA) di un repository Hugging Face."""
+    clean_repo = (repo_id or "").strip().strip("/")
+    if not clean_repo or "/" not in clean_repo or ".." in clean_repo:
+        raise ValueError("Repo ID non valido (formato atteso: autore/modello)")
+    clean_rev = (revision or "main").strip() or "main"
+    url = f"{HF_MODELS_API}/{clean_repo}/tree/{clean_rev}"
+    with httpx.Client(timeout=12.0, follow_redirects=True) as client:
+        resp = client.get(url, headers={"User-Agent": "OmniLocal-AI/2.0"})
+        resp.raise_for_status()
+        items = resp.json()
+
+    siblings = []
+    size_map: Dict[str, int] = {}
+    for entry in items or []:
+        if entry.get("type") != "file":
+            continue
+        p = str(entry.get("path") or "")
+        if p.lower().endswith(".gguf"):
+            siblings.append({"rfilename": p})
+            size_map[p] = int(entry.get("size") or 0)
+
+    info = _collect_gguf_variants(siblings)
+    # Stima dimensione totale (incl. shard fratelli per multi-shard)
+    variants = []
+    for fn in info["available_files"]:
+        sz = size_map.get(fn, 0)
+        m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", fn, flags=re.IGNORECASE)
+        if m:
+            prefix, _, total_s = m.groups()
+            total = int(total_s)
+            sz = sum(size_map.get(f"{prefix}-{idx:05d}-of-{total:05d}.gguf", 0) for idx in range(1, total + 1)) or sz
+        variants.append({
+            "filename": fn,
+            "size_gb": round(sz / (1024 ** 3), 2) if sz > 0 else None,
+        })
+    return {
+        "repo_id": clean_repo,
+        "revision": clean_rev,
+        "variants": variants,
+        "mmproj_file": info["mmproj_file"],
+        "aux_files": info["aux_files"],
+    }
 
 
 def _estimate_gguf_vram_gb(
@@ -181,23 +236,33 @@ def search_hf_models(
     sort: str = "recommended",
     hw_capacity_gb: float = 32.0,
     hw_name: str = "GPU Server",
-    limit: int = 16,
+    limit: int = 24,
 ) -> Dict[str, Any]:
-    """Interroga HF Hub per modelli LLM (GGUF) o Immagini (Diffusers) e valuta il fit HW."""
+    """Interroga HF Hub per modelli LLM (GGUF testo + vision) o Immagini (Diffusers) e valuta il fit HW."""
     is_llm = kind == "llm"
+    hf_sort = "downloads"
+    if sort == "likes":
+        hf_sort = "likes"
+    elif sort == "latest":
+        hf_sort = "lastModified"
+    elif sort == "trending":
+        hf_sort = "trendingScore"
+
     params: List[tuple] = [
-        ("pipeline_tag", "text-generation" if is_llm else "text-to-image"),
         ("filter", "gguf" if is_llm else "diffusers"),
-        ("sort", "likes" if sort == "likes" else "downloads"),
+        ("sort", hf_sort),
         ("direction", "-1"),
-        ("limit", "36"),
+        ("limit", "40"),
         ("expand[]", "downloads"),
         ("expand[]", "likes"),
         ("expand[]", "tags"),
+        ("expand[]", "pipeline_tag"),
+        ("expand[]", "lastModified"),
     ]
     if is_llm:
         params.extend([("expand[]", "gguf"), ("expand[]", "siblings")])
     else:
+        params.append(("pipeline_tag", "text-to-image"))
         params.append(("expand[]", "safetensors"))
 
     if query.strip():
@@ -223,6 +288,8 @@ def search_hf_models(
         tags = [str(t) for t in (item.get("tags") or [])]
         downloads = int(item.get("downloads") or 0)
         likes = int(item.get("likes") or 0)
+        pipeline_tag = item.get("pipeline_tag")
+        last_modified = item.get("lastModified")
 
         if is_llm:
             gguf_meta = item.get("gguf") or {}
@@ -230,13 +297,18 @@ def search_hf_models(
             if not query.strip() and arch in ("dflash", "eagle"):
                 continue
             siblings = item.get("siblings") or []
-            best_file = _pick_best_gguf_file(siblings, repo_id)
+            variants = _collect_gguf_variants(siblings)
+            best_file = variants["best_file"]
             if not best_file:
                 continue
             params_b = _parse_params_billions(repo_id, gguf_meta.get("total"))
             est_gb = _estimate_gguf_vram_gb(params_b, best_file, gguf_meta.get("totalFileSize"))
             fit = evaluate_hw_fit(est_gb, hw_capacity_gb, "llm")
             is_local = best_file.lower() in local_gguf_names
+            is_vision = bool(
+                variants["mmproj_file"]
+                or pipeline_tag in ("image-text-to-text", "any-to-any")
+            )
 
             results.append({
                 "id": repo_id,
@@ -248,7 +320,13 @@ def search_hf_models(
                 "params_b": params_b,
                 "est_vram_gb": est_gb,
                 "recommended_file": best_file,
+                "available_files": variants["available_files"],
+                "mmproj_file": variants["mmproj_file"],
+                "aux_files": variants["aux_files"],
+                "is_vision": is_vision,
                 "arch": arch or "gguf",
+                "pipeline": pipeline_tag,
+                "last_modified": last_modified,
                 "context_length": gguf_meta.get("context_length"),
                 "is_downloaded": is_local,
                 **fit,
@@ -295,6 +373,8 @@ def search_hf_models(
         )
     elif sort == "likes":
         results.sort(key=lambda r: r["likes"], reverse=True)
+    elif sort in ("latest", "trending"):
+        pass  # Mantieni ordinamento HF nativo (lastModified o trendingScore)
     else:
         results.sort(key=lambda r: r["downloads"], reverse=True)
 

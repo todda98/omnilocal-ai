@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import type { GalleryItem, ImageModel, MediaJobStatus } from '../types';
+import type { AppTab, GalleryItem, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 import { ensureNotificationPermission, notifyCompletion } from '../lib/notifications';
 import { rememberMediaTicket, withApiToken } from '../lib/server';
@@ -7,7 +7,7 @@ import { rememberMediaTicket, withApiToken } from '../lib/server';
 export function useMediaStudio(
   getApi: ApiUrlResolver,
   serverGpuName: string,
-  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'settings') => void,
+  setActiveTab: (tab: AppTab) => void,
 ) {
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
   const [selectedImageModel, setSelectedImageModel] = useState<string>('FLUX.2-klein-9B');

@@ -3,7 +3,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -13,7 +13,7 @@ from config import get_python_executable, load_config, scan_discovered_models
 from database import get_settings, save_settings
 import smart_router
 from llm_providers import detect_strata_instances
-from model_hub import search_hf_models
+from model_hub import list_hf_repo_files, search_hf_models
 from llama_bootstrap import (
     download_gguf_model,
     get_gguf_catalog_with_status,
@@ -171,6 +171,8 @@ class DownloadGgufRequest(BaseModel):
     repo_id: Optional[str] = None
     filename: Optional[str] = None
     size_gb: Optional[float] = None
+    revision: Optional[str] = "main"
+    extra_files: Optional[List[str]] = None
 
 @router.get("/api/models/discover")
 async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recommended"):
@@ -191,6 +193,16 @@ async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recom
         )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Errore ricerca Hugging Face Hub: {e}")
+
+@router.get("/api/models/hub/files")
+async def api_hub_repo_files(repo_id: str, revision: str = "main"):
+    """Elenca tutte le quantizzazioni e i file vision/LoRA di un repo HF (anche su branch custom)."""
+    try:
+        return await asyncio.to_thread(list_hf_repo_files, repo_id, revision)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Errore ispezione repository HF: {e}")
 
 @router.get("/api/models/catalog")
 def api_gguf_catalog():
@@ -254,7 +266,15 @@ async def api_download_gguf(req: DownloadGgufRequest):
     if cur.get("status") == "downloading":
         return {"started": False, "status": cur}
     asyncio.create_task(
-        asyncio.to_thread(download_gguf_model, req.model_id, req.repo_id, req.filename, req.size_gb)
+        asyncio.to_thread(
+            download_gguf_model,
+            req.model_id,
+            req.repo_id,
+            req.filename,
+            req.size_gb,
+            req.revision,
+            req.extra_files,
+        )
     )
     return {"started": True, "status": get_gguf_download_status()}
 

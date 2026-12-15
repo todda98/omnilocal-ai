@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Bot,
+  Boxes,
   ChevronDown,
   Database,
   DatabaseBackup,
@@ -17,7 +18,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Conversation, GlobalSettings, ModelItem, ServerStatus } from '../types';
+import type { AppTab, Conversation, GlobalSettings, ModelItem, ServerStatus } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
@@ -25,8 +26,8 @@ import { GeminiSparkle } from './GeminiSparkle';
 interface SidebarProps {
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeTab: 'chat' | 'media' | 'projects' | 'agents' | 'settings';
-  setActiveTab: (tab: 'chat' | 'media' | 'projects' | 'agents' | 'settings') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   status: ServerStatus | null;
   settings: GlobalSettings;
   serverOnline: boolean;
@@ -259,6 +260,14 @@ export function Sidebar({
           >
             <MessageSquare className="h-4 w-4 shrink-0" />
             {t('navChat')}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setActiveTab('hub'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'hub')}
+          >
+            <Boxes className="h-4 w-4 shrink-0" />
+            Hub dei modelli
           </button>
           <button
             type="button"

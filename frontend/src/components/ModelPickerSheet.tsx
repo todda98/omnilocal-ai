@@ -1,10 +1,10 @@
 import { Check, Cpu, Globe, X, Zap } from 'lucide-react';
-import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
+import type { AppTab, GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  activeTab: 'chat' | 'media' | 'projects' | 'agents' | 'settings';
+  activeTab: AppTab;
   settings: GlobalSettings;
   strataInstances: NonNullable<ServerStatus['strata_instances']>;
   isLoadingModel: boolean;

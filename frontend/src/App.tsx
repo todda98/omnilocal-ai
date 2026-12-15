@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { detectClientHardware } from './lib/webllm';
 import { VoiceLiveModal } from './components/VoiceLiveModal';
 import type { StreamingTtsQueue } from './lib/ttsPlayer';
-import type { GlobalSettings } from './types';
+import type { AppTab, GlobalSettings } from './types';
 import { copyTextUniversal } from './lib/clipboard';
 import { useSettings } from './hooks/useSettings';
 import { useMemories } from './hooks/useMemories';
@@ -19,6 +19,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { BottomNav } from './components/BottomNav';
 import { SettingsModal } from './components/SettingsModal';
 import { ChatView } from './views/ChatView';
+import { ModelHubView } from './views/ModelHubView';
 import { MediaStudioView } from './views/MediaStudioView';
 import { ProjectsView } from './views/ProjectsView';
 import { AgentsView } from './views/AgentsView';
@@ -27,7 +28,7 @@ import { SettingsView } from './views/SettingsView';
 export { DEFAULT_SLASH_COMMANDS };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'agents' | 'settings'>('chat');
+  const [activeTab, setActiveTab] = useState<AppTab>('chat');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [agentsEditorRequest, setAgentsEditorRequest] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -733,6 +734,35 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'hub' && (
+          <ModelHubView
+            getApi={getApi}
+            status={status}
+            settings={settings}
+            gpuTelemetry={gpuTelemetry}
+            serverGpuName={serverGpuName}
+            models={models}
+            imageModels={imageModels}
+            ggufCatalog={ggufCatalog}
+            ggufDownload={ggufDownload}
+            setGgufDownload={setGgufDownload}
+            isLoadingModel={isLoadingModel}
+            onFetchGgufCatalog={fetchGgufCatalog}
+            onFetchModels={fetchModels}
+            onLoadModelToGpu={handleLoadModelToGpu}
+            onUnloadGpuAll={handleUnloadGpuAll}
+            onOpenImageModelInStudio={(repoId, isTurbo) => {
+              mediaState.fetchImageModels();
+              setSelectedImageModel(repoId);
+              if (isTurbo) {
+                mediaState.setMediaSteps(4);
+                mediaState.setMediaGuidance(1.0);
+              }
+              setActiveTab('media');
+            }}
+          />
+        )}
+
         {activeTab === 'settings' && (
           <SettingsView
             getApi={getApi}
@@ -768,6 +798,7 @@ export default function App() {
             onFetchStatus={fetchStatus}
             onAutoDetectServer={autoDetectServer}
             onLoadModelToGpu={handleLoadModelToGpu}
+            onOpenModelHub={() => setActiveTab('hub')}
             imageModels={imageModels}
             selectedImageModel={selectedImageModel}
             setSelectedImageModel={setSelectedImageModel}

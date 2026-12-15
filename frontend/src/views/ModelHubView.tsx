@@ -1,0 +1,902 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Boxes,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Download,
+  Eye,
+  Flame,
+  HardDrive,
+  Heart,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
+import type { ApiUrlResolver } from '../lib/api';
+
+interface HubVariant {
+  filename: string;
+  size_gb?: number | null;
+}
+
+interface HubModelItem {
+  id: string;
+  name: string;
+  author: string;
+  kind: 'llm' | 'image';
+  downloads: number;
+  likes: number;
+  params_b?: number | null;
+  est_vram_gb: number;
+  recommended_file?: string;
+  available_files?: string[];
+  mmproj_file?: string | null;
+  aux_files?: string[];
+  is_vision?: boolean;
+  arch: string;
+  pipeline?: string | null;
+  last_modified?: string | null;
+  context_length?: number | null;
+  is_turbo?: boolean;
+  is_downloaded: boolean;
+  fit_tier: 'optimal' | 'tight' | 'heavy';
+  fit_score: number;
+  fit_label: string;
+}
+
+interface ModelHubViewProps {
+  getApi: ApiUrlResolver;
+  status: ServerStatus | null;
+  settings: GlobalSettings;
+  gpuTelemetry: any;
+  serverGpuName: string;
+  models: ModelItem[];
+  imageModels: ImageModel[];
+  ggufCatalog: any[];
+  ggufDownload: any;
+  setGgufDownload: (d: any) => void;
+  isLoadingModel: boolean;
+  onFetchGgufCatalog: () => void;
+  onFetchModels: () => void;
+  onLoadModelToGpu: (modelId: string, modelPath?: string) => void;
+  onUnloadGpuAll: () => void;
+  onOpenImageModelInStudio: (repoId: string, isTurbo?: boolean) => void;
+}
+
+function fmtCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n || 0);
+}
+
+function fmtPipeline(p?: string | null): string {
+  if (!p) return 'GGUF';
+  if (p === 'image-text-to-text') return 'Image Text To Text';
+  if (p === 'text-generation') return 'Text Generation';
+  if (p === 'any-to-any') return 'Any To Any';
+  if (p === 'text-to-image') return 'Text To Image';
+  return p;
+}
+
+export const ModelHubView: React.FC<ModelHubViewProps> = ({
+  getApi,
+  status,
+  gpuTelemetry,
+  serverGpuName,
+  models,
+  imageModels,
+  ggufCatalog,
+  ggufDownload,
+  setGgufDownload,
+  isLoadingModel,
+  onFetchGgufCatalog,
+  onFetchModels,
+  onLoadModelToGpu,
+  onUnloadGpuAll,
+  onOpenImageModelInStudio,
+}) => {
+  const [subTab, setSubTab] = useState<'discover' | 'local'>('discover');
+  const [kind, setKind] = useState<'llm' | 'image'>('llm');
+  const [query, setQuery] = useState('');
+  const [activeQuery, setActiveQuery] = useState('');
+  const [sort, setSort] = useState<'recommended' | 'trending' | 'latest' | 'downloads' | 'likes'>('recommended');
+
+  const [trending, setTrending] = useState<HubModelItem[]>([]);
+  const [results, setResults] = useState<HubModelItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hwInfo, setHwInfo] = useState<{ name: string; capacity_gb: number } | null>(null);
+
+  // Stato selezione quantizzazione per singolo repo
+  const [expandedRepo, setExpandedRepo] = useState<string | null>(null);
+  const [repoRevDraft, setRepoRevDraft] = useState<Record<string, string>>({});
+  const [repoFilesMap, setRepoFilesMap] = useState<
+    Record<string, { variants: HubVariant[]; mmproj_file?: string | null; aux_files?: string[]; loading?: boolean; error?: string }>
+  >({});
+  const [selectedFileMap, setSelectedFileMap] = useState<Record<string, string>>({});
+  const [addingId, setAddingId] = useState<string | null>(null);
+
+  const vramTotalGb = status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32;
+  const vramFreeGb = status?.gpu?.memory_free_mb ? (status.gpu.memory_free_mb / 1024).toFixed(1) : String(vramTotalGb);
+  const vramWarning = gpuTelemetry?.vram_warning || status?.gpu?.vram_warning;
+  const cachedImagesCount = useMemo(() => imageModels.filter(m => m.is_cached).length, [imageModels]);
+  const localCount = models.length + cachedImagesCount;
+
+  const fetchHub = async (targetKind = kind, targetQuery = query, targetSort = sort) => {
+    setLoading(true);
+    setError(null);
+    setActiveQuery(targetQuery.trim());
+    try {
+      const qs = new URLSearchParams({
+        kind: targetKind,
+        q: targetQuery.trim(),
+        sort: targetSort,
+      });
+      const res = await fetch(getApi(`/api/models/discover?${qs.toString()}`));
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Errore HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setResults(data.models || []);
+      setHwInfo(data.hw || null);
+    } catch (e: any) {
+      setError(e?.message || 'Errore connessione a Hugging Face Hub');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchTrending = async (targetKind = kind) => {
+    try {
+      const qs = new URLSearchParams({ kind: targetKind, q: '', sort: 'trending' });
+      const res = await fetch(getApi(`/api/models/discover?${qs.toString()}`));
+      if (res.ok) {
+        const data = await res.json();
+        setTrending((data.models || []).slice(0, 8));
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    onFetchGgufCatalog();
+    void fetchTrending(kind);
+    void fetchHub(kind, '', sort);
+  }, [kind]);
+
+  const pollDownloadStatus = () => {
+    const poll = setInterval(async () => {
+      try {
+        const r = await fetch(getApi('/api/models/download/status'));
+        if (r.ok) {
+          const st = await r.json();
+          setGgufDownload(st);
+          if (st.status !== 'downloading') {
+            clearInterval(poll);
+            setAddingId(null);
+            onFetchGgufCatalog();
+            onFetchModels();
+            if (st.status === 'done') {
+              setResults(prev => prev.map(x => (x.id === st.model_id ? { ...x, is_downloaded: true } : x)));
+            }
+          }
+        }
+      } catch {
+        clearInterval(poll);
+        setAddingId(null);
+      }
+    }, 1500);
+  };
+
+  const handleDownloadCatalogItem = async (itemId: string) => {
+    setAddingId(itemId);
+    try {
+      await fetch(getApi('/api/models/download'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: itemId }),
+      });
+      pollDownloadStatus();
+    } catch {
+      setAddingId(null);
+    }
+  };
+
+  const handleDownloadHubLlm = async (m: HubModelItem) => {
+    const chosenFile = selectedFileMap[m.id] || m.recommended_file;
+    if (!chosenFile) return;
+    const rev = (repoRevDraft[m.id] || 'main').trim() || 'main';
+    const inspected = repoFilesMap[m.id];
+    const extras: string[] = [];
+    const mmproj = inspected?.mmproj_file ?? m.mmproj_file;
+    if (mmproj) extras.push(mmproj);
+    for (const ax of inspected?.aux_files ?? m.aux_files ?? []) {
+      if (ax.toLowerCase().includes('repair') || ax.toLowerCase().includes('ngram')) {
+        extras.push(ax);
+      }
+    }
+    const chosenVar = inspected?.variants.find(v => v.filename === chosenFile);
+    setAddingId(m.id);
+    try {
+      await fetch(getApi('/api/models/download'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model_id: m.id,
+          repo_id: m.id,
+          filename: chosenFile,
+          size_gb: chosenVar?.size_gb || m.est_vram_gb,
+          revision: rev,
+          extra_files: extras,
+        }),
+      });
+      pollDownloadStatus();
+    } catch {
+      setAddingId(null);
+    }
+  };
+
+  const handleAddImageRepo = async (m: HubModelItem) => {
+    setAddingId(m.id);
+    try {
+      const res = await fetch(getApi('/api/media/custom-models'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repo_id: m.id,
+          est_gb: m.est_vram_gb,
+          arch: m.arch,
+          is_turbo: Boolean(m.is_turbo),
+        }),
+      });
+      if (res.ok) {
+        onOpenImageModelInStudio(m.id, m.is_turbo);
+      }
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const inspectRepoVariants = async (repoId: string, revisionOverride?: string) => {
+    const rev = (revisionOverride ?? repoRevDraft[repoId] ?? 'main').trim() || 'main';
+    setRepoFilesMap(prev => ({
+      ...prev,
+      [repoId]: { ...(prev[repoId] || { variants: [] }), loading: true, error: undefined },
+    }));
+    try {
+      const qs = new URLSearchParams({ repo_id: repoId, revision: rev });
+      const res = await fetch(getApi(`/api/models/hub/files?${qs.toString()}`));
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      const d = await res.json();
+      setRepoFilesMap(prev => ({
+        ...prev,
+        [repoId]: {
+          variants: d.variants || [],
+          mmproj_file: d.mmproj_file,
+          aux_files: d.aux_files || [],
+          loading: false,
+        },
+      }));
+      if (d.variants?.[0]?.filename && !selectedFileMap[repoId]) {
+        setSelectedFileMap(prev => ({ ...prev, [repoId]: d.variants[0].filename }));
+      }
+    } catch (e: any) {
+      setRepoFilesMap(prev => ({
+        ...prev,
+        [repoId]: { ...(prev[repoId] || { variants: [] }), loading: false, error: e?.message || 'Errore lettura file' },
+      }));
+    }
+  };
+
+  const filteredCatalog = useMemo(() => {
+    const q = activeQuery.toLowerCase();
+    if (!q) return ggufCatalog;
+    return ggufCatalog.filter(
+      item =>
+        String(item.name || '').toLowerCase().includes(q) ||
+        String(item.repo_id || '').toLowerCase().includes(q) ||
+        String(item.badge || '').toLowerCase().includes(q),
+    );
+  }, [ggufCatalog, activeQuery]);
+
+  const filteredLocalModels = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return models;
+    return models.filter(m => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
+  }, [models, query]);
+
+  const fitBadge = (tier: HubModelItem['fit_tier'], label: string) => {
+    if (tier === 'optimal') {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">{label}</span>;
+    }
+    if (tier === 'tight') {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-700 border border-amber-500/30">{label}</span>;
+    }
+    return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-red-500/15 text-red-700 border border-red-500/30">{label}</span>;
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
+      <div className="max-w-6xl mx-auto space-y-5 pb-12">
+        {/* HEADER STILE UNSLOTH HUB */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 flex items-center gap-2">
+              <Boxes className="h-5 w-5 text-emerald-700" />
+              Hub dei Modelli
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
+              Scopri, cerca su Hugging Face Hub e scarica modelli GGUF, Vision o Diffusers direttamente sul tuo PC.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 font-medium">
+              <HardDrive className="h-3.5 w-3.5 text-zinc-500" />
+              {localCount} Locali
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#ECE9E2] text-zinc-800 font-medium">
+              <Cpu className="h-3.5 w-3.5 text-emerald-700" />
+              {vramTotalGb} GB VRAM <span className="text-zinc-500">({vramFreeGb} liberi)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 font-mono">
+              {hwInfo?.name || serverGpuName}
+              {status?.gpu?.compute_cap ? ` · sm_${status.gpu.compute_cap.replace('.', '')}` : ''}
+            </span>
+          </div>
+        </div>
+
+        {/* BARRA TABS + RICERCA + ORDINAMENTO */}
+        <div className="rounded-3xl bg-white border border-[#ECE9E2] p-3 sm:p-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Discover vs On Device */}
+            <div className="inline-flex rounded-full bg-[#F3F1EA] p-1 border border-[#ECE9E2]">
+              <button
+                type="button"
+                onClick={() => setSubTab('discover')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  subTab === 'discover' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                Scopri Online
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('local')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  subTab === 'local' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                Installati ({localCount})
+              </button>
+            </div>
+
+            {subTab === 'discover' && (
+              <div className="inline-flex rounded-full bg-[#F3F1EA] p-1 border border-[#ECE9E2]">
+                <button
+                  type="button"
+                  onClick={() => setKind('llm')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                    kind === 'llm' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  LLM &amp; Vision (GGUF)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKind('image')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                    kind === 'image' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  Immagini (Diffusers)
+                </button>
+              </div>
+            )}
+
+            {/* Barra ricerca */}
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                if (subTab === 'discover') {
+                  void fetchHub(kind, query, sort);
+                }
+              }}
+              className="flex-1 min-w-[220px] flex items-center gap-2"
+            >
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder={
+                    subTab === 'local'
+                      ? 'Filtra i modelli già scaricati...'
+                      : kind === 'llm'
+                        ? 'Cerca modelli online (es. Qwen4, Uncensored, DeepSeek, Llama, Gemma)...'
+                        : 'Cerca modelli immagini (es. Flux, Z-Image, SDXL, Qwen-Image)...'
+                  }
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-full pl-9 pr-4 py-2 text-xs sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+              {subTab === 'discover' && (
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5"
+                >
+                  {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                  <span>Cerca</span>
+                </button>
+              )}
+            </form>
+
+            {subTab === 'discover' && (
+              <select
+                value={sort}
+                onChange={e => {
+                  const next = e.target.value as typeof sort;
+                  setSort(next);
+                  void fetchHub(kind, query, next);
+                }}
+                className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-full px-3 py-2 text-xs font-medium text-zinc-800 focus:outline-none cursor-pointer"
+              >
+                <option value="recommended">Consigliati (Fit HW)</option>
+                <option value="trending">Trending Now</option>
+                <option value="latest">Più recenti (Latest)</option>
+                <option value="downloads">Più scaricati</option>
+                <option value="likes">Più votati (Likes)</option>
+              </select>
+            )}
+          </div>
+        </div>
+
+        {/* AVVISO VRAM OCCUPATA DA ALTRO MOTORE */}
+        {vramWarning && (
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-amber-50/95 border border-amber-500/40 text-xs text-amber-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+              <span>{vramWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onUnloadGpuAll}
+              className="px-3 py-1.5 rounded-xl bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 text-amber-900 text-xs font-semibold shrink-0 cursor-pointer"
+            >
+              Libera VRAM
+            </button>
+          </div>
+        )}
+
+        {/* STATO DOWNLOAD ATTIVO */}
+        {ggufDownload && ggufDownload.status !== 'idle' && (
+          <div
+            className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
+              ggufDownload.status === 'error'
+                ? 'bg-red-50/90 border-red-500/35 text-red-900'
+                : ggufDownload.status === 'done'
+                  ? 'bg-emerald-50/90 border-emerald-500/35 text-emerald-900'
+                  : 'bg-blue-50/90 border-blue-500/35 text-blue-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold flex items-center gap-1.5">
+                {ggufDownload.status === 'downloading' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {ggufDownload.status === 'done' && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />}
+                {ggufDownload.message || `Download ${ggufDownload.progress_pct}%`}
+              </span>
+              <span className="font-mono font-bold">{ggufDownload.progress_pct ?? 0}%</span>
+            </div>
+            {ggufDownload.status === 'downloading' && (
+              <div className="w-full h-2 rounded-full bg-white/80 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(2, ggufDownload.progress_pct || 0))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {subTab === 'discover' ? (
+          <>
+            {/* SEZIONE 1: CATALOGO VERIFICATO 1-CLIC (INCLUDE QWEN4 UNCENSORED AD-IQ4_XS) */}
+            {kind === 'llm' && filteredCatalog.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-emerald-700" />
+                    Modelli Pronti &amp; Verificati (1-Clic)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={onFetchGgufCatalog}
+                    className="text-xs text-zinc-600 hover:text-zinc-900 flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Aggiorna stato
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredCatalog.map(item => (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl bg-white border border-[#ECE9E2] p-3.5 shadow-[0_1px_2px_rgba(16,16,16,0.03)] flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-semibold text-zinc-900 truncate">{item.name}</span>
+                          {item.id.includes('qwen4') && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
+                              V100 PLE + Vision
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 font-mono truncate">{item.repo_id}</div>
+                        <div className="text-[11px] text-zinc-600">
+                          {item.badge} • <strong className="text-zinc-800">{item.size_gb} GB</strong>
+                        </div>
+                      </div>
+                      {item.is_downloaded ? (
+                        <button
+                          type="button"
+                          disabled={isLoadingModel}
+                          onClick={() => onLoadModelToGpu(item.local_path || item.filename, item.local_path || undefined)}
+                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          Carica
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={ggufDownload?.status === 'downloading' || addingId === item.id}
+                          onClick={() => void handleDownloadCatalogItem(item.id)}
+                          className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                        >
+                          {addingId === item.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                          Scarica
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* SEZIONE 2: TRENDING NOW HORIZONTAL STRIP */}
+            {!activeQuery && trending.length > 0 && (
+              <div className="space-y-2.5">
+                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+                  <Flame className="h-4 w-4 text-amber-600" />
+                  Trending Now su Hugging Face
+                </h3>
+                <div className="flex gap-3 overflow-x-auto pb-2">
+                  {trending.map(m => (
+                    <button
+                      key={`tr-${m.id}`}
+                      type="button"
+                      onClick={() => {
+                        setQuery(m.name);
+                        void fetchHub(kind, m.name, sort);
+                      }}
+                      className="min-w-[230px] max-w-[240px] shrink-0 text-left rounded-2xl bg-white border border-[#ECE9E2] hover:border-zinc-400 p-3.5 transition-all cursor-pointer space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-zinc-900 truncate">{m.name}</div>
+                          <div className="text-[11px] text-zinc-500 truncate">{m.author}</div>
+                        </div>
+                        {m.params_b ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#F3F1EA] text-[10px] font-mono text-zinc-700 shrink-0">
+                            {m.params_b}B
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-zinc-600 pt-1 border-t border-[#F3F1EA]">
+                        <span className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-0.5"><Download className="h-3 w-3" /> {fmtCompact(m.downloads)}</span>
+                          <span className="inline-flex items-center gap-0.5"><Heart className="h-3 w-3" /> {fmtCompact(m.likes)}</span>
+                        </span>
+                        {m.is_vision && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
+                            <Eye className="h-3 w-3" /> Vision
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* SEZIONE 3: RISULTATI HUGGING FACE HUB (2 COLONNE) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+                  <Layers className="h-4 w-4 text-blue-700" />
+                  {activeQuery ? `Risultati per "${activeQuery}"` : 'Esplora Modelli Online (Hugging Face Hub)'}
+                </h3>
+                {activeQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      void fetchHub(kind, '', sort);
+                    }}
+                    className="text-xs text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Mostra tutti
+                  </button>
+                )}
+              </div>
+
+              {error && (
+                <div className="p-3 rounded-2xl bg-red-50 border border-red-500/30 text-xs text-red-800">{error}</div>
+              )}
+
+              {loading && results.length === 0 ? (
+                <div className="p-8 rounded-2xl bg-white border border-[#ECE9E2] text-center text-xs text-zinc-500 flex items-center justify-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Ricerca su Hugging Face Hub...
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {results.map(m => {
+                    const isExpanded = expandedRepo === m.id;
+                    const inspected = repoFilesMap[m.id];
+                    const fileOptions: HubVariant[] = inspected?.variants?.length
+                      ? inspected.variants
+                      : (m.available_files || (m.recommended_file ? [m.recommended_file] : [])).map(fn => ({ filename: fn }));
+                    const currentChosen = selectedFileMap[m.id] || m.recommended_file || '';
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-2xl bg-white border border-[#ECE9E2] p-4 shadow-[0_1px_2px_rgba(16,16,16,0.03)] space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-sm font-bold text-zinc-900 truncate">{m.name}</span>
+                              {m.is_vision && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 border border-sky-500/30">
+                                  <Eye className="h-3 w-3" /> Vision
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-zinc-700">{m.author}</span>
+                              <span>•</span>
+                              <span>{fmtPipeline(m.pipeline)}</span>
+                              {m.params_b ? (
+                                <>
+                                  <span>•</span>
+                                  <span className="font-mono">{m.params_b}B</span>
+                                </>
+                              ) : null}
+                              <span>•</span>
+                              <span className="inline-flex items-center gap-0.5"><Download className="h-3 w-3" /> {fmtCompact(m.downloads)}</span>
+                              <span className="inline-flex items-center gap-0.5"><Heart className="h-3 w-3" /> {fmtCompact(m.likes)}</span>
+                            </div>
+                          </div>
+                          {fitBadge(m.fit_tier, m.fit_label)}
+                        </div>
+
+                        {m.kind === 'llm' ? (
+                          <>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <div className="text-[11px] font-mono text-zinc-600 truncate">
+                                {currentChosen || 'Nessun GGUF'}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isExpanded) {
+                                      setExpandedRepo(null);
+                                    } else {
+                                      setExpandedRepo(m.id);
+                                      if (!repoFilesMap[m.id]) {
+                                        void inspectRepoVariants(m.id);
+                                      }
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-[11px] font-medium cursor-pointer flex items-center gap-1"
+                                >
+                                  <span>Quant</span>
+                                  {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                </button>
+                                {m.is_downloaded && !selectedFileMap[m.id] ? (
+                                  <span className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-[11px] font-semibold">
+                                    ✓ Installato
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!currentChosen || ggufDownload?.status === 'downloading' || addingId === m.id}
+                                    onClick={() => void handleDownloadHubLlm(m)}
+                                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                                  >
+                                    {addingId === m.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                                    <span>Scarica</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {isExpanded && (
+                              <div className="p-2.5 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] space-y-2 text-[11px]">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-zinc-600 shrink-0">Branch HF:</span>
+                                  <input
+                                    type="text"
+                                    value={repoRevDraft[m.id] ?? 'main'}
+                                    onChange={e => setRepoRevDraft(prev => ({ ...prev, [m.id]: e.target.value }))}
+                                    placeholder="main (o v6)"
+                                    className="w-28 bg-white border border-[#ECE9E2] rounded-lg px-2 py-1 text-[11px] font-mono text-zinc-800"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void inspectRepoVariants(m.id, repoRevDraft[m.id] ?? 'main')}
+                                    className="px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium cursor-pointer"
+                                  >
+                                    {inspected?.loading ? 'Carico...' : 'Leggi file'}
+                                  </button>
+                                  {(inspected?.mmproj_file || m.mmproj_file) && (
+                                    <span className="ml-auto text-[10px] text-emerald-700 font-medium">
+                                      + mmproj Vision automatico
+                                    </span>
+                                  )}
+                                </div>
+                                {inspected?.error && <div className="text-red-700">{inspected.error}</div>}
+                                <select
+                                  value={currentChosen}
+                                  onChange={e => setSelectedFileMap(prev => ({ ...prev, [m.id]: e.target.value }))}
+                                  className="w-full bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-800"
+                                >
+                                  {fileOptions.map(v => (
+                                    <option key={v.filename} value={v.filename}>
+                                      {v.filename}{v.size_gb ? ` (${v.size_gb} GB)` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-[11px] text-zinc-600">{m.arch} • ~{m.est_vram_gb} GB VRAM</span>
+                            <button
+                              type="button"
+                              disabled={addingId === m.id}
+                              onClick={() => void handleAddImageRepo(m)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                            >
+                              <ImageIcon className="h-3.5 w-3.5" />
+                              <span>{m.is_downloaded ? 'Apri in Media Studio' : 'Aggiungi a Media Studio'}</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          /* TAB INSTALLATI SU QUESTO PC */
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+                <Zap className="h-4 w-4 text-blue-700" />
+                Modelli LLM GGUF su disco ({filteredLocalModels.length})
+              </h3>
+              <button
+                type="button"
+                onClick={onFetchModels}
+                className="text-xs text-zinc-600 hover:text-zinc-900 flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" /> Riscansiona
+              </button>
+            </div>
+            {filteredLocalModels.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-white border border-[#ECE9E2] text-center text-xs text-zinc-500">
+                Nessun modello GGUF trovato con questo filtro. Passa a &quot;Scopri Online&quot; per scaricarne uno.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredLocalModels.map(m => (
+                  <div
+                    key={m.id}
+                    className={`rounded-2xl border p-4 flex items-center justify-between gap-3 ${
+                      m.active ? 'bg-emerald-50/70 border-emerald-500/40' : 'bg-white border-[#ECE9E2]'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-zinc-900 truncate">{m.name}</span>
+                        {m.active && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-semibold">
+                            Attivo su GPU
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 font-mono truncate">{m.id}</div>
+                      <div className="text-[11px] text-zinc-600">
+                        {m.vram_mb ? `${(m.vram_mb / 1024).toFixed(1)} GB` : 'GGUF'} • ctx {Math.round((m.context_tokens || 32768) / 1024)}K
+                      </div>
+                    </div>
+                    {m.active ? (
+                      <button
+                        type="button"
+                        onClick={onUnloadGpuAll}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                      >
+                        Scarica GPU
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isLoadingModel}
+                        onClick={() => onLoadModelToGpu(m.id, m.id)}
+                        className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Carica
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-2.5 pt-2">
+              <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+                <ImageIcon className="h-4 w-4 text-purple-700" />
+                Modelli Immagini Diffusers ({imageModels.length})
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {imageModels.map(im => (
+                  <div key={im.id} className="rounded-2xl bg-white border border-[#ECE9E2] p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-semibold text-zinc-900 truncate">{im.name}</span>
+                        {im.is_cached && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 text-[10px] font-semibold">
+                            In cache
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 truncate">
+                        ~{(im.vram_mb / 1024).toFixed(1)} GB VRAM • {im.badge || im.family}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenImageModelInStudio(im.id, im.default_steps <= 6)}
+                      className="px-3 py-1.5 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      Apri Media
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

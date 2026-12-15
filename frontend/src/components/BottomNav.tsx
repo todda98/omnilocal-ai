@@ -1,9 +1,9 @@
-import { Bot, FolderGit2, MessageSquare, Settings, Wand2 } from 'lucide-react';
+import { Bot, Boxes, FolderGit2, MessageSquare, Settings, Wand2 } from 'lucide-react';
+import type { AppTab } from '../types';
 
-type Tab = 'chat' | 'media' | 'projects' | 'agents' | 'settings';
-
-const TABS: { id: Tab; label: string; Icon: typeof MessageSquare }[] = [
+const TABS: { id: AppTab; label: string; Icon: typeof MessageSquare }[] = [
   { id: 'chat', label: 'Chat', Icon: MessageSquare },
+  { id: 'hub', label: 'Hub', Icon: Boxes },
   { id: 'media', label: 'Media', Icon: Wand2 },
   { id: 'projects', label: 'Workspace', Icon: FolderGit2 },
   { id: 'agents', label: 'Agenti', Icon: Bot },
@@ -18,8 +18,8 @@ export function BottomNav({
   activeTab,
   setActiveTab,
 }: {
-  activeTab: Tab;
-  setActiveTab: (tab: Tab) => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
 }) {
   return (
     <nav

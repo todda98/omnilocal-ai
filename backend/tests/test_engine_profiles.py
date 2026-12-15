@@ -202,3 +202,31 @@ def test_providers_status_and_discover_endpoints(client, auth):
     r2 = client.get("/api/providers/discover", headers=auth)
     assert r2.status_code == 200
     assert isinstance(r2.json().get("local_engines"), list)
+
+
+def test_collect_gguf_variants_handles_split_shards_and_lora():
+    import model_hub
+
+    siblings = [
+        {"rfilename": "Qwen4-35B-A3B-Uncensored-LoRA.gguf"},
+        {"rfilename": "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"},
+        {"rfilename": "mmproj-Qwen4-35B-A3B-BF16.gguf"},
+        {"rfilename": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"},
+        {"rfilename": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf"},
+        {"rfilename": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf"},
+    ]
+    res = model_hub._collect_gguf_variants(siblings)
+    assert res["mmproj_file"] == "mmproj-Qwen4-35B-A3B-BF16.gguf"
+    assert "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf" in res["available_files"]
+    assert "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf" in res["available_files"]
+    assert all("lora" not in f.lower() for f in res["available_files"])
+
+
+def test_hub_files_endpoint_validates_and_returns(client, auth):
+    r_bad = client.get("/api/models/hub/files", params={"repo_id": "invalidrepo"}, headers=auth)
+    assert r_bad.status_code == 400
+
+    with patch("routers.models.list_hf_repo_files", return_value={"repo_id": "a/b", "revision": "main", "variants": [{"filename": "m.gguf", "size_gb": 4.2}], "mmproj_file": None, "aux_files": []}):
+        r_ok = client.get("/api/models/hub/files", params={"repo_id": "a/b"}, headers=auth)
+    assert r_ok.status_code == 200
+    assert r_ok.json()["variants"][0]["filename"] == "m.gguf"

@@ -89,6 +89,7 @@ interface SettingsViewProps {
   onFetchStatus: () => void;
   onAutoDetectServer: (manualTarget?: string) => void;
   onLoadModelToGpu: (modelId: string, modelPath?: string) => void;
+  onOpenModelHub?: () => void;
   imageModels: ImageModel[];
   selectedImageModel: string;
   setSelectedImageModel: (id: string) => void;
@@ -247,6 +248,7 @@ export function SettingsView(props: SettingsViewProps) {
     onFetchStatus,
     onAutoDetectServer,
     onLoadModelToGpu,
+    onOpenModelHub,
     imageModels,
     selectedImageModel,
     setSelectedImageModel,
@@ -804,9 +806,20 @@ export function SettingsView(props: SettingsViewProps) {
                 Tocca &quot;Carica su GPU&quot; per trasferire qualsiasi modello nella memoria della GPU ({serverGpuName}) in tempo reale.
               </p>
             </div>
-            <span className="text-xs text-blue-700 font-medium bg-blue-50/80 border border-blue-600/30 px-2.5 py-1 rounded-full">
-              {models.length} Modelli Disponibili
-            </span>
+            <div className="flex items-center gap-2">
+              {onOpenModelHub && (
+                <button
+                  type="button"
+                  onClick={onOpenModelHub}
+                  className="text-xs text-emerald-700 font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-1 rounded-full cursor-pointer"
+                >
+                  Hub Modelli →
+                </button>
+              )}
+              <span className="text-xs text-blue-700 font-medium bg-blue-50/80 border border-blue-600/30 px-2.5 py-1 rounded-full">
+                {models.length} Modelli Disponibili
+              </span>
+            </div>
           </div>
 
           {(gpuTelemetry?.vram_warning || status?.gpu?.vram_warning) && (
