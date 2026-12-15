@@ -689,7 +689,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             try:
                 import mcp_client
                 has_mcp = bool(mcp_client.get_mcp_tools_for_domain(domain=active_domain, owner_id=active_owner_id))
-                has_mail_conn = active_domain == "mail" and any(a.get("enabled") for a in database.list_email_accounts(owner_id=active_owner_id))
+                has_mail_conn = active_domain == "mail" and (
+                    any(a.get("enabled") for a in database.list_email_accounts(owner_id=active_owner_id))
+                    or any(a.get("enabled") for a in database.list_google_accounts(owner_id=active_owner_id))
+                )
                 has_health_conn = active_domain in ("health", "fitness") and bool(database.query_health_records(owner_id=active_owner_id, limit=1))
                 has_domain_connectors = has_mcp or has_mail_conn or has_health_conn
             except Exception:

@@ -129,7 +129,7 @@ async def api_token_auth_middleware(request: Request, call_next):
     if not is_route_allowed_in_worker_mode(path):
         return JSONResponse(status_code=403, content={"detail": "Endpoint disabilitato in modalita worker isolata (OMNILOCAL_ROLE=worker)."})
     token = get_configured_api_token()
-    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk", "/api/mesh/status", "/api/local-token"):
+    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk", "/api/mesh/status", "/api/local-token", "/api/integrations/google/callback"):
         if request.method == "OPTIONS":
             return await call_next(request)
         auth_header = request.headers.get("Authorization", "")

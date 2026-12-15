@@ -419,6 +419,41 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "google_calendar_list_events",
+            "description": "List upcoming events from connected Google Calendar (title, start/end time, location, description).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days_ahead": {"type": "integer", "description": "Number of days ahead to check (default 7, max 180)."},
+                    "max_results": {"type": "integer", "description": "Max events to return (default 20)."},
+                    "query": {"type": "string", "description": "Optional text search across event title/description."},
+                    "account_id": {"type": "string", "description": "Optional specific Google account ID."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "google_calendar_create_event",
+            "description": "Create an event in the connected Google Calendar (always requires explicit user approval before writing).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "summary": {"type": "string", "description": "Event title."},
+                    "start_iso": {"type": "string", "description": "Start ISO timestamp e.g. '2026-12-16T15:00:00+01:00' or all-day 'YYYY-MM-DD'."},
+                    "end_iso": {"type": "string", "description": "Optional end ISO timestamp (defaults to +1h)."},
+                    "description": {"type": "string", "description": "Optional event notes."},
+                    "location": {"type": "string", "description": "Optional location."},
+                    "account_id": {"type": "string", "description": "Optional specific Google account ID."},
+                },
+                "required": ["summary", "start_iso"],
+            },
+        },
+    },
 ]
 
 

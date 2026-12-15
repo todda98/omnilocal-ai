@@ -268,3 +268,153 @@ def test_real_stdio_mcp_server_discovery_and_execution(client, auth, tmp_path):
         assert pc_agent._requires_human_approval(ping_name, {"name": "x"}, owner_id=owner) is False
     finally:
         client.delete(f"/api/integrations/mcp/servers/{srv_id}", headers=auth)
+
+
+def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
+    import base64
+    import database
+    import email_connector
+    import google_connector
+    import pc_agent
+
+    owner = "test_int_google_owner"
+    raw_secret_json = json.dumps({
+        "web": {
+            "client_id": "12345.apps.googleusercontent.com",
+            "client_secret": "gsecret-xyz-999",
+            "redirect_uris": ["http://127.0.0.1:8000/api/integrations/google/callback"],
+        }
+    })
+    r_cfg = client.post(
+        "/api/integrations/google/client-config",
+        headers=auth,
+        json={"owner_id": owner, "raw_json": raw_secret_json},
+    )
+    assert r_cfg.status_code == 200
+    assert r_cfg.json()["client_config"]["configured"] is True
+
+    r_start = client.post(
+        "/api/integrations/google/auth-start",
+        headers=auth,
+        json={"owner_id": owner},
+    )
+    assert r_start.status_code == 200
+    auth_url = r_start.json()["auth_url"]
+    state = r_start.json()["state"]
+    assert "accounts.google.com/o/oauth2/v2/auth" in auth_url
+    assert "calendar.events" in auth_url
+
+    monkeypatch.setattr(
+        google_connector,
+        "_exchange_code_for_tokens_sync",
+        lambda **kwargs: {
+            "token": {
+                "access_token": "ya29.test-access",
+                "refresh_token": "1//test-refresh",
+                "expires_in": 3600,
+                "scope": "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
+            },
+            "userinfo": {"email": "Matteo.Test@gmail.com", "name": "Matteo Test", "picture": ""},
+        },
+    )
+
+    acc_id = None
+    try:
+        # Callback pubblico (senza X-OmniLocal-Token) protetto dallo state monouso
+        r_cb = client.get(f"/api/integrations/google/callback?code=auth-code-1&state={state}")
+        assert r_cb.status_code == 200
+        assert "omnilocal-google-linked" in r_cb.text
+        assert "matteo.test@gmail.com" in r_cb.text
+
+        # Il riuso dello stesso state viene rifiutato
+        r_cb_reuse = client.get(f"/api/integrations/google/callback?code=auth-code-1&state={state}")
+        assert r_cb_reuse.status_code == 400
+
+        accs = database.list_google_accounts(owner_id=owner)
+        assert len(accs) == 1
+        acc_id = accs[0]["id"]
+
+        # Mock HTTP verso Gmail + Calendar REST APIs
+        body_b64 = base64.urlsafe_b64encode(b"Ciao Matteo, appuntamento alle 16:00.").decode("ascii")
+
+        class FakeResp:
+            def __init__(self, status_code, data):
+                self.status_code = status_code
+                self._data = data
+                self.text = json.dumps(data)
+
+            def json(self):
+                return self._data
+
+        class FakeHttpxClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def get(self, url, params=None, headers=None):
+                if url.endswith("/messages"):
+                    return FakeResp(200, {"messages": [{"id": "gm_101"}]})
+                if url.endswith("/messages/gm_101"):
+                    if (params or {}).get("format") == "metadata":
+                        return FakeResp(200, {
+                            "id": "gm_101",
+                            "labelIds": ["UNREAD"],
+                            "snippet": "Ciao Matteo...",
+                            "payload": {"headers": [
+                                {"name": "Subject", "value": "Conferma visita"},
+                                {"name": "From", "value": "studio@med.it"},
+                            ]},
+                        })
+                    return FakeResp(200, {
+                        "id": "gm_101",
+                        "payload": {
+                            "mimeType": "text/plain",
+                            "headers": [{"name": "Subject", "value": "Conferma visita"}],
+                            "body": {"data": body_b64},
+                        },
+                    })
+                if url.endswith("/calendars/primary/events"):
+                    return FakeResp(200, {"items": [{
+                        "id": "ev_1",
+                        "summary": "Allenamento Gambe",
+                        "start": {"dateTime": "2026-12-16T18:00:00+01:00"},
+                        "end": {"dateTime": "2026-12-16T19:00:00+01:00"},
+                    }]})
+                return FakeResp(404, {})
+
+            def post(self, url, headers=None, json=None):
+                if url.endswith("/calendars/primary/events"):
+                    return FakeResp(201, {"id": "ev_new", "summary": (json or {}).get("summary"), "htmlLink": "https://cal.google/ev_new"})
+                if url.endswith("/messages/send"):
+                    return FakeResp(200, {"id": "gm_sent_1"})
+                return FakeResp(400, {})
+
+        monkeypatch.setattr(google_connector.httpx, "Client", FakeHttpxClient)
+
+        listed = email_connector.list_email_messages(owner_id=owner, limit=5)
+        assert listed["ok"] is True
+        assert any(m["uid"] == f"gmail:{acc_id}:gm_101" for m in listed["messages"])
+
+        read_g = email_connector.read_email_message(f"gmail:{acc_id}:gm_101", owner_id=owner)
+        assert read_g["ok"] is True
+        assert "appuntamento alle 16:00" in read_g["body"]
+
+        cal_ev = google_connector.list_calendar_events(owner_id=owner, days_ahead=7)
+        assert cal_ev["ok"] is True
+        assert cal_ev["events"][0]["summary"] == "Allenamento Gambe"
+
+        assert pc_agent._requires_human_approval("google_calendar_create_event", {"summary": "Test"}) is True
+        created = google_connector.create_calendar_event(summary="Call progetto", start_iso="2026-12-17T10:00:00+01:00", owner_id=owner)
+        assert created["ok"] is True
+        assert created["id"] == "ev_new"
+    finally:
+        if acc_id:
+            client.delete(f"/api/integrations/google/accounts/{acc_id}", headers=auth)
+        with database.get_connection() as conn:
+            conn.execute("DELETE FROM google_oauth_clients WHERE owner_id = ?", (owner,))
+            conn.commit()

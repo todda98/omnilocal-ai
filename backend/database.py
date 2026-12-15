@@ -328,6 +328,36 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS google_oauth_clients (
+                owner_id TEXT PRIMARY KEY,
+                client_id TEXT NOT NULL DEFAULT '',
+                client_secret_enc TEXT NOT NULL DEFAULT '',
+                redirect_uri TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS google_accounts (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                email TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                picture TEXT NOT NULL DEFAULT '',
+                client_id TEXT NOT NULL DEFAULT '',
+                client_secret_enc TEXT NOT NULL DEFAULT '',
+                access_token_enc TEXT NOT NULL DEFAULT '',
+                refresh_token_enc TEXT NOT NULL DEFAULT '',
+                token_expires_at TEXT DEFAULT '',
+                scopes_json TEXT NOT NULL DEFAULT '[]',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_sync_at TEXT,
+                last_error TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(owner_id, email)
+            )
+        """)
         # Valori predefiniti globali
         defaults = {
             "temperature": "0.7",
@@ -1755,4 +1785,177 @@ def clear_health_records(owner_id: str = "default", source: Optional[str] = None
             cur = conn.execute("DELETE FROM health_records WHERE owner_id = ?", (owner_id or "default",))
         conn.commit()
         return cur.rowcount
+
+
+# ---------------------------------------------------------------------------
+# Google OAuth2 (Gmail + Calendar)
+# ---------------------------------------------------------------------------
+
+def get_google_oauth_client(owner_id: str = "default") -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM google_oauth_clients WHERE owner_id = ?",
+            (owner_id or "default",),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def save_google_oauth_client(
+    *,
+    owner_id: str = "default",
+    client_id: str,
+    client_secret_enc: str,
+    redirect_uri: str = "",
+) -> None:
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO google_oauth_clients (owner_id, client_id, client_secret_enc, redirect_uri, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(owner_id) DO UPDATE SET
+                client_id = excluded.client_id,
+                client_secret_enc = excluded.client_secret_enc,
+                redirect_uri = excluded.redirect_uri,
+                updated_at = excluded.updated_at
+            """,
+            (owner_id or "default", client_id, client_secret_enc, redirect_uri, now),
+        )
+        conn.commit()
+
+
+def list_google_accounts(owner_id: str = "default") -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM google_accounts WHERE owner_id = ? ORDER BY updated_at DESC",
+            (owner_id or "default",),
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["enabled"] = bool(d.get("enabled", 1))
+            try:
+                d["scopes"] = json.loads(d.get("scopes_json") or "[]")
+            except Exception:
+                d["scopes"] = []
+            out.append(d)
+        return out
+
+
+def get_google_account(account_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM google_accounts WHERE id = ?", (account_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["enabled"] = bool(d.get("enabled", 1))
+        try:
+            d["scopes"] = json.loads(d.get("scopes_json") or "[]")
+        except Exception:
+            d["scopes"] = []
+        return d
+
+
+def upsert_google_account(record: Dict[str, Any]) -> Dict[str, Any]:
+    now = datetime.utcnow().isoformat()
+    oid = (record.get("owner_id") or "default").strip() or "default"
+    email_addr = (record.get("email") or "").strip().lower()
+    with get_connection() as conn:
+        existing_row = conn.execute(
+            "SELECT * FROM google_accounts WHERE owner_id = ? AND LOWER(email) = ?",
+            (oid, email_addr),
+        ).fetchone()
+        existing = dict(existing_row) if existing_row else None
+        gid = existing["id"] if existing else (record.get("id") or str(uuid.uuid4())[:12]).strip()
+        created_at = existing["created_at"] if existing else now
+        rt_enc = record.get("refresh_token_enc") or (existing.get("refresh_token_enc") if existing else "") or ""
+        cs_enc = record.get("client_secret_enc") or (existing.get("client_secret_enc") if existing else "") or ""
+        cid = record.get("client_id") or (existing.get("client_id") if existing else "") or ""
+        conn.execute(
+            """
+            INSERT INTO google_accounts (
+                id, owner_id, email, name, picture, client_id, client_secret_enc,
+                access_token_enc, refresh_token_enc, token_expires_at, scopes_json,
+                enabled, last_sync_at, last_error, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(owner_id, email) DO UPDATE SET
+                name = excluded.name,
+                picture = excluded.picture,
+                client_id = excluded.client_id,
+                client_secret_enc = excluded.client_secret_enc,
+                access_token_enc = excluded.access_token_enc,
+                refresh_token_enc = excluded.refresh_token_enc,
+                token_expires_at = excluded.token_expires_at,
+                scopes_json = excluded.scopes_json,
+                enabled = excluded.enabled,
+                last_sync_at = excluded.last_sync_at,
+                last_error = excluded.last_error,
+                updated_at = excluded.updated_at
+            """,
+            (
+                gid,
+                oid,
+                email_addr,
+                record.get("name") or "",
+                record.get("picture") or "",
+                cid,
+                cs_enc,
+                record.get("access_token_enc") or "",
+                rt_enc,
+                record.get("token_expires_at") or "",
+                json.dumps(record.get("scopes") or [], ensure_ascii=False),
+                1 if record.get("enabled", True) else 0,
+                record.get("last_sync_at") or now,
+                record.get("last_error") or "",
+                created_at,
+                now,
+            ),
+        )
+        conn.commit()
+    return get_google_account(gid) or {"id": gid, "email": email_addr}
+
+
+def update_google_account_tokens(
+    account_id: str,
+    *,
+    access_token_enc: Optional[str] = None,
+    token_expires_at: Optional[str] = None,
+    last_sync_at: Optional[str] = None,
+    last_error: Optional[str] = None,
+    enabled: Optional[bool] = None,
+) -> bool:
+    if not get_google_account(account_id):
+        return False
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE google_accounts
+            SET access_token_enc = COALESCE(?, access_token_enc),
+                token_expires_at = COALESCE(?, token_expires_at),
+                last_sync_at = COALESCE(?, last_sync_at),
+                last_error = COALESCE(?, last_error),
+                enabled = COALESCE(?, enabled),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                access_token_enc,
+                token_expires_at,
+                last_sync_at,
+                last_error,
+                (1 if enabled else 0) if enabled is not None else None,
+                now,
+                account_id,
+            ),
+        )
+        conn.commit()
+    return True
+
+
+def delete_google_account(account_id: str) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM google_accounts WHERE id = ?", (account_id,))
+        conn.commit()
+        return cur.rowcount > 0
 

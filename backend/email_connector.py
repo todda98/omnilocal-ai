@@ -296,15 +296,32 @@ def list_email_messages(
     unread_only: bool = False,
     limit: int = 15,
 ) -> Dict[str, Any]:
-    accounts = _resolve_target_accounts(account_id, owner_id)
-    if not accounts:
-        return {"ok": False, "error": "Nessun account email configurato o attivo in Impostazioni -> Connessioni & MCP.", "messages": []}
+    import google_connector
+
+    imap_accounts = _resolve_target_accounts(account_id, owner_id)
+    google_accounts = [
+        a for a in database.list_google_accounts(owner_id=owner_id)
+        if a.get("enabled", True) and (not account_id or a["id"] == account_id.strip())
+    ]
+    if not imap_accounts and not google_accounts:
+        return {"ok": False, "error": "Nessun account email o Google collegato in Impostazioni -> Connessioni.", "messages": []}
 
     limit = max(1, min(int(limit or 15), 40))
     messages: List[Dict[str, Any]] = []
     errors: List[str] = []
 
-    for acc in accounts:
+    if google_accounts and (not folder or folder.upper() == "INBOX"):
+        gres = google_connector.list_gmail_messages(
+            account_id=account_id,
+            owner_id=owner_id,
+            query=query,
+            unread_only=unread_only,
+            limit=limit,
+        )
+        messages.extend(gres.get("messages") or [])
+        errors.extend(gres.get("errors") or [])
+
+    for acc in imap_accounts:
         try:
             imap = _open_imap(acc)
             try:
@@ -369,6 +386,9 @@ def read_email_message(
     owner_id: str = "default",
     folder: str = "INBOX",
 ) -> Dict[str, Any]:
+    if str(uid or "").strip().startswith("gmail:"):
+        import google_connector
+        return google_connector.read_gmail_message(uid, account_id=account_id, owner_id=owner_id)
     uid_clean = re.sub(r"[^0-9]", "", str(uid or ""))
     if not uid_clean:
         return {"ok": False, "error": "UID messaggio non valido."}
@@ -435,7 +455,18 @@ def send_email_message(
         return {"ok": False, "error": "Indirizzo destinatario 'to' non valido."}
     accounts = _resolve_target_accounts(account_id, owner_id)
     if not accounts:
-        return {"ok": False, "error": "Nessun account email configurato o attivo per l'invio."}
+        import google_connector
+        g_accounts = [a for a in database.list_google_accounts(owner_id=owner_id) if a.get("enabled", True)]
+        if g_accounts or (account_id and database.get_google_account(account_id)):
+            return google_connector.send_gmail_message(
+                to=to_clean,
+                subject=subject,
+                body=body,
+                cc=cc,
+                account_id=account_id,
+                owner_id=owner_id,
+            )
+        return {"ok": False, "error": "Nessun account email o Google configurato per l'invio."}
     acc = accounts[0]
     msg = EmailMessage()
     msg["From"] = acc["email_address"]

@@ -122,20 +122,22 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
             "email_list_messages",
             "email_read_message",
             "email_send_message",
+            "google_calendar_list_events",
+            "google_calendar_create_event",
             "save_memory",
             "search_memory",
         ],
         "local_only": True,
         "tier": "paid",
         "color": "violet",
-        "description": "Email IMAP/SMTP, appuntamenti, scadenze e bozze (con conferma invio)",
+        "description": "Gmail/IMAP, Google Calendar, scadenze e bozze (con conferma invio)",
         "prompt": (
             "[PROFILO DOMINIO: SEGRETARIO PERSONALE, EMAIL & AGENDA]\n"
-            "Usa `email_list_messages` e `email_read_message` per leggere e riassumere le email locali dell'utente; "
-            "se un server MCP agenda/calendario e' collegato, usalo per verificare appuntamenti. "
-            "Prepara bozze chiare e chiama `email_send_message` SOLO quando l'utente chiede esplicitamente di inviare "
-            "(verra' comunque chiesta conferma in chat prima dell'invio effettivo). "
-            "Se nessuna casella e' configurata, invita a collegarla in Impostazioni -> Connessioni & MCP."
+            "Usa `email_list_messages` e `email_read_message` per leggere/riassumere email (sia Google OAuth Gmail che IMAP) "
+            "e `google_calendar_list_events` per consultare gli appuntamenti su Google Calendar. "
+            "Chiama `email_send_message` o `google_calendar_create_event` SOLO su esplicita richiesta dell'utente "
+            "(verra' comunque chiesta conferma in chat). "
+            "Se nessun account e' collegato, invita a configurarlo in Impostazioni -> Connessioni -> Google Account / Email."
         ),
     },
     "assistente": {

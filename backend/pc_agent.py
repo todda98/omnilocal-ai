@@ -89,7 +89,7 @@ SCRATCH_ROOTS = [
 ]
 
 # Tool che richiedono sempre l'approvazione umana (human-in-the-loop).
-ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent", "email_send_message"}
+ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent", "email_send_message", "google_calendar_create_event"}
 # Tool mutativi su file: approvazione richiesta solo fuori dalle scratch root.
 FILE_MUTATION_TOOLS = {"write_file", "edit_file", "delete_path"}
 
@@ -1300,6 +1300,30 @@ async def execute_tool(
             metric_type=str(args.get("metric_type", "")),
             days=int(args.get("days", 14) or 14),
             limit=int(args.get("limit", 40) or 40),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "google_calendar_list_events":
+        import google_connector
+        res = await asyncio.to_thread(
+            google_connector.list_calendar_events,
+            owner_id=owner_id,
+            days_ahead=int(args.get("days_ahead", 7) or 7),
+            max_results=int(args.get("max_results", 20) or 20),
+            query=str(args.get("query", "")),
+            account_id=str(args.get("account_id", "")),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "google_calendar_create_event":
+        import google_connector
+        res = await asyncio.to_thread(
+            google_connector.create_calendar_event,
+            summary=str(args.get("summary", "")),
+            start_iso=str(args.get("start_iso", "")),
+            end_iso=str(args.get("end_iso", "")),
+            description=str(args.get("description", "")),
+            location=str(args.get("location", "")),
+            owner_id=owner_id,
+            account_id=str(args.get("account_id", "")),
         )
         return json.dumps(res, ensure_ascii=False, indent=2)
     try:

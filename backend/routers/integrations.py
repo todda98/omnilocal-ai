@@ -7,11 +7,13 @@ import asyncio
 import json
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 import database
 import email_connector
+import google_connector
 import health_connector
 import licensing
 import mcp_client
@@ -68,12 +70,42 @@ class HealthSyncIn(BaseModel):
     records: List[Dict[str, Any]]
 
 
+class GoogleClientConfigIn(BaseModel):
+    owner_id: str = "default"
+    raw_json: str = ""
+    client_id: str = ""
+    client_secret: str = ""
+    redirect_uri: str = ""
+
+
+class GoogleAuthStartIn(BaseModel):
+    owner_id: str = "default"
+    client_id: str = ""
+    client_secret: str = ""
+    redirect_uri: str = ""
+
+
+class GoogleExchangeIn(BaseModel):
+    code_or_url: str
+    state: str = ""
+
+
+class GoogleAccountPatchIn(BaseModel):
+    enabled: Optional[bool] = None
+
+
 @router.get("/api/integrations/overview")
 async def api_integrations_overview(owner_id: str = "default", days: int = 30):
     accounts = [email_connector.sanitize_email_account(a) for a in database.list_email_accounts(owner_id=owner_id)]
+    google_accs = [google_connector.sanitize_google_account(a) for a in database.list_google_accounts(owner_id=owner_id)]
     servers = [mcp_client.sanitize_mcp_server(s) for s in database.list_mcp_servers(owner_id=owner_id)]
     health_summary = health_connector.get_health_summary(owner_id=owner_id, days=days)
     return {
+        "google": {
+            "client_config": google_connector.get_google_client_config(owner_id=owner_id),
+            "accounts": google_accs,
+            "unlocked": licensing.is_feature_unlocked("connector:google", tier="paid"),
+        },
         "email": {
             "presets": email_connector.EMAIL_PRESETS,
             "accounts": accounts,
@@ -289,3 +321,115 @@ async def api_health_sync(req: HealthSyncIn):
 async def api_health_clear(owner_id: str = "default", source: Optional[str] = None):
     deleted = database.clear_health_records(owner_id=owner_id, source=source)
     return {"ok": True, "deleted": deleted}
+
+
+# --- Google OAuth2 (Gmail + Google Calendar) ---------------------------------
+
+@router.post("/api/integrations/google/client-config")
+async def api_google_save_client_config(req: GoogleClientConfigIn):
+    cid = req.client_id.strip()
+    csec = req.client_secret.strip()
+    ruri = req.redirect_uri.strip()
+    if req.raw_json.strip():
+        try:
+            parsed = google_connector.parse_client_secret_json(req.raw_json)
+            cid = parsed["client_id"]
+            csec = parsed["client_secret"]
+            if not ruri and parsed["redirect_uris"]:
+                pref = next((u for u in parsed["redirect_uris"] if "callback" in u), "")
+                ruri = pref or ""
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not cid or not csec:
+        raise HTTPException(status_code=400, detail="Client ID e Client Secret obbligatori.")
+    database.save_google_oauth_client(
+        owner_id=req.owner_id,
+        client_id=cid,
+        client_secret_enc=secrets_vault.encrypt_secret(csec),
+        redirect_uri=ruri,
+    )
+    return {"ok": True, "client_config": google_connector.get_google_client_config(owner_id=req.owner_id)}
+
+
+@router.post("/api/integrations/google/auth-start")
+async def api_google_auth_start(req: GoogleAuthStartIn):
+    try:
+        return google_connector.start_oauth_flow(
+            owner_id=req.owner_id,
+            client_id=req.client_id,
+            client_secret=req.client_secret,
+            redirect_uri=req.redirect_uri,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/integrations/google/callback", response_class=HTMLResponse)
+async def api_google_oauth_callback(
+    code: str = Query(default=""),
+    state: str = Query(default=""),
+    error: str = Query(default=""),
+):
+    if error:
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;padding:32px;background:#F7F5F0;color:#222'>"
+            f"<h2>Autorizzazione Google annullata</h2><p>{error}</p>"
+            f"<p>Puoi chiudere questa finestra.</p></body></html>",
+            status_code=400,
+        )
+    try:
+        acc = await asyncio.to_thread(google_connector.complete_oauth_with_code, code_or_url=code, state=state)
+        payload = json.dumps({"type": "omnilocal-google-linked", "account": acc})
+        return HTMLResponse(
+            "<html><body style='font-family:sans-serif;padding:32px;background:#F7F5F0;color:#111'>"
+            f"<h2>Account Google collegato!</h2><p><strong>{acc.get('email','')}</strong> è pronto su OmniLocal (Gmail + Calendar).</p>"
+            "<p>Puoi chiudere questa scheda e tornare su OmniLocal.</p>"
+            "<script>"
+            f"try {{ if (window.opener) window.opener.postMessage({payload}, '*'); }} catch(e) {{}}"
+            "setTimeout(() => { try { window.close(); } catch(e) {} }, 1200);"
+            "</script></body></html>"
+        )
+    except Exception as exc:
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;padding:32px;background:#F7F5F0;color:#991b1b'>"
+            f"<h2>Collegamento Google non riuscito</h2><p>{exc}</p>"
+            f"<p>Torna in OmniLocal -> Impostazioni -> Connessioni e riprova.</p></body></html>",
+            status_code=400,
+        )
+
+
+@router.post("/api/integrations/google/exchange")
+async def api_google_manual_exchange(req: GoogleExchangeIn):
+    try:
+        acc = await asyncio.to_thread(
+            google_connector.complete_oauth_with_code,
+            code_or_url=req.code_or_url,
+            state=req.state,
+        )
+        return {"ok": True, "account": acc}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/integrations/google/accounts/{account_id}/test")
+async def api_google_test_account(account_id: str):
+    if not database.get_google_account(account_id):
+        raise HTTPException(status_code=404, detail="Account Google non trovato.")
+    res = await asyncio.to_thread(google_connector.test_google_account, account_id)
+    updated = database.get_google_account(account_id)
+    return {**res, "account": google_connector.sanitize_google_account(updated) if updated else None}
+
+
+@router.patch("/api/integrations/google/accounts/{account_id}")
+async def api_google_patch_account(account_id: str, req: GoogleAccountPatchIn):
+    if not database.update_google_account_tokens(account_id, enabled=req.enabled):
+        raise HTTPException(status_code=404, detail="Account Google non trovato.")
+    updated = database.get_google_account(account_id)
+    return {"ok": True, "account": google_connector.sanitize_google_account(updated) if updated else None}
+
+
+@router.delete("/api/integrations/google/accounts/{account_id}")
+async def api_google_delete_account(account_id: str):
+    if not database.delete_google_account(account_id):
+        raise HTTPException(status_code=404, detail="Account Google non trovato.")
+    return {"ok": True}

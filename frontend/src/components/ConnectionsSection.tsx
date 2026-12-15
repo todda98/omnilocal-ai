@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  ExternalLink,
   Lock,
   Mail,
   Plug,
@@ -106,6 +109,27 @@ interface HealthSummary {
   metrics: Record<string, HealthSummaryMetric>;
 }
 
+interface GoogleClientConfig {
+  configured: boolean;
+  source: string;
+  client_id: string;
+  client_secret_masked: string;
+  redirect_uri: string;
+}
+
+interface GoogleAccountItem {
+  id: string;
+  email: string;
+  name: string;
+  picture?: string;
+  has_gmail: boolean;
+  has_calendar: boolean;
+  has_refresh_token: boolean;
+  enabled: boolean;
+  last_sync_at?: string | null;
+  last_error?: string;
+}
+
 const DOMAIN_OPTIONS: { id: string; label: string }[] = [
   { id: '*', label: 'Tutti (*)' },
   { id: 'mail', label: '📬 @mail' },
@@ -130,10 +154,42 @@ function getDeviceBridge(): any {
   return (window as any).OmniLocalDevice || null;
 }
 
+function getDefaultGoogleRedirectUri(): string {
+  try {
+    const loc = window.location;
+    if (loc.hostname === '127.0.0.1' || loc.hostname === 'localhost' || loc.protocol === 'https:') {
+      return `${loc.origin}/api/integrations/google/callback`;
+    }
+  } catch {
+    // ignore
+  }
+  return 'http://127.0.0.1:8000/api/integrations/google/callback';
+}
+
 export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
-  const [subTab, setSubTab] = useState<'email' | 'health' | 'mcp'>('email');
+  const [subTab, setSubTab] = useState<'google' | 'email' | 'health' | 'mcp'>('google');
   const [loading, setLoading] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  // Google OAuth state
+  const [googleClientConfig, setGoogleClientConfig] = useState<GoogleClientConfig>({
+    configured: false,
+    source: 'none',
+    client_id: '',
+    client_secret_masked: '',
+    redirect_uri: '',
+  });
+  const [googleAccounts, setGoogleAccounts] = useState<GoogleAccountItem[]>([]);
+  const [googleClientIdDraft, setGoogleClientIdDraft] = useState('');
+  const [googleClientSecretDraft, setGoogleClientSecretDraft] = useState('');
+  const [googleRedirectUri, setGoogleRedirectUri] = useState(getDefaultGoogleRedirectUri);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleTestingId, setGoogleTestingId] = useState<string | null>(null);
+  const [googleGuideOpen, setGoogleGuideOpen] = useState(false);
+  const [googleManualUrl, setGoogleManualUrl] = useState('');
+  const [googleLastState, setGoogleLastState] = useState('');
+  const [googleShowManualBox, setGoogleShowManualBox] = useState(false);
+  const googleJsonRef = useRef<HTMLInputElement | null>(null);
 
   // Email state
   const [emailPresets, setEmailPresets] = useState<EmailPreset[]>([]);
@@ -185,6 +241,14 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       const r = await fetch(getApi('/api/integrations/overview'));
       if (r.ok) {
         const d = await r.json();
+        setGoogleClientConfig(d.google?.client_config || { configured: false, source: 'none', client_id: '', client_secret_masked: '', redirect_uri: '' });
+        if (d.google?.client_config?.client_id) {
+          setGoogleClientIdDraft(prev => prev || d.google.client_config.client_id);
+        }
+        if (d.google?.client_config?.redirect_uri) {
+          setGoogleRedirectUri(prev => prev || d.google.client_config.redirect_uri);
+        }
+        setGoogleAccounts(d.google?.accounts || []);
         setEmailPresets(d.email?.presets || []);
         setEmailAccounts(d.email?.accounts || []);
         setMcpPresets(d.mcp?.presets || []);
@@ -200,6 +264,21 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
   useEffect(() => {
     void loadOverview();
+  }, [loadOverview]);
+
+  // Ascolta il postMessage dal popup OAuth Google
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data && ev.data.type === 'omnilocal-google-linked') {
+        const em = ev.data.account?.email || 'Account Google';
+        setStatusBanner({ kind: 'ok', text: `${em} collegato con Gmail + Google Calendar!` });
+        setGoogleShowManualBox(false);
+        setGoogleManualUrl('');
+        void loadOverview();
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
   }, [loadOverview]);
 
   // Android Health Connect bridge listeners
@@ -488,6 +567,144 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
     await loadOverview();
   };
 
+  const handleUploadGoogleJson = async (file: File) => {
+    setGoogleBusy(true);
+    setStatusBanner(null);
+    try {
+      const txt = await file.text();
+      const res = await fetch(getApi('/api/integrations/google/client-config'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw_json: txt, redirect_uri: googleRedirectUri }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'JSON Google non valido');
+      setGoogleClientConfig(d.client_config);
+      if (d.client_config?.client_id) setGoogleClientIdDraft(d.client_config.client_id);
+      setStatusBanner({ kind: 'ok', text: 'Credenziali Google Cloud salvate dal file JSON! Ora clicca "Collega Account Google".' });
+    } catch (err: any) {
+      setStatusBanner({ kind: 'err', text: String(err?.message || err) });
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleSaveGoogleClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGoogleBusy(true);
+    setStatusBanner(null);
+    try {
+      const res = await fetch(getApi('/api/integrations/google/client-config'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: googleClientIdDraft,
+          client_secret: googleClientSecretDraft,
+          redirect_uri: googleRedirectUri,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Errore salvataggio Client Google');
+      setGoogleClientConfig(d.client_config);
+      setGoogleClientSecretDraft('');
+      setStatusBanner({ kind: 'ok', text: 'Client ID e Secret salvati in locale! Ora puoi collegare l’account Google.' });
+    } catch (err: any) {
+      setStatusBanner({ kind: 'err', text: String(err?.message || err) });
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleStartGoogleOAuth = async () => {
+    setGoogleBusy(true);
+    setStatusBanner(null);
+    try {
+      const res = await fetch(getApi('/api/integrations/google/auth-start'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: googleClientIdDraft,
+          client_secret: googleClientSecretDraft,
+          redirect_uri: googleRedirectUri,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Impossibile avviare il login Google');
+      setGoogleLastState(d.state || '');
+      const popup = window.open(d.auth_url, 'omnilocal_google_oauth', 'width=540,height=720');
+      if (!popup) {
+        window.open(d.auth_url, '_blank');
+      }
+      setGoogleShowManualBox(true);
+      setStatusBanner({
+        kind: 'ok',
+        text: 'Finestra di login Google aperta! Conferma i permessi nel browser (se sei su telefono, incolla sotto l’URL di ritorno).',
+      });
+    } catch (err: any) {
+      setStatusBanner({ kind: 'err', text: String(err?.message || err) });
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleCompleteManualGoogle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!googleManualUrl.trim()) return;
+    setGoogleBusy(true);
+    setStatusBanner(null);
+    try {
+      const res = await fetch(getApi('/api/integrations/google/exchange'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code_or_url: googleManualUrl, state: googleLastState }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Codice non valido o scaduto');
+      setGoogleManualUrl('');
+      setGoogleShowManualBox(false);
+      setStatusBanner({ kind: 'ok', text: `Account ${d.account?.email} collegato con Gmail + Calendar!` });
+      await loadOverview();
+    } catch (err: any) {
+      setStatusBanner({ kind: 'err', text: String(err?.message || err) });
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleTestGoogle = async (id: string) => {
+    setGoogleTestingId(id);
+    setStatusBanner(null);
+    try {
+      const res = await fetch(getApi(`/api/integrations/google/accounts/${encodeURIComponent(id)}/test`), { method: 'POST' });
+      const d = await res.json();
+      setStatusBanner({
+        kind: d.ok ? 'ok' : 'err',
+        text: d.ok
+          ? `Google OK! Gmail: ${d.gmail_ok ? `attivo (${d.gmail_messages_total} msg)` : 'no'} · Calendar: ${d.calendar_ok ? 'attivo' : 'no'}`
+          : `Verifica fallita: ${d.error || d.detail || 'errore'}`,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      setStatusBanner({ kind: 'err', text: String(err?.message || err) });
+    } finally {
+      setGoogleTestingId(null);
+    }
+  };
+
+  const handleToggleGoogle = async (acc: GoogleAccountItem) => {
+    await fetch(getApi(`/api/integrations/google/accounts/${encodeURIComponent(acc.id)}`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !acc.enabled }),
+    });
+    await loadOverview();
+  };
+
+  const handleDeleteGoogle = async (id: string) => {
+    await fetch(getApi(`/api/integrations/google/accounts/${encodeURIComponent(id)}`), { method: 'DELETE' });
+    await loadOverview();
+  };
+
   const activeEmailHint = emailPresets.find(p => p.id === emailDraft.provider)?.hint || '';
 
   return (
@@ -515,6 +732,16 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
       {/* Sub-navigation pills */}
       <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSubTab('google')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+            subTab === 'google' ? 'bg-sky-600 text-white' : 'bg-[#F7F5F0] border border-[#E2DDD4] text-zinc-700 hover:bg-[#EFECE6]'
+          }`}
+        >
+          <Calendar className="h-3.5 w-3.5" />
+          Google Account ({googleAccounts.length})
+        </button>
         <button
           type="button"
           onClick={() => setSubTab('email')}
@@ -557,6 +784,216 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
         >
           {statusBanner.kind === 'ok' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
           <span>{statusBanner.text}</span>
+        </div>
+      )}
+
+      {/* TAB 0: GOOGLE ACCOUNT OAUTH2 (GMAIL + CALENDAR) */}
+      {subTab === 'google' && (
+        <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl p-3 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="text-[11px] text-zinc-600">
+              Collega direttamente <strong>Gmail + Google Calendar</strong> con OAuth2 ufficiale. I token sono cifrati in locale e usati da <code className="font-mono">@mail</code>.
+            </div>
+            <button
+              type="button"
+              onClick={() => setGoogleGuideOpen(v => !v)}
+              className="text-[11px] px-2.5 py-1 rounded-lg bg-white border border-[#E2DDD4] text-sky-700 hover:bg-sky-50 cursor-pointer flex items-center gap-1"
+            >
+              {googleGuideOpen ? 'Nascondi guida' : 'Come ottenere Client ID (3 min)'}
+              {googleGuideOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          </div>
+
+          {googleGuideOpen && (
+            <div className="bg-white border border-sky-200 rounded-xl p-3 text-[11px] text-zinc-700 space-y-1.5">
+              <div className="font-semibold text-sky-900">Configurazione rapida Google Cloud Console (una sola volta):</div>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>Apri <code className="font-mono">console.cloud.google.com</code> → crea un progetto (es. <em>OmniLocal</em>).</li>
+                <li>In <strong>API e servizi → Libreria</strong> attiva <strong>Gmail API</strong> e <strong>Google Calendar API</strong>.</li>
+                <li>In <strong>Schermata consenso OAuth</strong> scegli <em>Esterno</em>, e sotto <strong>Utenti di test</strong> aggiungi il tuo indirizzo Gmail.</li>
+                <li>In <strong>Credenziali → Crea credenziali → ID client OAuth</strong> scegli <strong>Applicazione Web</strong> e aggiungi come <em>URI di reindirizzamento autorizzato</em>:
+                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                    <code className="font-mono bg-[#F7F5F0] border border-[#E2DDD4] px-2 py-0.5 rounded text-[10px] select-all">{googleRedirectUri}</code>
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(googleRedirectUri)}
+                      className="px-2 py-0.5 rounded bg-[#EFECE6] hover:bg-[#E5E0D6] text-[10px] cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copia URI
+                    </button>
+                  </div>
+                </li>
+                <li>Scarica il file <code className="font-mono">client_secret_*.json</code> e caricalo qui sotto (oppure incolla Client ID e Secret).</li>
+              </ol>
+            </div>
+          )}
+
+          {/* Setup credenziali app Google Cloud */}
+          <div className="bg-white border border-[#E2DDD4] rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                <span>Credenziali App Google Cloud</span>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full ${googleClientConfig.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                  {googleClientConfig.configured ? `Configurato (${googleClientConfig.source})` : 'Da configurare'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={googleBusy}
+                  onClick={() => googleJsonRef.current?.click()}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] font-medium text-zinc-800 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Carica client_secret.json
+                </button>
+                <input
+                  ref={googleJsonRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleUploadGoogleJson(f);
+                  }}
+                />
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveGoogleClient} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={googleClientIdDraft}
+                onChange={e => setGoogleClientIdDraft(e.target.value)}
+                placeholder="Google Client ID (...apps.googleusercontent.com)"
+                className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+              />
+              <input
+                type="password"
+                value={googleClientSecretDraft}
+                onChange={e => setGoogleClientSecretDraft(e.target.value)}
+                placeholder={googleClientConfig.client_secret_masked ? `Secret attuale: ${googleClientConfig.client_secret_masked}` : 'Google Client Secret'}
+                className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={googleRedirectUri}
+                  onChange={e => setGoogleRedirectUri(e.target.value)}
+                  placeholder="Redirect URI"
+                  className="flex-1 min-w-0 bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-[11px] font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={googleBusy || !googleClientIdDraft.trim()}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] disabled:opacity-40 text-xs font-medium text-zinc-800 cursor-pointer shrink-0"
+                >
+                  Salva
+                </button>
+              </div>
+            </form>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+              <button
+                type="button"
+                disabled={googleBusy}
+                onClick={() => void handleStartGoogleOAuth()}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shadow-xs"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {googleBusy ? 'Apertura Google...' : 'Collega Account Google (Gmail + Calendar)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setGoogleShowManualBox(v => !v)}
+                className="text-[11px] text-zinc-500 hover:text-zinc-800 underline cursor-pointer"
+              >
+                {googleShowManualBox ? 'Nascondi incolla manuale' : 'Usi l’APK/telefono? Completa con URL'}
+              </button>
+            </div>
+
+            {googleShowManualBox && (
+              <form onSubmit={handleCompleteManualGoogle} className="pt-2 border-t border-[#E2DDD4] flex gap-2 flex-wrap">
+                <input
+                  type="text"
+                  value={googleManualUrl}
+                  onChange={e => setGoogleManualUrl(e.target.value)}
+                  placeholder="Incolla l'URL completo http://127.0.0.1:8000/api/integrations/google/callback?code=..."
+                  className="flex-1 min-w-[220px] bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={googleBusy || !googleManualUrl.trim()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Completa collegamento
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Account Google collegati */}
+          <div className="space-y-2">
+            {googleAccounts.map(acc => (
+              <div key={acc.id} className="bg-white border border-[#E2DDD4] rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {acc.picture ? (
+                    <img src={acc.picture} alt={acc.name} className="h-8 w-8 rounded-full object-cover shrink-0" />
+                  ) : (
+                    <div className="h-8 w-8 rounded-full bg-sky-100 text-sky-700 flex items-center justify-center text-xs font-bold shrink-0">
+                      {(acc.email || 'G')[0].toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-semibold text-zinc-800">{acc.email}</span>
+                      {acc.has_gmail && <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-50 text-violet-700">Gmail</span>}
+                      {acc.has_calendar && <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">Calendar</span>}
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${acc.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'}`}>
+                        {acc.enabled ? 'Attivo' : 'Disattivo'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      {acc.name}{acc.has_refresh_token ? ' · Rinnovo automatico token attivo' : ''}
+                    </div>
+                    {acc.last_error && <div className="text-[11px] text-red-700 mt-0.5">{acc.last_error}</div>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleTestGoogle(acc.id)}
+                    disabled={googleTestingId === acc.id}
+                    className="px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-800 cursor-pointer"
+                  >
+                    {googleTestingId === acc.id ? 'Test...' : 'Testa'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleGoogle(acc)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E2DDD4] hover:bg-[#F7F5F0] text-[11px] text-zinc-700 cursor-pointer"
+                  >
+                    {acc.enabled ? 'Disattiva' : 'Attiva'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteGoogle(acc.id)}
+                    className="p-1.5 text-zinc-400 hover:text-red-700 cursor-pointer"
+                    title="Scollega account Google"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {googleAccounts.length === 0 && (
+              <p className="text-[11px] text-zinc-500 italic">
+                Nessun account Google collegato. Carica <code className="font-mono">client_secret.json</code> (o Client ID/Secret) e premi &ldquo;Collega Account Google&rdquo;.
+              </p>
+            )}
+          </div>
         </div>
       )}
 
