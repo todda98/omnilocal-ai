@@ -52,6 +52,7 @@ interface SidebarProps {
   onDeleteConversation: (id: string, e: React.MouseEvent) => void;
   onOpenPersonaInChat?: (personaId: string) => void;
   onOpenSettingsModal?: () => void;
+  onManagePersona?: (personaId: string) => void;
 }
 
 export function Sidebar({
@@ -84,6 +85,7 @@ export function Sidebar({
   onDeleteConversation,
   onOpenPersonaInChat,
   onOpenSettingsModal,
+  onManagePersona,
 }: SidebarProps) {
   const { t, lang, setLang } = useI18n();
   // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
@@ -298,20 +300,33 @@ export function Sidebar({
             {agentsMenuOpen && (
               <div className="mt-0.5 space-y-0.5">
                 {(status?.personas || []).filter(p => p.id !== 'default').map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={subItemCls}
-                    onClick={() => {
-                      if (onOpenPersonaInChat) onOpenPersonaInChat(p.id);
-                      else setActiveTab('agents');
-                      setSidebarOpen(false);
-                    }}
-                  >
-                    <Bot className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    <span className="truncate">{p.label}</span>
-                    <span className="ml-auto text-[10px] text-zinc-400 font-mono">@{p.id}</span>
-                  </button>
+                  <div key={p.id} className="flex items-center pr-1">
+                    <button
+                      type="button"
+                      className="flex items-center gap-2.5 flex-1 min-w-0 pl-11 pr-1 py-1.5 rounded-full text-[13px] text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer text-left"
+                      onClick={() => {
+                        if (onOpenPersonaInChat) onOpenPersonaInChat(p.id);
+                        else setActiveTab('agents');
+                        setSidebarOpen(false);
+                      }}
+                    >
+                      <Bot className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <span className="truncate">{p.label}</span>
+                      <span className="ml-auto text-[10px] text-zinc-400 font-mono">@{p.id}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
+                      title={`Gestisci ${p.label}: memorie, stile, umore, voce`}
+                      aria-label={`Gestisci ${p.label}`}
+                      onClick={() => {
+                        onManagePersona?.(p.id);
+                        setSidebarOpen(false);
+                      }}
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -468,7 +483,7 @@ export function Sidebar({
               {deviceTarget === 'device' ? clientDevice.short : serverGpuName}
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
-              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.7
+              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.8
             </div>
           </div>
           <button

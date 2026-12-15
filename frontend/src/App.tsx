@@ -29,6 +29,7 @@ export { DEFAULT_SLASH_COMMANDS };
 export default function App() {
   const [activeTab, setActiveTab] = useState<'chat' | 'media' | 'projects' | 'agents' | 'settings'>('chat');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [agentsEditorRequest, setAgentsEditorRequest] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const settingsState = useSettings();
@@ -453,6 +454,10 @@ export default function App() {
           setActiveTab('chat');
         }}
         onOpenSettingsModal={() => setSettingsOpen(true)}
+        onManagePersona={personaId => {
+          setActiveTab('agents');
+          setAgentsEditorRequest(personaId);
+        }}
       />
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#FBFAF7] relative pb-14 md:pb-0">
@@ -712,6 +717,8 @@ export default function App() {
               setActiveTab('settings');
               setTimeout(() => document.getElementById('sec-connessioni')?.scrollIntoView({ behavior: 'smooth' }), 80);
             }}
+            editorRequestId={agentsEditorRequest}
+            onEditorRequestHandled={() => setAgentsEditorRequest(null)}
           />
         )}
 

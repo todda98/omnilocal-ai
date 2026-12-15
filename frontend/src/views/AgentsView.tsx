@@ -10,12 +10,12 @@ import {
   Lock,
   MessageCircle,
   Mic,
-  Pencil,
   Play,
   Plug,
   Plus,
   RotateCcw,
   Send,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -164,12 +164,16 @@ export function AgentsView({
   onRefreshPersonas,
   onOpenPersonaInChat,
   onOpenConnections,
+  editorRequestId = null,
+  onEditorRequestHandled,
 }: {
   getApi: ApiUrlResolver;
   personas?: PersonaSpec[];
   onRefreshPersonas?: () => void;
   onOpenPersonaInChat?: (personaId: string) => void;
   onOpenConnections?: () => void;
+  editorRequestId?: string | null;
+  onEditorRequestHandled?: () => void;
 }) {
   const {
     agents,
@@ -329,6 +333,19 @@ export function AgentsView({
     setPersonaMemories([]);
     void loadPersonaMemories(p.id);
   };
+
+  // Apertura editor richiesta dall'esterno (ingranaggio nel sottomenu Agenti
+  // della sidebar): apre direttamente la gestione di quella persona.
+  const editorRequestHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editorRequestId || editorRequestHandledRef.current === editorRequestId) return;
+    const target = (localPersonas.length > 0 ? localPersonas : personas).find(p => p.id === editorRequestId);
+    if (!target) return;
+    editorRequestHandledRef.current = editorRequestId;
+    openPersonaEditor(target);
+    onEditorRequestHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorRequestId, localPersonas, personas]);
 
   const handleAvatarSelected = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -816,7 +833,9 @@ export function AgentsView({
                 return (
                   <div
                     key={p.id}
-                    className={`rounded-2xl border bg-white p-4 shadow-xs transition-colors flex flex-col justify-between gap-3 ${theme.cardAccent}`}
+                    onClick={() => onOpenPersonaInChat?.(p.id)}
+                    title="Apri la chat con questo agente"
+                    className={`rounded-3xl border bg-white p-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] transition-all hover:border-zinc-300 flex flex-col justify-between gap-3 cursor-pointer ${theme.cardAccent}`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -877,11 +896,12 @@ export function AgentsView({
                       )}
                       <button
                         type="button"
-                        onClick={() => openPersonaEditor(p)}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-[#FBFAF7] hover:bg-[#F3F1EA] text-zinc-800 text-xs font-medium cursor-pointer"
+                        onClick={e => { e.stopPropagation(); openPersonaEditor(p); }}
+                        className="inline-flex items-center justify-center px-3 py-1.5 rounded-full border border-[#ECE9E2] bg-white hover:bg-[#F3F1EA] text-zinc-700 cursor-pointer"
+                        title="Gestisci agente: memorie, stile, umore, voce, prompt"
+                        aria-label={`Gestisci ${p.label}`}
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Profilo & Memorie
+                        <Settings className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -918,7 +938,9 @@ export function AgentsView({
             {agents.map(agent => (
               <div
                 key={agent.id}
-                className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm"
+                onClick={() => void openChat(agent.id)}
+                title="Apri la chat con questo agente"
+                className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] hover:border-zinc-300 transition-colors cursor-pointer"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -974,7 +996,7 @@ export function AgentsView({
                       Chat
                     </button>
                     <button
-                      onClick={() => void runAgent(agent.id)}
+                      onClick={e => { e.stopPropagation(); void runAgent(agent.id); }}
                       disabled={runningId === agent.id}
                       className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
                       title="Esegui ora"
@@ -983,21 +1005,22 @@ export function AgentsView({
                       {runningId === agent.id ? 'In corso…' : 'Esegui'}
                     </button>
                     <button
-                      onClick={() => void toggleEnabled(agent)}
+                      onClick={e => { e.stopPropagation(); void toggleEnabled(agent); }}
                       className="px-2.5 py-1.5 rounded-full text-xs font-medium border border-zinc-200 text-zinc-600 hover:bg-zinc-50 transition-colors cursor-pointer"
                       title={agent.enabled ? 'Metti in pausa' : 'Riattiva'}
                     >
                       {agent.enabled ? 'Pausa' : 'Riattiva'}
                     </button>
                     <button
-                      onClick={() => openEdit(agent)}
-                      className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 transition-colors cursor-pointer"
-                      title="Modifica"
+                      onClick={e => { e.stopPropagation(); openEdit(agent); }}
+                      className="p-1.5 rounded-full text-zinc-500 hover:bg-[#F3F1EA] hover:text-zinc-900 transition-colors cursor-pointer"
+                      title="Gestisci agente"
+                      aria-label={`Gestisci ${agent.name}`}
                     >
-                      <Pencil className="h-4 w-4" />
+                      <Settings className="h-4 w-4" />
                     </button>
                     <button
-                      onClick={() => setConfirmDeleteId(agent.id)}
+                      onClick={e => { e.stopPropagation(); setConfirmDeleteId(agent.id); }}
                       className="p-1.5 rounded-full text-zinc-500 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
                       title="Elimina"
                     >
@@ -1007,7 +1030,7 @@ export function AgentsView({
                 </div>
 
                 {confirmDeleteId === agent.id && (
-                  <div className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200">
+                  <div onClick={e => e.stopPropagation()} className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200">
                     <span className="text-xs text-red-700">
                       Eliminare "{agent.name}"? Lo storico delle esecuzioni verrà rimosso.
                     </span>
