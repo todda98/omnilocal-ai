@@ -33,7 +33,10 @@ if (
 // PWA: registra il service worker solo nelle build di produzione (dev usa il proxy Vite).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {})
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`)
+      .then(reg => { void reg.update().catch(() => {}) })
+      .catch(() => {})
   })
 }
 

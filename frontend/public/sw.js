@@ -5,7 +5,7 @@
  *  - /api/*, /v1/*, WebSocket e richieste cross-origin: mai intercettate
  *    (il server LLM deve restare live e le risposte non vanno cacheate).
  */
-const CACHE = 'omnilocal-shell-v1';
+const CACHE = 'omnilocal-shell-v2';
 const SHELL = ['/', '/index.html', '/manifest.json', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

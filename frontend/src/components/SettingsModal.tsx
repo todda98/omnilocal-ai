@@ -89,13 +89,13 @@ export function SettingsModal({
   if (!settingsOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/45 backdrop-blur-xs p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-[#E2DDD4] bg-white p-6 space-y-5 shadow-2xl overflow-y-auto max-h-[85vh]">
-        <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/30 p-4">
+      <div className="w-full max-w-lg rounded-3xl border border-[#ECE9E2] bg-white p-6 space-y-5 shadow-[0_8px_40px_rgba(16,16,16,0.12)] overflow-y-auto max-h-[85vh]">
+        <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-3">
           <div className="flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-blue-600" />
-            <h3 className="font-semibold text-base text-zinc-900">
-              Parametri Globali del Modello
+            <Sliders className="h-5 w-5 text-zinc-400" />
+            <h3 className="font-semibold text-base tracking-tight text-zinc-900">
+              Impostazioni rapide
             </h3>
           </div>
           <button
@@ -107,7 +107,7 @@ export function SettingsModal({
         </div>
 
         {/* INDIRIZZO SERVER (PER APK MOBILE) */}
-        <div className="space-y-1.5 p-3 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div className="space-y-1.5 p-3 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2]">
           <label className="text-xs font-medium text-zinc-900 flex items-center gap-1.5">
             <Server className="h-3.5 w-3.5 text-emerald-600" />
             Indirizzo Server AI (Tailscale o LAN)
@@ -118,7 +118,7 @@ export function SettingsModal({
               value={serverUrl}
               onChange={e => setServerUrl(e.target.value)}
               placeholder="http://127.0.0.1:8000"
-              className="flex-1 bg-white border border-[#D6D0C4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-900 font-mono outline-none"
+              className="flex-1 bg-white border border-[#ECE9E2] rounded-full px-3 py-1.5 text-xs text-zinc-900 font-mono outline-none"
             />
             <button
               type="button"
@@ -131,7 +131,7 @@ export function SettingsModal({
           <p className="text-[10px] text-zinc-500">
             Inserisci l&apos;IP LAN o Tailscale dell&apos;host GPU (es. <code>http://&lt;ip-host&gt;:8000</code>).
           </p>
-          <div className="pt-2 mt-1.5 border-t border-[#E2DDD4] space-y-1">
+          <div className="pt-2 mt-1.5 border-t border-[#ECE9E2] space-y-1">
             <label className="text-[11px] font-medium text-zinc-800 flex items-center justify-between">
               <span>Token API Server (opzionale / per 401 da APK)</span>
               {tokenSavedNotice && <span className="text-[10px] text-emerald-700 font-semibold">{tokenSavedNotice}</span>}
@@ -142,7 +142,7 @@ export function SettingsModal({
                 value={tokenDraft}
                 onChange={e => setTokenDraft(e.target.value)}
                 placeholder="Incolla OMNILOCAL_API_TOKEN (se attivo)"
-                className="flex-1 bg-white border border-[#D6D0C4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-900 font-mono outline-none"
+                className="flex-1 bg-white border border-[#ECE9E2] rounded-full px-3 py-1.5 text-xs text-zinc-900 font-mono outline-none"
               />
               <button
                 type="button"
@@ -151,7 +151,7 @@ export function SettingsModal({
                   setTokenSavedNotice('Salvato');
                   setTimeout(() => setTokenSavedNotice(''), 2000);
                 }}
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-[10px] text-white font-medium cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 text-[10px] text-white font-medium cursor-pointer"
               >
                 Salva Token
               </button>
@@ -160,13 +160,13 @@ export function SettingsModal({
         </div>
 
         {/* SELEZIONE MODELLI PREDEFINITI & GESTIONE MANUALE */}
-        <div className="space-y-3 p-3.5 rounded-xl bg-blue-50/70 border border-blue-200">
-          <div className="flex items-center justify-between border-b border-blue-200/80 pb-2">
+        <div className="space-y-3 p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
+          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-blue-600" />
+              <Sparkles className="h-4 w-4 text-zinc-400" />
               <span className="text-xs font-semibold text-zinc-900">Modelli Predefiniti & Selezione Manuale</span>
             </div>
-            <span className="text-[10px] text-blue-700 font-mono font-medium">Persistente</span>
+            <span className="text-[10px] text-zinc-400 font-mono font-medium">Persistente</span>
           </div>
 
           <div className="space-y-1">
@@ -181,7 +181,7 @@ export function SettingsModal({
                 setSettings({ ...settings, default_chat_model: val });
                 setSelectedModel(val);
               }}
-              className="w-full bg-white border border-[#D6D0C4] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-blue-600 cursor-pointer"
+              className="w-full bg-white border border-[#ECE9E2] rounded-full px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400 cursor-pointer"
             >
               {models.map(m => (
                 <option key={m.id} value={m.id}>
@@ -194,10 +194,10 @@ export function SettingsModal({
             </p>
           </div>
 
-          <div className="space-y-1 pt-1 border-t border-blue-200/80">
+          <div className="space-y-1 pt-1 border-t border-[#ECE9E2]">
             <label className="text-xs font-medium text-zinc-800 flex items-center justify-between">
               <span>🎨 Modello Immagini / Diffusione Predefinito:</span>
-              <span className="text-[10px] text-blue-700">{imageModels.length} disponibili</span>
+              <span className="text-[10px] text-zinc-400">{imageModels.length} disponibili</span>
             </label>
             <select
               value={settings.default_image_model || selectedImageModel}
@@ -211,7 +211,7 @@ export function SettingsModal({
                   setMediaGuidance(found.default_guidance);
                 }
               }}
-              className="w-full bg-white border border-[#D6D0C4] rounded-xl px-3 py-2 text-xs text-blue-800 font-medium focus:outline-none focus:border-blue-600 cursor-pointer"
+              className="w-full bg-white border border-[#ECE9E2] rounded-full px-3 py-2 text-xs text-zinc-900 font-medium focus:outline-none focus:border-zinc-400 cursor-pointer"
             >
               {imageModels.map(m => (
                 <option key={m.id} value={m.id}>
@@ -229,7 +229,7 @@ export function SettingsModal({
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs font-medium">
             <span className="text-zinc-900">Temperatura (Creatività vs Precisione)</span>
-            <span className="text-blue-600 font-mono font-semibold">{settings.temperature}</span>
+            <span className="text-zinc-900 font-mono font-semibold">{settings.temperature}</span>
           </div>
           <input
             type="range"
@@ -238,7 +238,7 @@ export function SettingsModal({
             step="0.05"
             value={settings.temperature}
             onChange={e => setSettings({ ...settings, temperature: parseFloat(e.target.value) })}
-            className="w-full accent-blue-600 cursor-pointer"
+            className="w-full accent-zinc-900 cursor-pointer"
           />
           <div className="flex justify-between text-[10px] text-zinc-500">
             <span>0.0 (Deterministico / Codice)</span>
@@ -250,7 +250,7 @@ export function SettingsModal({
         {/* 2. LIVELLO DI RAGIONAMENTO (THINKING EFFORT) */}
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-zinc-900 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+            <Sparkles className="h-3.5 w-3.5 text-zinc-500" />
             Livello di Ragionamento (Processo di Pensiero)
           </label>
           <div className="grid grid-cols-4 gap-2">
@@ -261,8 +261,8 @@ export function SettingsModal({
                 onClick={() => setSettings({ ...settings, reasoning_effort: effort })}
                 className={`px-2 py-2 rounded-xl text-xs font-medium border transition-colors ${
                   settings.reasoning_effort === effort
-                    ? 'bg-blue-600/10 text-blue-700 border-blue-600/40 font-semibold'
-                    : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                    ? 'bg-zinc-900 text-white border-zinc-900 font-semibold'
+                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 {effort === 'off' && 'Spento'}
@@ -282,7 +282,7 @@ export function SettingsModal({
           <select
             value={settings.max_tokens}
             onChange={e => setSettings({ ...settings, max_tokens: parseInt(e.target.value) })}
-            className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-blue-600"
+            className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
           >
             <option value={2048}>2.048 token (Breve e compatto)</option>
             <option value={4096}>4.096 token (Standard raccomandato)</option>
@@ -294,12 +294,12 @@ export function SettingsModal({
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-zinc-900 flex items-center justify-between">
             <span>Finestra di Contesto (Context Window)</span>
-            <span className="text-[10px] font-mono text-blue-700 font-semibold">{Math.round((settings.context_window || 51200) / 1024)}K token</span>
+            <span className="text-[10px] font-mono text-zinc-600 font-semibold">{Math.round((settings.context_window || 51200) / 1024)}K token</span>
           </label>
           <select
             value={settings.context_window || 51200}
             onChange={e => setSettings({ ...settings, context_window: parseInt(e.target.value) })}
-            className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-blue-600"
+            className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
           >
             <option value={16384}>16.384 token (~16K • Leggero)</option>
             <option value={32768}>32.768 token (~32K • Bilanciato)</option>
@@ -311,10 +311,10 @@ export function SettingsModal({
         </div>
 
         {/* 4. ACCESSO A INTERNET (WEB SEARCH) */}
-        <div className="flex items-center justify-between p-3 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div className="flex items-center justify-between p-3 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2]">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 text-xs font-medium text-zinc-900">
-              <Globe className="h-4 w-4 text-blue-600" />
+              <Globe className="h-4 w-4 text-zinc-500" />
               Accesso a Internet in tempo reale
             </div>
             <p className="text-[11px] text-zinc-600">
@@ -325,7 +325,7 @@ export function SettingsModal({
             type="button"
             onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
             className={`w-12 h-6 rounded-full transition-colors relative p-0.5 ${
-              settings.web_search === 'on' ? 'bg-blue-600' : 'bg-[#D6D0C4]'
+              settings.web_search === 'on' ? 'bg-emerald-500' : 'bg-[#D8D5CC]'
             }`}
           >
             <div
@@ -377,13 +377,13 @@ export function SettingsModal({
                 <div
                   key={item.id}
                   onClick={() => setSettings({ ...settings, restriction_level: item.id as any })}
-                  className={`p-3 rounded-xl border cursor-pointer transition-colors flex items-start gap-3 ${
+                  className={`p-3 rounded-3xl border cursor-pointer transition-colors flex items-start gap-3 ${
                     settings.restriction_level === item.id
-                      ? 'bg-blue-600/8 border-blue-600/40 text-zinc-900'
-                      : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                      ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
+                      : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                   }`}
                 >
-                  <IconComp className={`h-4 w-4 mt-0.5 shrink-0 ${settings.restriction_level === item.id ? 'text-blue-600' : 'text-zinc-500'}`} />
+                  <IconComp className={`h-4 w-4 mt-0.5 shrink-0 ${settings.restriction_level === item.id ? 'text-zinc-800' : 'text-zinc-400'}`} />
                   <div>
                     <div className="text-xs font-medium text-zinc-900">{item.title}</div>
                     <div className="text-[10px] text-zinc-500">{item.desc}</div>
@@ -395,22 +395,22 @@ export function SettingsModal({
         </div>
 
         {/* SELEZIONE TARGET ESECUZIONE IBRIDA (SERVER VS TELEFONO) */}
-        <div className="space-y-2 pt-2 border-t border-[#E2DDD4]">
+        <div className="space-y-2 pt-2 border-t border-[#ECE9E2]">
           <label className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
-            <Smartphone className="h-4 w-4 text-blue-600" />
+            <Smartphone className="h-4 w-4 text-zinc-500" />
             Target Architettura Ibrida (Edge vs Server):
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div
               onClick={() => setDeviceTarget('server')}
-              className={`p-2.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+              className={`p-2.5 rounded-3xl border cursor-pointer transition-all flex flex-col justify-between ${
                 deviceTarget === 'server'
-                  ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-2xs'
-                  : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                  ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
+                  : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
-                <Server className="h-4 w-4 text-blue-600" />
+                <Server className="h-4 w-4 text-zinc-500" />
                 <span className="text-xs font-semibold">🖥️ Server GPU</span>
               </div>
               <span className="text-[10px] text-zinc-500">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
@@ -418,14 +418,14 @@ export function SettingsModal({
 
             <div
               onClick={() => setDeviceTarget('device')}
-              className={`p-2.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+              className={`p-2.5 rounded-3xl border cursor-pointer transition-all flex flex-col justify-between ${
                 deviceTarget === 'device'
-                  ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-2xs'
-                  : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                  ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
+                  : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
-                <Smartphone className="h-4 w-4 text-emerald-600" />
+                <Smartphone className="h-4 w-4 text-zinc-500" />
                 <span className="text-xs font-semibold">📱 {clientDevice.name}</span>
               </div>
               <span className="text-[10px] text-zinc-500">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS)</span>
@@ -433,14 +433,14 @@ export function SettingsModal({
 
             <div
               onClick={() => setDeviceTarget('hybrid')}
-              className={`p-2.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+              className={`p-2.5 rounded-3xl border cursor-pointer transition-all flex flex-col justify-between ${
                 deviceTarget === 'hybrid'
-                  ? 'bg-amber-600/10 border-amber-600/40 text-zinc-900 shadow-2xs'
-                  : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                  ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
+                  : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
-                <Sparkles className="h-4 w-4 text-amber-600" />
+                <Sparkles className="h-4 w-4 text-zinc-500" />
                 <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
               </div>
               <span className="text-[10px] text-zinc-500">Prompt sul dispositivo, elaborazione pesante su server</span>
@@ -449,10 +449,10 @@ export function SettingsModal({
         </div>
 
         {/* GESTIONE CARTELLE & AUTO-DISCOVERY MODELLI */}
-        <div className="space-y-2 pt-2 border-t border-[#E2DDD4]">
+        <div className="space-y-2 pt-2 border-t border-[#ECE9E2]">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
-              <HardDrive className="h-4 w-4 text-blue-600" />
+              <HardDrive className="h-4 w-4 text-zinc-500" />
               Auto-Discovery & Cartelle Modelli:
             </label>
             <button
@@ -461,21 +461,21 @@ export function SettingsModal({
               disabled={scanningModels}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] text-zinc-800 text-xs font-medium transition-colors disabled:opacity-50"
             >
-              <RefreshCw className={`h-3 w-3 ${scanningModels ? 'animate-spin text-blue-600' : ''}`} />
+              <RefreshCw className={`h-3 w-3 ${scanningModels ? 'animate-spin text-zinc-500' : ''}`} />
               <span>{scanningModels ? 'Scansione...' : 'Scansiona Dischi'}</span>
             </button>
           </div>
 
-          <div className="bg-[#F7F5F0] rounded-xl p-3 border border-[#E2DDD4] text-xs space-y-2">
+          <div className="bg-[#FBFAF7] rounded-xl p-3 border border-[#ECE9E2] text-xs space-y-2">
             <div className="text-[11px] text-zinc-600">
-              💡 <strong className="text-zinc-900">Zero-Config Open Source:</strong> Il sistema scansiona automaticamente Hugging Face Hub, <code className="text-blue-700">MODELS_DIR</code> e <code className="text-blue-700">./models</code>.
+              💡 <strong className="text-zinc-900">Zero-Config Open Source:</strong> Il sistema scansiona automaticamente Hugging Face Hub, <code className="text-zinc-600">MODELS_DIR</code> e <code className="text-zinc-600">./models</code>.
             </div>
 
             {scannedModels && (
-              <div className="space-y-1.5 pt-2 border-t border-[#E2DDD4]">
+              <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
                 <div className="flex justify-between text-[11px]">
                   <span className="text-zinc-600">Modelli Diffusione (Immagini):</span>
-                  <span className="font-semibold text-blue-700">{scannedModels.diffusion_models?.length || 0} trovati</span>
+                  <span className="font-semibold text-zinc-600">{scannedModels.diffusion_models?.length || 0} trovati</span>
                 </div>
                 <div className="flex justify-between text-[11px]">
                   <span className="text-zinc-600">Modelli Linguistici (LLM GGUF):</span>
@@ -495,11 +495,11 @@ export function SettingsModal({
         </div>
 
         {/* PULSANTI AZIONE MODALE */}
-        <div className="flex justify-end gap-2 pt-2 border-t border-[#E2DDD4]">
+        <div className="flex justify-end gap-2 pt-2 border-t border-[#ECE9E2]">
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
-            className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors"
+            className="px-4 py-2 rounded-full text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors"
           >
             Annulla
           </button>
@@ -507,7 +507,7 @@ export function SettingsModal({
             type="button"
             onClick={() => onSaveGlobalSettings(settings)}
             disabled={savingSettings}
-            className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors shadow-xs"
+            className="px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors"
           >
             {savingSettings ? 'Salvataggio...' : 'Applica a Tutte le Chat'}
           </button>
