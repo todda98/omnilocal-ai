@@ -484,7 +484,7 @@ export function Sidebar({
               {deviceTarget === 'device' ? clientDevice.short : serverGpuName}
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
-              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.9
+              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.10
             </div>
           </div>
           <button

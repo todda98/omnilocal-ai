@@ -256,6 +256,27 @@ export function useChat(deps: {
     }
   };
 
+  // Apre una NUOVA chat vuota dedicata a un agente/persona (titolo = suo nome):
+  // prima il click cambiava solo l'impostazione restando nella chat gia' aperta.
+  const handleNewChatForPersona = async (_personaId: string, title?: string) => {
+    try {
+      const newConv = await createConversationApi(
+        getApi,
+        getEffectiveChatModel(),
+        (title || '').trim() || 'Nuova chat',
+      );
+      setConversations(prev => [newConv, ...prev]);
+      setActiveConvId(newConv.id);
+      setMessages([]);
+      setLastTurnAgentMeta(null);
+      setSidebarOpen(false);
+      return newConv;
+    } catch (e) {
+      console.error('Errore creazione chat agente:', e);
+      return null;
+    }
+  };
+
   const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
@@ -1024,6 +1045,7 @@ export function useChat(deps: {
     fetchConversations,
     loadConversation,
     handleNewChat,
+    handleNewChatForPersona,
     handleDeleteConversation,
     handleSaveTitle,
     ensureActiveConversation,

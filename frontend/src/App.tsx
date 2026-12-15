@@ -182,6 +182,7 @@ export default function App() {
     fetchConversations,
     loadConversation,
     handleNewChat,
+    handleNewChatForPersona,
     handleDeleteConversation,
     handleSaveTitle,
     ensureActiveConversation,
@@ -202,6 +203,23 @@ export default function App() {
     handleDeleteMessage,
     handleExportChat,
   } = chatState;
+
+  // Click su un agente (sidebar/Agenti): apre una chat NUOVA e vuota con lui
+  // attivo (riusa la corrente solo se gia' vuota, per non riempire la
+  // cronologia di chat vuote). Prima cambiava solo l'impostazione persona
+  // restando nella chat gia' aperta.
+  const handleOpenPersonaInChat = async (personaId: string) => {
+    chatState.clearLastTurnAgentMeta();
+    quickToggleSetting({ persona: personaId });
+    if (messages.length === 0 && activeConvId) {
+      setActiveTab('chat');
+    } else {
+      const label = (status?.personas || []).find(p => p.id === personaId)?.label;
+      await handleNewChatForPersona(personaId, label);
+      setActiveTab('chat');
+    }
+    setTimeout(() => chatInputRef.current?.focus(), 80);
+  };
 
   const voiceState = useVoice({
     getApi,
@@ -448,11 +466,7 @@ export default function App() {
         onLoadConversation={loadConversation}
         onSaveTitle={handleSaveTitle}
         onDeleteConversation={handleDeleteConversation}
-        onOpenPersonaInChat={personaId => {
-          chatState.clearLastTurnAgentMeta();
-          quickToggleSetting({ persona: personaId });
-          setActiveTab('chat');
-        }}
+        onOpenPersonaInChat={handleOpenPersonaInChat}
         onOpenSettingsModal={() => setSettingsOpen(true)}
         onManagePersona={personaId => {
           setActiveTab('agents');
@@ -708,11 +722,7 @@ export default function App() {
             getApi={getApi}
             personas={status?.personas}
             onRefreshPersonas={() => { void fetchStatus(); }}
-            onOpenPersonaInChat={personaId => {
-              chatState.clearLastTurnAgentMeta();
-              quickToggleSetting({ persona: personaId });
-              setActiveTab('chat');
-            }}
+            onOpenPersonaInChat={handleOpenPersonaInChat}
             onOpenConnections={() => {
               setActiveTab('settings');
               setTimeout(() => document.getElementById('sec-connessioni')?.scrollIntoView({ behavior: 'smooth' }), 80);
