@@ -13,7 +13,7 @@ from config import get_python_executable, load_config, scan_discovered_models
 from database import get_settings, save_settings
 import smart_router
 from llm_providers import detect_strata_instances
-from model_hub import list_hf_repo_files, search_hf_models
+from model_hub import get_hf_repo_detail, list_hf_repo_files, search_hf_models
 from llama_bootstrap import (
     download_gguf_model,
     get_gguf_catalog_with_status,
@@ -197,12 +197,26 @@ async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recom
 @router.get("/api/models/hub/files")
 async def api_hub_repo_files(repo_id: str, revision: str = "main"):
     """Elenca tutte le quantizzazioni e i file vision/LoRA di un repo HF (anche su branch custom)."""
+    gpu = get_gpu_status()
+    cap_gb = max(4.0, (gpu.get("memory_total_mb") or 8192) / 1024.0)
     try:
-        return await asyncio.to_thread(list_hf_repo_files, repo_id, revision)
+        return await asyncio.to_thread(list_hf_repo_files, repo_id, revision, cap_gb)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Errore ispezione repository HF: {e}")
+
+@router.get("/api/models/hub/detail")
+async def api_hub_repo_detail(repo_id: str, revision: str = "main"):
+    """Restituisce README, metadati, branch e tabella completa delle quantizzazioni di un modello HF."""
+    gpu = get_gpu_status()
+    cap_gb = max(4.0, (gpu.get("memory_total_mb") or 8192) / 1024.0)
+    try:
+        return await asyncio.to_thread(get_hf_repo_detail, repo_id, revision, cap_gb)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Errore caricamento scheda modello HF: {e}")
 
 @router.get("/api/models/catalog")
 def api_gguf_catalog():

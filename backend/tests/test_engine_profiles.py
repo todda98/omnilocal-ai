@@ -230,3 +230,34 @@ def test_hub_files_endpoint_validates_and_returns(client, auth):
         r_ok = client.get("/api/models/hub/files", params={"repo_id": "a/b"}, headers=auth)
     assert r_ok.status_code == 200
     assert r_ok.json()["variants"][0]["filename"] == "m.gguf"
+
+
+def test_describe_quant_and_hub_detail_endpoint(client, auth):
+    import model_hub
+
+    q = model_hub._describe_quant("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf")
+    assert q["quant"] == "AD-IQ4_XS"
+    assert "4.25 bpw" in q["note"]
+
+    r_bad = client.get("/api/models/hub/detail", params={"repo_id": "badrepo"}, headers=auth)
+    assert r_bad.status_code == 400
+
+    mock_detail = {
+        "repo_id": "a/b",
+        "name": "b",
+        "author": "a",
+        "revision": "main",
+        "branches": ["main"],
+        "downloads": 100,
+        "likes": 10,
+        "tags": ["gguf"],
+        "arch": "qwen4",
+        "readme": "# Scheda",
+        "variants": [{"filename": "m.gguf", "quant": "Q4_K_M", "quality": "Bilanciata", "note": "4.85 bpw"}],
+        "mmproj_file": None,
+        "aux_files": [],
+    }
+    with patch("routers.models.get_hf_repo_detail", return_value=mock_detail):
+        r_ok = client.get("/api/models/hub/detail", params={"repo_id": "a/b"}, headers=auth)
+    assert r_ok.status_code == 200
+    assert r_ok.json()["readme"] == "# Scheda"

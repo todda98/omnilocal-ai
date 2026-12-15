@@ -6,6 +6,7 @@ e calcola la compatibilita reale con la GPU/RAM dell'host o del dispositivo.
 
 import logging
 import math
+import os
 import re
 from typing import Any, Dict, List, Optional
 
@@ -101,8 +102,50 @@ def _collect_gguf_variants(siblings: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def list_hf_repo_files(repo_id: str, revision: str = "main") -> Dict[str, Any]:
-    """Elenca i file GGUF (quant, mmproj, Repair-LoRA) di un repository Hugging Face."""
+_QUANT_DESCRIPTIONS = [
+    ("ad-iq4_xs", "AD-IQ4_XS", "Alta / Consigliata", "4.25 bpw Adaptive + imatrix • Ideale per Qwen4 su GPU 32 GB con contesto 32K"),
+    ("ad-q4_k_m", "AD-Q4_K_M", "Alta", "4.85 bpw Adaptive K-Quant • Ottima fedeltà su GPU 32–48 GB"),
+    ("ad-q5_k_m", "AD-Q5_K_M", "Molto Alta", "5.7 bpw Adaptive • Precisione elevata (richiede ~30+ GB VRAM o offload)"),
+    ("ad-q6_k", "AD-Q6_K", "Quasi Lossless", "6.6 bpw Adaptive • Massima fedeltà vicino a FP16"),
+    ("ad-iq3_s", "AD-IQ3_S", "Compatta", "3.4 bpw Adaptive I-Quant • Per GPU 20–24 GB"),
+    ("ad-iq2_xs", "AD-IQ2_XS", "Ultra Compatta", "2.3 bpw Adaptive • Entra in ~16 GB VRAM con compromesso su dettagli fini"),
+    ("ad-iq2_xxs", "AD-IQ2_XXS", "Estrema", "2.06 bpw Adaptive • Minimo ingombro VRAM"),
+    ("ud-q4_k_xl", "UD-Q4_K_XL", "Alta (Dynamic 2.0)", "Unsloth Dynamic 2.0 • Pesi sensibili a precisione più alta, ottimo equilibrio"),
+    ("ud-q5_k_xl", "UD-Q5_K_XL", "Molto Alta (Dynamic)", "Unsloth Dynamic 2.0 5-bit • Fedeltà superiore su codice e ragionamento"),
+    ("ud-q6_k_xl", "UD-Q6_K_XL", "Quasi Lossless", "Unsloth Dynamic 2.0 6-bit • Vicino a BF16"),
+    ("ud-iq2_xxs", "UD-IQ2_XXS", "Estrema (Dynamic)", "Unsloth Dynamic 2-bit • Pensata per hardware con poca VRAM"),
+    ("iq4_xs", "IQ4_XS", "Alta / Compatta", "4.25 bpw I-Quant • Qualità simile a Q4_K_M ma ~15% più leggera"),
+    ("iq4_nl", "IQ4_NL", "Alta", "4.5 bpw Non-Linear I-Quant • Buon compromesso qualità/VRAM"),
+    ("q4_k_m", "Q4_K_M", "Bilanciata (Standard)", "4.85 bpw K-Quant • Lo standard di riferimento per velocità e qualità"),
+    ("q4_k_s", "Q4_K_S", "Bilanciata", "4.58 bpw K-Quant Small • Leggermente più compatta di Q4_K_M"),
+    ("q4_0", "Q4_0", "Legacy 4-bit", "4.5 bpw classico • Molto veloce, un po' meno accurato di K/IQ"),
+    ("q5_k_m", "Q5_K_M", "Molto Alta", "5.67 bpw K-Quant • Ottima per coding complesso e ragionamento"),
+    ("q5_k_s", "Q5_K_S", "Alta", "5.54 bpw K-Quant • Buon compromesso prima di Q6_K"),
+    ("q6_k", "Q6_K", "Quasi Lossless", "6.57 bpw • Quasi indistinguibile da FP16"),
+    ("q8_0", "Q8_0", "Massima (8-bit)", "8.5 bpw • Riferimento quasi senza perdita, richiede più VRAM"),
+    ("iq3_xs", "IQ3_XS", "Compatta", "3.3 bpw I-Quant • Riduce la VRAM mantenendo buona coerenza"),
+    ("iq3_s", "IQ3_S", "Compatta", "3.4 bpw I-Quant • Riduce la VRAM rispetto a 4-bit"),
+    ("q3_k_m", "Q3_K_M", "Compatta", "3.9 bpw K-Quant • Buon compromesso medio su GPU da 16–24 GB"),
+    ("q2_k", "Q2_K", "Ultra Compatta", "3.3 bpw K-Quant • Uso su VRAM molto stretta"),
+    ("bf16", "BF16", "Full Precision", "16-bit Brain Float • Nessuna quantizzazione, solo GPU high-VRAM/CPU"),
+    ("f16", "F16", "Full Precision", "16-bit Float • Nessuna quantizzazione"),
+]
+
+
+def _describe_quant(filename: str) -> Dict[str, str]:
+    low = (filename or "").lower()
+    for key, label, quality, note in _QUANT_DESCRIPTIONS:
+        if key in low:
+            return {"quant": label, "quality": quality, "note": note}
+    m = re.search(r"-((?:ud-|ad-)?(?:iq\d+_[a-z]+|q\d+_[a-z0-9_]+|bf16|f16))(?:-00001-of-\d+|\.gguf$)", low)
+    if m:
+        lbl = m.group(1).upper()
+        return {"quant": lbl, "quality": "Standard", "note": f"Quantizzazione {lbl}"}
+    return {"quant": "GGUF", "quality": "Standard", "note": "File modello GGUF"}
+
+
+def list_hf_repo_files(repo_id: str, revision: str = "main", hw_capacity_gb: float = 32.0) -> Dict[str, Any]:
+    """Elenca i file GGUF (quant, VRAM stimata, descrizione, mmproj, Repair-LoRA) di un repository HF."""
     clean_repo = (repo_id or "").strip().strip("/")
     if not clean_repo or "/" not in clean_repo or ".." in clean_repo:
         raise ValueError("Repo ID non valido (formato atteso: autore/modello)")
@@ -123,19 +166,42 @@ def list_hf_repo_files(repo_id: str, revision: str = "main") -> Dict[str, Any]:
             siblings.append({"rfilename": p})
             size_map[p] = int(entry.get("size") or 0)
 
+    from config import scan_discovered_models
+    local_gguf_names = {m.get("name", "").lower() for m in scan_discovered_models().get("llm_models", [])}
+
     info = _collect_gguf_variants(siblings)
-    # Stima dimensione totale (incl. shard fratelli per multi-shard)
     variants = []
     for fn in info["available_files"]:
         sz = size_map.get(fn, 0)
+        trunk_sz = sz
+        shard_count = 1
         m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", fn, flags=re.IGNORECASE)
         if m:
             prefix, _, total_s = m.groups()
-            total = int(total_s)
-            sz = sum(size_map.get(f"{prefix}-{idx:05d}-of-{total:05d}.gguf", 0) for idx in range(1, total + 1)) or sz
+            shard_count = int(total_s)
+            sz = sum(size_map.get(f"{prefix}-{idx:05d}-of-{shard_count:05d}.gguf", 0) for idx in range(1, shard_count + 1)) or sz
+
+        size_gb = round(sz / (1024 ** 3), 2) if sz > 0 else None
+        # Per Qwen4 multi-shard (2 shard: shard 1 trunk + shard 2 PLE in RAM): la VRAM occupata è il trunk + ~1.8 GB KV
+        is_qwen4_split = shard_count == 2 and ("qwen4" in clean_repo.lower() or "qwen4" in fn.lower()) and trunk_sz > 0
+        if is_qwen4_split:
+            est_vram_gb = round((trunk_sz / (1024 ** 3)) + 1.8, 1)
+        elif size_gb:
+            est_vram_gb = round(size_gb + 1.5, 1)
+        else:
+            est_vram_gb = 6.0
+
+        fit = evaluate_hw_fit(est_vram_gb, hw_capacity_gb, "llm")
+        qdesc = _describe_quant(fn)
         variants.append({
             "filename": fn,
-            "size_gb": round(sz / (1024 ** 3), 2) if sz > 0 else None,
+            "size_gb": size_gb,
+            "trunk_gb": round(trunk_sz / (1024 ** 3), 2) if (is_qwen4_split and trunk_sz > 0) else size_gb,
+            "shard_count": shard_count,
+            "est_vram_gb": est_vram_gb,
+            "is_downloaded": os.path.basename(fn).lower() in local_gguf_names,
+            **qdesc,
+            **fit,
         })
     return {
         "repo_id": clean_repo,
@@ -143,6 +209,83 @@ def list_hf_repo_files(repo_id: str, revision: str = "main") -> Dict[str, Any]:
         "variants": variants,
         "mmproj_file": info["mmproj_file"],
         "aux_files": info["aux_files"],
+    }
+
+
+def _strip_yaml_frontmatter(md_text: str) -> str:
+    txt = (md_text or "").lstrip()
+    if txt.startswith("---"):
+        parts = txt.split("\n---", 1)
+        if len(parts) == 2:
+            return parts[1].lstrip("\r\n ")
+    return md_text or ""
+
+
+def get_hf_repo_detail(repo_id: str, revision: str = "main", hw_capacity_gb: float = 32.0) -> Dict[str, Any]:
+    """Recupera descrizione completa (README.md), metadati, branch e tabella quantizzazioni di un repo HF."""
+    clean_repo = (repo_id or "").strip().strip("/")
+    if not clean_repo or "/" not in clean_repo or ".." in clean_repo:
+        raise ValueError("Repo ID non valido (formato atteso: autore/modello)")
+    clean_rev = (revision or "main").strip() or "main"
+
+    meta: Dict[str, Any] = {}
+    branches: List[str] = ["main"]
+    readme_md = ""
+
+    with httpx.Client(timeout=12.0, follow_redirects=True) as client:
+        try:
+            r_meta = client.get(f"{HF_MODELS_API}/{clean_repo}", headers={"User-Agent": "OmniLocal-AI/2.0"})
+            if r_meta.status_code == 200:
+                meta = r_meta.json() or {}
+        except Exception:
+            pass
+
+        try:
+            r_refs = client.get(f"{HF_MODELS_API}/{clean_repo}/refs", headers={"User-Agent": "OmniLocal-AI/2.0"})
+            if r_refs.status_code == 200:
+                refs_d = r_refs.json() or {}
+                b_names = [str(b.get("name")) for b in (refs_d.get("branches") or []) if b.get("name")]
+                if b_names:
+                    branches = b_names
+        except Exception:
+            pass
+
+        try:
+            r_rm = client.get(f"https://huggingface.co/{clean_repo}/raw/{clean_rev}/README.md", headers={"User-Agent": "OmniLocal-AI/2.0"})
+            if r_rm.status_code == 200:
+                readme_md = _strip_yaml_frontmatter(r_rm.text)[:24000]
+        except Exception:
+            pass
+
+    files_info = list_hf_repo_files(clean_repo, revision=clean_rev, hw_capacity_gb=hw_capacity_gb)
+    if clean_rev not in branches:
+        branches.append(clean_rev)
+
+    card_data = meta.get("cardData") or {}
+    gguf_meta = meta.get("gguf") or {}
+    params_b = _parse_params_billions(clean_repo, gguf_meta.get("total"))
+    base_model = card_data.get("base_model")
+    if isinstance(base_model, list):
+        base_model = ", ".join(str(x) for x in base_model[:3])
+
+    return {
+        "repo_id": clean_repo,
+        "name": clean_repo.split("/")[-1],
+        "author": clean_repo.split("/")[0],
+        "revision": clean_rev,
+        "branches": branches,
+        "downloads": int(meta.get("downloads") or 0),
+        "likes": int(meta.get("likes") or 0),
+        "pipeline_tag": meta.get("pipeline_tag"),
+        "last_modified": meta.get("lastModified"),
+        "license": card_data.get("license"),
+        "base_model": base_model,
+        "tags": [str(t) for t in (meta.get("tags") or [])[:18]],
+        "arch": gguf_meta.get("architecture") or "gguf",
+        "context_length": gguf_meta.get("context_length"),
+        "params_b": params_b,
+        "readme": readme_md,
+        **files_info,
     }
 
 

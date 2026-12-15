@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  BookOpen,
   Boxes,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   Flame,
   HardDrive,
@@ -20,12 +23,45 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 
 interface HubVariant {
   filename: string;
   size_gb?: number | null;
+  trunk_gb?: number | null;
+  shard_count?: number;
+  est_vram_gb?: number;
+  quant?: string;
+  quality?: string;
+  note?: string;
+  fit_tier?: 'optimal' | 'tight' | 'heavy';
+  fit_label?: string;
+  is_downloaded?: boolean;
+}
+
+interface HubRepoDetail {
+  repo_id: string;
+  name: string;
+  author: string;
+  revision: string;
+  branches: string[];
+  downloads: number;
+  likes: number;
+  pipeline_tag?: string | null;
+  last_modified?: string | null;
+  license?: string | null;
+  base_model?: string | null;
+  tags: string[];
+  arch: string;
+  context_length?: number | null;
+  params_b?: number | null;
+  readme: string;
+  variants: HubVariant[];
+  mmproj_file?: string | null;
+  aux_files: string[];
 }
 
 interface HubModelItem {
@@ -124,6 +160,12 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
   >({});
   const [selectedFileMap, setSelectedFileMap] = useState<Record<string, string>>({});
   const [addingId, setAddingId] = useState<string | null>(null);
+
+  // Vista dettaglio modello (stile "< Back to Hub") con README e tabella quantizzazioni
+  const [detailRepoId, setDetailRepoId] = useState<string | null>(null);
+  const [detailData, setDetailData] = useState<HubRepoDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const vramTotalGb = status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32;
   const vramFreeGb = status?.gpu?.memory_free_mb ? (status.gpu.memory_free_mb / 1024).toFixed(1) : String(vramTotalGb);
@@ -262,6 +304,60 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
         onOpenImageModelInStudio(m.id, m.is_turbo);
       }
     } finally {
+      setAddingId(null);
+    }
+  };
+
+  const openRepoDetail = async (repoId: string, revision = 'main') => {
+    setDetailRepoId(repoId);
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const qs = new URLSearchParams({ repo_id: repoId, revision: revision || 'main' });
+      const res = await fetch(getApi(`/api/models/hub/detail?${qs.toString()}`));
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Errore HTTP ${res.status}`);
+      }
+      const d: HubRepoDetail = await res.json();
+      setDetailData(d);
+    } catch (e: any) {
+      setDetailError(e?.message || 'Impossibile caricare la scheda del modello');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleDownloadVariant = async (
+    repoId: string,
+    v: HubVariant,
+    revision: string,
+    mmprojFile?: string | null,
+    auxFiles?: string[],
+  ) => {
+    const extras: string[] = [];
+    if (mmprojFile) extras.push(mmprojFile);
+    for (const ax of auxFiles || []) {
+      if (ax.toLowerCase().includes('repair') || ax.toLowerCase().includes('ngram')) {
+        extras.push(ax);
+      }
+    }
+    setAddingId(`${repoId}:${v.filename}`);
+    try {
+      await fetch(getApi('/api/models/download'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model_id: `${repoId}:${v.filename}`,
+          repo_id: repoId,
+          filename: v.filename,
+          size_gb: v.size_gb || v.est_vram_gb || 6,
+          revision: revision || 'main',
+          extra_files: extras,
+        }),
+      });
+      pollDownloadStatus();
+    } catch {
       setAddingId(null);
     }
   };
@@ -510,7 +606,202 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           </div>
         )}
 
-        {subTab === 'discover' ? (
+        {detailRepoId ? (
+          /* SCHEDA DETTAGLIO MODELLO (STILE UNSLOTH "< Back to Hub") */
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setDetailRepoId(null);
+                  setDetailError(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-xs font-semibold text-zinc-800 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Torna all&apos;Hub
+              </button>
+              <a
+                href={`https://huggingface.co/${detailRepoId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-xs font-medium text-blue-700"
+              >
+                Apri su Hugging Face
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+
+            {detailLoading && !detailData ? (
+              <div className="p-10 rounded-3xl bg-white border border-[#ECE9E2] flex items-center justify-center gap-2 text-xs text-zinc-600">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Caricamento scheda, README e quantizzazioni da Hugging Face...
+              </div>
+            ) : detailError ? (
+              <div className="p-4 rounded-2xl bg-red-50 border border-red-500/30 text-xs text-red-800">
+                {detailError}
+              </div>
+            ) : detailData ? (
+              <>
+                {/* INTESTAZIONE DETTAGLIO MODELLO */}
+                <div className="rounded-3xl bg-white border border-[#ECE9E2] p-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)] space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-lg sm:text-xl font-bold text-zinc-900">{detailData.name}</h3>
+                        {detailData.mmproj_file && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-700 border border-sky-500/30">
+                            <Eye className="h-3.5 w-3.5" /> Vision ({detailData.mmproj_file})
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-zinc-800">{detailData.author}</span>
+                        <span>•</span>
+                        <span>{fmtPipeline(detailData.pipeline_tag)}</span>
+                        {detailData.params_b ? (
+                          <>
+                            <span>•</span>
+                            <span className="font-mono">{detailData.params_b}B parametri</span>
+                          </>
+                        ) : null}
+                        {detailData.context_length ? (
+                          <>
+                            <span>•</span>
+                            <span>Contesto {Math.round(detailData.context_length / 1024)}K</span>
+                          </>
+                        ) : null}
+                        {detailData.license ? (
+                          <>
+                            <span>•</span>
+                            <span>Licenza {detailData.license}</span>
+                          </>
+                        ) : null}
+                        <span>•</span>
+                        <span className="inline-flex items-center gap-1"><Download className="h-3.5 w-3.5" /> {fmtCompact(detailData.downloads)}</span>
+                        <span className="inline-flex items-center gap-1"><Heart className="h-3.5 w-3.5" /> {fmtCompact(detailData.likes)}</span>
+                      </div>
+                      {detailData.base_model && (
+                        <div className="text-[11px] text-zinc-500">
+                          Modello base: <span className="font-mono text-zinc-700">{detailData.base_model}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-zinc-500">Branch:</span>
+                      <select
+                        value={detailData.revision}
+                        onChange={e => void openRepoDetail(detailData.repo_id, e.target.value)}
+                        className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-2.5 py-1.5 text-xs font-mono text-zinc-800 cursor-pointer"
+                      >
+                        {detailData.branches.map(b => (
+                          <option key={b} value={b}>{b}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {detailData.aux_files.length > 0 && (
+                    <div className="text-[11px] text-emerald-800 bg-emerald-50/80 border border-emerald-500/25 rounded-xl px-3 py-2">
+                      File companion rilevati e inclusi automaticamente al download:{' '}
+                      <span className="font-mono">
+                        {[detailData.mmproj_file, ...detailData.aux_files].filter(Boolean).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* TABELLA DETTAGLIATA QUANTIZZAZIONI */}
+                <div className="rounded-3xl bg-white border border-[#ECE9E2] p-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+                      <Layers className="h-4 w-4 text-emerald-700" />
+                      Quantizzazioni Disponibili ({detailData.variants.length})
+                    </h4>
+                    {detailLoading && <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />}
+                  </div>
+
+                  {detailData.variants.length === 0 ? (
+                    <p className="text-xs text-zinc-500">Nessun file GGUF primario trovato su questo branch.</p>
+                  ) : (
+                    <div className="divide-y divide-[#ECE9E2]">
+                      {detailData.variants.map(v => (
+                        <div key={v.filename} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-lg bg-zinc-900 text-white text-[11px] font-mono font-bold">
+                                {v.quant || 'GGUF'}
+                              </span>
+                              <span className="text-xs font-semibold text-zinc-800">{v.quality || 'Standard'}</span>
+                              {v.fit_tier && v.fit_label && fitBadge(v.fit_tier, v.fit_label)}
+                              {v.shard_count && v.shard_count > 1 && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700 text-[10px] font-medium">
+                                  {v.shard_count} shard
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-zinc-600">{v.note}</div>
+                            <div className="text-[11px] font-mono text-zinc-500 truncate">
+                              {v.filename}
+                              {v.size_gb ? ` • Disco ${v.size_gb} GB` : ''}
+                              {v.trunk_gb && v.trunk_gb !== v.size_gb ? ` (GPU ~${v.trunk_gb} GB + PLE RAM)` : ''}
+                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {v.is_downloaded ? (
+                              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-xs font-semibold">
+                                ✓ Già scaricato
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={ggufDownload?.status === 'downloading' || addingId === `${detailData.repo_id}:${v.filename}`}
+                                onClick={() =>
+                                  void handleDownloadVariant(
+                                    detailData.repo_id,
+                                    v,
+                                    detailData.revision,
+                                    detailData.mmproj_file,
+                                    detailData.aux_files,
+                                  )
+                                }
+                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                              >
+                                {addingId === `${detailData.repo_id}:${v.filename}` ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="h-3.5 w-3.5" />
+                                )}
+                                <span>Scarica{v.size_gb ? ` (${v.size_gb} GB)` : ''}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* DESCRIZIONE / README COMPLETO */}
+                <div className="rounded-3xl bg-white border border-[#ECE9E2] p-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)] space-y-3">
+                  <h4 className="text-sm font-bold text-zinc-900 flex items-center gap-2 border-b border-[#ECE9E2] pb-2">
+                    <BookOpen className="h-4 w-4 text-blue-700" />
+                    Descrizione e Scheda del Modello (README)
+                  </h4>
+                  {detailData.readme ? (
+                    <div className="prose prose-sm max-w-none text-zinc-800 prose-headings:text-zinc-900 prose-a:text-blue-700 prose-code:text-zinc-900 prose-pre:bg-[#FBFAF7] prose-pre:border prose-pre:border-[#ECE9E2] prose-table:text-xs overflow-x-auto">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{detailData.readme}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-500">Nessun README disponibile su Hugging Face per questo repository.</p>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : subTab === 'discover' ? (
           <>
             {/* SEZIONE 1: CATALOGO VERIFICATO 1-CLIC (INCLUDE QWEN4 UNCENSORED AD-IQ4_XS) */}
             {kind === 'llm' && filteredCatalog.length > 0 && (
@@ -536,7 +827,13 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-sm font-semibold text-zinc-900 truncate">{item.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => void openRepoDetail(item.repo_id, item.revision || 'main')}
+                            className="text-sm font-semibold text-zinc-900 hover:text-emerald-700 hover:underline text-left truncate cursor-pointer"
+                          >
+                            {item.name}
+                          </button>
                           {item.id.includes('qwen4') && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
                               V100 PLE + Vision
@@ -548,27 +845,36 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                           {item.badge} • <strong className="text-zinc-800">{item.size_gb} GB</strong>
                         </div>
                       </div>
-                      {item.is_downloaded ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          disabled={isLoadingModel}
-                          onClick={() => onLoadModelToGpu(item.local_path || item.filename, item.local_path || undefined)}
-                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                          onClick={() => void openRepoDetail(item.repo_id, item.revision || 'main')}
+                          className="px-2.5 py-2 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-xs font-medium cursor-pointer"
                         >
-                          <Play className="h-3.5 w-3.5" />
-                          Carica
+                          Dettagli &amp; Quant
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={ggufDownload?.status === 'downloading' || addingId === item.id}
-                          onClick={() => void handleDownloadCatalogItem(item.id)}
-                          className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
-                        >
-                          {addingId === item.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                          Scarica
-                        </button>
-                      )}
+                        {item.is_downloaded ? (
+                          <button
+                            type="button"
+                            disabled={isLoadingModel}
+                            onClick={() => onLoadModelToGpu(item.local_path || item.filename, item.local_path || undefined)}
+                            className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            Carica
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={ggufDownload?.status === 'downloading' || addingId === item.id}
+                            onClick={() => void handleDownloadCatalogItem(item.id)}
+                            className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                          >
+                            {addingId === item.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                            Scarica
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -587,10 +893,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                     <button
                       key={`tr-${m.id}`}
                       type="button"
-                      onClick={() => {
-                        setQuery(m.name);
-                        void fetchHub(kind, m.name, sort);
-                      }}
+                      onClick={() => void openRepoDetail(m.id, 'main')}
                       className="min-w-[230px] max-w-[240px] shrink-0 text-left rounded-2xl bg-white border border-[#ECE9E2] hover:border-zinc-400 p-3.5 transition-all cursor-pointer space-y-2"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -668,7 +971,13 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 space-y-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-sm font-bold text-zinc-900 truncate">{m.name}</span>
+                              <button
+                                type="button"
+                                onClick={() => void openRepoDetail(m.id, repoRevDraft[m.id] || 'main')}
+                                className="text-sm font-bold text-zinc-900 hover:text-emerald-700 hover:underline text-left truncate cursor-pointer"
+                              >
+                                {m.name}
+                              </button>
                               {m.is_vision && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 border border-sky-500/30">
                                   <Eye className="h-3 w-3" /> Vision
@@ -700,6 +1009,13 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                                 {currentChosen || 'Nessun GGUF'}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void openRepoDetail(m.id, repoRevDraft[m.id] || 'main')}
+                                  className="px-2.5 py-1.5 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Dettagli
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {
