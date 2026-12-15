@@ -330,25 +330,38 @@ async def api_google_save_client_config(req: GoogleClientConfigIn):
     cid = req.client_id.strip()
     csec = req.client_secret.strip()
     ruri = req.redirect_uri.strip()
+    client_type = "custom"
+    warning = ""
     if req.raw_json.strip():
         try:
             parsed = google_connector.parse_client_secret_json(req.raw_json)
             cid = parsed["client_id"]
             csec = parsed["client_secret"]
-            if not ruri and parsed["redirect_uris"]:
-                pref = next((u for u in parsed["redirect_uris"] if "callback" in u), "")
-                ruri = pref or ""
+            client_type = parsed["client_type"]
+            ruri = google_connector.resolve_redirect_uri_from_json(parsed, ruri)
+            if client_type == "web" and ruri not in (parsed.get("redirect_uris") or []):
+                warning = (
+                    f"Il file JSON è di tipo 'Web' e non contiene '{ruri}' tra gli URI autorizzati: "
+                    "aggiungilo su Google Cloud Console oppure crea un client di tipo 'App desktop' (zero URI richiesti)."
+                )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not cid or not csec:
         raise HTTPException(status_code=400, detail="Client ID e Client Secret obbligatori.")
+    if not ruri:
+        ruri = google_connector.DEFAULT_LOCAL_REDIRECT_URI
     database.save_google_oauth_client(
         owner_id=req.owner_id,
         client_id=cid,
         client_secret_enc=secrets_vault.encrypt_secret(csec),
         redirect_uri=ruri,
     )
-    return {"ok": True, "client_config": google_connector.get_google_client_config(owner_id=req.owner_id)}
+    return {
+        "ok": True,
+        "client_type": client_type,
+        "warning": warning,
+        "client_config": google_connector.get_google_client_config(owner_id=req.owner_id),
+    }
 
 
 @router.post("/api/integrations/google/auth-start")

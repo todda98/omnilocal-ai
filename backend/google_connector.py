@@ -73,6 +73,26 @@ def parse_client_secret_json(raw_text: str) -> Dict[str, Any]:
     }
 
 
+DEFAULT_LOCAL_REDIRECT_URI = "http://127.0.0.1:8000/api/integrations/google/callback"
+
+
+def resolve_redirect_uri_from_json(parsed: Dict[str, Any], requested_uri: str = "") -> str:
+    """Sceglie un redirect_uri valido: per App desktop ('installed') usa sempre loopback :8000."""
+    if parsed.get("client_type") == "installed":
+        return DEFAULT_LOCAL_REDIRECT_URI
+    req = (requested_uri or "").strip()
+    ruris = [str(u).strip() for u in (parsed.get("redirect_uris") or []) if str(u).strip()]
+    if req and req in ruris:
+        return req
+    exact_cb = next((u for u in ruris if "/api/integrations/google/callback" in u and "127.0.0.1" in u), "")
+    if exact_cb:
+        return exact_cb
+    any_cb = next((u for u in ruris if "/api/integrations/google/callback" in u), "")
+    if any_cb:
+        return any_cb
+    return DEFAULT_LOCAL_REDIRECT_URI
+
+
 def get_google_client_config(owner_id: str = "default") -> Dict[str, Any]:
     env_cid = os.environ.get("OMNILOCAL_GOOGLE_CLIENT_ID", "").strip()
     env_csec = os.environ.get("OMNILOCAL_GOOGLE_CLIENT_SECRET", "").strip()
@@ -145,7 +165,7 @@ def start_oauth_flow(
     if not csec:
         csec = os.environ.get("OMNILOCAL_GOOGLE_CLIENT_SECRET", "").strip()
     if not ruri:
-        ruri = (saved.get("redirect_uri") if saved else "") or "http://127.0.0.1:8000/api/integrations/google/callback"
+        ruri = (saved.get("redirect_uri") if saved else "") or DEFAULT_LOCAL_REDIRECT_URI
 
     if not cid or not csec:
         raise ValueError(

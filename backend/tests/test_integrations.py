@@ -293,6 +293,26 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
     assert r_cfg.status_code == 200
     assert r_cfg.json()["client_config"]["configured"] is True
 
+    # Verifica che un file App Desktop ('installed') forzi sempre loopback :8000 ignorando eventuale redirect Tailscale
+    installed_json = json.dumps({
+        "installed": {
+            "client_id": "12345.apps.googleusercontent.com",
+            "client_secret": "gsecret-xyz-999",
+            "redirect_uris": ["http://localhost"],
+        }
+    })
+    r_inst = client.post(
+        "/api/integrations/google/client-config",
+        headers=auth,
+        json={
+            "owner_id": owner,
+            "raw_json": installed_json,
+            "redirect_uri": "https://desktop-en8ab2s.tailf337ec.ts.net:8443/api/integrations/google/callback",
+        },
+    )
+    assert r_inst.status_code == 200
+    assert r_inst.json()["client_config"]["redirect_uri"] == "http://127.0.0.1:8000/api/integrations/google/callback"
+
     r_start = client.post(
         "/api/integrations/google/auth-start",
         headers=auth,
