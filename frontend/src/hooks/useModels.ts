@@ -237,6 +237,13 @@ export function useModels(deps: {
         if (Array.isArray(data.strata_instances)) {
           setStrataInstances(data.strata_instances);
         }
+        if (data.engine_loading) {
+          setIsLoadingModel(true);
+          setModelLoadingMessage(data.active_model || 'Caricamento modello in corso...');
+        } else if (data.engine_online) {
+          setIsLoadingModel(false);
+          setModelLoadingMessage('');
+        }
         setServerOnline(true);
         try {
           const capRes = await fetch(getApi('/api/agent/capabilities'));
@@ -448,6 +455,7 @@ export function useModels(deps: {
         let attempts = 0;
         const interval = setInterval(async () => {
           attempts++;
+          const elapsedSec = Math.round(attempts * 1.5);
           try {
             const stRes = await fetch(getApi('/api/models/active'));
             if (stRes.ok) {
@@ -461,21 +469,23 @@ export function useModels(deps: {
                 setModelLoadingMessage('');
                 fetchStatus();
                 fetchModels();
-              } else if (st.status === 'error') {
+              } else if (st.status === 'error' || st.status === 'stopped') {
                 clearInterval(interval);
                 setIsLoadingModel(false);
                 setModelLoadingMessage(st.status_message || 'Errore');
               } else {
-                setModelLoadingMessage(st.status_message || 'Caricamento pesi VRAM...');
+                const baseMsg = st.status_message || 'Caricamento pesi VRAM...';
+                setModelLoadingMessage(elapsedSec >= 15 ? `${baseMsg} (${elapsedSec}s)` : baseMsg);
               }
             }
           } catch (e) {
             console.error('Polling status error:', e);
           }
 
-          if (attempts > 70) {
+          if (attempts > 250) {
             clearInterval(interval);
             setIsLoadingModel(false);
+            setModelLoadingMessage('Timeout attesa caricamento su GPU');
           }
         }, 1500);
       } else {

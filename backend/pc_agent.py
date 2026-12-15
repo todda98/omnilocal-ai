@@ -1542,6 +1542,69 @@ def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int =
     return compacted
 
 
+async def _stream_no_tool_recovery(
+    client: httpx.AsyncClient,
+    completions_url: str,
+    req_headers: Dict[str, str],
+    model_id: str,
+    working_messages: List[Dict[str, Any]],
+    instruction: str,
+    temperature: float,
+    max_tokens: int,
+    stats_out: Optional[Dict[str, Any]] = None,
+) -> AsyncGenerator[str, None]:
+    """Esegue un turno di sintesi finale senza tool per produrre testo visibile."""
+    synth_messages = _compact_working_messages(
+        working_messages + [{"role": "user", "content": instruction}],
+        max_total_chars=16000,
+    )
+    synth_payload: Dict[str, Any] = {
+        "model": model_id,
+        "messages": synth_messages,
+        "temperature": temperature,
+        "max_tokens": max(int(max_tokens or 4096), 4096),
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    step_comp_tokens = 0
+    raw_chars = 0
+    async with client.stream(
+        "POST",
+        completions_url,
+        json=synth_payload,
+        headers=req_headers,
+    ) as sresp:
+        if sresp.status_code != 200:
+            return
+        async for sline in sresp.aiter_lines():
+            if not sline.startswith("data: "):
+                continue
+            raw_s = sline[6:].strip()
+            if raw_s == "[DONE]":
+                break
+            try:
+                sj = json.loads(raw_s)
+            except Exception:
+                continue
+            timings = sj.get("timings")
+            if isinstance(timings, dict):
+                pn = int(timings.get("predicted_n") or 0)
+                if pn > 0:
+                    step_comp_tokens = pn
+                if timings.get("predicted_per_second") and isinstance(stats_out, dict):
+                    stats_out.setdefault("tps_samples", []).append(float(timings["predicted_per_second"]))
+            usage = sj.get("usage")
+            if isinstance(usage, dict) and usage.get("completion_tokens") and step_comp_tokens == 0:
+                step_comp_tokens = int(usage["completion_tokens"])
+            sch = (sj.get("choices") or [{}])[0].get("delta") or {}
+            if sch.get("content"):
+                piece = sch["content"]
+                raw_chars += len(piece)
+                yield piece
+    if isinstance(stats_out, dict):
+        stats_out["completion_tokens"] = step_comp_tokens or (max(1, raw_chars // 4) if raw_chars else 0)
+
+
 async def stream_agent_chat(
     server_url: str,
     model_id: str,
@@ -1993,42 +2056,53 @@ async def stream_agent_chat(
                         "NON eseguire altri tool: elenca cosa è stato completato sui file reali e cosa resta eventuale da fare."
                     )
                 )
-                synth_messages = _compact_working_messages(
-                    working_messages + [{
-                        "role": "user",
-                        "content": halt_instruction,
-                    }],
-                    max_total_chars=16000,
-                )
-                synth_payload: Dict[str, Any] = {
-                    "model": model_id,
-                    "messages": synth_messages,
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                    "stream": True,
-                }
-                async with client.stream(
-                    "POST",
-                    completions_url,
-                    json=synth_payload,
-                    headers=req_headers,
-                ) as sresp:
-                    if sresp.status_code == 200:
-                        async for sline in sresp.aiter_lines():
-                            if not sline.startswith("data: "):
-                                continue
-                            raw_s = sline[6:].strip()
-                            if raw_s == "[DONE]":
-                                break
-                            try:
-                                sj = json.loads(raw_s)
-                                sch = (sj.get("choices") or [{}])[0].get("delta") or {}
-                                if sch.get("content"):
-                                    accumulated_final_text += sch["content"]
-                                    yield {"type": "content", "text": sch["content"]}
-                            except Exception:
-                                continue
+                synth_stats: Dict[str, Any] = {}
+                t_synth_start = time.perf_counter()
+                async for piece in _stream_no_tool_recovery(
+                    client=client,
+                    completions_url=completions_url,
+                    req_headers=req_headers,
+                    model_id=model_id,
+                    working_messages=working_messages,
+                    instruction=halt_instruction,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    stats_out=synth_stats,
+                ):
+                    accumulated_final_text += piece
+                    yield {"type": "content", "text": piece}
+                total_llm_gen_s += max(0.05, time.perf_counter() - t_synth_start)
+                total_completion_tokens += int(synth_stats.get("completion_tokens") or 0)
+                reported_tps_samples.extend(synth_stats.get("tps_samples") or [])
                 break
+
+        if not fatal_http_error and not accumulated_final_text.strip() and accumulated_reasoning.strip():
+            yield {"type": "status", "message": "Completamento risposta dal ragionamento..."}
+            reasoning_tail = accumulated_reasoning.strip()[-3500:]
+            recover_instruction = (
+                "Hai appena terminato il ragionamento interno ma non hai ancora emesso la risposta visibile all'utente. "
+                "NON eseguire tool e non dilungarti in nuovi passaggi interni: scrivi ORA direttamente la risposta finale "
+                "chiara, completa e utile in italiano basandoti sui dati della conversazione e su questo tuo ragionamento:\n\n"
+                f"{reasoning_tail}"
+            )
+            synth_stats = {}
+            t_synth_start = time.perf_counter()
+            async for piece in _stream_no_tool_recovery(
+                client=client,
+                completions_url=completions_url,
+                req_headers=req_headers,
+                model_id=model_id,
+                working_messages=working_messages,
+                instruction=recover_instruction,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stats_out=synth_stats,
+            ):
+                accumulated_final_text += piece
+                yield {"type": "content", "text": piece}
+            total_llm_gen_s += max(0.05, time.perf_counter() - t_synth_start)
+            total_completion_tokens += int(synth_stats.get("completion_tokens") or 0)
+            reported_tps_samples.extend(synth_stats.get("tps_samples") or [])
 
     total_duration_s = round(max(0.05, time.perf_counter() - t_overall_start), 2)
     if reported_tps_samples:

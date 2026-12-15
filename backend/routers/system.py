@@ -126,6 +126,7 @@ async def get_status():
     cfg = get_settings()
     target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
     engine_online = False
+    engine_loading = False
     active_model = "Nessuno carico (GPU a riposo)"
     context_size = 0
 
@@ -142,6 +143,9 @@ async def get_status():
                         context_size = models[0].get("meta", {}).get("n_ctx", 0)
         except Exception:
             pass
+        if not engine_online and llama_manager.status == "loading" and (llama_manager.proc is None or llama_manager.proc.poll() is None):
+            engine_loading = True
+            active_model = llama_manager.status_message or "Caricamento modello in corso..."
     elif target["provider"] == "strata":
         instances = llm_providers.detect_strata_instances()
         if instances or target["configured"]:
@@ -171,6 +175,7 @@ async def get_status():
     return {
         "status": "online",
         "engine_online": engine_online,
+        "engine_loading": engine_loading,
         "active_model": active_model,
         "context_size": context_size,
         "llm_provider": target["provider"],

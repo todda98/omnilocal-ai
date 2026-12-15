@@ -803,6 +803,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         for msg in filtered_history:
             msg_content = str(msg.get("content") or "")
+            if msg.get("role") == "assistant" and not msg_content.strip() and msg.get("reasoning_content"):
+                r_excerpt = str(msg.get("reasoning_content") or "").strip()[-700:]
+                msg_content = f"[Nota dal turno precedente — solo ragionamento interno]:\n{r_excerpt}"
             tev = msg.get("tool_events") or []
             if msg.get("role") == "assistant" and tev:
                 touched_items: List[str] = []
@@ -1080,13 +1083,76 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     finally:
                         await stream_ctx.__aexit__(None, None, None)
 
+                async def _stream_followup_completion(followup_messages: List[Dict[str, Any]]) -> str:
+                    parts: List[str] = []
+                    nonlocal non_agent_comp_tokens, non_agent_tps
+                    try:
+                        async with httpx.AsyncClient(timeout=180.0) as retry_client:
+                            retry_payload: Dict[str, Any] = {
+                                "model": model_id,
+                                "messages": followup_messages,
+                                "stream": True,
+                                "stream_options": {"include_usage": True},
+                                "temperature": temperature,
+                                "max_tokens": max(int(max_tokens or 4096), 4096),
+                            }
+                            if chat_kwargs:
+                                retry_payload["chat_template_kwargs"] = chat_kwargs
+                            async with retry_client.stream(
+                                "POST",
+                                f"{llm_target['v1_url']}/chat/completions",
+                                json=retry_payload,
+                                headers=llm_target["headers"],
+                            ) as retry_response:
+                                if retry_response.status_code != 200:
+                                    return ""
+                                async for line in retry_response.aiter_lines():
+                                    if not line or not line.startswith("data: "):
+                                        continue
+                                    raw = line[6:].strip()
+                                    if raw == "[DONE]":
+                                        break
+                                    try:
+                                        chunk = json.loads(raw)
+                                    except Exception:
+                                        continue
+                                    rtimings = chunk.get("timings")
+                                    if isinstance(rtimings, dict):
+                                        if rtimings.get("predicted_n"):
+                                            non_agent_comp_tokens += int(rtimings["predicted_n"])
+                                        if rtimings.get("predicted_per_second"):
+                                            non_agent_tps = round(float(rtimings["predicted_per_second"]), 1)
+                                    for choice in chunk.get("choices", []):
+                                        piece = (choice.get("delta") or {}).get("content")
+                                        if piece:
+                                            parts.append(piece)
+                    except Exception:
+                        return ""
+                    return "".join(parts).strip()
+
+                direct_answer = "".join(collected_content).strip()
+                if not direct_answer and collected_reasoning:
+                    yield f"data: {json.dumps({'type': 'status', 'message': 'Completamento risposta dal ragionamento...'})}\n\n"
+                    reasoning_tail = "".join(collected_reasoning).strip()[-3500:]
+                    recover_messages = list(llm_messages) + [
+                        {"role": "user", "content": (
+                            "Hai appena terminato il ragionamento interno ma non hai ancora emesso il testo visibile della risposta. "
+                            "Scrivi ora direttamente la risposta finale chiara e completa in italiano basandoti sui dati della conversazione "
+                            f"e su questo tuo ragionamento:\n\n{reasoning_tail}"
+                        )},
+                    ]
+                    recovered_text = await _stream_followup_completion(recover_messages)
+                    if recovered_text:
+                        collected_content.append(recovered_text)
+                        yield f"data: {json.dumps({'type': 'content', 'delta': recovered_text})}\n\n"
+                        direct_answer = recovered_text
+
                 # --- RETE DI SICUREZZA "SE NON SA, CERCA" ---
                 # Se la risposta ammette di non aver saputo rispondere (niente
                 # accesso ai dati, niente certezza, rimando a siti) e la ricerca
                 # web è attiva, cerca davvero e chiede di nuovo usando i risultati.
                 # Il messaggio finale (done.content + cronologia) conterrà SOLO la
                 # risposta corretta, senza il "non ho accesso".
-                direct_answer = "".join(collected_content).strip()
                 if web_search_enabled and direct_answer and _admits_no_answer(direct_answer):
                     yield f"data: {json.dumps({'type': 'status', 'message': '🔎 Risposta non certa: cerco su internet...'})}\n\n"
                     retry_context = ""
@@ -1104,47 +1170,12 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                                 "in modo diretto e completo, senza menzionare una risposta precedente."
                             )},
                         ]
-                        corrected_parts: List[str] = []
-                        try:
-                            async with httpx.AsyncClient(timeout=180.0) as retry_client:
-                                retry_payload: Dict[str, Any] = {
-                                    "model": model_id,
-                                    "messages": retry_messages,
-                                    "stream": True,
-                                    "temperature": temperature,
-                                    "max_tokens": max_tokens,
-                                }
-                                if chat_kwargs:
-                                    retry_payload["chat_template_kwargs"] = chat_kwargs
-                                async with retry_client.stream(
-                                    "POST",
-                                    f"{llm_target['v1_url']}/chat/completions",
-                                    json=retry_payload,
-                                    headers=llm_target["headers"],
-                                ) as retry_response:
-                                    if retry_response.status_code == 200:
-                                        async for line in retry_response.aiter_lines():
-                                            if not line or not line.startswith("data: "):
-                                                continue
-                                            raw = line[6:].strip()
-                                            if raw == "[DONE]":
-                                                break
-                                            try:
-                                                chunk = json.loads(raw)
-                                            except Exception:
-                                                continue
-                                            for choice in chunk.get("choices", []):
-                                                piece = (choice.get("delta") or {}).get("content")
-                                                if piece:
-                                                    corrected_parts.append(piece)
-                                                    yield f"data: {json.dumps({'type': 'content', 'delta': piece})}\n\n"
-                        except Exception:
-                            corrected_parts = []
-                        corrected_text = "".join(corrected_parts).strip()
+                        corrected_text = await _stream_followup_completion(retry_messages)
                         if corrected_text:
                             # La risposta salvata conterrà solo la versione corretta.
                             collected_content.clear()
                             collected_content.append(corrected_text)
+                            yield f"data: {json.dumps({'type': 'content', 'delta': corrected_text})}\n\n"
 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
@@ -1157,6 +1188,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 full_reasoning = None
             else:
                 full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
+
+            if not full_text and full_reasoning:
+                full_text = (
+                    "⚠️ Il modello ha completato il ragionamento interno ma non ha generato una risposta visibile. "
+                    "Apri \"Mostra pensiero\" qui sopra per leggerlo oppure premi \"Rigenera\"."
+                )
+                yield f"data: {json.dumps({'type': 'content', 'delta': full_text})}\n\n"
 
             if tts_push_enabled and full_text and not full_text.startswith("⚠️"):
                 # Sintesi SINGOLA dell'intera risposta: su questa GPU Qwen3-TTS
