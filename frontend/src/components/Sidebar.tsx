@@ -298,12 +298,13 @@ export function Sidebar({
               </button>
             </div>
             {agentsMenuOpen && (
-              <div className="mt-0.5 space-y-0.5">
+              <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
                 {(status?.personas || []).filter(p => p.id !== 'default').map(p => (
                   <div key={p.id} className="flex items-center pr-1">
                     <button
                       type="button"
-                      className="flex items-center gap-2.5 flex-1 min-w-0 pl-11 pr-1 py-1.5 rounded-full text-[13px] text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer text-left"
+                      title={p.label}
+                      className="flex items-center gap-2.5 flex-1 min-w-0 pl-9 pr-1 py-1.5 rounded-full text-[13px] text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer text-left"
                       onClick={() => {
                         if (onOpenPersonaInChat) onOpenPersonaInChat(p.id);
                         else setActiveTab('agents');
@@ -312,7 +313,7 @@ export function Sidebar({
                     >
                       <Bot className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                       <span className="truncate">{p.label}</span>
-                      <span className="ml-auto text-[10px] text-zinc-400 font-mono">@{p.id}</span>
+                      <span className="ml-auto text-[10px] text-zinc-400 font-mono max-sm:hidden">@{p.id}</span>
                     </button>
                     <button
                       type="button"
@@ -344,7 +345,7 @@ export function Sidebar({
               <ChevronDown className={`h-4 w-4 text-zinc-400 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
             </button>
             {moreMenuOpen && (
-              <div className="mt-0.5 space-y-0.5">
+              <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
                 <button type="button" className={subItemCls} onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}>
                   <Settings className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Impostazioni
                 </button>
@@ -369,7 +370,7 @@ export function Sidebar({
         </div>
 
         {/* CRONOLOGIA CHAT (raggruppata per progetto, stile Strata) */}
-        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-1">
           {(() => {
             const groups: { id: string; name: string; convs: Conversation[] }[] = [];
             const plain: Conversation[] = [];
@@ -483,7 +484,7 @@ export function Sidebar({
               {deviceTarget === 'device' ? clientDevice.short : serverGpuName}
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
-              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.8
+              OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.9
             </div>
           </div>
           <button
