@@ -255,6 +255,79 @@ def init_db():
             WHERE from_agent NOT IN (SELECT id FROM custom_agents)
                OR to_agent NOT IN (SELECT id FROM custom_agents)
         """)
+        # Personal AI OS Fase 3-4: Connessioni (Email IMAP/SMTP, Server MCP, Samsung Health / Health Connect)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS email_accounts (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                label TEXT NOT NULL DEFAULT '',
+                provider TEXT NOT NULL DEFAULT 'custom',
+                email_address TEXT NOT NULL,
+                imap_host TEXT NOT NULL,
+                imap_port INTEGER NOT NULL DEFAULT 993,
+                imap_ssl INTEGER NOT NULL DEFAULT 1,
+                smtp_host TEXT NOT NULL DEFAULT '',
+                smtp_port INTEGER NOT NULL DEFAULT 465,
+                smtp_ssl INTEGER NOT NULL DEFAULT 1,
+                username TEXT NOT NULL DEFAULT '',
+                password_enc TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_sync_at TEXT,
+                last_error TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS mcp_servers (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                name TEXT NOT NULL,
+                transport TEXT NOT NULL DEFAULT 'stdio',
+                command TEXT NOT NULL DEFAULT '',
+                args_json TEXT NOT NULL DEFAULT '[]',
+                url TEXT NOT NULL DEFAULT '',
+                env_enc TEXT NOT NULL DEFAULT '',
+                headers_enc TEXT NOT NULL DEFAULT '',
+                allowed_domains_json TEXT NOT NULL DEFAULT '["*"]',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                read_only INTEGER NOT NULL DEFAULT 1,
+                tools_cache_json TEXT NOT NULL DEFAULT '[]',
+                last_status TEXT DEFAULT 'idle',
+                last_error TEXT DEFAULT '',
+                last_sync_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS health_records (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                source TEXT NOT NULL DEFAULT 'samsung_export',
+                metric_type TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                end_at TEXT DEFAULT '',
+                value_num REAL,
+                value_text TEXT DEFAULT '',
+                unit TEXT DEFAULT '',
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                source_uid TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                UNIQUE(owner_id, source, metric_type, recorded_at, source_uid)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_health_owner_metric_dt ON health_records(owner_id, metric_type, recorded_at)")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS health_sync_logs (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                source TEXT NOT NULL,
+                records_imported INTEGER NOT NULL DEFAULT 0,
+                summary_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            )
+        """)
         # Valori predefiniti globali
         defaults = {
             "temperature": "0.7",
@@ -1314,4 +1387,372 @@ def delete_persona_override(persona_id: str) -> bool:
         cur = conn.execute("DELETE FROM persona_profiles WHERE id = ?", (pid,))
         conn.commit()
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Personal AI OS Fase 3-4: Email (IMAP/SMTP), MCP Servers & Health Data
+# ---------------------------------------------------------------------------
+
+def list_email_accounts(owner_id: str = "default") -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM email_accounts WHERE owner_id = ? ORDER BY created_at DESC",
+            (owner_id or "default",),
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["imap_ssl"] = bool(d.get("imap_ssl", 1))
+            d["smtp_ssl"] = bool(d.get("smtp_ssl", 1))
+            d["enabled"] = bool(d.get("enabled", 1))
+            out.append(d)
+        return out
+
+
+def get_email_account(account_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM email_accounts WHERE id = ?", (account_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["imap_ssl"] = bool(d.get("imap_ssl", 1))
+        d["smtp_ssl"] = bool(d.get("smtp_ssl", 1))
+        d["enabled"] = bool(d.get("enabled", 1))
+        return d
+
+
+def upsert_email_account(record: Dict[str, Any]) -> Dict[str, Any]:
+    now = datetime.utcnow().isoformat()
+    aid = (record.get("id") or str(uuid.uuid4())[:12]).strip()
+    existing = get_email_account(aid)
+    created_at = existing["created_at"] if existing else now
+    pw_enc = record.get("password_enc")
+    if pw_enc is None and existing:
+        pw_enc = existing.get("password_enc", "")
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO email_accounts (
+                id, owner_id, label, provider, email_address,
+                imap_host, imap_port, imap_ssl,
+                smtp_host, smtp_port, smtp_ssl,
+                username, password_enc, enabled,
+                last_sync_at, last_error, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label,
+                provider = excluded.provider,
+                email_address = excluded.email_address,
+                imap_host = excluded.imap_host,
+                imap_port = excluded.imap_port,
+                imap_ssl = excluded.imap_ssl,
+                smtp_host = excluded.smtp_host,
+                smtp_port = excluded.smtp_port,
+                smtp_ssl = excluded.smtp_ssl,
+                username = excluded.username,
+                password_enc = excluded.password_enc,
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at
+            """,
+            (
+                aid,
+                record.get("owner_id") or "default",
+                record.get("label") or record.get("email_address") or "",
+                record.get("provider") or "custom",
+                record.get("email_address") or "",
+                record.get("imap_host") or "",
+                int(record.get("imap_port") or 993),
+                1 if record.get("imap_ssl", True) else 0,
+                record.get("smtp_host") or "",
+                int(record.get("smtp_port") or 465),
+                1 if record.get("smtp_ssl", True) else 0,
+                record.get("username") or record.get("email_address") or "",
+                pw_enc or "",
+                1 if record.get("enabled", True) else 0,
+                record.get("last_sync_at") or (existing.get("last_sync_at") if existing else None),
+                record.get("last_error") or "",
+                created_at,
+                now,
+            ),
+        )
+        conn.commit()
+    return get_email_account(aid) or {"id": aid}
+
+
+def update_email_account_status(account_id: str, *, last_sync_at: Optional[str] = None, last_error: Optional[str] = None, enabled: Optional[bool] = None) -> bool:
+    existing = get_email_account(account_id)
+    if not existing:
+        return False
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE email_accounts
+            SET last_sync_at = COALESCE(?, last_sync_at),
+                last_error = COALESCE(?, last_error),
+                enabled = COALESCE(?, enabled),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (last_sync_at, last_error, (1 if enabled else 0) if enabled is not None else None, now, account_id),
+        )
+        conn.commit()
+    return True
+
+
+def delete_email_account(account_id: str) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM email_accounts WHERE id = ?", (account_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def list_mcp_servers(owner_id: str = "default") -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM mcp_servers WHERE owner_id = ? ORDER BY created_at DESC",
+            (owner_id or "default",),
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["enabled"] = bool(d.get("enabled", 1))
+            d["read_only"] = bool(d.get("read_only", 1))
+            for jf, target in (("args_json", "args"), ("allowed_domains_json", "allowed_domains"), ("tools_cache_json", "tools")):
+                try:
+                    d[target] = json.loads(d.get(jf) or "[]")
+                except Exception:
+                    d[target] = []
+            out.append(d)
+        return out
+
+
+def get_mcp_server(server_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM mcp_servers WHERE id = ?", (server_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["enabled"] = bool(d.get("enabled", 1))
+        d["read_only"] = bool(d.get("read_only", 1))
+        for jf, target in (("args_json", "args"), ("allowed_domains_json", "allowed_domains"), ("tools_cache_json", "tools")):
+            try:
+                d[target] = json.loads(d.get(jf) or "[]")
+            except Exception:
+                d[target] = []
+        return d
+
+
+def upsert_mcp_server(record: Dict[str, Any]) -> Dict[str, Any]:
+    now = datetime.utcnow().isoformat()
+    sid = (record.get("id") or str(uuid.uuid4())[:12]).strip()
+    existing = get_mcp_server(sid)
+    created_at = existing["created_at"] if existing else now
+    env_enc = record.get("env_enc")
+    if env_enc is None and existing:
+        env_enc = existing.get("env_enc", "")
+    headers_enc = record.get("headers_enc")
+    if headers_enc is None and existing:
+        headers_enc = existing.get("headers_enc", "")
+    tools_cache_json = (
+        json.dumps(record["tools"], ensure_ascii=False)
+        if "tools" in record and isinstance(record["tools"], list)
+        else (existing.get("tools_cache_json", "[]") if existing else "[]")
+    )
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO mcp_servers (
+                id, owner_id, name, transport, command, args_json, url,
+                env_enc, headers_enc, allowed_domains_json, enabled, read_only,
+                tools_cache_json, last_status, last_error, last_sync_at,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                transport = excluded.transport,
+                command = excluded.command,
+                args_json = excluded.args_json,
+                url = excluded.url,
+                env_enc = excluded.env_enc,
+                headers_enc = excluded.headers_enc,
+                allowed_domains_json = excluded.allowed_domains_json,
+                enabled = excluded.enabled,
+                read_only = excluded.read_only,
+                updated_at = excluded.updated_at
+            """,
+            (
+                sid,
+                record.get("owner_id") or "default",
+                record.get("name") or "MCP Server",
+                record.get("transport") or "stdio",
+                record.get("command") or "",
+                json.dumps(record.get("args") or [], ensure_ascii=False),
+                record.get("url") or "",
+                env_enc or "",
+                headers_enc or "",
+                json.dumps(record.get("allowed_domains") or ["*"], ensure_ascii=False),
+                1 if record.get("enabled", True) else 0,
+                1 if record.get("read_only", True) else 0,
+                tools_cache_json,
+                record.get("last_status") or (existing.get("last_status") if existing else "idle"),
+                record.get("last_error") or "",
+                record.get("last_sync_at") or (existing.get("last_sync_at") if existing else None),
+                created_at,
+                now,
+            ),
+        )
+        conn.commit()
+    return get_mcp_server(sid) or {"id": sid}
+
+
+def update_mcp_server_sync(
+    server_id: str,
+    *,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    last_status: Optional[str] = None,
+    last_error: Optional[str] = None,
+    last_sync_at: Optional[str] = None,
+    enabled: Optional[bool] = None,
+) -> bool:
+    if not get_mcp_server(server_id):
+        return False
+    now = datetime.utcnow().isoformat()
+    tools_json = json.dumps(tools, ensure_ascii=False) if tools is not None else None
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE mcp_servers
+            SET tools_cache_json = COALESCE(?, tools_cache_json),
+                last_status = COALESCE(?, last_status),
+                last_error = COALESCE(?, last_error),
+                last_sync_at = COALESCE(?, last_sync_at),
+                enabled = COALESCE(?, enabled),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                tools_json,
+                last_status,
+                last_error,
+                last_sync_at,
+                (1 if enabled else 0) if enabled is not None else None,
+                now,
+                server_id,
+            ),
+        )
+        conn.commit()
+    return True
+
+
+def delete_mcp_server(server_id: str) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM mcp_servers WHERE id = ?", (server_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def bulk_upsert_health_records(
+    records: List[Dict[str, Any]],
+    *,
+    owner_id: str = "default",
+    source: str = "samsung_export",
+    summary: Optional[Dict[str, Any]] = None,
+) -> int:
+    if not records:
+        return 0
+    now = datetime.utcnow().isoformat()
+    oid = owner_id or "default"
+    inserted = 0
+    with get_connection() as conn:
+        for rec in records:
+            mtype = str(rec.get("metric_type") or "other").strip().lower()
+            rec_at = str(rec.get("recorded_at") or "").strip()
+            if not rec_at:
+                continue
+            rid = str(rec.get("id") or uuid.uuid4().hex[:16])
+            suid = str(rec.get("source_uid") or "")
+            val_num = rec.get("value_num")
+            if val_num is not None:
+                try:
+                    val_num = float(val_num)
+                except (TypeError, ValueError):
+                    val_num = None
+            cur = conn.execute(
+                """
+                INSERT INTO health_records (
+                    id, owner_id, source, metric_type, recorded_at, end_at,
+                    value_num, value_text, unit, meta_json, source_uid, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(owner_id, source, metric_type, recorded_at, source_uid) DO UPDATE SET
+                    end_at = excluded.end_at,
+                    value_num = excluded.value_num,
+                    value_text = excluded.value_text,
+                    unit = excluded.unit,
+                    meta_json = excluded.meta_json
+                """,
+                (
+                    rid,
+                    oid,
+                    str(rec.get("source") or source),
+                    mtype,
+                    rec_at,
+                    str(rec.get("end_at") or ""),
+                    val_num,
+                    str(rec.get("value_text") or ""),
+                    str(rec.get("unit") or ""),
+                    json.dumps(rec.get("meta") or {}, ensure_ascii=False),
+                    suid,
+                    now,
+                ),
+            )
+            if cur.rowcount > 0:
+                inserted += 1
+        conn.execute(
+            "INSERT INTO health_sync_logs (id, owner_id, source, records_imported, summary_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (uuid.uuid4().hex[:12], oid, source, inserted, json.dumps(summary or {}, ensure_ascii=False), now),
+        )
+        conn.commit()
+    return inserted
+
+
+def query_health_records(
+    *,
+    owner_id: str = "default",
+    metric_type: Optional[str] = None,
+    since_iso: Optional[str] = None,
+    limit: int = 120,
+) -> List[Dict[str, Any]]:
+    oid = owner_id or "default"
+    clauses = ["owner_id = ?"]
+    params: List[Any] = [oid]
+    if metric_type:
+        clauses.append("metric_type = ?")
+        params.append(metric_type.strip().lower())
+    if since_iso:
+        clauses.append("recorded_at >= ?")
+        params.append(since_iso)
+    sql = f"SELECT * FROM health_records WHERE {' AND '.join(clauses)} ORDER BY recorded_at DESC LIMIT ?"
+    params.append(max(1, min(int(limit or 120), 1000)))
+    with get_connection() as conn:
+        rows = conn.execute(sql, params).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+            except Exception:
+                d["meta"] = {}
+            out.append(d)
+        return out
+
+
+def clear_health_records(owner_id: str = "default", source: Optional[str] = None) -> int:
+    with get_connection() as conn:
+        if source:
+            cur = conn.execute("DELETE FROM health_records WHERE owner_id = ? AND source = ?", (owner_id or "default", source))
+        else:
+            cur = conn.execute("DELETE FROM health_records WHERE owner_id = ?", (owner_id or "default",))
+        conn.commit()
+        return cur.rowcount
 

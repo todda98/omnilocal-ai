@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.database.Cursor;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
@@ -21,14 +22,19 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import androidx.activity.result.ActivityResultLauncher;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -50,6 +56,117 @@ public class MainActivity extends BridgeActivity {
     // SAF: selettore documenti per il bridge JS (ACTION_OPEN_DOCUMENT).
     private static final int DOCUMENT_PICKER_REQUEST = 4104;
     private String mPendingDocumentMime = "*/*";
+    private ActivityResultLauncher<Set<String>> mHealthPermissionLauncher;
+    private String mPendingSharedPayloadJson = null;
+
+    private void emitWindowEvent(final String eventName, final String jsonDetail) {
+        try {
+            WebView webView = getBridge().getWebView();
+            if (webView == null) return;
+            final String safeDetail = (jsonDetail == null || jsonDetail.isEmpty()) ? "{}" : jsonDetail;
+            final String js =
+                "window.dispatchEvent(new CustomEvent(" + JSONObject.quote(eventName) + ", { detail: " + safeDetail + " }));";
+            webView.post(() -> {
+                if (isTrustedOrigin()) {
+                    webView.evaluateJavascript(js, null);
+                }
+            });
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String n = c.getString(idx);
+                    if (n != null && !n.trim().isEmpty()) return n.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return (last != null && !last.isEmpty()) ? last : "shared_file";
+    }
+
+    private JSONObject readUriToSharedItem(Uri uri, String fallbackMime) {
+        try {
+            String mime = getContentResolver().getType(uri);
+            if (mime == null || mime.isEmpty()) mime = fallbackMime != null ? fallbackMime : "application/octet-stream";
+            String name = queryDisplayName(uri);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            final int maxBytes = 15 * 1024 * 1024;
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) return null;
+                byte[] buf = new byte[16384];
+                int read;
+                int total = 0;
+                while ((read = is.read(buf)) != -1) {
+                    total += read;
+                    if (total > maxBytes) {
+                        return null;
+                    }
+                    bos.write(buf, 0, read);
+                }
+            }
+            byte[] raw = bos.toByteArray();
+            JSONObject obj = new JSONObject();
+            obj.put("name", name);
+            obj.put("mime", mime);
+            obj.put("size", raw.length);
+            obj.put("base64", Base64.encodeToString(raw, Base64.NO_WRAP));
+            return obj;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+        try {
+            JSONArray items = new JSONArray();
+            String mimeType = intent.getType();
+            if (Intent.ACTION_SEND.equals(action)) {
+                Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (stream != null) {
+                    JSONObject item = readUriToSharedItem(stream, mimeType);
+                    if (item != null) items.put(item);
+                } else {
+                    String extraText = intent.getStringExtra(Intent.EXTRA_TEXT);
+                    if (extraText != null && !extraText.trim().isEmpty()) {
+                        JSONObject item = new JSONObject();
+                        item.put("name", "testo_condiviso.txt");
+                        item.put("mime", "text/plain");
+                        item.put("size", extraText.length());
+                        item.put("textContent", extraText);
+                        items.put(item);
+                    }
+                }
+            } else {
+                ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (uris != null) {
+                    for (Uri u : uris) {
+                        if (u == null) continue;
+                        JSONObject item = readUriToSharedItem(u, mimeType);
+                        if (item != null) items.put(item);
+                    }
+                }
+            }
+            if (items.length() > 0) {
+                JSONObject payload = new JSONObject();
+                payload.put("files", items);
+                mPendingSharedPayloadJson = payload.toString();
+                emitWindowEvent("omnilocal-shared-files", mPendingSharedPayloadJson);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
 
     /** True solo per l'origine locale dell'app Capacitor (http(s)://localhost). */
     private boolean isTrustedOrigin() {
@@ -242,11 +359,92 @@ public class MainActivity extends BridgeActivity {
                 return false;
             }
         }
+
+        @JavascriptInterface
+        public String consumePendingShare() {
+            if (!isTrustedOrigin()) return "";
+            String out = mPendingSharedPayloadJson;
+            mPendingSharedPayloadJson = null;
+            return out != null ? out : "";
+        }
+
+        @JavascriptInterface
+        public String getHealthConnectAvailability() {
+            if (!isTrustedOrigin()) return "unavailable";
+            return HealthConnectBridge.getSdkStatusName(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void checkHealthConnectStatus() {
+            if (!isTrustedOrigin()) return;
+            HealthConnectBridge.checkStatus(MainActivity.this, jsonResult ->
+                emitWindowEvent("omnilocal-hc-status", jsonResult)
+            );
+        }
+
+        @JavascriptInterface
+        public void requestHealthConnectPermissions() {
+            if (!isTrustedOrigin()) return;
+            runOnUiThread(() -> {
+                try {
+                    if (mHealthPermissionLauncher != null) {
+                        mHealthPermissionLauncher.launch(HealthConnectBridge.PERMISSIONS);
+                    }
+                } catch (Exception e) {
+                    e.printStackTrace();
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("granted", false);
+                        err.put("error", e.getMessage());
+                        emitWindowEvent("omnilocal-hc-permissions", err.toString());
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void syncHealthConnect(int days) {
+            if (!isTrustedOrigin()) return;
+            HealthConnectBridge.readRecordsLastDays(MainActivity.this, days, (recordsJson, errorMsg) -> {
+                try {
+                    JSONObject detail = new JSONObject();
+                    detail.put("records", new JSONArray(recordsJson != null ? recordsJson : "[]"));
+                    if (errorMsg != null && !errorMsg.isEmpty()) {
+                        detail.put("error", errorMsg);
+                    }
+                    emitWindowEvent("omnilocal-hc-data", detail.toString());
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            });
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
     }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        mHealthPermissionLauncher = registerForActivityResult(
+            HealthConnectBridge.createPermissionContract(),
+            granted -> {
+                try {
+                    JSONObject detail = new JSONObject();
+                    detail.put("granted", granted != null && !granted.isEmpty());
+                    detail.put("grantedCount", granted != null ? granted.size() : 0);
+                    emitWindowEvent("omnilocal-hc-permissions", detail.toString());
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        );
         super.onCreate(savedInstanceState);
+        handleIncomingShareIntent(getIntent());
         try {
             WebView webView = getBridge().getWebView();
             if (webView != null) {

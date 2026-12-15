@@ -40,6 +40,8 @@ backend/media/*.webp
 # Config & secrets with personal local paths
 backend/config.json
 backend/mesh_node_ed25519.key
+backend/.vault.key
+.vault.key
 mcp_config.json
 certs/
 models/

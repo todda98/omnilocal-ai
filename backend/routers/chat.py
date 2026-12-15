@@ -684,7 +684,17 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             is_web_focus = True
         else:
             is_web_focus = (intent_mode == "web_live")
-        run_with_tools = agent_enabled and intent_mode in ("pc_agent", "web_live")
+        has_domain_connectors = False
+        if not is_worker_role():
+            try:
+                import mcp_client
+                has_mcp = bool(mcp_client.get_mcp_tools_for_domain(domain=active_domain, owner_id=active_owner_id))
+                has_mail_conn = active_domain == "mail" and any(a.get("enabled") for a in database.list_email_accounts(owner_id=active_owner_id))
+                has_health_conn = active_domain in ("health", "fitness") and bool(database.query_health_records(owner_id=active_owner_id, limit=1))
+                has_domain_connectors = has_mcp or has_mail_conn or has_health_conn
+            except Exception:
+                has_domain_connectors = False
+        run_with_tools = (agent_enabled and intent_mode in ("pc_agent", "web_live")) or has_domain_connectors
 
         now_dt = datetime.now()
         today_label = now_dt.strftime("%Y-%m-%d %H:%M")

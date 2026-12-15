@@ -337,6 +337,88 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "email_list_messages",
+            "description": "List or search recent emails from configured local IMAP accounts (returns UID, subject, sender, date, unread flag).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "folder": {"type": "string", "description": "IMAP folder name (default 'INBOX')."},
+                    "query": {"type": "string", "description": "Optional text filter across subject, sender, or body."},
+                    "unread_only": {"type": "boolean", "description": "If true, list only unread messages."},
+                    "limit": {"type": "integer", "description": "Max messages to return (default 15, max 40)."},
+                    "account_id": {"type": "string", "description": "Optional specific email account ID."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "email_read_message",
+            "description": "Read the full decoded text body and attachments list of an email by its UID.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "uid": {"type": "string", "description": "IMAP UID returned by email_list_messages."},
+                    "folder": {"type": "string", "description": "IMAP folder (default 'INBOX')."},
+                    "account_id": {"type": "string", "description": "Optional specific email account ID."},
+                },
+                "required": ["uid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "email_send_message",
+            "description": "Send an email via configured local SMTP account (always requires explicit user approval before sending).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "Recipient email address."},
+                    "subject": {"type": "string", "description": "Email subject."},
+                    "body": {"type": "string", "description": "Plain text email body."},
+                    "cc": {"type": "string", "description": "Optional CC recipient."},
+                    "account_id": {"type": "string", "description": "Optional specific sender account ID."},
+                },
+                "required": ["to", "subject", "body"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "health_get_summary",
+            "description": "Get aggregated Samsung Health / Android Health Connect biometrics summary (steps, sleep duration, heart rate, weight, workouts, SpO2) for the past N days.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "Number of days to aggregate (default 30, max 365)."}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "health_query_metrics",
+            "description": "Query detailed timestamped health/fitness records (steps, sleep, heart_rate, weight, workout, spo2, blood_pressure) from local storage.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "metric_type": {
+                        "type": "string",
+                        "description": "Optional metric filter: steps, sleep, heart_rate, weight, workout, spo2, blood_pressure, calories.",
+                    },
+                    "days": {"type": "integer", "description": "Lookback window in days (default 14)."},
+                    "limit": {"type": "integer", "description": "Max records to return (default 40)."},
+                },
+            },
+        },
+    },
 ]
 
 

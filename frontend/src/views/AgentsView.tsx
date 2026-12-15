@@ -12,6 +12,7 @@ import {
   Mic,
   Pencil,
   Play,
+  Plug,
   Plus,
   RotateCcw,
   Send,
@@ -162,11 +163,13 @@ export function AgentsView({
   personas = [],
   onRefreshPersonas,
   onOpenPersonaInChat,
+  onOpenConnections,
 }: {
   getApi: ApiUrlResolver;
   personas?: PersonaSpec[];
   onRefreshPersonas?: () => void;
   onOpenPersonaInChat?: (personaId: string) => void;
+  onOpenConnections?: () => void;
 }) {
   const {
     agents,
@@ -757,6 +760,16 @@ export function AgentsView({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {onOpenConnections && (
+              <button
+                type="button"
+                onClick={onOpenConnections}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-zinc-200 bg-white text-zinc-700 text-sm font-medium hover:bg-zinc-50 transition-colors cursor-pointer shrink-0"
+              >
+                <Plug className="h-4 w-4 text-emerald-600" />
+                Connessioni &amp; MCP
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setVoiceManagerOpen(true)}

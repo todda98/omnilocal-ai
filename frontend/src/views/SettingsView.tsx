@@ -42,6 +42,7 @@ import { AgentPermissionControls } from '../components/AgentPermissionControls';
 import { PairingQr } from '../components/PairingQr';
 import { PairingScan, type PairingPayload } from '../components/PairingScan';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
+import { ConnectionsSection } from '../components/ConnectionsSection';
 import {
   APP_BUILD_TS,
   fetchApkVersion,
@@ -162,6 +163,7 @@ const SETTINGS_SECTIONS: { id: string; label: string; keywords: string }[] = [
   { id: 'sec-agent', label: 'Agent loop (Cord.md)', keywords: 'agent worker supervisore loop permessi cord' },
   { id: 'sec-voce', label: 'Lingua e voce AI', keywords: 'voce tts stt lingua voice omni audio microfono' },
   { id: 'sec-memoria', label: 'Memoria persistente globale', keywords: 'memorie memory vettoriale reindex progetto' },
+  { id: 'sec-connessioni', label: 'Connessioni: Email, Samsung Health & MCP', keywords: 'connessioni email imap smtp gmail mcp samsung health connect domotica calendar' },
   { id: 'sec-backup', label: 'Backup e ripristino dati', keywords: 'backup restore esporta importa zip database salvataggio ripristino dati copia sicurezza' },
 ];
 
@@ -2119,6 +2121,9 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
         </div>
+
+        {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
+        <ConnectionsSection getApi={getApi} />
 
         {/* BACKUP E RIPRISTINO DATI */}
         <div id="sec-backup" className="pt-3 border-t border-[#E2DDD4] space-y-3">

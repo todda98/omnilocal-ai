@@ -324,6 +324,71 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
+  // Android Share Intent bridge: riceve foto/PDF di referti o export Samsung Health
+  useEffect(() => {
+    const processSharedPayload = async (rawPayload: any) => {
+      try {
+        const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+        const items: any[] = Array.isArray(parsed?.files) ? parsed.files : [];
+        if (items.length === 0) return;
+
+        const healthFiles: File[] = [];
+        const chatFiles: File[] = [];
+        for (const it of items) {
+          const fname = String(it?.name || 'shared_file');
+          const mime = String(it?.mime || 'application/octet-stream');
+          let fileObj: File;
+          if (it?.base64) {
+            const bin = atob(String(it.base64));
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            fileObj = new File([bytes], fname, { type: mime });
+          } else {
+            fileObj = new File([String(it?.textContent || '')], fname, { type: mime || 'text/plain' });
+          }
+          if (/\.(zip|csv)$/i.test(fname) && /(shealth|samsung|pedometer|sleep|heart|health)/i.test(fname)) {
+            healthFiles.push(fileObj);
+          } else {
+            chatFiles.push(fileObj);
+          }
+        }
+
+        for (const hf of healthFiles) {
+          const fd = new FormData();
+          fd.append('file', hf);
+          await fetch(getApi('/api/integrations/health/import'), { method: 'POST', body: fd }).catch(() => {});
+        }
+        if (healthFiles.length > 0 && chatFiles.length === 0) {
+          setActiveTab('settings');
+          setTimeout(() => document.getElementById('sec-connessioni')?.scrollIntoView({ behavior: 'smooth' }), 120);
+          return;
+        }
+        if (chatFiles.length > 0) {
+          chatState.addAttachments(chatFiles);
+          setActiveTab('chat');
+          setTimeout(() => chatInputRef.current?.focus(), 100);
+        }
+      } catch {
+        // ignore malformed payload
+      }
+    };
+
+    const bridge = (window as any).OmniLocalDevice;
+    if (bridge?.consumePendingShare) {
+      try {
+        const pending = bridge.consumePendingShare();
+        if (pending) void processSharedPayload(pending);
+      } catch {
+        // ignore
+      }
+    }
+    const onShared = (e: any) => {
+      if (e?.detail) void processSharedPayload(e.detail);
+    };
+    window.addEventListener('omnilocal-shared-files', onShared);
+    return () => window.removeEventListener('omnilocal-shared-files', onShared);
+  }, [getApi]);
+
   useEffect(() => {
     let interval: any = null;
     if (['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)) {
@@ -636,6 +701,10 @@ export default function App() {
               chatState.clearLastTurnAgentMeta();
               quickToggleSetting({ persona: personaId });
               setActiveTab('chat');
+            }}
+            onOpenConnections={() => {
+              setActiveTab('settings');
+              setTimeout(() => document.getElementById('sec-connessioni')?.scrollIntoView({ behavior: 'smooth' }), 80);
             }}
           />
         )}

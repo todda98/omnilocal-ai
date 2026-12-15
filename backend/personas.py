@@ -52,14 +52,22 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "label": "🩺 Salute",
         "domain": "health",
         "read_domains": ["global", "profile", "health"],
-        "allowed_tools": ["ocr_image", "vision_describe", "save_memory", "search_memory"],
+        "allowed_tools": [
+            "ocr_image",
+            "vision_describe",
+            "health_get_summary",
+            "health_query_metrics",
+            "save_memory",
+            "search_memory",
+        ],
         "local_only": True,
         "tier": "free",
         "color": "emerald",
-        "description": "Referti, esami medici e sintomi (100% locale)",
+        "description": "Referti, esami medici, Samsung Health e sintomi (100% locale)",
         "prompt": (
             "[PROFILO DOMINIO: ASSISTENTE SALUTE PERSONALE - 100% LOCALE E PRIVATO]\n"
-            "Analizza referti medici, valori di laboratorio, sintomi e abitudini con ordine e precisione.\n"
+            "Analizza referti medici, valori di laboratorio, dati Samsung Health / Health Connect (sonno, battito, SpO2, passi, peso), sintomi e abitudini con ordine e precisione.\n"
+            "Quando l'utente chiede dati biometrici recenti o storici, chiama `health_get_summary` o `health_query_metrics`.\n"
             "Regole critiche:\n"
             "1. Distingui sempre i dati effettivamente presenti nei documenti/ricordi da ipotesi.\n"
             "2. Quando leggi valori numerici, riporta unita' di misura e range di riferimento del referto.\n"
@@ -70,15 +78,24 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "label": "🏋️ Personal Trainer",
         "domain": "fitness",
         "read_domains": ["global", "profile", "fitness", "health"],
-        "allowed_tools": ["ocr_image", "vision_describe", "save_memory", "search_memory", "web_search"],
+        "allowed_tools": [
+            "ocr_image",
+            "vision_describe",
+            "health_get_summary",
+            "health_query_metrics",
+            "save_memory",
+            "search_memory",
+            "web_search",
+        ],
         "local_only": True,
         "tier": "free",
         "color": "amber",
-        "description": "Allenamenti, carichi, recupero e obiettivi fisici",
+        "description": "Allenamenti, carichi, Samsung Health, recupero e obiettivi fisici",
         "prompt": (
             "[PROFILO DOMINIO: PERSONAL TRAINER & COACH]\n"
             "Pianifica allenamenti, progressioni di carico, recupero, nutrizione pratica e obiettivi fisici "
-            "tenendo conto del profilo fisico e di eventuali infortuni o limiti segnalati."
+            "tenendo conto del profilo fisico, dei dati di attivita'/sonno/battito (usa `health_get_summary` o `health_query_metrics` se presenti) "
+            "e di eventuali infortuni o limiti segnalati."
         ),
     },
     "casa": {
@@ -101,15 +118,24 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "label": "📬 Mail & Agenda",
         "domain": "mail",
         "read_domains": ["global", "profile", "mail"],
-        "allowed_tools": ["save_memory", "search_memory"],
+        "allowed_tools": [
+            "email_list_messages",
+            "email_read_message",
+            "email_send_message",
+            "save_memory",
+            "search_memory",
+        ],
         "local_only": True,
         "tier": "paid",
         "color": "violet",
-        "description": "Email, appuntamenti, scadenze e bozze (con conferma invio)",
+        "description": "Email IMAP/SMTP, appuntamenti, scadenze e bozze (con conferma invio)",
         "prompt": (
             "[PROFILO DOMINIO: SEGRETARIO PERSONALE, EMAIL & AGENDA]\n"
-            "Riassumi comunicazioni, estrai scadenze e prepara bozze di risposta chiare. "
-            "Non inviare mai email ne' modificare appuntamenti esterni senza esplicita conferma dell'utente."
+            "Usa `email_list_messages` e `email_read_message` per leggere e riassumere le email locali dell'utente; "
+            "se un server MCP agenda/calendario e' collegato, usalo per verificare appuntamenti. "
+            "Prepara bozze chiare e chiama `email_send_message` SOLO quando l'utente chiede esplicitamente di inviare "
+            "(verra' comunque chiesta conferma in chat prima dell'invio effettivo). "
+            "Se nessuna casella e' configurata, invita a collegarla in Impostazioni -> Connessioni & MCP."
         ),
     },
     "assistente": {

@@ -31,7 +31,7 @@ from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_configured_api_token
 from worker_security import is_route_allowed_in_worker_mode, is_worker_role
 
-from routers import agent, agents, backup, chat, media, mesh, models, openai_gateway, projects, system, voice
+from routers import agent, agents, backup, chat, integrations, media, mesh, models, openai_gateway, projects, system, voice
 
 logger = logging.getLogger("omnilocal")
 
@@ -201,6 +201,7 @@ app.include_router(mesh.router)
 app.include_router(backup.router)
 app.include_router(openai_gateway.router)
 app.include_router(agents.router)
+app.include_router(integrations.router)
 
 
 # --- Frontend statico (SPA) ------------------------------------------------------

@@ -89,7 +89,7 @@ SCRATCH_ROOTS = [
 ]
 
 # Tool che richiedono sempre l'approvazione umana (human-in-the-loop).
-ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent"}
+ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent", "email_send_message"}
 # Tool mutativi su file: approvazione richiesta solo fuori dalle scratch root.
 FILE_MUTATION_TOOLS = {"write_file", "edit_file", "delete_path"}
 
@@ -172,7 +172,7 @@ def _sandbox_allows_path(path: Path, access_level: str = "standard") -> bool:
     return norm == root or norm.startswith(root + "/")
 
 
-def _requires_human_approval(name: str, args: Dict[str, Any], skip_approval: bool = False) -> bool:
+def _requires_human_approval(name: str, args: Dict[str, Any], skip_approval: bool = False, owner_id: str = "default") -> bool:
     if skip_approval:
         return False
     if name in ALWAYS_APPROVAL_TOOLS:
@@ -180,6 +180,12 @@ def _requires_human_approval(name: str, args: Dict[str, Any], skip_approval: boo
     if name in FILE_MUTATION_TOOLS:
         target = _resolve_path(str(args.get("path", ".")))
         return not _is_scratch_path(target)
+    try:
+        import mcp_client
+        if mcp_client.is_mcp_tool_name(name):
+            return mcp_client.requires_approval_for_mcp_tool(name, owner_id=owner_id)
+    except Exception:
+        pass
     return False
 
 
@@ -1244,6 +1250,64 @@ async def execute_tool(
             target=str(args.get("agent", "")),
             message=str(args.get("message", "")),
         )
+    if name == "email_list_messages":
+        import email_connector
+        res = await asyncio.to_thread(
+            email_connector.list_email_messages,
+            account_id=str(args.get("account_id", "")),
+            owner_id=owner_id,
+            folder=str(args.get("folder", "INBOX") or "INBOX"),
+            query=str(args.get("query", "")),
+            unread_only=bool(args.get("unread_only", False)),
+            limit=int(args.get("limit", 15) or 15),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "email_read_message":
+        import email_connector
+        res = await asyncio.to_thread(
+            email_connector.read_email_message,
+            str(args.get("uid", "")),
+            account_id=str(args.get("account_id", "")),
+            owner_id=owner_id,
+            folder=str(args.get("folder", "INBOX") or "INBOX"),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "email_send_message":
+        import email_connector
+        res = await asyncio.to_thread(
+            email_connector.send_email_message,
+            to=str(args.get("to", "")),
+            subject=str(args.get("subject", "")),
+            body=str(args.get("body", "")),
+            cc=str(args.get("cc", "")),
+            account_id=str(args.get("account_id", "")),
+            owner_id=owner_id,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "health_get_summary":
+        import health_connector
+        res = await asyncio.to_thread(
+            health_connector.get_health_summary,
+            owner_id=owner_id,
+            days=int(args.get("days", 30) or 30),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "health_query_metrics":
+        import health_connector
+        res = await asyncio.to_thread(
+            health_connector.query_health_metrics_for_agent,
+            owner_id=owner_id,
+            metric_type=str(args.get("metric_type", "")),
+            days=int(args.get("days", 14) or 14),
+            limit=int(args.get("limit", 40) or 40),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+    try:
+        import mcp_client
+        if mcp_client.is_mcp_tool_name(name):
+            return await mcp_client.execute_mcp_tool(name, args, domain=domain, owner_id=owner_id)
+    except Exception as exc:
+        return f"ERROR: Errore esecuzione tool MCP `{name}`: {exc}"
     return f"ERROR: Unknown tool `{name}`."
 
 
@@ -1497,6 +1561,13 @@ async def stream_agent_chat(
     if tool_allowlist is not None:
         allowed_set = set(tool_allowlist)
         active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
+    try:
+        import mcp_client
+        mcp_tools = mcp_client.get_mcp_tools_for_domain(domain=domain, owner_id=owner_id)
+        if mcp_tools:
+            active_tools = list(active_tools) + mcp_tools
+    except Exception:
+        pass
 
     accumulated_final_text = ""
     accumulated_reasoning = ""
@@ -1776,7 +1847,7 @@ async def stream_agent_chat(
                     tc_args = tc.get("arguments") or {}
                     if tc.get("parse_error"):
                         continue
-                    if not _requires_human_approval(tc["name"], tc_args):
+                    if not _requires_human_approval(tc["name"], tc_args, owner_id=owner_id):
                         continue
                     if tool_approval.session_approved(tc["name"]):
                         continue
