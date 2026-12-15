@@ -86,7 +86,7 @@ export function PairingScan({ open, onClose, onPaired }: PairingScanProps) {
       aria-label="Scansiona QR di pairing"
     >
       <div
-        className="w-full max-w-sm rounded-2xl bg-white border border-[#E2DDD4] shadow-2xl p-5 space-y-4"
+        className="w-full max-w-sm rounded-2xl bg-white border border-[#ECE9E2] shadow-2xl p-5 space-y-4"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -97,7 +97,7 @@ export function PairingScan({ open, onClose, onPaired }: PairingScanProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#EFECE6] cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
             title="Chiudi"
           >
             <X className="h-4 w-4" />

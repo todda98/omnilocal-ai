@@ -62,9 +62,9 @@ export function ToolTraceList({
         return (
           <div
             key={key}
-            className="rounded-xl bg-white border border-[#E2DDD4] shadow-2xs overflow-hidden text-xs"
+            className="rounded-xl bg-white border border-[#ECE9E2] shadow-2xs overflow-hidden text-xs"
           >
-            <div className="flex items-center justify-between w-full px-3 py-1.5 hover:bg-[#EFECE6]/70 transition-colors gap-2">
+            <div className="flex items-center justify-between w-full px-3 py-1.5 hover:bg-[#F3F1EA]/70 transition-colors gap-2">
               <button
                 type="button"
                 onClick={() => setExpandedTools(prev => ({ ...prev, [key]: !prev[key] }))}
@@ -112,11 +112,11 @@ export function ToolTraceList({
             </div>
 
             {screenshotUrl && (
-              <div className="px-3 pb-2.5 pt-1 border-t border-[#EFECE6] bg-[#FBF9F5]">
+              <div className="px-3 pb-2.5 pt-1 border-t border-[#F3F1EA] bg-[#FFFFFF]">
                 <button
                   type="button"
                   onClick={() => onPreviewPath && onPreviewPath(screenshotPath || screenshotUrl)}
-                  className="block rounded-xl overflow-hidden border border-[#E2DDD4] hover:border-blue-400 transition-colors cursor-pointer bg-white"
+                  className="block rounded-xl overflow-hidden border border-[#ECE9E2] hover:border-blue-400 transition-colors cursor-pointer bg-white"
                   title="Clicca per ingrandire screenshot"
                 >
                   <img
@@ -129,14 +129,14 @@ export function ToolTraceList({
             )}
 
             {isOpen && (
-              <div className="px-3 py-2 border-t border-[#E2DDD4] bg-[#F7F5F0] space-y-1.5">
+              <div className="px-3 py-2 border-t border-[#ECE9E2] bg-[#FBFAF7] space-y-1.5">
                 {Object.keys(argsObj).length > 0 && (
                   <pre className="text-[10px] text-blue-700 font-mono whitespace-pre-wrap break-all">
                     {JSON.stringify(argsObj, null, 2)}
                   </pre>
                 )}
                 {ev.result_preview && (
-                  <pre className="text-[10px] text-zinc-700 font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border-t border-[#E2DDD4] pt-1.5">
+                  <pre className="text-[10px] text-zinc-700 font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border-t border-[#ECE9E2] pt-1.5">
                     {ev.result_preview}
                   </pre>
                 )}

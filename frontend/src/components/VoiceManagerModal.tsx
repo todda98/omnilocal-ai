@@ -290,7 +290,7 @@ export function VoiceManagerModal({
           </button>
         </div>
 
-        <div className="px-5 py-3 bg-[#F7F5F0] border-b border-[#E2DDD4] space-y-2.5">
+        <div className="px-5 py-3 bg-[#FBFAF7] border-b border-[#ECE9E2] space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
               {[
@@ -430,7 +430,7 @@ export function VoiceManagerModal({
                       type="button"
                       onClick={() => void handleTestVoice(v)}
                       disabled={busyId === `play:${v.id}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-[#F7F5F0] hover:bg-[#EFECE6] text-[11px] font-medium text-zinc-800 cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 bg-[#FBFAF7] hover:bg-[#F3F1EA] text-[11px] font-medium text-zinc-800 cursor-pointer disabled:opacity-50"
                       title="Prova questa voce (TTS)"
                     >
                       <Volume2 className="h-3 w-3" />

@@ -178,8 +178,8 @@ export function MediaStudioView(props: MediaStudioViewProps) {
   return (
     <div className="flex-1 p-4 sm:p-6 safe-bottom-padding overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
       {/* CARD 1: SELETTORE MODELLO DI IMMAGINE */}
-      <div className="rounded-2xl border border-[#E2DDD4] bg-white p-5 space-y-4 shadow-lg backdrop-blur-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E2DDD4] pb-3">
+      <div className="rounded-2xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-lg backdrop-blur-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
           <div>
             <h3 className="text-base font-semibold text-zinc-900 flex items-center gap-2">
               <Wand2 className="h-5 w-5 text-blue-700" />
@@ -218,7 +218,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   className={`relative rounded-xl p-3.5 border cursor-pointer transition-all duration-200 flex flex-col justify-between ${
                     isSelected
                       ? 'bg-blue-50/80 border-blue-600 ring-1 ring-blue-600/35 shadow-md'
-                      : 'bg-[#F7F5F0] border-[#E2DDD4] hover:border-[#E2DDD4] hover:bg-white'
+                      : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2] hover:bg-white'
                   }`}
                 >
                   <div className="space-y-1.5">
@@ -247,7 +247,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     <p className="text-[11px] text-zinc-600 line-clamp-3 leading-relaxed">{m.description}</p>
                   </div>
 
-                  <div className="mt-3 pt-2 border-t border-[#E2DDD4] flex items-center justify-between text-[10px] text-zinc-500 font-medium">
+                  <div className="mt-3 pt-2 border-t border-[#ECE9E2] flex items-center justify-between text-[10px] text-zinc-500 font-medium">
                     <span>VRAM: ~{Math.round(m.vram_mb / 1024)} GB • {m.default_steps} Passi</span>
                     <button
                       type="button"
@@ -261,7 +261,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                       className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
                         (settings.default_image_model || selectedImageModel) === m.id
                           ? 'bg-amber-500/20 text-amber-700 border border-amber-500/40'
-                          : 'bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-600 hover:text-zinc-800 border border-[#E2DDD4]'
+                          : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-600 hover:text-zinc-800 border border-[#ECE9E2]'
                       }`}
                       title="Imposta questo modello come predefinito per tutte le future sessioni"
                     >
@@ -302,10 +302,10 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             {!inputImage ? (
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-[#E2DDD4] hover:border-blue-600/50 hover:bg-blue-50/80 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-center gap-3 cursor-pointer transition-all text-center sm:text-left group"
+                className="border-2 border-dashed border-[#ECE9E2] hover:border-blue-600/50 hover:bg-blue-50/80 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-center gap-3 cursor-pointer transition-all text-center sm:text-left group"
               >
                 <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={onImageUpload} />
-                <div className="h-8 w-8 rounded-full bg-[#EFECE6] group-hover:bg-blue-600/10 text-zinc-600 group-hover:text-blue-700 flex items-center justify-center transition-colors shrink-0">
+                <div className="h-8 w-8 rounded-full bg-[#F3F1EA] group-hover:bg-blue-600/10 text-zinc-600 group-hover:text-blue-700 flex items-center justify-center transition-colors shrink-0">
                   <Upload className="h-4 w-4" />
                 </div>
                 <div>
@@ -338,7 +338,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   <button
                     type="button"
                     onClick={onClearInputImage}
-                    className="p-1.5 rounded-lg text-zinc-600 hover:text-red-700 hover:bg-[#EFECE6] transition-colors shrink-0"
+                    className="p-1.5 rounded-lg text-zinc-600 hover:text-red-700 hover:bg-[#F3F1EA] transition-colors shrink-0"
                     title="Rimuovi foto di partenza"
                   >
                     <X className="h-4 w-4" />
@@ -364,7 +364,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     step="0.05"
                     value={inputImageDenoise}
                     onChange={e => setInputImageDenoise(parseFloat(e.target.value))}
-                    className="w-full accent-purple-500 h-1.5 bg-[#EFECE6] rounded-lg cursor-pointer"
+                    className="w-full accent-purple-500 h-1.5 bg-[#F3F1EA] rounded-lg cursor-pointer"
                   />
                   <p className="text-[10px] text-zinc-600">
                     {inputImageDenoise >= 0.9
@@ -388,7 +388,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                 {!maskImage ? (
                   <div
                     onClick={() => maskInputRef.current?.click()}
-                    className="border-2 border-dashed border-[#E2DDD4] hover:border-purple-600/50 hover:bg-purple-50/80 rounded-xl p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-all group"
+                    className="border-2 border-dashed border-[#ECE9E2] hover:border-purple-600/50 hover:bg-purple-50/80 rounded-xl p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-all group"
                   >
                     <input ref={maskInputRef} type="file" accept="image/*" className="hidden" onChange={onMaskUpload} />
                     <Upload className="h-3.5 w-3.5 text-zinc-600 group-hover:text-purple-700" />
@@ -405,7 +405,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     <button
                       type="button"
                       onClick={onClearMaskImage}
-                      className="p-1.5 rounded-lg text-zinc-600 hover:text-red-700 hover:bg-[#EFECE6] transition-colors shrink-0"
+                      className="p-1.5 rounded-lg text-zinc-600 hover:text-red-700 hover:bg-[#F3F1EA] transition-colors shrink-0"
                       title="Rimuovi maschera"
                     >
                       <X className="h-4 w-4" />
@@ -469,7 +469,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   : 'Descrivi nei dettagli cosa vuoi creare... es: Paesaggio montano al tramonto con lago cristallino che riflette le cime innevate, atmosfera mistica...'
               }
               rows={3}
-              className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl p-3 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-purple-500/40"
+              className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-purple-500/40"
             />
           </div>
 
@@ -490,7 +490,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   className={`p-2.5 rounded-xl border text-left transition-all ${
                     aspectRatio === ar.id
                       ? 'bg-blue-50/80 border-blue-600 text-blue-700 ring-1 ring-purple-500/40'
-                      : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:bg-white hover:text-zinc-800'
+                      : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:bg-white hover:text-zinc-800'
                   }`}
                 >
                   <div className="font-semibold text-xs text-zinc-800">{ar.label}</div>
@@ -512,7 +512,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             </button>
 
             {showAdvancedMedia && (
-              <div className="mt-2.5 p-3.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="mt-2.5 p-3.5 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs text-zinc-700">
                     <span>Passi (Steps):</span>
@@ -525,7 +525,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     step="1"
                     value={mediaSteps}
                     onChange={e => setMediaSteps(parseInt(e.target.value))}
-                    className="w-full accent-purple-500 h-1.5 bg-[#EFECE6] rounded-lg cursor-pointer"
+                    className="w-full accent-purple-500 h-1.5 bg-[#F3F1EA] rounded-lg cursor-pointer"
                   />
                 </div>
 
@@ -541,7 +541,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     step="0.5"
                     value={mediaGuidance}
                     onChange={e => setMediaGuidance(parseFloat(e.target.value))}
-                    className="w-full accent-purple-500 h-1.5 bg-[#EFECE6] rounded-lg cursor-pointer"
+                    className="w-full accent-purple-500 h-1.5 bg-[#F3F1EA] rounded-lg cursor-pointer"
                   />
                 </div>
 
@@ -554,17 +554,17 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     placeholder="es: 42 o lascia vuoto"
                     value={mediaSeed}
                     onChange={e => setMediaSeed(e.target.value)}
-                    className="w-full bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
+                    className="w-full bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
                   />
                 </div>
 
-                <div className="sm:col-span-3 pt-2 border-t border-[#E2DDD4] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="sm:col-span-3 pt-2 border-t border-[#ECE9E2] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                   <div className="sm:col-span-2 space-y-1">
                     <label className="text-xs text-zinc-700 block">LoRA Opzionale ({loras.length} trovate in loras/):</label>
                     <select
                       value={selectedLora}
                       onChange={e => setSelectedLora(e.target.value)}
-                      className="w-full bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 focus:outline-none focus:border-blue-600"
+                      className="w-full bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 focus:outline-none focus:border-blue-600"
                     >
                       <option value="">Nessuna LoRA</option>
                       {loras.map(l => (
@@ -587,7 +587,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                       disabled={!selectedLora}
                       value={loraScale}
                       onChange={e => setLoraScale(parseFloat(e.target.value))}
-                      className="w-full accent-purple-500 h-1.5 bg-[#EFECE6] rounded-lg cursor-pointer disabled:opacity-40"
+                      className="w-full accent-purple-500 h-1.5 bg-[#F3F1EA] rounded-lg cursor-pointer disabled:opacity-40"
                     />
                   </div>
                 </div>
@@ -595,7 +595,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             )}
           </div>
 
-          <div className="p-3 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] text-xs text-zinc-600 flex items-start gap-2.5">
+          <div className="p-3 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] text-xs text-zinc-600 flex items-start gap-2.5">
             <Cpu className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" />
             <div className="text-[11px] leading-relaxed">
               <span className="font-semibold text-zinc-800">Scambio Intelligente di Memoria: </span>
@@ -609,7 +609,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               disabled={!imagePrompt.trim() || ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)}
               className={`w-full py-3 px-4 rounded-xl font-medium text-sm flex items-center justify-center gap-2 shadow-lg transition-all ${
                 !imagePrompt.trim() || ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)
-                  ? 'bg-[#EFECE6] text-zinc-500 cursor-not-allowed border border-[#E2DDD4]'
+                  ? 'bg-[#F3F1EA] text-zinc-500 cursor-not-allowed border border-[#ECE9E2]'
                   : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white active:scale-[0.99] border border-purple-400/30'
               }`}
             >
@@ -695,8 +695,8 @@ export function MediaStudioView(props: MediaStudioViewProps) {
           )}
 
           {mediaJob.logs && mediaJob.logs.length > 0 && (
-            <div className="rounded-xl border border-[#E2DDD4] bg-[#F7F5F0] p-3 space-y-2 text-[11px] font-mono shadow-inner">
-              <div className="flex items-center justify-between text-zinc-600 border-b border-[#E2DDD4] pb-1.5">
+            <div className="rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] p-3 space-y-2 text-[11px] font-mono shadow-inner">
+              <div className="flex items-center justify-between text-zinc-600 border-b border-[#ECE9E2] pb-1.5">
                 <span className="flex items-center gap-1.5 font-semibold text-zinc-800">
                   <Terminal className="h-3.5 w-3.5 text-blue-700" />
                   Log Motore & Eventi Switch GPU
@@ -758,7 +758,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               <button
                 type="button"
                 onClick={() => setMediaJob({ status: 'idle', progress_pct: 0, message: '' })}
-                className="px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 text-[11px] font-medium transition-colors cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-[11px] font-medium transition-colors cursor-pointer"
               >
                 Chiudi
               </button>
@@ -774,12 +774,12 @@ export function MediaStudioView(props: MediaStudioViewProps) {
       )}
 
       {/* CARD 4: GALLERIA IMMAGINI GENERATE */}
-      <div className="rounded-2xl border border-[#E2DDD4] bg-white p-5 space-y-4 shadow-md">
-        <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-3">
+      <div className="rounded-2xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-md">
+        <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-3">
           <div className="flex items-center gap-2">
             <Layers className="h-5 w-5 text-blue-700" />
             <h3 className="text-base font-semibold text-zinc-900">{t('gallery')}</h3>
-            <span className="text-xs text-zinc-600 bg-[#EFECE6] px-2 py-0.5 rounded-full">{gallery.length} {t('creations')}</span>
+            <span className="text-xs text-zinc-600 bg-[#F3F1EA] px-2 py-0.5 rounded-full">{gallery.length} {t('creations')}</span>
           </div>
           <div className="flex items-center gap-2">
             <div className="relative">
@@ -788,12 +788,12 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                 value={galleryQuery}
                 onChange={e => setGalleryQuery(e.target.value)}
                 placeholder={t('searchGallery')}
-                className="pl-7 pr-2 py-1.5 rounded-lg border border-[#E2DDD4] bg-[#F7F5F0] text-xs text-zinc-800 placeholder:text-zinc-500 focus:outline-none focus:border-blue-600/60 w-36 sm:w-52"
+                className="pl-7 pr-2 py-1.5 rounded-lg border border-[#ECE9E2] bg-[#FBFAF7] text-xs text-zinc-800 placeholder:text-zinc-500 focus:outline-none focus:border-blue-600/60 w-36 sm:w-52"
               />
             </div>
             <button
               onClick={() => { setCompareMode(v => !v); setCompareIds([]); setShowCompare(false); }}
-              className={`p-1.5 rounded-lg transition-colors ${compareMode ? 'bg-blue-600 text-white' : 'text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6]'}`}
+              className={`p-1.5 rounded-lg transition-colors ${compareMode ? 'bg-blue-600 text-white' : 'text-zinc-600 hover:text-zinc-800 hover:bg-[#F3F1EA]'}`}
               title={t('compareToggle')}
             >
               <Columns2 className="h-4 w-4" />
@@ -809,7 +809,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
             <button
               onClick={onFetchGallery}
               disabled={loadingGallery}
-              className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-800 hover:bg-[#EFECE6] transition-colors"
+              className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-800 hover:bg-[#F3F1EA] transition-colors"
               title={t('refreshGallery')}
             >
               <RefreshCw className={`h-4 w-4 ${loadingGallery ? 'animate-spin' : ''}`} />
@@ -844,7 +844,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               <div
                 key={item.id}
                 onClick={() => (compareMode ? toggleCompare(item.id) : setSelectedGalleryItem(item))}
-                className={`group relative rounded-xl overflow-hidden border bg-[#F7F5F0] hover:border-blue-600/50 cursor-pointer transition-all duration-200 shadow-md flex flex-col ${isSel ? 'border-blue-600 ring-2 ring-blue-600' : 'border-[#E2DDD4]'}`}
+                className={`group relative rounded-xl overflow-hidden border bg-[#FBFAF7] hover:border-blue-600/50 cursor-pointer transition-all duration-200 shadow-md flex flex-col ${isSel ? 'border-blue-600 ring-2 ring-blue-600' : 'border-[#ECE9E2]'}`}
               >
                 <div className="aspect-square w-full bg-white overflow-hidden relative">
                   {compareMode && isSel && (
@@ -873,7 +873,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                       href={withApiToken(getApi(item.url))}
                       download={item.filename}
                       onClick={e => e.stopPropagation()}
-                      className="p-1.5 rounded-lg bg-[#EFECE6] text-zinc-900 hover:bg-[#2563EB] transition-colors"
+                      className="p-1.5 rounded-lg bg-[#F3F1EA] text-zinc-900 hover:bg-[#2563EB] transition-colors"
                       title="Scarica HD"
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -896,11 +896,11 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-[#E2DDD4] text-[10px] text-zinc-500">
+                  <div className="flex items-center justify-between pt-2 border-t border-[#ECE9E2] text-[10px] text-zinc-500">
                     <span>{new Date(item.created_at).toLocaleDateString()}</span>
                     <button
                       onClick={e => onDeleteGalleryItem(item.id, e)}
-                      className="text-zinc-500 hover:text-red-700 p-1 rounded hover:bg-[#EFECE6] transition-colors"
+                      className="text-zinc-500 hover:text-red-700 p-1 rounded hover:bg-[#F3F1EA] transition-colors"
                       title="Elimina immagine"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -921,10 +921,10 @@ export function MediaStudioView(props: MediaStudioViewProps) {
           onClick={() => setSelectedGalleryItem(null)}
         >
           <div
-            className="relative max-w-4xl w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]"
+            className="relative max-w-4xl w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]"
             onClick={e => e.stopPropagation()}
           >
-            <div className="p-4 border-b border-[#E2DDD4] flex items-center justify-between">
+            <div className="p-4 border-b border-[#ECE9E2] flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded text-xs font-semibold bg-blue-600/10 text-blue-700 border border-blue-600/30">
                   {selectedGalleryItem.model_name}
@@ -935,7 +935,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               </div>
               <button
                 onClick={() => setSelectedGalleryItem(null)}
-                className="p-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]"
+                className="p-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -949,13 +949,13 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               />
             </div>
 
-            <div className="p-4 border-t border-[#E2DDD4] bg-white space-y-3">
+            <div className="p-4 border-t border-[#ECE9E2] bg-white space-y-3">
               <div className="space-y-1">
                 <span className="text-[11px] font-semibold uppercase text-zinc-500">Prompt:</span>
                 <p className="text-xs text-zinc-800 leading-relaxed max-h-20 overflow-y-auto">{selectedGalleryItem.prompt}</p>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2DDD4] text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE9E2] text-xs">
                 <div className="flex items-center gap-3 text-[11px] text-zinc-600">
                   <span>Passi: <strong className="text-zinc-800">{selectedGalleryItem.steps}</strong></span>
                   <span>CFG: <strong className="text-zinc-800">{selectedGalleryItem.guidance}</strong></span>
@@ -975,7 +975,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   </button>
                   <button
                     onClick={() => onCopy(selectedGalleryItem.prompt, 'modal-prompt')}
-                    className="px-3 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-xs text-zinc-800 flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-xs text-zinc-800 flex items-center gap-1.5 transition-colors"
                   >
                     {copiedId === 'modal-prompt' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
                     Copia Prompt
@@ -1002,17 +1002,17 @@ export function MediaStudioView(props: MediaStudioViewProps) {
           onClick={() => setShowCompare(false)}
         >
           <div
-            className="relative max-w-5xl w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92dvh]"
+            className="relative max-w-5xl w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92dvh]"
             onClick={e => e.stopPropagation()}
           >
-            <div className="p-4 border-b border-[#E2DDD4] flex items-center justify-between bg-white">
+            <div className="p-4 border-b border-[#ECE9E2] flex items-center justify-between bg-white">
               <div className="flex items-center gap-2">
                 <Columns2 className="h-5 w-5 text-blue-700" />
                 <h3 className="text-base font-semibold text-zinc-900">{t('compareTitle')}</h3>
               </div>
               <button
                 onClick={() => setShowCompare(false)}
-                className="p-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]"
+                className="p-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1022,7 +1022,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {compareItems.map(it => (
                   <div key={it.id} className="space-y-2">
-                    <div className="rounded-xl overflow-hidden border border-[#E2DDD4] bg-black/60">
+                    <div className="rounded-xl overflow-hidden border border-[#ECE9E2] bg-black/60">
                       <img
                         src={withApiToken(getApi(it.url))}
                         alt={it.prompt}
@@ -1039,7 +1039,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                 ))}
               </div>
 
-              <div className="rounded-xl border border-[#E2DDD4] bg-white divide-y divide-[#E2DDD4] overflow-hidden">
+              <div className="rounded-xl border border-[#ECE9E2] bg-white divide-y divide-[#ECE9E2] overflow-hidden">
                 {compareRows(compareItems[0], compareItems[1]).map(row => (
                   <div
                     key={row.label}

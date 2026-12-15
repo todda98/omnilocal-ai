@@ -102,7 +102,7 @@ export function MessageBubble({
                 <button
                   type="button"
                   onClick={onEdit}
-                  className="flex items-center gap-1 px-2 py-1 rounded-full text-zinc-500 hover:bg-[#EFECE6] hover:text-zinc-900 transition-colors cursor-pointer"
+                  className="flex items-center gap-1 px-2 py-1 rounded-full text-zinc-500 hover:bg-[#F3F1EA] hover:text-zinc-900 transition-colors cursor-pointer"
                   title="Modifica: rimette il testo nel campo di input ed elimina questo messaggio e i successivi"
                 >
                   <Pencil className="h-3.5 w-3.5" />
@@ -160,7 +160,7 @@ export function MessageBubble({
             />
 
             {settings.reasoning_effort !== 'off' && msg.reasoning_content && (
-              <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] shadow-2xs overflow-hidden text-xs">
+              <div className="mb-3 rounded-2xl bg-white border border-[#ECE9E2] shadow-2xs overflow-hidden text-xs">
                 <button
                   onClick={() => setShowThinking(!showThinking)}
                   className="flex items-center justify-between w-full px-3.5 py-2 text-zinc-700 hover:text-zinc-900 transition-colors cursor-pointer"
@@ -172,7 +172,7 @@ export function MessageBubble({
                   {showThinking ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 </button>
                 {showThinking && (
-                  <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#E2DDD4] whitespace-pre-wrap font-mono">
+                  <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#ECE9E2] whitespace-pre-wrap font-mono">
                     {msg.reasoning_content}
                   </div>
                 )}
@@ -232,7 +232,7 @@ export function MessageBubble({
                       );
                     }
                     return (
-                      <code className="bg-[#EFECE6] border border-[#E2DDD4] px-1.5 py-0.5 rounded-md text-[#1D4ED8] font-mono text-[13px] break-all sm:break-words" {...props}>
+                      <code className="bg-[#F3F1EA] border border-[#ECE9E2] px-1.5 py-0.5 rounded-md text-[#1D4ED8] font-mono text-[13px] break-all sm:break-words" {...props}>
                         {children}
                       </code>
                     );
@@ -245,7 +245,7 @@ export function MessageBubble({
                         src={url}
                         alt={alt || 'Immagine'}
                         onClick={() => onPreviewPath && rel && onPreviewPath(rel)}
-                        className="my-2 max-h-80 rounded-2xl border border-[#E2DDD4] shadow-xs cursor-pointer bg-white"
+                        className="my-2 max-h-80 rounded-2xl border border-[#ECE9E2] shadow-xs cursor-pointer bg-white"
                       />
                     );
                   },
@@ -285,7 +285,7 @@ export function MessageBubble({
                 <button
                   type="button"
                   onClick={() => onCopy(msg.content, msg.id)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-[#EFECE6] hover:text-zinc-900 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-[#F3F1EA] hover:text-zinc-900 transition-colors cursor-pointer"
                   title="Copia risposta"
                 >
                   {copiedId === msg.id ? (
@@ -314,7 +314,7 @@ export function MessageBubble({
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
                       speakingMsgId === msg.id
                         ? 'bg-blue-600/12 text-blue-700 font-medium'
-                        : 'hover:bg-[#EFECE6] hover:text-zinc-900'
+                        : 'hover:bg-[#F3F1EA] hover:text-zinc-900'
                     }`}
                     title={speakingMsgId === msg.id ? 'Ferma lettura vocale' : 'Ascolta risposta con voce AI'}
                   >
@@ -335,7 +335,7 @@ export function MessageBubble({
                   <button
                     type="button"
                     onClick={onRegenerate}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-[#EFECE6] hover:text-zinc-900 transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-[#F3F1EA] hover:text-zinc-900 transition-colors cursor-pointer"
                     title="Rigenera la risposta (ripropone la tua ultima domanda)"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -361,7 +361,7 @@ export function MessageBubble({
               </div>
 
               {msg.telemetry && (
-                <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white border border-[#E2DDD4] shadow-2xs font-mono text-[10px] text-zinc-600">
+                <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white border border-[#ECE9E2] shadow-2xs font-mono text-[10px] text-zinc-600">
                   <span className="text-blue-600 font-semibold">
                     ⚡ {msg.telemetry.tokens_per_sec} tok/s
                   </span>

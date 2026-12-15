@@ -160,8 +160,8 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
 
   return (
     <div className="relative px-3 sm:px-6 pt-0.5 pb-1 shrink-0 z-20">
-      <div className="max-w-3xl mx-auto rounded-xl bg-white border border-[#E2DDD4] shadow-2xs overflow-hidden">
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#FBF9F5]">
+      <div className="max-w-3xl mx-auto rounded-xl bg-white border border-[#ECE9E2] shadow-2xs overflow-hidden">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#FFFFFF]">
           <button
             type="button"
             onClick={() => setExpanded(v => !v)}
@@ -187,7 +187,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
               type="button"
               onClick={() => void fetchLatest(true)}
               title="Aggiorna stato loop"
-              className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors cursor-pointer"
+              className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -195,7 +195,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
               type="button"
               onClick={() => setExpanded(v => !v)}
               title={expanded ? 'Comprimi dettagli' : 'Espandi scambio messaggi'}
-              className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors cursor-pointer"
+              className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer"
             >
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
@@ -207,7 +207,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
                   setDismissedLoopId(snapshot.loop_id || 'dismissed');
                 }}
                 title="Nascondi barra loop"
-                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors cursor-pointer"
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -218,8 +218,8 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
 
       {expanded && (
         <div className="absolute left-3 right-3 sm:left-6 sm:right-6 top-full mt-1 z-30">
-          <div className="max-w-3xl mx-auto p-3.5 space-y-3 text-xs text-zinc-700 max-h-[55vh] overflow-y-auto bg-white rounded-2xl border border-[#E2DDD4] shadow-xl">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl p-2.5">
+          <div className="max-w-3xl mx-auto p-3.5 space-y-3 text-xs text-zinc-700 max-h-[55vh] overflow-y-auto bg-white rounded-2xl border border-[#ECE9E2] shadow-xl">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-2.5">
               <div className="truncate">
                 <span className="text-zinc-500">Worker:</span>{' '}
                 <span className="font-medium text-zinc-900">{snapshot.worker || '-'}</span>
@@ -250,7 +250,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
                       key={msg.filename}
                       className={`rounded-xl border p-2.5 ${
                         isHelp
-                          ? 'bg-[#FBF9F5] border-amber-200/80'
+                          ? 'bg-[#FFFFFF] border-amber-200/80'
                           : 'bg-emerald-50/60 border-emerald-200/80'
                       }`}
                     >
@@ -271,7 +271,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
             )}
 
             {isWaitingSupervisor && (
-              <div className="pt-1 border-t border-[#EFECE6] space-y-2">
+              <div className="pt-1 border-t border-[#F3F1EA] space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-amber-800">
                     Risposta manuale Supervisore per {pendingHelpId}:
@@ -298,7 +298,7 @@ export function CordLoopBanner({ getApi, isStreaming, hasLoopInChat }: CordLoopB
                       }
                     }}
                     placeholder={`Scrivi REPLY ${pendingHelpId} (observed problem -> next action -> verification)...`}
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                   />
                   <button
                     type="button"

@@ -54,7 +54,7 @@ export function OfflineBanner({ serverOnline, serverUrl, status, onAutoDetect, a
             <button
               type="button"
               onClick={() => onAutoDetect(lanUrl)}
-              className="px-2.5 py-1 rounded-xl bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 border border-[#D6D0C4] text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+              className="px-2.5 py-1 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 border border-[#E3E0D6] text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-1"
             >
               <Server className="h-3 w-3 text-zinc-600" />
               <span>LAN ({lanLabel})</span>

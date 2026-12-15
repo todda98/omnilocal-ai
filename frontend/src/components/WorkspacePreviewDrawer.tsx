@@ -118,8 +118,8 @@ export function WorkspacePreviewDrawer({
   };
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[500px] lg:w-[600px] bg-white border-l border-[#E2DDD4] shadow-2xl flex flex-col">
-      <div className="px-4 py-3 border-b border-[#E2DDD4] bg-[#FBF9F5] flex items-center justify-between gap-2 shrink-0">
+    <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[500px] lg:w-[600px] bg-white border-l border-[#ECE9E2] shadow-2xl flex flex-col">
+      <div className="px-4 py-3 border-b border-[#ECE9E2] bg-[#FFFFFF] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {fileInfo?.kind === 'html' ? (
             <Globe className="h-4 w-4 text-blue-600 shrink-0" />
@@ -143,7 +143,7 @@ export function WorkspacePreviewDrawer({
             <button
               type="button"
               onClick={() => setHtmlMode(m => (m === 'preview' ? 'code' : 'preview'))}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E2DDD4] text-[11px] font-medium text-zinc-800 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] font-medium text-zinc-800 cursor-pointer"
               title="Alterna anteprima live e codice sorgente"
             >
               {htmlMode === 'preview' ? <Code2 className="h-3.5 w-3.5" /> : <Globe className="h-3.5 w-3.5" />}
@@ -156,7 +156,7 @@ export function WorkspacePreviewDrawer({
               href={resolveUrl(fileInfo.raw_url)}
               target="_blank"
               rel="noreferrer"
-              className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]"
+              className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]"
               title="Apri in nuova scheda browser"
             >
               <ExternalLink className="h-4 w-4" />
@@ -166,7 +166,7 @@ export function WorkspacePreviewDrawer({
           <button
             type="button"
             onClick={() => setNonce(n => n + 1)}
-            className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
             title="Ricarica"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -175,7 +175,7 @@ export function WorkspacePreviewDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
             title="Chiudi anteprima"
           >
             <X className="h-4 w-4" />
@@ -184,7 +184,7 @@ export function WorkspacePreviewDrawer({
       </div>
 
       {recentFiles.length > 0 && (
-        <div className="px-3 py-2 border-b border-[#EFECE6] bg-[#F7F5F0] flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <div className="px-3 py-2 border-b border-[#F3F1EA] bg-[#FBFAF7] flex items-center gap-1.5 overflow-x-auto shrink-0">
           <FolderOpen className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
           {recentFiles.slice(0, 10).map(item => {
             const active = fileInfo?.rel_path === item.rel_path;
@@ -196,7 +196,7 @@ export function WorkspacePreviewDrawer({
                 className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
                   active
                     ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-700 border-[#E2DDD4] hover:bg-[#EFECE6]'
+                    : 'bg-white text-zinc-700 border-[#ECE9E2] hover:bg-[#F3F1EA]'
                 }`}
                 title={item.rel_path}
               >
@@ -207,7 +207,7 @@ export function WorkspacePreviewDrawer({
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-auto bg-[#F7F5F0] flex flex-col">
+      <div className="flex-1 min-h-0 overflow-auto bg-[#FBFAF7] flex flex-col">
         {loading && !fileInfo && (
           <div className="m-auto text-xs text-zinc-500 flex items-center gap-2">
             <RefreshCw className="h-4 w-4 animate-spin" /> Caricamento anteprima...
@@ -245,7 +245,7 @@ export function WorkspacePreviewDrawer({
             <img
               src={rawHref}
               alt={fileInfo.name}
-              className="max-w-full max-h-[75vh] object-contain rounded-xl border border-[#E2DDD4] bg-white shadow-sm"
+              className="max-w-full max-h-[75vh] object-contain rounded-xl border border-[#ECE9E2] bg-white shadow-sm"
             />
             <span className="text-[11px] font-mono text-zinc-500">
               {(fileInfo.size / 1024).toFixed(1)} KB · {fileInfo.mime}

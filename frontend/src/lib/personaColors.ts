@@ -92,7 +92,7 @@ const THEMES: Record<string, PersonaColorTheme> = {
     id: 'zinc',
     label: 'Neutro',
     swatch: 'bg-zinc-500',
-    pill: 'bg-[#EFECE6] text-zinc-700',
+    pill: 'bg-[#F3F1EA] text-zinc-700',
     badge: 'bg-zinc-100 text-zinc-700 border border-zinc-200',
     cardAccent: 'border-zinc-200 hover:border-zinc-300',
   },

@@ -23,7 +23,7 @@ export function BottomNav({
 }) {
   return (
     <nav
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E2DDD4]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#ECE9E2]"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       aria-label="Navigazione principale"
     >
@@ -36,13 +36,13 @@ export function BottomNav({
               type="button"
               onClick={() => setActiveTab(id)}
               className={`flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 cursor-pointer transition-colors ${
-                active ? 'text-emerald-700' : 'text-zinc-500'
+                active ? 'text-zinc-900' : 'text-zinc-500'
               }`}
               aria-current={active ? 'page' : undefined}
             >
               <span
                 className={`px-3 py-0.5 rounded-full transition-colors ${
-                  active ? 'bg-emerald-600/12' : ''
+                  active ? 'bg-[#F1EFE9]' : ''
                 }`}
               >
                 <Icon className="h-[18px] w-[18px]" />

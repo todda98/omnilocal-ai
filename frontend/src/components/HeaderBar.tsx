@@ -77,12 +77,12 @@ export function HeaderBar({
             'Modello');
 
   return (
-    <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#E2DDD4]">
+    <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#ECE9E2]">
       <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] active:scale-95 transition-all md:hidden shrink-0"
+            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all md:hidden shrink-0"
             title={t('openMenu')}
           >
             <Menu className="h-5 w-5" />
@@ -117,7 +117,7 @@ export function HeaderBar({
                       setMediaGuidance(found.default_guidance);
                     }
                   }}
-                  className="appearance-none bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
+                  className="appearance-none bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
                 >
                   {imageModels.map(m => (
                     <option key={m.id} value={m.id}>
@@ -129,7 +129,7 @@ export function HeaderBar({
               </div>
             ) : (
               <>
-                <div className="inline-flex rounded-full bg-[#EFECE6] border border-[#E2DDD4] p-0.5 text-[11px]">
+                <div className="inline-flex rounded-full bg-[#F3F1EA] border border-[#ECE9E2] p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => onActivateProvider('local', { unload_gpu: false })}
@@ -187,7 +187,7 @@ export function HeaderBar({
                           }
                         }}
                         disabled={isLoadingModel}
-                        className="appearance-none bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[180px] truncate"
+                        className="appearance-none bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[180px] truncate"
                       >
                         {(deviceTarget === 'device'
                           ? deviceModels
@@ -215,7 +215,7 @@ export function HeaderBar({
                       <button
                         type="button"
                         onClick={onUnloadGpuAll}
-                        className="px-2 py-1 rounded-full bg-[#EFECE6] hover:bg-red-50 border border-red-300 text-[10px] font-medium text-red-700 cursor-pointer"
+                        className="px-2 py-1 rounded-full bg-[#F3F1EA] hover:bg-red-50 border border-red-300 text-[10px] font-medium text-red-700 cursor-pointer"
                         title="Scarica subito tutti i modelli dalla VRAM della GPU"
                       >
                         {t('unloadGpu')}
@@ -226,7 +226,7 @@ export function HeaderBar({
                   <button
                     type="button"
                     onClick={() => setActiveTab('settings')}
-                    className="px-2.5 py-1 rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] text-xs font-medium text-zinc-800 cursor-pointer max-w-[200px] truncate"
+                    className="px-2.5 py-1 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] text-xs font-medium text-zinc-800 cursor-pointer max-w-[200px] truncate"
                     title="Configura provider e modello nelle Impostazioni"
                   >
                     {status?.active_model ||
@@ -251,7 +251,7 @@ export function HeaderBar({
                   ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
                   : settings.llm_provider === 'api'
                     ? 'bg-blue-600/10 border-blue-600/30 text-blue-800'
-                    : 'bg-[#EFECE6] border-[#D6D0C4] text-zinc-900'
+                    : 'bg-[#F3F1EA] border-[#E3E0D6] text-zinc-900'
               }`}
               title="Scegli modello o provider"
             >
@@ -296,7 +296,7 @@ export function HeaderBar({
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#E2DDD4] text-[10px] sm:text-[11px] text-zinc-700 transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-[10px] sm:text-[11px] text-zinc-700 transition-colors cursor-pointer shrink-0"
             title="Configura finestra di contesto, temperatura e modello"
           >
             <span
@@ -325,7 +325,7 @@ export function HeaderBar({
           <button
             type="button"
             onClick={() => setDark(toggleTheme() === 'dark')}
-            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6] transition-colors cursor-pointer shrink-0"
+            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
             title={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
             aria-label={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
           >
@@ -338,7 +338,7 @@ export function HeaderBar({
             className={`p-2 rounded-full transition-colors cursor-pointer ${
               activeTab === 'settings'
                 ? 'bg-blue-600/15 text-blue-700'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
             }`}
             title="Impostazioni"
           >

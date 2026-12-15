@@ -94,8 +94,8 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
   const ledger = meshStatus?.ledger || {};
 
   return (
-    <div className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
-      <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-2">
+    <div className="space-y-3 p-4 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2]">
+      <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
         <div className="flex items-center gap-2">
           <Radio className="h-4 w-4 text-blue-600" />
           <span className="text-xs font-semibold text-zinc-900">Community GPU Mesh & Compute Points (E2EE)</span>
@@ -109,7 +109,7 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
             className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
               worker.connected
                 ? 'bg-emerald-600/12 text-emerald-800 border border-emerald-600/25'
-                : 'bg-[#EFECE6] text-zinc-600 border border-[#D6D0C4]'
+                : 'bg-[#F3F1EA] text-zinc-600 border border-[#E3E0D6]'
             }`}
           >
             {worker.connected ? 'Tunnel Attivo' : 'Offline'}
@@ -133,12 +133,12 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
           value={relayUrl}
           onChange={e => setRelayUrl(e.target.value)}
           placeholder="ws://127.0.0.1:8000/ws/mesh/worker"
-          className="sm:col-span-2 bg-white border border-[#D6D0C4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-blue-600"
+          className="sm:col-span-2 bg-white border border-[#E3E0D6] rounded-lg px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-blue-600"
         />
         <select
           value={workerMode}
           onChange={e => setWorkerMode(e.target.value as any)}
-          className="bg-white border border-[#D6D0C4] rounded-lg px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-blue-600"
+          className="bg-white border border-[#E3E0D6] rounded-lg px-2 py-1.5 text-xs text-zinc-900 focus:outline-none focus:border-blue-600"
         >
           <option value="auto">LLM + Media</option>
           <option value="llm">Solo LLM</option>
@@ -161,7 +161,7 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
           <button
             type="button"
             onClick={refresh}
-            className="px-2 py-1.5 rounded-lg bg-white border border-[#D6D0C4] text-zinc-600 hover:text-zinc-900 cursor-pointer"
+            className="px-2 py-1.5 rounded-lg bg-white border border-[#E3E0D6] text-zinc-600 hover:text-zinc-900 cursor-pointer"
             title="Aggiorna Mesh"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -172,7 +172,7 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
       {peers.length > 0 && (
         <div className="space-y-1.5">
           {peers.map(p => (
-            <div key={p.node_id} className="flex items-center justify-between p-2 rounded-lg bg-white border border-[#E2DDD4] text-[11px]">
+            <div key={p.node_id} className="flex items-center justify-between p-2 rounded-lg bg-white border border-[#ECE9E2] text-[11px]">
               <div className="min-w-0">
                 <div className="font-medium text-zinc-900 truncate">{p.gpu_name} ({p.vram_gb} GB)</div>
                 <div className="text-[10px] text-zinc-500 truncate">{p.node_id} • {(p.capabilities || []).join(', ')}</div>
@@ -186,13 +186,13 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
       )}
 
       {peers.length > 0 && (
-        <div className="pt-2 border-t border-[#E2DDD4] space-y-2">
+        <div className="pt-2 border-t border-[#ECE9E2] space-y-2">
           <div className="flex gap-1.5">
             <input
               type="text"
               value={testPrompt}
               onChange={e => setTestPrompt(e.target.value)}
-              className="flex-1 bg-white border border-[#D6D0C4] rounded-lg px-2.5 py-1 text-[11px] text-zinc-900 focus:outline-none focus:border-blue-600"
+              className="flex-1 bg-white border border-[#E3E0D6] rounded-lg px-2.5 py-1 text-[11px] text-zinc-900 focus:outline-none focus:border-blue-600"
             />
             <button
               type="button"
@@ -204,7 +204,7 @@ export const MeshPanel: React.FC<MeshPanelProps> = ({ getApi }) => {
             </button>
           </div>
           {testOutput && (
-            <div className="p-2 rounded-lg bg-white border border-[#E2DDD4] text-[11px] text-zinc-700 whitespace-pre-wrap font-mono">
+            <div className="p-2 rounded-lg bg-white border border-[#ECE9E2] text-[11px] text-zinc-700 whitespace-pre-wrap font-mono">
               {testOutput}
             </div>
           )}

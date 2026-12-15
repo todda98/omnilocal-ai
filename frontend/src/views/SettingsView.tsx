@@ -519,7 +519,7 @@ export function SettingsView(props: SettingsViewProps) {
                     key={s.id}
                     type="button"
                     onClick={() => scrollToSettingsSection(s.id)}
-                    className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#EFECE6] cursor-pointer border-b border-[#EFECE6] last:border-b-0"
+                    className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer border-b border-[#F3F1EA] last:border-b-0"
                   >
                     {s.label}
                   </button>
@@ -578,7 +578,7 @@ export function SettingsView(props: SettingsViewProps) {
                   type="button"
                   onClick={() => void checkApkVersion()}
                   disabled={apkChecking}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${apkChecking ? 'animate-spin' : ''}`} />
                   <span>Controlla ora</span>
@@ -596,7 +596,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <button
                   type="button"
                   onClick={() => onCopy(getApi('/omnilocal-ai.apk'), 'apk-link')}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] active:scale-95 text-zinc-700 font-mono text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] active:scale-95 text-zinc-700 font-mono text-xs flex items-center gap-1 transition-colors cursor-pointer"
                   title="Copia link download"
                 >
                   {copiedId === 'apk-link' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
@@ -670,7 +670,7 @@ export function SettingsView(props: SettingsViewProps) {
               <button
                 type="button"
                 onClick={onFetchModels}
-                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
                 title="Aggiorna telemetria hardware"
               >
                 <RefreshCw className="h-3 w-3" />
@@ -702,7 +702,7 @@ export function SettingsView(props: SettingsViewProps) {
                     : `${gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'} / ${status?.gpu?.memory_total_mb ? (status.gpu.memory_total_mb / 1024).toFixed(0) : '32'} GB`}
                 </span>
               </div>
-              <div className="h-2 w-full bg-[#EFECE6] rounded-full overflow-hidden">
+              <div className="h-2 w-full bg-[#F3F1EA] rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
                     deviceTarget === 'device'
@@ -838,7 +838,7 @@ export function SettingsView(props: SettingsViewProps) {
                       isActive
                         ? 'bg-gradient-to-br from-purple-950/30 via-white to-[#FBFAF7] border-blue-600/60 shadow-md ring-1 ring-purple-500/30'
                         : isFlagship
-                          ? 'bg-white border-[#ECE9E2] hover:border-[#D6D0C4]'
+                          ? 'bg-white border-[#ECE9E2] hover:border-[#E3E0D6]'
                           : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
                     }`}
                   >
@@ -873,7 +873,7 @@ export function SettingsView(props: SettingsViewProps) {
                       </div>
 
                       <div className="flex items-center gap-2 text-[10px] text-zinc-600 font-mono">
-                        <span className="px-1.5 py-0.5 rounded bg-[#EFECE6] text-zinc-700">
+                        <span className="px-1.5 py-0.5 rounded bg-[#F3F1EA] text-zinc-700">
                           {isFlagship ? 'Q5_K_M (18.2 GB)' : m.type.toUpperCase()}
                         </span>
                         <span>•</span>
@@ -917,7 +917,7 @@ export function SettingsView(props: SettingsViewProps) {
                         className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
                           isDefault
                             ? 'bg-amber-500/15 border-amber-500/40 text-amber-700'
-                            : 'bg-[#EFECE6] hover:bg-[#EFECE6] border-[#ECE9E2] text-zinc-700'
+                            : 'bg-[#F3F1EA] hover:bg-[#F3F1EA] border-[#ECE9E2] text-zinc-700'
                         }`}
                         title="Imposta come modello predefinito per tutte le nuove chat"
                       >
@@ -1081,7 +1081,7 @@ export function SettingsView(props: SettingsViewProps) {
                 href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
                 target="_blank"
                 rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
               >
                 <Download className="h-3.5 w-3.5 text-emerald-700" />
                 <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
@@ -1090,7 +1090,7 @@ export function SettingsView(props: SettingsViewProps) {
                 href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
                 target="_blank"
                 rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
               >
                 <Download className="h-3.5 w-3.5 text-blue-700" />
                 <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
@@ -1133,7 +1133,7 @@ export function SettingsView(props: SettingsViewProps) {
                         setDeviceTarget('device');
                       }}
                       className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        isSelected ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/40' : 'bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800'
+                        isSelected ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/40' : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800'
                       }`}
                     >
                       {isSelected ? '✓ Modello Attivo' : `Attiva su ${clientDevice.short}`}
@@ -1156,7 +1156,7 @@ export function SettingsView(props: SettingsViewProps) {
               type="button"
               onClick={onScanSystemModels}
               disabled={scanningModels}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${scanningModels ? 'animate-spin text-blue-700' : ''}`} />
               <span>{scanningModels ? 'Scansione in corso...' : 'Scansiona Dischi'}</span>
@@ -1233,7 +1233,7 @@ export function SettingsView(props: SettingsViewProps) {
               <button
                 type="button"
                 onClick={() => onAutoDetectServer(`http://${status.lan_ip}:8000`)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
               >
                 <Server className="h-3.5 w-3.5 text-zinc-600" />
                 <span>🏠 Usa LAN ({status.lan_ip})</span>
@@ -1242,7 +1242,7 @@ export function SettingsView(props: SettingsViewProps) {
             <button
               type="button"
               onClick={() => onAutoDetectServer()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5 text-amber-700" />
               <span>⚡ Auto-Detect</span>
@@ -1250,7 +1250,7 @@ export function SettingsView(props: SettingsViewProps) {
             <button
               type="button"
               onClick={() => setShowPairingQr(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
               title="Mostra un QR con indirizzo e token da scansionare con il telefono"
             >
               <QrCode className="h-3.5 w-3.5 text-blue-700" />
@@ -1259,7 +1259,7 @@ export function SettingsView(props: SettingsViewProps) {
             <button
               type="button"
               onClick={() => setShowPairingScan(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
               title="Scansiona il QR mostrato sul PC per configurare questo dispositivo"
             >
               <Camera className="h-3.5 w-3.5 text-emerald-700" />
@@ -1295,7 +1295,7 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={runConnectionTest}
                 disabled={connTest.state === 'testing'}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
+                className="px-3 py-2 rounded-xl bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
                 title="Verifica che il server risponda e che il token (quello sopra, o quello salvato) sia accettato"
               >
                 <Zap className="h-3.5 w-3.5 text-amber-700" />
@@ -1584,7 +1584,7 @@ export function SettingsView(props: SettingsViewProps) {
               type="button"
               onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
               className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer ${
-                settings.web_search === 'on' ? 'bg-blue-600' : 'bg-[#EFECE6]'
+                settings.web_search === 'on' ? 'bg-blue-600' : 'bg-[#F3F1EA]'
               }`}
             >
               <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
@@ -1626,7 +1626,7 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={() => onQuickToggleSetting({ autoload_on_startup: settings.autoload_on_startup === 'on' ? 'off' : 'on' })}
                 className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
-                  settings.autoload_on_startup === 'on' ? 'bg-[#2563EB]' : 'bg-[#EFECE6]'
+                  settings.autoload_on_startup === 'on' ? 'bg-[#2563EB]' : 'bg-[#F3F1EA]'
                 }`}
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.autoload_on_startup === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
@@ -1678,7 +1678,7 @@ export function SettingsView(props: SettingsViewProps) {
                   <button
                     type="button"
                     onClick={onFetchProvidersStatus}
-                    className="text-[11px] px-2 py-1 rounded bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 cursor-pointer flex items-center gap-1"
+                    className="text-[11px] px-2 py-1 rounded bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 cursor-pointer flex items-center gap-1"
                   >
                     <RefreshCw className="h-3 w-3" /> Rileva
                   </button>
@@ -1727,7 +1727,7 @@ export function SettingsView(props: SettingsViewProps) {
                     type="button"
                     onClick={() => onTestProvider('strata')}
                     disabled={testingProvider}
-                    className="px-3 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-xs text-zinc-800 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-xs text-zinc-800 cursor-pointer"
                   >
                     {testingProvider ? 'Test in corso...' : 'Testa Connessione Strata'}
                   </button>
@@ -1784,7 +1784,7 @@ export function SettingsView(props: SettingsViewProps) {
                     <button
                       type="button"
                       onClick={() => setApiShowKey(v => !v)}
-                      className="px-2 py-1 rounded-lg bg-[#EFECE6] text-[11px] text-zinc-700 cursor-pointer"
+                      className="px-2 py-1 rounded-lg bg-[#F3F1EA] text-[11px] text-zinc-700 cursor-pointer"
                     >
                       {apiShowKey ? 'Nascondi' : 'Mostra'}
                     </button>
@@ -1816,7 +1816,7 @@ export function SettingsView(props: SettingsViewProps) {
                     type="button"
                     onClick={() => onTestProvider('api')}
                     disabled={testingProvider}
-                    className="px-3 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-xs text-zinc-800 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-xs text-zinc-800 cursor-pointer"
                   >
                     {testingProvider ? 'Verifica...' : 'Testa & Carica Modelli'}
                   </button>
@@ -1913,7 +1913,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <button
                   type="button"
                   onClick={() => setVoiceManagerOpen(true)}
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 cursor-pointer"
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 cursor-pointer"
                 >
                   Gestisci voci
                 </button>
@@ -2002,7 +2002,7 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={() => onQuickToggleSetting({ smart_router: settings.smart_router === 'on' ? 'off' : 'on' })}
                 className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
-                  settings.smart_router === 'on' ? 'bg-emerald-600' : 'bg-[#EFECE6]'
+                  settings.smart_router === 'on' ? 'bg-emerald-600' : 'bg-[#F3F1EA]'
                 }`}
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.smart_router === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
@@ -2063,7 +2063,7 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={() => setSettings({ ...settings, memory_enabled: settings.memory_enabled === 'off' ? 'on' : 'off' })}
                 className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
-                  settings.memory_enabled !== 'off' ? 'bg-[#2563EB]' : 'bg-[#EFECE6]'
+                  settings.memory_enabled !== 'off' ? 'bg-[#2563EB]' : 'bg-[#F3F1EA]'
                 }`}
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.memory_enabled !== 'off' ? 'translate-x-6' : 'translate-x-0'}`} />
@@ -2093,7 +2093,7 @@ export function SettingsView(props: SettingsViewProps) {
                   <button
                     type="button"
                     onClick={onFetchMemories}
-                    className="text-[11px] px-2 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 cursor-pointer flex items-center gap-1"
+                    className="text-[11px] px-2 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 cursor-pointer flex items-center gap-1"
                   >
                     <RefreshCw className="h-3 w-3" />
                     Aggiorna
@@ -2157,7 +2157,7 @@ export function SettingsView(props: SettingsViewProps) {
                       <div className="space-y-0.5 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-600/10 text-blue-700 font-medium">{m.category}</span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#EFECE6] text-zinc-600">{m.project_name ? `Progetto: ${m.project_name}` : 'Globale'}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F3F1EA] text-zinc-600">{m.project_name ? `Progetto: ${m.project_name}` : 'Globale'}</span>
                         </div>
                         <p className="text-xs text-zinc-800 break-words">{m.content}</p>
                       </div>
@@ -2205,7 +2205,7 @@ export function SettingsView(props: SettingsViewProps) {
               type="button"
               onClick={() => backupFileInputRef.current?.click()}
               disabled={backupBusy !== 'idle'}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40"
             >
               <Upload className="h-3.5 w-3.5 text-emerald-700" />
               <span>{backupBusy === 'restoring' ? 'Ripristino...' : 'Ripristina da backup'}</span>

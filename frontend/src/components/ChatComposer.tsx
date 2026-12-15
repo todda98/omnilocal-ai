@@ -162,7 +162,7 @@ export function ChatComposer({
     setTimeout(() => chatInputRef.current?.focus(), 20);
   };
   return (
-    <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#F7F5F0] relative">
+    <div className="safe-bottom-padding px-2.5 sm:px-6 pt-1.5 sm:pt-2 pb-2 sm:pb-4 bg-[#FBFAF7] relative">
       {(() => {
         const trimmed = inputText.trimStart();
         const autoSlash =
@@ -184,8 +184,8 @@ export function ChatComposer({
         const safeIdx = Math.min(slashActiveIdx, matched.length - 1);
 
         return (
-          <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#E2DDD4] bg-white shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2 border-b border-[#E2DDD4] text-[11px] text-zinc-700">
+          <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#ECE9E2] bg-white shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-2 border-b border-[#ECE9E2] text-[11px] text-zinc-700">
               <span className="flex items-center gap-2 font-medium">
                 <GeminiSparkle size="sm" />
                 {t('agentsLabel')}
@@ -198,7 +198,7 @@ export function ChatComposer({
                 ✕
               </button>
             </div>
-            <div className="max-h-60 overflow-y-auto divide-y divide-[#EFECE6]">
+            <div className="max-h-60 overflow-y-auto divide-y divide-[#F3F1EA]">
               {matched.map((cmd, i) => (
                 <button
                   key={cmd.command}
@@ -210,7 +210,7 @@ export function ChatComposer({
                     setTimeout(() => chatInputRef.current?.focus(), 20);
                   }}
                   className={`w-full px-4 py-2.5 text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
-                    i === safeIdx ? 'bg-[#EFECE6] text-zinc-900' : 'hover:bg-[#F7F5F0] text-zinc-800'
+                    i === safeIdx ? 'bg-[#F3F1EA] text-zinc-900' : 'hover:bg-[#FBFAF7] text-zinc-800'
                   }`}
                 >
                   <div className="min-w-0">
@@ -220,7 +220,7 @@ export function ChatComposer({
                     </div>
                     <p className="text-[11px] text-zinc-500 truncate mt-0.5">{cmd.description}</p>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#F7F5F0] text-zinc-600 shrink-0 border border-[#E2DDD4]">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#FBFAF7] text-zinc-600 shrink-0 border border-[#ECE9E2]">
                     {cmd.badge}
                   </span>
                 </button>
@@ -231,25 +231,25 @@ export function ChatComposer({
       })()}
 
       {showMentionPalette && (
-        <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#E2DDD4] bg-white shadow-xl overflow-hidden">
-          <div className="px-4 py-2 border-b border-[#E2DDD4] text-[11px] text-zinc-500">
+        <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#ECE9E2] bg-white shadow-xl overflow-hidden">
+          <div className="px-4 py-2 border-b border-[#ECE9E2] text-[11px] text-zinc-500">
             Tagga un agente — comparirà come <span className="font-mono font-semibold text-blue-700">@nome</span> nel messaggio
           </div>
-          <div className="max-h-60 overflow-y-auto divide-y divide-[#EFECE6]">
+          <div className="max-h-60 overflow-y-auto divide-y divide-[#F3F1EA]">
             {matchedMentions.map((p, i) => (
               <button
                 key={p.id}
                 type="button"
                 onMouseDown={e => { e.preventDefault(); applyMention(p); }}
                 className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                  i === Math.min(slashActiveIdx, matchedMentions.length - 1) ? 'bg-[#EFECE6] text-zinc-900' : 'hover:bg-[#F7F5F0] text-zinc-800'
+                  i === Math.min(slashActiveIdx, matchedMentions.length - 1) ? 'bg-[#F3F1EA] text-zinc-900' : 'hover:bg-[#FBFAF7] text-zinc-800'
                 }`}
               >
                 <span className="min-w-0 flex items-center gap-2">
                   <span className="font-mono text-xs font-semibold text-blue-700">@{mentionTokenForPersona(p)}</span>
                   <span className="text-xs font-medium text-zinc-900 truncate">{p.label}</span>
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#F7F5F0] text-zinc-600 shrink-0">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#FBFAF7] text-zinc-600 shrink-0">
                   {p.domain}
                 </span>
               </button>
@@ -316,12 +316,12 @@ export function ChatComposer({
             onAddFiles(e.dataTransfer.files);
           }
         }}
-        className="w-full max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#E2DDD4] px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-blue-600/40 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
+        className="w-full max-w-3xl mx-auto bg-white rounded-[24px] sm:rounded-[28px] border border-[#ECE9E2] px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2 sm:pb-2.5 focus-within:border-zinc-300 transition-colors shadow-[0_8px_26px_rgba(24,24,27,0.08)]"
       >
         {btwOpen && (
-          <div className="mb-2 rounded-2xl border border-violet-300 bg-violet-50 px-3 py-2">
+          <div className="mb-2 rounded-3xl border border-[#ECE9E2] bg-[#FBFAF7] px-3 py-2">
             <div className="flex items-center gap-2 pb-1.5">
-              <span className="text-[11px] font-semibold text-violet-700 tracking-wide">
+              <span className="text-[11px] font-semibold text-zinc-500 tracking-wide">
                 DOMANDE A LATO · /btw
               </span>
               <span className="flex-1" />
@@ -339,7 +339,7 @@ export function ChatComposer({
                 <button
                   type="button"
                   onClick={() => setInputText(`${inputText.trim() ? `${inputText.trim()} ` : ''}[Da /btw: ${lastBtwAnswer.slice(0, 600)}] `)}
-                  className="rounded-full bg-white border border-violet-300 text-violet-700 text-[10px] font-semibold px-2 py-0.5 hover:bg-violet-100 cursor-pointer"
+                  className="rounded-full bg-white border border-[#ECE9E2] text-zinc-800 text-[10px] font-semibold px-2 py-0.5 hover:bg-[#F3F1EA] cursor-pointer"
                   title="Inserisce l'ultima risposta a lato nel messaggio principale"
                 >
                   Porta nella chat principale
@@ -368,7 +368,7 @@ export function ChatComposer({
                   key={m.id}
                   className={`rounded-xl px-2.5 py-1.5 text-[12px] leading-snug whitespace-pre-wrap break-words ${
                     m.role === 'user'
-                      ? 'bg-violet-700 text-white self-end max-w-[90%]'
+                      ? 'bg-zinc-900 text-white self-end max-w-[90%]'
                       : 'bg-white border border-violet-200 text-zinc-800 self-start max-w-[95%]'
                   }`}
                 >
@@ -385,7 +385,7 @@ export function ChatComposer({
           </div>
         )}
         {queuedMessages.length > 0 && (
-          <div className="flex flex-col gap-1 pb-2 mb-1.5 border-b border-[#EFECE6]">
+          <div className="flex flex-col gap-1 pb-2 mb-1.5 border-b border-[#F3F1EA]">
             <div className="text-[10px] font-semibold tracking-wide text-zinc-400">
               IN CODA — PARTE APPENA FINISCE LA RISPOSTA ATTUALE
             </div>
@@ -414,11 +414,11 @@ export function ChatComposer({
           </div>
         )}
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pb-2 mb-1.5 border-b border-[#EFECE6]">
+          <div className="flex flex-wrap gap-1.5 pb-2 mb-1.5 border-b border-[#F3F1EA]">
             {attachments.map(att => (
               <div
                 key={att.id}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] text-[11px] text-zinc-800 max-w-[210px]"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] text-[11px] text-zinc-800 max-w-[210px]"
               >
                 {att.kind === 'image' && att.data_url ? (
                   <img src={att.data_url} alt={att.name} className="h-5 w-5 rounded object-cover shrink-0" />
@@ -543,8 +543,8 @@ export function ChatComposer({
               }}
               className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 slashManualOpen || inputText.trimStart().startsWith('/')
-                  ? 'bg-blue-600/15 text-blue-700'
-                  : 'bg-[#EFECE6] text-zinc-700 hover:bg-[#E5E0D6]'
+                  ? 'bg-zinc-900 text-white'
+                  : 'bg-[#F3F1EA] text-zinc-700 hover:bg-[#ECE9E2]'
               }`}
               title="Apri comandi rapidi `/` per invocare agenti specializzati"
             >
@@ -561,8 +561,8 @@ export function ChatComposer({
               }}
               className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 showMentionPalette
-                  ? 'bg-blue-600/15 text-blue-700'
-                  : 'bg-[#EFECE6] text-zinc-700 hover:bg-[#E5E0D6]'
+                  ? 'bg-zinc-900 text-white'
+                  : 'bg-[#F3F1EA] text-zinc-700 hover:bg-[#ECE9E2]'
               }`}
               title="Tagga un agente con @ (es. @coach, @TheRock)"
             >
@@ -605,7 +605,7 @@ export function ChatComposer({
             </span>
 
             <span
-              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium bg-[#EFECE6] text-zinc-700 shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium bg-[#F3F1EA] text-zinc-700 shrink-0 whitespace-nowrap"
               title="Livello di pensiero del modello (ragionamento)"
             >
               <Brain className="h-3.5 w-3.5" />
@@ -630,7 +630,7 @@ export function ChatComposer({
                   ? settings.agent_access_level === 'full'
                     ? 'bg-amber-500/15 text-amber-800'
                     : 'bg-emerald-600/12 text-emerald-800'
-                  : 'bg-[#EFECE6] text-zinc-500 hover:bg-[#E5E0D6]'
+                  : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
               }`}
               title="Attiva/Disattiva accesso Agente Sistema"
             >
@@ -646,8 +646,8 @@ export function ChatComposer({
               onClick={() => quickToggleSetting({ web_search: settings.web_search === 'on' ? 'off' : 'on' })}
               className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                 settings.web_search === 'on'
-                  ? 'bg-blue-600/12 text-blue-700'
-                  : 'bg-[#EFECE6] text-zinc-500 hover:bg-[#E5E0D6]'
+                  ? 'bg-zinc-900 text-white'
+                  : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
               }`}
               title="Attiva/Disattiva ricerca web"
             >
@@ -658,7 +658,7 @@ export function ChatComposer({
               type="button"
               onClick={onToggleAutoVoice}
               className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                autoVoiceReply ? 'bg-blue-600/15 text-blue-700' : 'bg-[#EFECE6] text-zinc-500 hover:bg-[#E5E0D6]'
+                autoVoiceReply ? 'bg-zinc-900 text-white' : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
               }`}
               title="Leggi automaticamente ad alta voce le risposte AI"
             >
@@ -676,7 +676,7 @@ export function ChatComposer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 shrink-0 transition-all cursor-pointer"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer"
                 title="Allega file o immagine"
               >
                 <Paperclip className="h-4 w-4" />
@@ -688,7 +688,7 @@ export function ChatComposer({
                 type="button"
                 onClick={onExportChat}
                 disabled={!canExportChat}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Esporta la chat corrente in Markdown (.md)"
               >
                 <FileDown className="h-4 w-4" />
@@ -701,7 +701,7 @@ export function ChatComposer({
               className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
                 isDictating
                   ? 'bg-red-600/15 text-red-700 border border-red-500/40 animate-pulse'
-                  : 'bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-700'
+                  : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700'
               }`}
               title={isDictating ? 'Ferma dettatura' : 'Detta con microfono'}
             >
@@ -714,7 +714,7 @@ export function ChatComposer({
                 unlockSharedAudioSync();
                 onOpenVoiceLive();
               }}
-              className="flex h-8 sm:h-9 px-2.5 sm:px-3 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600/12 to-red-600/12 hover:from-blue-600/20 hover:to-red-600/20 border border-blue-600/30 text-blue-700 text-xs font-semibold shrink-0 transition-all cursor-pointer"
+              className="flex h-8 sm:h-9 px-2.5 sm:px-3 items-center justify-center gap-1.5 rounded-full bg-[#F1EFE9] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-zinc-800 text-xs font-medium shrink-0 transition-all cursor-pointer"
               title="Apri Chat Vocale Live"
             >
               <AudioWaveform className="h-4 w-4" />
@@ -726,7 +726,7 @@ export function ChatComposer({
                 <button
                   type="submit"
                   disabled={!inputText.trim() && attachments.length === 0}
-                  className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                   title={queuedMessages.length > 0 ? 'Invia altro messaggio in coda' : 'Invia: parte appena finisce la risposta attuale'}
                 >
                   <Send className="h-4 w-4" />
@@ -744,7 +744,7 @@ export function ChatComposer({
               <button
                 type="submit"
                 disabled={!inputText.trim() && attachments.length === 0}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#2563EB] hover:bg-blue-700 disabled:bg-[#EFECE6] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                 title="Invia messaggio"
               >
                 <Send className="h-4 w-4" />

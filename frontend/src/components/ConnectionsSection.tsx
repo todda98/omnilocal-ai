@@ -744,7 +744,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
   const activeEmailHint = emailPresets.find(p => p.id === emailDraft.provider)?.hint || '';
 
   return (
-    <div id="sec-connessioni" className="pt-3 border-t border-[#E2DDD4] space-y-3">
+    <div id="sec-connessioni" className="pt-3 border-t border-[#ECE9E2] space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
@@ -759,7 +759,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => void loadOverview()}
           disabled={loading}
-          className="px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-700 cursor-pointer flex items-center gap-1"
+          className="px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] text-zinc-700 cursor-pointer flex items-center gap-1"
         >
           <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
           Aggiorna
@@ -772,7 +772,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => setSubTab('google')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'google' ? 'bg-sky-600 text-white' : 'bg-[#F7F5F0] border border-[#E2DDD4] text-zinc-700 hover:bg-[#EFECE6]'
+            subTab === 'google' ? 'bg-sky-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Calendar className="h-3.5 w-3.5" />
@@ -782,7 +782,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => setSubTab('email')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'email' ? 'bg-violet-600 text-white' : 'bg-[#F7F5F0] border border-[#E2DDD4] text-zinc-700 hover:bg-[#EFECE6]'
+            subTab === 'email' ? 'bg-violet-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Mail className="h-3.5 w-3.5" />
@@ -792,7 +792,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => setSubTab('health')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'health' ? 'bg-emerald-600 text-white' : 'bg-[#F7F5F0] border border-[#E2DDD4] text-zinc-700 hover:bg-[#EFECE6]'
+            subTab === 'health' ? 'bg-emerald-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Activity className="h-3.5 w-3.5" />
@@ -802,7 +802,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => setSubTab('mcp')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'mcp' ? 'bg-blue-600 text-white' : 'bg-[#F7F5F0] border border-[#E2DDD4] text-zinc-700 hover:bg-[#EFECE6]'
+            subTab === 'mcp' ? 'bg-blue-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Wrench className="h-3.5 w-3.5" />
@@ -825,7 +825,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
       {/* TAB 0: GOOGLE ACCOUNT OAUTH2 (GMAIL + CALENDAR) */}
       {subTab === 'google' && (
-        <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl p-3 space-y-3">
+        <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-[11px] text-zinc-600">
               Collega direttamente <strong>Gmail + Google Calendar</strong> con OAuth2 ufficiale. I token sono cifrati in locale e usati da <code className="font-mono">@mail</code>.
@@ -833,7 +833,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             <button
               type="button"
               onClick={() => setGoogleGuideOpen(v => !v)}
-              className="text-[11px] px-2.5 py-1 rounded-lg bg-white border border-[#E2DDD4] text-sky-700 hover:bg-sky-50 cursor-pointer flex items-center gap-1"
+              className="text-[11px] px-2.5 py-1 rounded-lg bg-white border border-[#ECE9E2] text-sky-700 hover:bg-sky-50 cursor-pointer flex items-center gap-1"
             >
               {googleGuideOpen ? 'Nascondi guida' : 'Come ottenere Client ID (3 min)'}
               {googleGuideOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
@@ -854,7 +854,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           )}
 
           {/* Setup credenziali app Google Cloud */}
-          <div className="bg-white border border-[#E2DDD4] rounded-xl p-3 space-y-2.5">
+          <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <span>Credenziali App Google Cloud</span>
@@ -867,7 +867,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   type="button"
                   disabled={googleBusy}
                   onClick={() => googleJsonRef.current?.click()}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] font-medium text-zinc-800 cursor-pointer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] font-medium text-zinc-800 cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   Carica client_secret.json
@@ -893,7 +893,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={googleClientIdDraft}
                   onChange={e => setGoogleClientIdDraft(e.target.value)}
                   placeholder="Google Client ID (...apps.googleusercontent.com)"
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                 />
                 <div className="flex gap-1.5">
                   <input
@@ -901,12 +901,12 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     value={googleClientSecretDraft}
                     onChange={e => setGoogleClientSecretDraft(e.target.value)}
                     placeholder={googleClientConfig.client_secret_masked ? `Secret attuale: ${googleClientConfig.client_secret_masked}` : 'Google Client Secret'}
-                    className="flex-1 min-w-0 bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="flex-1 min-w-0 bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                   <button
                     type="submit"
                     disabled={googleBusy || !googleClientIdDraft.trim()}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] disabled:opacity-40 text-xs font-medium text-zinc-800 cursor-pointer shrink-0"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] disabled:opacity-40 text-xs font-medium text-zinc-800 cursor-pointer shrink-0"
                   >
                     Salva
                   </button>
@@ -920,19 +920,19 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     value={googleRedirectUri}
                     onChange={e => setGoogleRedirectUri(e.target.value)}
                     placeholder="Redirect URI (default loopback :8000)"
-                    className="flex-1 min-w-[240px] bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-[11px] font-mono"
+                    className="flex-1 min-w-[240px] bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => setGoogleRedirectUri('http://127.0.0.1:8000/api/integrations/google/callback')}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-700 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] text-zinc-700 cursor-pointer"
                   >
                     Usa default :8000
                   </button>
                   <button
                     type="button"
                     onClick={() => navigator.clipboard?.writeText(googleRedirectUri)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-700 cursor-pointer inline-flex items-center gap-1"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] text-zinc-700 cursor-pointer inline-flex items-center gap-1"
                   >
                     <Copy className="h-3 w-3" />
                     Copia URI
@@ -970,7 +970,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             </div>
 
             {googleShowManualBox && (
-              <div className="pt-2 border-t border-[#E2DDD4] space-y-2">
+              <div className="pt-2 border-t border-[#ECE9E2] space-y-2">
               <p className="text-[11px] text-zinc-600">
                 Dopo aver accettato i permessi Google, se la pagina non si carica (normale da APK/telefono):
                 copia l’URL completo dalla barra del browser — deve contenere <code className="font-mono">?code=...</code> —
@@ -982,7 +982,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={googleManualUrl}
                   onChange={e => setGoogleManualUrl(e.target.value)}
                   placeholder="Incolla l'URL completo http://127.0.0.1:8000/api/integrations/google/callback?code=..."
-                  className="flex-1 min-w-[220px] bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                  className="flex-1 min-w-[220px] bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                 />
                 <button
                   type="submit"
@@ -999,7 +999,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           {/* Account Google collegati */}
           <div className="space-y-2">
             {googleAccounts.map(acc => (
-              <div key={acc.id} className="bg-white border border-[#E2DDD4] rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <div key={acc.id} className="bg-white border border-[#ECE9E2] rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {acc.picture ? (
                     <img src={acc.picture} alt={acc.name} className="h-8 w-8 rounded-full object-cover shrink-0" />
@@ -1028,14 +1028,14 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     type="button"
                     onClick={() => void handleTestGoogle(acc.id)}
                     disabled={googleTestingId === acc.id}
-                    className="px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-800 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] text-zinc-800 cursor-pointer"
                   >
                     {googleTestingId === acc.id ? 'Test...' : 'Testa'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleToggleGoogle(acc)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E2DDD4] hover:bg-[#F7F5F0] text-[11px] text-zinc-700 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#FBFAF7] text-[11px] text-zinc-700 cursor-pointer"
                   >
                     {acc.enabled ? 'Disattiva' : 'Attiva'}
                   </button>
@@ -1061,7 +1061,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
       {/* TAB 1: EMAIL IMAP/SMTP */}
       {subTab === 'email' && (
-        <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl p-3 space-y-3">
+        <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-[11px] text-zinc-600">
               Password cifrate in locale (<code className="font-mono">Fernet</code>). L&apos;agente <code className="font-mono">@mail</code> legge in autonomia ma <strong>chiede conferma in chat prima di inviare</strong>.
@@ -1077,7 +1077,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           </div>
 
           {showEmailForm && (
-            <form onSubmit={handleSaveEmail} className="bg-white border border-[#E2DDD4] rounded-xl p-3 space-y-2.5">
+            <form onSubmit={handleSaveEmail} className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2.5">
               <div className="flex flex-wrap gap-1">
                 {emailPresets.map(p => (
                   <button
@@ -1087,7 +1087,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     className={`px-2.5 py-1 rounded-full text-[11px] border cursor-pointer ${
                       emailDraft.provider === p.id
                         ? 'bg-violet-50 border-violet-400 text-violet-800 font-semibold'
-                        : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600'
+                        : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600'
                     }`}
                   >
                     {p.label}
@@ -1102,7 +1102,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={emailDraft.email_address}
                   onChange={e => setEmailDraft({ ...emailDraft, email_address: e.target.value })}
                   placeholder="Indirizzo email (es. nome@gmail.com)"
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs"
                 />
                 <input
                   type="password"
@@ -1110,7 +1110,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={emailDraft.password}
                   onChange={e => setEmailDraft({ ...emailDraft, password: e.target.value })}
                   placeholder="Password o App Password"
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs"
                 />
                 <input
                   type="text"
@@ -1118,7 +1118,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={emailDraft.imap_host}
                   onChange={e => setEmailDraft({ ...emailDraft, imap_host: e.target.value })}
                   placeholder="IMAP Host (es. imap.gmail.com)"
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                 />
                 <div className="flex gap-2">
                   <input
@@ -1126,7 +1126,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     value={emailDraft.imap_port}
                     onChange={e => setEmailDraft({ ...emailDraft, imap_port: Number(e.target.value) || 993 })}
                     placeholder="Porta IMAP"
-                    className="w-24 bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="w-24 bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                   <label className="flex items-center gap-1.5 text-[11px] text-zinc-700">
                     <input
@@ -1142,7 +1142,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={emailDraft.smtp_host}
                   onChange={e => setEmailDraft({ ...emailDraft, smtp_host: e.target.value })}
                   placeholder="SMTP Host (es. smtp.gmail.com)"
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                 />
                 <div className="flex gap-2">
                   <input
@@ -1150,7 +1150,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     value={emailDraft.smtp_port}
                     onChange={e => setEmailDraft({ ...emailDraft, smtp_port: Number(e.target.value) || 465 })}
                     placeholder="Porta SMTP"
-                    className="w-24 bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="w-24 bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                   <label className="flex items-center gap-1.5 text-[11px] text-zinc-700">
                     <input
@@ -1175,11 +1175,11 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
           <div className="space-y-2">
             {emailAccounts.map(acc => (
-              <div key={acc.id} className="bg-white border border-[#E2DDD4] rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <div key={acc.id} className="bg-white border border-[#ECE9E2] rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-semibold text-zinc-800">{acc.email_address}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#EFECE6] text-zinc-600 uppercase">{acc.provider}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F3F1EA] text-zinc-600 uppercase">{acc.provider}</span>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded ${acc.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'}`}>
                       {acc.enabled ? 'Attivo' : 'Disattivo'}
                     </span>
@@ -1194,14 +1194,14 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     type="button"
                     onClick={() => void handleTestEmail(acc.id)}
                     disabled={emailTestingId === acc.id}
-                    className="px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-800 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] text-zinc-800 cursor-pointer"
                   >
                     {emailTestingId === acc.id ? 'Test...' : 'Testa'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleToggleEmail(acc)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-[#E2DDD4] hover:bg-[#F7F5F0] text-[11px] text-zinc-700 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#FBFAF7] text-[11px] text-zinc-700 cursor-pointer"
                   >
                     {acc.enabled ? 'Disattiva' : 'Attiva'}
                   </button>
@@ -1225,10 +1225,10 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
       {/* TAB 2: SAMSUNG HEALTH & ANDROID HEALTH CONNECT */}
       {subTab === 'health' && (
-        <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl p-3 space-y-3">
+        <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {/* Import Export Samsung Health */}
-            <div className="bg-white border border-[#E2DDD4] rounded-xl p-3 space-y-2">
+            <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
               <div className="text-xs font-semibold text-zinc-800">1. Importa Export Samsung Health (.zip / .csv / .json)</div>
               <p className="text-[11px] text-zinc-600">
                 Su Samsung Health: <em>Impostazioni → Scarica i dati personali</em>, poi carica qui lo ZIP o i CSV (passi, sonno, battito, peso, allenamenti).
@@ -1268,13 +1268,13 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             </div>
 
             {/* Bridge Android Health Connect */}
-            <div className="bg-white border border-[#E2DDD4] rounded-xl p-3 space-y-2">
+            <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
                   <Smartphone className="h-4 w-4 text-emerald-700" />
                   2. Sync Diretto Android Health Connect
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#EFECE6] text-zinc-600 font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-600 font-mono">
                   {hcAvailability === 'available' ? 'APK pronto' : hcAvailability === 'update_required' ? 'Aggiorna HC' : 'Solo da APK'}
                 </span>
               </div>
@@ -1315,7 +1315,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           {healthSummary.total_records > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
               {Object.entries(healthSummary.metrics).map(([k, m]) => (
-                <div key={k} className="bg-white border border-[#E2DDD4] rounded-xl p-2.5 space-y-0.5">
+                <div key={k} className="bg-white border border-[#ECE9E2] rounded-xl p-2.5 space-y-0.5">
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">{m.label}</div>
                   <div className="text-sm font-bold text-zinc-900">
                     {k === 'steps' && m.daily_avg != null
@@ -1338,7 +1338,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
       {/* TAB 3: SERVER MCP UNIVERSALI */}
       {subTab === 'mcp' && (
-        <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-2xl p-3 space-y-3">
+        <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-[11px] text-zinc-600">
               Supporta server <code className="font-mono">stdio</code> (<code className="font-mono">npx</code>, <code className="font-mono">uvx</code>, <code className="font-mono">python</code>) e remoti <code className="font-mono">HTTP / SSE</code>. Scegli quali domini possono usare ciascun MCP.
@@ -1354,14 +1354,14 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           </div>
 
           {showMcpForm && (
-            <form onSubmit={handleSaveMcp} className="bg-white border border-[#E2DDD4] rounded-xl p-3 space-y-2.5">
+            <form onSubmit={handleSaveMcp} className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2.5">
               <div className="flex flex-wrap gap-1">
                 {mcpPresets.map(p => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => applyMcpPreset(p.id)}
-                    className="px-2.5 py-1 rounded-full text-[11px] border bg-[#F7F5F0] border-[#E2DDD4] hover:border-blue-400 text-zinc-700 cursor-pointer"
+                    className="px-2.5 py-1 rounded-full text-[11px] border bg-[#FBFAF7] border-[#ECE9E2] hover:border-blue-400 text-zinc-700 cursor-pointer"
                   >
                     {p.label}
                   </button>
@@ -1374,12 +1374,12 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   value={mcpDraft.name}
                   onChange={e => setMcpDraft({ ...mcpDraft, name: e.target.value })}
                   placeholder="Nome MCP (es. Home Assistant)"
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs"
                 />
                 <select
                   value={mcpDraft.transport}
                   onChange={e => setMcpDraft({ ...mcpDraft, transport: e.target.value })}
-                  className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs"
+                  className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs"
                 >
                   <option value="stdio">Locale (stdio: npx / uvx / python)</option>
                   <option value="http">Remoto (Streamable HTTP / fallback SSE)</option>
@@ -1403,21 +1403,21 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     value={mcpDraft.command}
                     onChange={e => setMcpDraft({ ...mcpDraft, command: e.target.value })}
                     placeholder="Comando (es. npx, uvx, python)"
-                    className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                   <input
                     type="text"
                     value={mcpDraft.argsText}
                     onChange={e => setMcpDraft({ ...mcpDraft, argsText: e.target.value })}
                     placeholder="Argomenti (es. -y @cocal/google-calendar-mcp)"
-                    className="sm:col-span-2 bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="sm:col-span-2 bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                   <textarea
                     rows={2}
                     value={mcpDraft.envJson}
                     onChange={e => setMcpDraft({ ...mcpDraft, envJson: e.target.value })}
                     placeholder='Variabili Env JSON opzionali (cifrate): {"TOKEN": "..."}'
-                    className="sm:col-span-3 bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="sm:col-span-3 bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                 </div>
               ) : (
@@ -1428,14 +1428,14 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                     value={mcpDraft.url}
                     onChange={e => setMcpDraft({ ...mcpDraft, url: e.target.value })}
                     placeholder="URL MCP (es. http://homeassistant.local:8123/mcp_server/sse)"
-                    className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                   <textarea
                     rows={2}
                     value={mcpDraft.headersJson}
                     onChange={e => setMcpDraft({ ...mcpDraft, headersJson: e.target.value })}
                     placeholder='Headers JSON opzionali (cifrati): {"Authorization": "Bearer ..."}'
-                    className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs font-mono"
                   />
                 </div>
               )}
@@ -1451,7 +1451,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                         type="button"
                         onClick={() => toggleMcpDomain(d.id)}
                         className={`px-2 py-0.5 rounded-full text-[11px] border cursor-pointer ${
-                          active ? 'bg-blue-50 border-blue-400 text-blue-800 font-semibold' : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600'
+                          active ? 'bg-blue-50 border-blue-400 text-blue-800 font-semibold' : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600'
                         }`}
                       >
                         {d.label}
@@ -1476,12 +1476,12 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             {mcpServers.map(srv => {
               const isExpanded = expandedMcpId === srv.id;
               return (
-                <div key={srv.id} className="bg-white border border-[#E2DDD4] rounded-xl p-2.5 space-y-2">
+                <div key={srv.id} className="bg-white border border-[#ECE9E2] rounded-xl p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-semibold text-zinc-800">{srv.name}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#EFECE6] text-zinc-600 uppercase font-mono">{srv.transport}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F3F1EA] text-zinc-600 uppercase font-mono">{srv.transport}</span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-mono">
                           {srv.tools.length} tool
                         </span>
@@ -1500,21 +1500,21 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                         type="button"
                         onClick={() => void handleSyncMcp(srv.id)}
                         disabled={mcpSyncingId === srv.id}
-                        className="px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[11px] text-zinc-800 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[11px] text-zinc-800 cursor-pointer"
                       >
                         {mcpSyncingId === srv.id ? 'Sync...' : 'Test & Scopri'}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handlePatchMcp(srv, { read_only: !srv.read_only })}
-                        className="px-2 py-1 rounded-lg bg-white border border-[#E2DDD4] hover:bg-[#F7F5F0] text-[11px] text-zinc-700 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#FBFAF7] text-[11px] text-zinc-700 cursor-pointer"
                       >
                         {srv.read_only ? 'Sblocca scrittura' : 'Blocca lettura'}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handlePatchMcp(srv, { enabled: !srv.enabled })}
-                        className="px-2 py-1 rounded-lg bg-white border border-[#E2DDD4] hover:bg-[#F7F5F0] text-[11px] text-zinc-700 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#FBFAF7] text-[11px] text-zinc-700 cursor-pointer"
                       >
                         {srv.enabled ? 'Disattiva' : 'Attiva'}
                       </button>
@@ -1540,9 +1540,9 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                   </div>
 
                   {isExpanded && srv.tools.length > 0 && (
-                    <div className="pt-2 border-t border-[#E2DDD4] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <div className="pt-2 border-t border-[#ECE9E2] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {srv.tools.map(t => (
-                        <div key={t.openai_name} className="bg-[#F7F5F0] rounded-lg px-2 py-1 text-[11px]">
+                        <div key={t.openai_name} className="bg-[#FBFAF7] rounded-lg px-2 py-1 text-[11px]">
                           <div className="flex items-center gap-1.5">
                             <code className="font-mono font-semibold text-zinc-800">{t.raw_name}</code>
                             {t.mutative && <span className="text-[9px] px-1 rounded bg-amber-100 text-amber-800">mutativo</span>}

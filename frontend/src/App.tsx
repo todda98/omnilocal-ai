@@ -408,7 +408,7 @@ export default function App() {
   }, [activeTab]);
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#F7F5F0] text-[#18181B] font-sans select-none relative">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#FBFAF7] text-[#18181B] font-sans select-none relative">
       <OfflineBanner
         serverOnline={serverOnline}
         serverUrl={serverUrl}
@@ -449,7 +449,7 @@ export default function App() {
         onDeleteConversation={handleDeleteConversation}
       />
 
-      <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F7F5F0] relative pb-14 md:pb-0">
+      <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#FBFAF7] relative pb-14 md:pb-0">
         <HeaderBar
           activeTab={activeTab}
           setActiveTab={setActiveTab}

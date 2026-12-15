@@ -139,7 +139,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
   const accent = kind === 'image' ? 'purple' : 'emerald';
 
   return (
-    <div className="rounded-xl border border-[#E2DDD4] bg-[#F7F5F0] p-3 space-y-2.5">
+    <div className="rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
           <Sparkles className={`h-3.5 w-3.5 text-${accent}-400`} />
@@ -172,7 +172,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
                 ? 'Cerca GGUF su HF (es. Qwen3, Llama, Gemma, DeepSeek)...'
                 : 'Cerca Diffusers su HF (es. RealVisXL, Flux, Anime, Pony)...'
             }
-            className="w-full bg-white border border-[#E2DDD4] rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
+            className="w-full bg-white border border-[#ECE9E2] rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-blue-600"
           />
         </div>
         <button
@@ -198,7 +198,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           className={`px-2.5 py-1 rounded-md text-[10px] font-medium border flex items-center gap-1 cursor-pointer ${
             sort === 'recommended' && opened
               ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-700'
-              : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+              : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
           }`}
         >
           <Sparkles className="h-3 w-3" />
@@ -213,7 +213,7 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
           className={`px-2.5 py-1 rounded-md text-[10px] font-medium border flex items-center gap-1 cursor-pointer ${
             sort === 'downloads' && opened
               ? 'bg-amber-500/20 border-amber-500/40 text-amber-700'
-              : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+              : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
           }`}
         >
           <Flame className="h-3 w-3" />
@@ -258,12 +258,12 @@ export const ModelDiscoverBar: React.FC<ModelDiscoverBarProps> = ({
             return (
               <div
                 key={m.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-[#E2DDD4] text-[11px]"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-[#ECE9E2] text-[11px]"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-semibold text-zinc-900 truncate">{m.name}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-[#EFECE6] text-zinc-700 text-[9px] font-mono">
+                    <span className="px-1.5 py-0.5 rounded bg-[#F3F1EA] text-zinc-700 text-[9px] font-mono">
                       {m.arch}
                     </span>
                     <span className="text-[10px] text-zinc-600">↓ {formatDownloads(m.downloads)}</span>

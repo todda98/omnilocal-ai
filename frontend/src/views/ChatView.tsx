@@ -237,10 +237,10 @@ export function ChatView(props: ChatViewProps) {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#F7F5F0]">
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#FBFAF7]">
       {/* ULTRA-SLIM HARDWARE EXECUTION TARGET BAR */}
       <div className="px-3 sm:px-4 py-1.5 flex items-center justify-center gap-2 shrink-0">
-        <div className="inline-flex items-center p-0.5 bg-white border border-[#E2DDD4] shadow-2xs rounded-full gap-0.5 text-[11px]">
+        <div className="inline-flex items-center p-0.5 bg-white border border-[#ECE9E2] shadow-2xs rounded-full gap-0.5 text-[11px]">
           <button
             type="button"
             onClick={() => {
@@ -250,7 +250,7 @@ export function ChatView(props: ChatViewProps) {
             }}
             className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
               deviceTarget === 'server'
-                ? 'bg-[#EFECE6] text-zinc-900 font-semibold shadow-2xs'
+                ? 'bg-[#F3F1EA] text-zinc-900 font-semibold shadow-2xs'
                 : 'text-zinc-500 hover:text-zinc-900'
             }`}
           >
@@ -265,7 +265,7 @@ export function ChatView(props: ChatViewProps) {
             }}
             className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
               deviceTarget === 'device'
-                ? 'bg-[#EFECE6] text-zinc-900 font-semibold shadow-2xs'
+                ? 'bg-[#F3F1EA] text-zinc-900 font-semibold shadow-2xs'
                 : 'text-zinc-500 hover:text-zinc-900'
             }`}
           >
@@ -277,7 +277,7 @@ export function ChatView(props: ChatViewProps) {
             onClick={() => setDeviceTarget('hybrid')}
             className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
               deviceTarget === 'hybrid'
-                ? 'bg-[#EFECE6] text-zinc-900 font-semibold shadow-2xs'
+                ? 'bg-[#F3F1EA] text-zinc-900 font-semibold shadow-2xs'
                 : 'text-zinc-500 hover:text-zinc-900'
             }`}
           >
@@ -292,7 +292,7 @@ export function ChatView(props: ChatViewProps) {
           className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
             previewOpen
               ? 'bg-zinc-900 text-white border-zinc-900'
-              : 'bg-white text-zinc-700 border-[#E2DDD4] hover:bg-[#EFECE6]'
+              : 'bg-white text-zinc-700 border-[#ECE9E2] hover:bg-[#F3F1EA]'
           }`}
           title="Apri pannello Anteprima File, Immagini e Web HTML"
         >
@@ -308,7 +308,7 @@ export function ChatView(props: ChatViewProps) {
             className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
               activeProjectName
                 ? 'bg-amber-600/12 text-amber-800 border-amber-600/30'
-                : 'bg-white text-zinc-700 border-[#E2DDD4] hover:bg-[#EFECE6]'
+                : 'bg-white text-zinc-700 border-[#ECE9E2] hover:bg-[#F3F1EA]'
             }`}
             title={activeProjectName
               ? `Chat collegata al progetto ${activeProjectName}`
@@ -318,11 +318,11 @@ export function ChatView(props: ChatViewProps) {
             <span className="hidden sm:inline truncate max-w-[110px]">{activeProjectName || 'Progetto'}</span>
           </button>
           {projPickerOpen && (
-            <div className="absolute right-0 mt-1 z-30 w-56 max-h-64 overflow-y-auto rounded-xl border border-[#E2DDD4] bg-white shadow-lg py-1">
+            <div className="absolute right-0 mt-1 z-30 w-56 max-h-64 overflow-y-auto rounded-xl border border-[#ECE9E2] bg-white shadow-lg py-1">
               <button
                 type="button"
                 onClick={() => linkProject(null)}
-                className="w-full text-left px-3 py-1.5 text-xs text-zinc-600 hover:bg-[#EFECE6] cursor-pointer"
+                className="w-full text-left px-3 py-1.5 text-xs text-zinc-600 hover:bg-[#F3F1EA] cursor-pointer"
               >
                 ✕ Nessun progetto
               </button>
@@ -331,7 +331,7 @@ export function ChatView(props: ChatViewProps) {
                   key={p.id}
                   type="button"
                   onClick={() => linkProject(p.id)}
-                  className="w-full text-left px-3 py-1.5 text-xs text-zinc-700 hover:bg-[#EFECE6] flex items-center gap-1.5 cursor-pointer"
+                  className="w-full text-left px-3 py-1.5 text-xs text-zinc-700 hover:bg-[#F3F1EA] flex items-center gap-1.5 cursor-pointer"
                 >
                   <FolderGit2 className="h-3 w-3 text-amber-600 shrink-0" />
                   <span className="truncate">{p.name}</span>
@@ -361,7 +361,7 @@ export function ChatView(props: ChatViewProps) {
             {bgTasks.map(task => (
               <div
                 key={task.task_id}
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E2DDD4] shadow-2xs text-[11px] text-zinc-800"
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#ECE9E2] shadow-2xs text-[11px] text-zinc-800"
                 title={task.command}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -415,7 +415,7 @@ export function ChatView(props: ChatViewProps) {
                   key={card.label}
                   type="button"
                   onClick={() => onSendMessage(card.cmd)}
-                  className="p-3.5 text-left rounded-2xl bg-white hover:bg-[#EFECE6] active:scale-98 border border-[#E2DDD4] shadow-2xs transition-all cursor-pointer flex flex-col justify-between min-h-[76px]"
+                  className="p-3.5 text-left rounded-2xl bg-white hover:bg-[#F3F1EA] active:scale-98 border border-[#ECE9E2] shadow-2xs transition-all cursor-pointer flex flex-col justify-between min-h-[76px]"
                 >
                   <span className="text-xs font-semibold text-zinc-900">{card.label}</span>
                   <span className="text-[11px] text-zinc-500 font-mono truncate mt-1">{card.sub}</span>
@@ -475,14 +475,14 @@ export function ChatView(props: ChatViewProps) {
                 );
               })()}
               {webSearchProgress && (
-                <div className="mb-3 rounded-full bg-white border border-[#E2DDD4] shadow-2xs px-3.5 py-1.5 text-xs text-blue-700 inline-flex items-center gap-2">
+                <div className="mb-3 rounded-full bg-white border border-[#ECE9E2] shadow-2xs px-3.5 py-1.5 text-xs text-blue-700 inline-flex items-center gap-2">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-600 shrink-0" />
                   <span className="text-[11px] font-medium">{webSearchProgress}</span>
                 </div>
               )}
 
               {streamingPlanSteps.length > 0 && (
-                <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] shadow-2xs p-3 text-xs space-y-1.5">
+                <div className="mb-3 rounded-2xl bg-white border border-[#ECE9E2] shadow-2xs p-3 text-xs space-y-1.5">
                   <div className="flex items-center gap-1.5 font-semibold text-zinc-800 text-[11.5px]">
                     <ListChecks className="h-3.5 w-3.5 text-blue-600" />
                     <span>Avanzamento Task</span>
@@ -563,7 +563,7 @@ export function ChatView(props: ChatViewProps) {
               )}
 
               {settings.reasoning_effort !== 'off' && streamingReasoning && (
-                <div className="mb-3 rounded-2xl bg-white border border-[#E2DDD4] overflow-hidden text-xs shadow-2xs">
+                <div className="mb-3 rounded-2xl bg-white border border-[#ECE9E2] overflow-hidden text-xs shadow-2xs">
                   <button
                     type="button"
                     onClick={() => setShowThinking(!showThinking)}
@@ -576,7 +576,7 @@ export function ChatView(props: ChatViewProps) {
                     <span className="text-[10px] text-zinc-400">{showThinking ? 'Nascondi' : 'Mostra'}</span>
                   </button>
                   {showThinking && (
-                    <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#E2DDD4] whitespace-pre-wrap font-mono">
+                    <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#ECE9E2] whitespace-pre-wrap font-mono">
                       {streamingReasoning}
                     </div>
                   )}
@@ -590,7 +590,7 @@ export function ChatView(props: ChatViewProps) {
               </div>
 
               <div className="mt-2.5 flex items-center gap-2 text-[11px] font-mono text-zinc-500">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#E2DDD4] text-zinc-700 shadow-2xs">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 shadow-2xs">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
                   {streamingStats ? (
                     <span>

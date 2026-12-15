@@ -54,7 +54,7 @@ export function PairingQr({ open, onClose, serverUrl }: PairingQrProps) {
       aria-label="QR di pairing"
     >
       <div
-        className="w-full max-w-sm rounded-2xl bg-white border border-[#E2DDD4] shadow-2xl p-5 space-y-4"
+        className="w-full max-w-sm rounded-2xl bg-white border border-[#ECE9E2] shadow-2xl p-5 space-y-4"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -65,7 +65,7 @@ export function PairingQr({ open, onClose, serverUrl }: PairingQrProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#EFECE6] cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
             title="Chiudi"
           >
             <X className="h-4 w-4" />
@@ -74,7 +74,7 @@ export function PairingQr({ open, onClose, serverUrl }: PairingQrProps) {
 
         <div className="flex items-center justify-center min-h-[200px]">
           {dataUrl ? (
-            <img src={dataUrl} alt="QR di pairing OmniLocal" className="w-64 h-64 rounded-xl border border-[#E2DDD4]" />
+            <img src={dataUrl} alt="QR di pairing OmniLocal" className="w-64 h-64 rounded-xl border border-[#ECE9E2]" />
           ) : error ? (
             <p className="text-xs text-red-700 text-center px-4">{error}</p>
           ) : (

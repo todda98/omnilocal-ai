@@ -123,7 +123,7 @@ export function SettingsModal({
             <button
               type="button"
               onClick={() => setServerUrl(getServerBaseUrl())}
-              className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-[10px] text-zinc-700 font-medium"
+              className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[10px] text-zinc-700 font-medium"
             >
               Reset
             </button>
@@ -459,7 +459,7 @@ export function SettingsModal({
               type="button"
               onClick={onScanSystemModels}
               disabled={scanningModels}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] border border-[#D6D0C4] text-zinc-800 text-xs font-medium transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] text-zinc-800 text-xs font-medium transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${scanningModels ? 'animate-spin text-zinc-500' : ''}`} />
               <span>{scanningModels ? 'Scansione...' : 'Scansiona Dischi'}</span>

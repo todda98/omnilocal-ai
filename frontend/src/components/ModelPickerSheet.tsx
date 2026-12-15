@@ -62,10 +62,10 @@ export function ModelPickerSheet({
         aria-hidden="true"
       />
       {/* sheet */}
-      <div className="ol-sheet absolute inset-x-0 bottom-0 max-h-[72vh] flex flex-col rounded-t-2xl bg-[#FBF9F5] border-t border-[#E2DDD4] shadow-2xl">
-        <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-[#EFECE6]">
+      <div className="ol-sheet absolute inset-x-0 bottom-0 max-h-[72vh] flex flex-col rounded-t-2xl bg-[#FFFFFF] border-t border-[#ECE9E2] shadow-2xl">
+        <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-[#F3F1EA]">
           <div className="flex items-center gap-2">
-            <span className="h-1 w-8 rounded-full bg-[#D6D0C4]" aria-hidden="true" />
+            <span className="h-1 w-8 rounded-full bg-[#E3E0D6]" aria-hidden="true" />
           </div>
           <span className="text-xs font-semibold text-zinc-700">
             {activeTab === 'media' ? 'Modello immagine' : 'Modello & provider'}
@@ -73,7 +73,7 @@ export function ModelPickerSheet({
           <button
             type="button"
             onClick={close}
-            className="p-1.5 rounded-full text-zinc-500 hover:bg-[#EFECE6] cursor-pointer"
+            className="p-1.5 rounded-full text-zinc-500 hover:bg-[#F3F1EA] cursor-pointer"
             aria-label="Chiudi"
           >
             <X className="h-4 w-4" />
@@ -96,7 +96,7 @@ export function ModelPickerSheet({
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm transition-colors cursor-pointer disabled:opacity-50 ${
                     active
                       ? 'bg-emerald-600/10 text-emerald-800 font-semibold'
-                      : 'text-zinc-800 hover:bg-[#EFECE6]'
+                      : 'text-zinc-800 hover:bg-[#F3F1EA]'
                   }`}
                 >
                   <span className="truncate">
@@ -120,7 +120,7 @@ export function ModelPickerSheet({
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
                   provider === 'local'
                     ? 'bg-violet-600/10 text-violet-800 font-semibold'
-                    : 'text-zinc-800 hover:bg-[#EFECE6]'
+                    : 'text-zinc-800 hover:bg-[#F3F1EA]'
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
@@ -137,7 +137,7 @@ export function ModelPickerSheet({
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
                   provider === 'strata'
                     ? 'bg-emerald-600/10 text-emerald-800 font-semibold'
-                    : 'text-zinc-800 hover:bg-[#EFECE6]'
+                    : 'text-zinc-800 hover:bg-[#F3F1EA]'
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
@@ -160,7 +160,7 @@ export function ModelPickerSheet({
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
                   provider === 'api'
                     ? 'bg-blue-600/10 text-blue-800 font-semibold'
-                    : 'text-zinc-800 hover:bg-[#EFECE6]'
+                    : 'text-zinc-800 hover:bg-[#F3F1EA]'
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
@@ -191,7 +191,7 @@ export function ModelPickerSheet({
                         className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm transition-colors cursor-pointer disabled:opacity-50 ${
                           active
                             ? 'bg-violet-600/10 text-violet-800 font-semibold'
-                            : 'text-zinc-800 hover:bg-[#EFECE6]'
+                            : 'text-zinc-800 hover:bg-[#F3F1EA]'
                         }`}
                       >
                         <span className="truncate">

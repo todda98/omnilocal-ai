@@ -89,15 +89,15 @@ export function Sidebar({
 
       {/* SIDEBAR (ALABASTER CERAMIC SURFACE) */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-[#E2DDD4] bg-white transition-transform duration-300 ease-in-out md:translate-x-0 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-[#ECE9E2] bg-white transition-transform duration-300 ease-in-out md:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* BRAND / GPU STATUS */}
-        <div className="safe-top-padding p-4 border-b border-[#E2DDD4]">
+        <div className="safe-top-padding p-4 border-b border-[#ECE9E2]">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EFECE6] border border-[#E2DDD4]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F3F1EA] border border-[#ECE9E2]">
                 <GeminiSparkle size="sm" />
               </div>
               <div>
@@ -109,15 +109,15 @@ export function Sidebar({
             </div>
             <button
               onClick={() => setSidebarOpen(false)}
-              className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#EFECE6] md:hidden"
+              className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] md:hidden"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
           {/* TELEMETRIA HARDWARE COMPATTA */}
-          <div className="mt-3 rounded-2xl bg-[#F7F5F0] p-2.5 border border-[#E2DDD4] text-xs space-y-2">
-            <div className="flex items-center justify-between pb-1 border-b border-[#E2DDD4]">
+          <div className="mt-3 rounded-2xl bg-[#FBFAF7] p-2.5 border border-[#ECE9E2] text-xs space-y-2">
+            <div className="flex items-center justify-between pb-1 border-b border-[#ECE9E2]">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -127,7 +127,7 @@ export function Sidebar({
                   }}
                   className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
                     deviceTarget === 'device'
-                      ? 'bg-emerald-600/15 text-emerald-800 border border-emerald-600/30'
+                      ? 'bg-zinc-900 text-white'
                       : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
@@ -142,7 +142,7 @@ export function Sidebar({
                   }}
                   className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
                     deviceTarget === 'server'
-                      ? 'bg-blue-600/12 text-blue-700 border border-blue-600/30'
+                      ? 'bg-zinc-900 text-white'
                       : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
@@ -163,9 +163,9 @@ export function Sidebar({
                   </span>
                   <span className="text-[10px] text-zinc-500 font-mono">~{phoneRam.modelGb} GB Modello</span>
                 </div>
-                <div className="w-full bg-[#E2DDD4] h-1.5 rounded-full overflow-hidden my-1">
+                <div className="w-full bg-[#ECE9E2] h-1.5 rounded-full overflow-hidden my-1">
                   <div
-                    className="bg-gradient-to-r from-emerald-600 to-blue-600 h-full rounded-full transition-all duration-500"
+                    className="bg-zinc-900 h-full rounded-full transition-all duration-500"
                     style={{ width: `${phoneRam.pct}%` }}
                   />
                 </div>
@@ -178,16 +178,16 @@ export function Sidebar({
               <div>
                 <div className="flex items-center justify-between text-zinc-800 font-medium mb-1">
                   <span className="flex items-center gap-1.5 text-[11px] truncate max-w-[150px]">
-                    <span className="h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
+                    <span className="h-2 w-2 rounded-full bg-zinc-900 animate-pulse" />
                     {serverGpuName} ({serverGpuVram})
                   </span>
                   <span className="text-[10px] text-zinc-500 font-mono">
                     {status?.gpu?.memory_used_mb ? `${(status.gpu.memory_used_mb / 1024).toFixed(1)} GB` : '0 GB'}
                   </span>
                 </div>
-                <div className="w-full bg-[#E2DDD4] h-1.5 rounded-full overflow-hidden my-1">
+                <div className="w-full bg-[#ECE9E2] h-1.5 rounded-full overflow-hidden my-1">
                   <div
-                    className="bg-[#2563EB] h-full rounded-full transition-all duration-500"
+                    className="bg-zinc-900 h-full rounded-full transition-all duration-500"
                     style={{
                       width: `${status && status.gpu.memory_total_mb > 0 ? Math.round((status.gpu.memory_used_mb / status.gpu.memory_total_mb) * 100) : 50}%`,
                     }}
@@ -208,8 +208,8 @@ export function Sidebar({
             onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors ${
               activeTab === 'chat'
-                ? 'bg-blue-600/12 text-blue-700 font-semibold'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
             }`}
           >
             <MessageSquare className="h-4 w-4" />
@@ -219,8 +219,8 @@ export function Sidebar({
             onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors ${
               activeTab === 'media'
-                ? 'bg-blue-600/12 text-blue-700 font-semibold'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
             }`}
           >
             <ImageIcon className="h-4 w-4" />
@@ -230,8 +230,8 @@ export function Sidebar({
             onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'projects'
-                ? 'bg-blue-600/12 text-blue-700 font-semibold'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
             }`}
           >
             <FolderGit2 className="h-4 w-4" />
@@ -241,8 +241,8 @@ export function Sidebar({
             onClick={() => { setActiveTab('agents'); setSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'agents'
-                ? 'bg-blue-600/12 text-blue-700 font-semibold'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
             }`}
           >
             <Bot className="h-4 w-4" />
@@ -252,15 +252,15 @@ export function Sidebar({
             onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
             className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'settings'
-                ? 'bg-blue-600/12 text-blue-700 font-semibold'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#EFECE6]'
+                ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
             }`}
           >
             <span className="flex items-center gap-3">
               <Settings className="h-4 w-4" />
               {t('navSettings')}
             </span>
-            <span className="text-[10px] text-blue-700 bg-blue-600/10 px-2 py-0.5 rounded-full font-mono">
+            <span className="text-[10px] text-zinc-600 bg-[#F1EFE9] px-2 py-0.5 rounded-full font-mono">
               {Math.round((settings.context_window || 51200) / 1024)}K
             </span>
           </button>
@@ -305,8 +305,8 @@ export function Sidebar({
                 onClick={() => onLoadConversation(conv.id)}
                 className={`group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-sm cursor-pointer transition-colors ${
                   activeConvId === conv.id
-                    ? 'bg-[#EFECE6] text-zinc-900 font-semibold'
-                    : 'text-zinc-600 hover:bg-[#EFECE6]/70 hover:text-zinc-900'
+                    ? 'bg-[#F3F1EA] text-zinc-900 font-semibold'
+                    : 'text-zinc-600 hover:bg-[#F3F1EA]/70 hover:text-zinc-900'
                 }`}
               >
                 <div className="flex items-center gap-2 overflow-hidden pr-6">
@@ -336,14 +336,14 @@ export function Sidebar({
                       setEditingTitleId(conv.id);
                       setEditTitleValue(conv.title);
                     }}
-                    className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-[#E5E0D6] rounded-sm"
+                    className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-[#ECE9E2] rounded-sm"
                     title={t('rename')}
                   >
                     <Edit2 className="h-3 w-3" />
                   </button>
                   <button
                     onClick={e => onDeleteConversation(conv.id, e)}
-                    className="p-1 text-zinc-500 hover:text-red-600 hover:bg-[#E5E0D6] rounded-sm"
+                    className="p-1 text-zinc-500 hover:text-red-600 hover:bg-[#ECE9E2] rounded-sm"
                     title={t('delete')}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -377,7 +377,7 @@ export function Sidebar({
         </div>
 
         {/* FOOTER DISPOSITIVO */}
-        <div className="safe-bottom-padding p-3 border-t border-[#E2DDD4] text-[11px] text-zinc-500 flex items-center justify-between">
+        <div className="safe-bottom-padding p-3 border-t border-[#ECE9E2] text-[11px] text-zinc-500 flex items-center justify-between">
           <span className="flex items-center gap-1.5">
             {deviceTarget === 'device' ? (
               <>
@@ -395,12 +395,12 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => setLang(lang === 'it' ? 'en' : 'it')}
-              className="px-2.5 py-1 rounded-full border border-[#E2DDD4] hover:bg-[#EFECE6] font-mono font-semibold text-[11px] text-zinc-600 cursor-pointer"
+              className="px-2.5 py-1 rounded-full border border-[#ECE9E2] hover:bg-[#F3F1EA] font-mono font-semibold text-[11px] text-zinc-600 cursor-pointer"
               title={lang === 'it' ? 'Passa a English' : 'Passa a Italiano'}
             >
               {lang === 'it' ? 'IT' : 'EN'}
             </button>
-            <span className="text-zinc-400">v2.7.5</span>
+            <span className="text-zinc-400">v2.7.6</span>
           </span>
         </div>
       </aside>

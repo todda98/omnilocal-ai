@@ -4,13 +4,13 @@
 
 :root {
   color-scheme: light;
-  /* === Design token tema chiaro ("paper") === */
-  --ol-bg: #F7F5F0;
-  --ol-surface: #EFECE6;
-  --ol-surface-2: #E5E0D6;
-  --ol-surface-3: #FBF9F5;
-  --ol-border: #E2DDD4;
-  --ol-border-soft: #D6D0C4;
+  /* === Design token tema chiaro ("paper neutro", stile Unsloth) === */
+  --ol-bg: #FBFAF7;
+  --ol-surface: #F3F1EA;
+  --ol-surface-2: #ECE9E2;
+  --ol-surface-3: #FFFFFF;
+  --ol-border: #ECE9E2;
+  --ol-border-soft: #E3E0D6;
   --ol-text: #18181B;
   --ol-text-muted: #52525B;
   --ol-text-faint: #71717A;
@@ -70,7 +70,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #D6D0C4;
+  background: #E3E0D6;
   border-radius: 9999px;
 }
 
@@ -103,7 +103,7 @@ input, textarea, [contenteditable="true"] {
 
 .prose th,
 .prose td {
-  border: 1px solid #D6D0C4;
+  border: 1px solid #E3E0D6;
   padding: 0.4rem 0.65rem;
   text-align: left;
   vertical-align: top;
@@ -151,6 +151,17 @@ input, textarea, [contenteditable="true"] {
 .dark .divide-\[\#EFECE6\] > * { border-color: var(--ol-border); }
 .dark .divide-\[\#E2DDD4\] > * { border-color: var(--ol-border); }
 .dark .text-\[\#18181B\] { color: var(--ol-text); }
+
+/* Remap palette neutra aggiornata (classi #FBFAF7/#F3F1EA/#ECE9E2/#E3E0D6) */
+.dark [class~="bg-[#FBFAF7]"] { background-color: var(--ol-bg); }
+.dark [class~="bg-[#F3F1EA]"] { background-color: var(--ol-surface); }
+.dark [class~="bg-[#ECE9E2]"] { background-color: var(--ol-surface-2); }
+.dark [class~="border-[#ECE9E2]"] { border-color: var(--ol-border); }
+.dark [class~="border-[#E3E0D6]"] { border-color: var(--ol-border-soft); }
+.dark [class~="divide-[#F3F1EA]"] > * { border-color: var(--ol-border); }
+.dark [class~="divide-[#ECE9E2]"] > * { border-color: var(--ol-border); }
+.dark [class~="hover:bg-[#F3F1EA]"]:hover { background-color: var(--ol-surface); }
+.dark [class~="hover:bg-[#ECE9E2]"]:hover { background-color: var(--ol-surface-2); }
 
 .dark .text-zinc-900,
 .dark .text-zinc-800,
