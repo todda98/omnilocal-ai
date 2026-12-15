@@ -38,6 +38,7 @@ def get_configured_api_token() -> str:
 ALLOWED_CONFIG_KEYS = {
     "primary_models_dir",
     "extra_models_dirs",
+    "llm_download_dir",
     "device",
     "enable_web_search",
     "allow_on_device_offload",

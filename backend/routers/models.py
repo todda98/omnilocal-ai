@@ -9,12 +9,21 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from llama_manager import llama_manager
-from config import get_python_executable, load_config, scan_discovered_models
+from config import (
+    get_llm_download_targets,
+    get_python_executable,
+    load_config,
+    register_model_dir,
+    save_config,
+    scan_discovered_models,
+    validate_download_dir,
+)
 from database import get_settings, save_settings
 import smart_router
 from llm_providers import detect_strata_instances
 from model_hub import get_hf_repo_detail, list_hf_repo_files, search_hf_models
 from llama_bootstrap import (
+    cancel_gguf_download,
     download_gguf_model,
     get_gguf_catalog_with_status,
     get_gguf_download_status,
@@ -173,6 +182,11 @@ class DownloadGgufRequest(BaseModel):
     size_gb: Optional[float] = None
     revision: Optional[str] = "main"
     extra_files: Optional[List[str]] = None
+    dest_dir: Optional[str] = None
+
+
+class DownloadDirRequest(BaseModel):
+    dest_dir: str
 
 @router.get("/api/models/discover")
 async def api_discover_models(kind: str = "llm", q: str = "", sort: str = "recommended"):
@@ -220,8 +234,14 @@ async def api_hub_repo_detail(repo_id: str, revision: str = "main"):
 
 @router.get("/api/models/catalog")
 def api_gguf_catalog():
-    """Catalogo LLM GGUF starter scaricabili con stato locale."""
-    return {"catalog": get_gguf_catalog_with_status(), "download": get_gguf_download_status()}
+    """Catalogo LLM GGUF starter scaricabili con stato locale e cartelle destinazione."""
+    targets = get_llm_download_targets()
+    return {
+        "catalog": get_gguf_catalog_with_status(),
+        "download": get_gguf_download_status(),
+        "download_dir": targets["default_dir"],
+        "download_targets": targets["candidates"],
+    }
 
 class SmartRouteRequest(BaseModel):
     message: str
@@ -274,8 +294,38 @@ def api_smart_route(req: SmartRouteRequest):
 def api_gguf_download_status():
     return get_gguf_download_status()
 
+
+@router.post("/api/models/download/cancel")
+def api_cancel_gguf_download():
+    return {"success": True, "status": cancel_gguf_download()}
+
+
+@router.get("/api/models/download/dirs")
+def api_get_download_dirs():
+    return get_llm_download_targets()
+
+
+@router.post("/api/models/download/dirs")
+def api_set_download_dir(req: DownloadDirRequest):
+    try:
+        resolved = validate_download_dir(req.dest_dir)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    resolved.mkdir(parents=True, exist_ok=True)
+    cfg = load_config()
+    cfg["llm_download_dir"] = str(resolved)
+    save_config(cfg)
+    register_model_dir(resolved)
+    return {"success": True, **get_llm_download_targets()}
+
+
 @router.post("/api/models/download")
 async def api_download_gguf(req: DownloadGgufRequest):
+    if req.dest_dir:
+        try:
+            validate_download_dir(req.dest_dir)
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
     cur = get_gguf_download_status()
     if cur.get("status") == "downloading":
         return {"started": False, "status": cur}
@@ -288,6 +338,7 @@ async def api_download_gguf(req: DownloadGgufRequest):
             req.size_gb,
             req.revision,
             req.extra_files,
+            req.dest_dir,
         )
     )
     return {"started": True, "status": get_gguf_download_status()}

@@ -261,3 +261,33 @@ def test_describe_quant_and_hub_detail_endpoint(client, auth):
         r_ok = client.get("/api/models/hub/detail", params={"repo_id": "a/b"}, headers=auth)
     assert r_ok.status_code == 200
     assert r_ok.json()["readme"] == "# Scheda"
+
+
+def test_download_dirs_validation_and_cancel_endpoint(client, auth, tmp_path):
+    import config
+    import pytest as _pt
+
+    with _pt.raises(ValueError):
+        config.validate_download_dir("C:\\Windows\\System32")
+    with _pt.raises(ValueError):
+        config.validate_download_dir("../outside")
+
+    r_dirs = client.get("/api/models/download/dirs", headers=auth)
+    assert r_dirs.status_code == 200
+    d_dirs = r_dirs.json()
+    assert d_dirs["default_dir"]
+    assert isinstance(d_dirs["candidates"], list)
+
+    r_bad = client.post("/api/models/download/dirs", json={"dest_dir": "C:\\Windows"}, headers=auth)
+    assert r_bad.status_code == 400
+
+    r_cancel = client.post("/api/models/download/cancel", headers=auth)
+    assert r_cancel.status_code == 200
+    assert r_cancel.json()["success"] is True
+
+    # Test auto-detection of <Modelli>\LLM when extra_models_dirs has a Modelli root
+    fake_cfg = {"primary_models_dir": str(tmp_path / "Modelli" / "Immagini"), "extra_models_dirs": [str(tmp_path / "Modelli")]}
+    (tmp_path / "Modelli").mkdir(exist_ok=True)
+    with patch("config.load_config", return_value=fake_cfg), \
+         patch("config._extra_drive_model_dirs", return_value=[]):
+        assert config.get_default_llm_download_dir() == (tmp_path / "Modelli" / "LLM")

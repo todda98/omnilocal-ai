@@ -12,7 +12,7 @@ import secrets
 import shutil
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 logger = logging.getLogger("omnilocal.config")
 
@@ -210,7 +210,130 @@ def get_all_models_dirs() -> List[Path]:
     if local_m.is_dir() and local_m not in dirs:
         dirs.append(local_m)
 
+    llm_dl = str(cfg.get("llm_download_dir") or "").strip()
+    if llm_dl:
+        p_dl = Path(llm_dl)
+        if p_dl.is_dir() and p_dl not in dirs:
+            dirs.insert(0, p_dl)
+
     return dirs
+
+
+def _drive_free_gb(path: Path) -> Optional[float]:
+    try:
+        probe = path
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        usage = shutil.disk_usage(str(probe))
+        return round(usage.free / (1024 ** 3), 1)
+    except Exception:
+        return None
+
+
+def validate_download_dir(raw_path: str) -> Path:
+    """Valida e normalizza una cartella di destinazione download evitando traversal e path di sistema."""
+    cleaned = (raw_path or "").strip()
+    if not cleaned or ".." in Path(cleaned).parts:
+        raise ValueError("Percorso cartella non valido")
+    p = Path(cleaned).expanduser()
+    if not p.is_absolute():
+        p = (PROJECT_ROOT / p).resolve()
+    else:
+        p = p.resolve()
+    low = str(p).lower().rstrip("\\/")
+    forbidden = ("c:\\windows", "c:\\program files", "c:\\program files (x86)", "/bin", "/sbin", "/usr", "/etc", "/system")
+    if any(low == f or low.startswith(f + "\\") or low.startswith(f + "/") for f in forbidden):
+        raise ValueError("Percorso di sistema non consentito per il download dei modelli")
+    return p
+
+
+def get_default_llm_download_dir() -> Path:
+    """Restituisce la cartella predefinita per salvare i modelli GGUF (privilegia <Drive>:\\Modelli\\LLM se presente)."""
+    cfg = load_config()
+    configured = str(cfg.get("llm_download_dir") or "").strip()
+    if configured:
+        try:
+            return validate_download_dir(configured)
+        except ValueError:
+            pass
+
+    # Cerca una cartella "Modelli" già configurata (es. G:\Modelli\Immagini -> G:\Modelli\LLM)
+    candidates: List[Path] = []
+    for raw in [cfg.get("primary_models_dir", ""), *(cfg.get("extra_models_dirs") or [])]:
+        if not raw:
+            continue
+        p = Path(str(raw))
+        if p.name.lower() in ("immagini", "images", "llm") and p.parent.name.lower() in ("modelli", "models"):
+            candidates.append(p.parent / "LLM")
+        elif p.name.lower() in ("modelli", "models"):
+            candidates.append(p / "LLM")
+    for drv_dir in _extra_drive_model_dirs():
+        if drv_dir.name.lower() in ("modelli", "models"):
+            candidates.append(drv_dir / "LLM")
+
+    if candidates:
+        # Scegli quella sul disco con più spazio libero
+        best = max(candidates, key=lambda c: _drive_free_gb(c) or 0.0)
+        return best
+
+    return PROJECT_ROOT / "models" / "llm"
+
+
+def register_model_dir(dir_path: Path) -> None:
+    """Assicura che dir_path (o una sua cartella padre già coperta) sia indicizzata da scan_discovered_models()."""
+    resolved = dir_path.resolve()
+    existing = [d.resolve() for d in get_all_models_dirs()]
+    for d in existing:
+        if resolved == d or d in resolved.parents:
+            return
+    cfg = load_config()
+    extras = list(cfg.get("extra_models_dirs") or [])
+    if str(resolved) not in extras:
+        extras.insert(0, str(resolved))
+        cfg["extra_models_dirs"] = extras
+        save_config(cfg)
+
+
+def get_llm_download_targets() -> Dict[str, Any]:
+    """Elenca le cartelle suggerite su tutti i dischi disponibili con relativo spazio libero in GB."""
+    default_dir = get_default_llm_download_dir()
+    cfg = load_config()
+    raw_cands: List[Tuple[str, Path]] = []
+
+    if str(cfg.get("llm_download_dir") or "").strip():
+        raw_cands.append(("Cartella predefinita salvata", default_dir))
+
+    for drv_dir in _extra_drive_model_dirs():
+        if drv_dir.name.lower() in ("modelli", "models"):
+            raw_cands.append((f"{drv_dir / 'LLM'}", drv_dir / "LLM"))
+            raw_cands.append((f"{drv_dir}", drv_dir))
+    for extra in cfg.get("extra_models_dirs") or []:
+        p = Path(str(extra))
+        if p.name.lower() in ("modelli", "models"):
+            raw_cands.append((f"{p / 'LLM'}", p / "LLM"))
+    local_llm = PROJECT_ROOT / "models" / "llm"
+    raw_cands.append((f"Cartella progetto ({local_llm})", local_llm))
+
+    seen = set()
+    options: List[Dict[str, Any]] = []
+    # Metti sempre default_dir per primo
+    ordered = [(f"Predefinita ({default_dir})", default_dir)] + raw_cands
+    for label, p in ordered:
+        key = str(p).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        free_gb = _drive_free_gb(p)
+        options.append({
+            "path": str(p),
+            "label": label,
+            "free_gb": free_gb,
+            "is_default": key == str(default_dir).lower(),
+        })
+    return {
+        "default_dir": str(default_dir),
+        "candidates": options,
+    }
 
 def scan_discovered_models() -> Dict[str, Any]:
     """Scansiona tutti i dischi/cartelle per trovare pesi .safetensors (diffusione) e .gguf (LLM)."""

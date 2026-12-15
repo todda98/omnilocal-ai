@@ -409,8 +409,9 @@ LLM_GGUF_CATALOG: List[Dict[str, Any]] = [
 ]
 
 _gguf_dl_lock = threading.Lock()
+_gguf_cancel_event = threading.Event()
 _gguf_dl_state: Dict[str, Any] = {
-    "status": "idle",  # idle, downloading, done, error
+    "status": "idle",  # idle, downloading, done, error, cancelled
     "model_id": None,
     "filename": None,
     "progress_pct": 0,
@@ -419,10 +420,35 @@ _gguf_dl_state: Dict[str, Any] = {
     "message": "",
     "error": None,
     "dest_path": None,
+    "dest_dir": None,
 }
 
 
 def get_gguf_download_status() -> Dict[str, Any]:
+    return dict(_gguf_dl_state)
+
+
+def cancel_gguf_download() -> Dict[str, Any]:
+    """Interrompe il download GGUF attivo e rimuove i file .part/incompleti."""
+    _gguf_cancel_event.set()
+    if _gguf_dl_state.get("status") == "downloading":
+        _gguf_dl_state["message"] = "Annullamento in corso ed eliminazione file parziali..."
+    else:
+        dest_dir_str = _gguf_dl_state.get("dest_dir")
+        if dest_dir_str and os.path.isdir(dest_dir_str):
+            for pf in Path(dest_dir_str).glob("*.part"):
+                try:
+                    pf.unlink()
+                except Exception:
+                    pass
+        _gguf_dl_state.update({
+            "status": "cancelled",
+            "progress_pct": 0,
+            "downloaded_mb": 0.0,
+            "message": "Download annullato e file temporanei rimossi.",
+            "error": None,
+            "dest_path": None,
+        })
     return dict(_gguf_dl_state)
 
 
@@ -467,9 +493,12 @@ def download_gguf_model(
     size_gb: Optional[float] = None,
     revision: Optional[str] = None,
     extra_files: Optional[List[str]] = None,
+    dest_dir_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Scarica un modello GGUF (anche multi-shard / companion PLE / mmproj) in ./models/llm/."""
+    """Scarica un modello GGUF (anche multi-shard / companion PLE / mmproj) nella cartella scelta."""
     global _gguf_dl_state
+    from config import get_default_llm_download_dir, register_model_dir, validate_download_dir
+
     target = next((m for m in LLM_GGUF_CATALOG if m["id"] == model_id), None)
     if not target:
         if not (repo_id and filename and "/" in repo_id and filename.lower().endswith(".gguf")):
@@ -494,13 +523,21 @@ def download_gguf_model(
             "size_gb": float(size_gb or 4.5),
         }
 
+    try:
+        base_llm_dir = validate_download_dir(dest_dir_override) if dest_dir_override else get_default_llm_download_dir()
+    except ValueError as ve:
+        return {"success": False, "error": str(ve)}
+
     with _gguf_dl_lock:
         if _gguf_dl_state.get("status") == "downloading":
             return {"success": False, "error": "Un altro download GGUF è già in corso.", "state": dict(_gguf_dl_state)}
 
+        _gguf_cancel_event.clear()
         subdir = os.path.basename(str(target.get("subdir") or "").strip())
-        dest_dir = (PROJECT_ROOT / "models" / "llm" / subdir) if subdir else (PROJECT_ROOT / "models" / "llm")
+        dest_dir = (base_llm_dir / subdir) if subdir else base_llm_dir
         dest_dir.mkdir(parents=True, exist_ok=True)
+        register_model_dir(base_llm_dir)
+
         files_to_download = _expand_gguf_download_files(target)
         dest_file = dest_dir / files_to_download[0]
         revision = str(target.get("revision") or "main").strip() or "main"
@@ -515,9 +552,10 @@ def download_gguf_model(
                 "model_id": model_id,
                 "filename": files_to_download[0],
                 "progress_pct": 100,
-                "message": f"{target['name']} già presente su disco.",
+                "message": f"{target['name']} già presente in {dest_dir}.",
                 "error": None,
                 "dest_path": str(dest_file),
+                "dest_dir": str(dest_dir),
             })
             return {"success": True, "state": dict(_gguf_dl_state)}
 
@@ -529,20 +567,23 @@ def download_gguf_model(
             "progress_pct": 1,
             "downloaded_mb": 0.0,
             "total_mb": estimated_total_mb,
-            "message": f"Avvio download {target['name']} ({len(files_to_download)} file)...",
+            "message": f"Avvio download {target['name']} in {dest_dir}...",
             "error": None,
             "dest_path": None,
+            "dest_dir": str(dest_dir),
         })
 
         active_part: Optional[Path] = None
+        created_files: List[Path] = []
         try:
             headers = {"User-Agent": "OmniLocal-AI/2.0"}
             completed_bytes = 0
             primary_sha = ""
             with httpx.Client(timeout=httpx.Timeout(30.0, read=180.0), follow_redirects=True) as client:
-                # Calcola dimensione reale complessiva via HEAD quando disponibile
                 file_sizes: Dict[str, int] = {}
                 for fn in files_to_download:
+                    if _gguf_cancel_event.is_set():
+                        raise RuntimeError("__CANCELLED__")
                     fdest = dest_dir / fn
                     if fdest.is_file() and fdest.stat().st_size > 1024 * 1024:
                         sz = int(fdest.stat().st_size)
@@ -561,6 +602,8 @@ def download_gguf_model(
                 total_mb = round(total_bytes / (1024 * 1024), 1)
 
                 for idx, fn in enumerate(files_to_download, start=1):
+                    if _gguf_cancel_event.is_set():
+                        raise RuntimeError("__CANCELLED__")
                     fdest = dest_dir / fn
                     if fdest.is_file() and fdest.stat().st_size > 1024 * 1024:
                         continue
@@ -579,6 +622,8 @@ def download_gguf_model(
                         file_bytes = 0
                         with open(part_file, "wb") as f:
                             for chunk in stream.iter_bytes(chunk_size=1024 * 1024):
+                                if _gguf_cancel_event.is_set():
+                                    raise RuntimeError("__CANCELLED__")
                                 if not chunk:
                                     continue
                                 f.write(chunk)
@@ -603,6 +648,7 @@ def download_gguf_model(
                                 )
                             primary_sha = computed_hex
                         part_file.replace(fdest)
+                        created_files.append(fdest)
                         active_part = None
                         completed_bytes += file_bytes
 
@@ -611,9 +657,10 @@ def download_gguf_model(
             _gguf_dl_state.update({
                 "status": "done",
                 "progress_pct": 100,
-                "message": f"{target['name']} scaricato e pronto per la chat!",
+                "message": f"{target['name']} scaricato in {dest_dir} e pronto!",
                 "error": None,
                 "dest_path": str(dest_file),
+                "dest_dir": str(dest_dir),
             })
             return {"success": True, "state": dict(_gguf_dl_state)}
         except Exception as e:
@@ -622,6 +669,27 @@ def download_gguf_model(
                     active_part.unlink()
                 except Exception:
                     pass
+            if str(e) == "__CANCELLED__":
+                for cf in created_files:
+                    if cf.is_file():
+                        try:
+                            cf.unlink()
+                        except Exception:
+                            pass
+                if subdir and dest_dir.is_dir() and not any(dest_dir.iterdir()):
+                    try:
+                        dest_dir.rmdir()
+                    except Exception:
+                        pass
+                _gguf_dl_state.update({
+                    "status": "cancelled",
+                    "progress_pct": 0,
+                    "downloaded_mb": 0.0,
+                    "error": None,
+                    "dest_path": None,
+                    "message": "Download annullato e file temporanei eliminati.",
+                })
+                return {"success": False, "cancelled": True, "state": dict(_gguf_dl_state)}
             _gguf_dl_state.update({
                 "status": "error",
                 "error": str(e),

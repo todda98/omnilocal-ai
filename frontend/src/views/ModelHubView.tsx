@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Eye,
   Flame,
+  FolderOpen,
   HardDrive,
   Heart,
   Image as ImageIcon,
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  X,
   Zap,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -167,6 +169,14 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
+  // Cartella di destinazione download LLM (con G:\Modelli\LLM rilevata automaticamente)
+  const [downloadTargets, setDownloadTargets] = useState<Array<{ path: string; label: string; free_gb?: number | null; is_default?: boolean }>>([]);
+  const [selectedDownloadDir, setSelectedDownloadDir] = useState<string>('');
+  const [customDirMode, setCustomDirMode] = useState(false);
+  const [customDirDraft, setCustomDirDraft] = useState('');
+  const [savingDir, setSavingDir] = useState(false);
+  const [dirMsg, setDirMsg] = useState<string | null>(null);
+
   const vramTotalGb = status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32;
   const vramFreeGb = status?.gpu?.memory_free_mb ? (status.gpu.memory_free_mb / 1024).toFixed(1) : String(vramTotalGb);
   const vramWarning = gpuTelemetry?.vram_warning || status?.gpu?.vram_warning;
@@ -209,8 +219,62 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
     } catch {}
   };
 
+  const fetchDownloadTargets = async () => {
+    try {
+      const r = await fetch(getApi('/api/models/download/dirs'));
+      if (r.ok) {
+        const d = await r.json();
+        setDownloadTargets(d.candidates || []);
+        if (d.default_dir) {
+          setSelectedDownloadDir(prev => prev || d.default_dir);
+          setCustomDirDraft(prev => prev || d.default_dir);
+        }
+      }
+    } catch {}
+  };
+
+  const handleSaveDefaultDownloadDir = async (dirPath: string) => {
+    const trimmed = dirPath.trim();
+    if (!trimmed) return;
+    setSavingDir(true);
+    setDirMsg(null);
+    try {
+      const r = await fetch(getApi('/api/models/download/dirs'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dest_dir: trimmed }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setDirMsg(`⚠️ ${d.detail || 'Percorso non valido'}`);
+      } else {
+        setDownloadTargets(d.candidates || []);
+        setSelectedDownloadDir(d.default_dir || trimmed);
+        setCustomDirDraft(d.default_dir || trimmed);
+        setCustomDirMode(false);
+        setDirMsg(`✓ Cartella salvata: ${d.default_dir || trimmed}`);
+        onFetchModels();
+      }
+    } catch (e: any) {
+      setDirMsg(`⚠️ ${e?.message || e}`);
+    } finally {
+      setSavingDir(false);
+    }
+  };
+
+  const handleCancelDownload = async () => {
+    try {
+      const r = await fetch(getApi('/api/models/download/cancel'), { method: 'POST' });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.status) setGgufDownload(d.status);
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     onFetchGgufCatalog();
+    void fetchDownloadTargets();
     void fetchTrending(kind);
     void fetchHub(kind, '', sort);
   }, [kind]);
@@ -245,7 +309,10 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
       await fetch(getApi('/api/models/download'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model_id: itemId }),
+        body: JSON.stringify({
+          model_id: itemId,
+          dest_dir: selectedDownloadDir || undefined,
+        }),
       });
       pollDownloadStatus();
     } catch {
@@ -279,6 +346,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           size_gb: chosenVar?.size_gb || m.est_vram_gb,
           revision: rev,
           extra_files: extras,
+          dest_dir: selectedDownloadDir || undefined,
         }),
       });
       pollDownloadStatus();
@@ -354,6 +422,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           size_gb: v.size_gb || v.est_vram_gb || 6,
           revision: revision || 'main',
           extra_files: extras,
+          dest_dir: selectedDownloadDir || undefined,
         }),
       });
       pollDownloadStatus();
@@ -557,6 +626,63 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
               </select>
             )}
           </div>
+
+          {/* CARTELLA DESTINAZIONE DOWNLOAD (ES. G:\Modelli\LLM) */}
+          <div className="pt-2.5 border-t border-[#ECE9E2] flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-700 shrink-0">
+              <FolderOpen className="h-3.5 w-3.5 text-emerald-700" />
+              Cartella download LLM:
+            </span>
+            {!customDirMode ? (
+              <select
+                value={selectedDownloadDir}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (val === '__custom__') {
+                    setCustomDirMode(true);
+                    setCustomDirDraft(selectedDownloadDir);
+                  } else {
+                    setSelectedDownloadDir(val);
+                    setDirMsg(null);
+                  }
+                }}
+                className="flex-1 min-w-[220px] max-w-xl bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-2.5 py-1.5 text-xs font-mono text-zinc-800"
+              >
+                {downloadTargets.map(t => (
+                  <option key={t.path} value={t.path}>
+                    {t.path}{typeof t.free_gb === 'number' ? ` (${t.free_gb} GB liberi)` : ''}
+                  </option>
+                ))}
+                <option value="__custom__">✏️ Inserisci altro percorso...</option>
+              </select>
+            ) : (
+              <div className="flex-1 min-w-[220px] flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={customDirDraft}
+                  onChange={e => setCustomDirDraft(e.target.value)}
+                  placeholder="es. G:\Modelli\LLM"
+                  className="flex-1 bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-2.5 py-1.5 text-xs font-mono text-zinc-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCustomDirMode(false)}
+                  className="px-2 py-1.5 rounded-xl bg-[#F3F1EA] text-zinc-700 text-xs cursor-pointer"
+                >
+                  Annulla
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={savingDir}
+              onClick={() => void handleSaveDefaultDownloadDir(customDirMode ? customDirDraft : selectedDownloadDir)}
+              className="px-3 py-1.5 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              {savingDir ? 'Salvo...' : 'Imposta predefinita'}
+            </button>
+            {dirMsg && <span className="text-[11px] text-emerald-700 font-medium">{dirMsg}</span>}
+          </div>
         </div>
 
         {/* AVVISO VRAM OCCUPATA DA ALTRO MOTORE */}
@@ -582,18 +708,39 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
             className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
               ggufDownload.status === 'error'
                 ? 'bg-red-50/90 border-red-500/35 text-red-900'
-                : ggufDownload.status === 'done'
-                  ? 'bg-emerald-50/90 border-emerald-500/35 text-emerald-900'
-                  : 'bg-blue-50/90 border-blue-500/35 text-blue-900'
+                : ggufDownload.status === 'cancelled'
+                  ? 'bg-amber-50/90 border-amber-500/35 text-amber-900'
+                  : ggufDownload.status === 'done'
+                    ? 'bg-emerald-50/90 border-emerald-500/35 text-emerald-900'
+                    : 'bg-blue-50/90 border-blue-500/35 text-blue-900'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold flex items-center gap-1.5">
-                {ggufDownload.status === 'downloading' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {ggufDownload.status === 'done' && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />}
-                {ggufDownload.message || `Download ${ggufDownload.progress_pct}%`}
-              </span>
-              <span className="font-mono font-bold">{ggufDownload.progress_pct ?? 0}%</span>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="min-w-0">
+                <div className="font-semibold flex items-center gap-1.5">
+                  {ggufDownload.status === 'downloading' && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+                  {ggufDownload.status === 'done' && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 shrink-0" />}
+                  <span className="truncate">{ggufDownload.message || `Download ${ggufDownload.progress_pct}%`}</span>
+                </div>
+                {ggufDownload.dest_dir && (
+                  <div className="text-[10px] font-mono opacity-80 truncate mt-0.5">
+                    Destinazione: {ggufDownload.dest_dir}
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-mono font-bold">{ggufDownload.progress_pct ?? 0}%</span>
+                {ggufDownload.status === 'downloading' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelDownload()}
+                    className="px-2.5 py-1 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <X className="h-3 w-3" />
+                    Blocca ed Elimina
+                  </button>
+                )}
+              </div>
             </div>
             {ggufDownload.status === 'downloading' && (
               <div className="w-full h-2 rounded-full bg-white/80 overflow-hidden">
