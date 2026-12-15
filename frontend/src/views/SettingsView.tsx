@@ -18,7 +18,6 @@ import {
   RefreshCw,
   Search,
   Server,
-  Settings,
   Smartphone,
   Sparkles,
   Trash2,
@@ -167,6 +166,40 @@ const SETTINGS_SECTIONS: { id: string; label: string; keywords: string }[] = [
   { id: 'sec-backup', label: 'Backup e ripristino dati', keywords: 'backup restore esporta importa zip database salvataggio ripristino dati copia sicurezza' },
 ];
 
+/** Categorie pagina (tab a pillola, stile Unsloth): anchor = prima sezione del gruppo. */
+const SETTINGS_CATEGORIES: { id: string; label: string; anchor: string }[] = [
+  { id: 'tutto', label: 'Tutto', anchor: 'sec-apk' },
+  { id: 'modello', label: 'Modello', anchor: 'sec-modelli' },
+  { id: 'voce', label: 'Voce', anchor: 'sec-voce' },
+  { id: 'connessione', label: 'Connessione', anchor: 'sec-server' },
+  { id: 'agenti', label: 'Agenti', anchor: 'sec-agent' },
+  { id: 'connessioni', label: 'Connessioni esterne', anchor: 'sec-connessioni' },
+  { id: 'media', label: 'Media', anchor: 'sec-media' },
+  { id: 'sistema', label: 'Sistema', anchor: 'sec-hardware' },
+  { id: 'dati', label: 'Dati', anchor: 'sec-memoria' },
+];
+
+/** Sezione → categoria (per evidenziare la pillola giusta dalla ricerca rapida). */
+const SECTION_CATEGORY: Record<string, string> = {
+  'sec-apk': 'connessione',
+  'sec-hardware': 'sistema',
+  'sec-modelli': 'modello',
+  'sec-ibrido': 'sistema',
+  'sec-ondevice': 'modello',
+  'sec-discovery': 'media',
+  'sec-server': 'connessione',
+  'sec-llama': 'modello',
+  'sec-media': 'media',
+  'sec-mesh': 'connessione',
+  'sec-inferenza': 'modello',
+  'sec-provider': 'modello',
+  'sec-agent': 'agenti',
+  'sec-voce': 'voce',
+  'sec-memoria': 'dati',
+  'sec-connessioni': 'connessioni',
+  'sec-backup': 'dati',
+};
+
 export function SettingsView(props: SettingsViewProps) {
   const {
     getApi,
@@ -266,6 +299,13 @@ export function SettingsView(props: SettingsViewProps) {
       s => s.label.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q),
     );
   }, [settingsQuery]);
+
+  // --- categoria attiva (tab a pillola) + scorrimento alla sezione ---
+  const [settingsCategory, setSettingsCategory] = React.useState('tutto');
+  const scrollToSettingsSection = (sectionId: string, categoryId?: string) => {
+    setSettingsCategory(categoryId || SECTION_CATEGORY[sectionId] || 'tutto');
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   // --- pairing QR (mostra/scansiona) ---
   const [showPairingQr, setShowPairingQr] = React.useState(false);
@@ -393,48 +433,62 @@ export function SettingsView(props: SettingsViewProps) {
   };
 
   return (
-    <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-4xl mx-auto w-full space-y-6">
-      <div className="rounded-2xl border border-[#E2DDD4] bg-white p-6 space-y-5 shadow-lg backdrop-blur-sm">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-[#E2DDD4] pb-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-700 border border-blue-600/30">
-              <Settings className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-zinc-900 flex items-center gap-2">
-                Impostazioni & Modelli Predefiniti
+    <div className="flex-1 p-4 sm:p-8 pb-28 safe-bottom-padding overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
+      <div className="rounded-3xl border border-[#ECE9E2] bg-white p-6 space-y-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
+        <div className="space-y-4 border-b border-[#ECE9E2] pb-5">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+                Impostazioni
               </h2>
-              <p className="text-xs text-zinc-600 mt-0.5">
-                Configura i modelli predefiniti, la selezione manuale e l&apos;architettura ibrida {clientDevice.short} / {serverGpuName}.
+              <p className="text-sm text-zinc-500 mt-1">
+                Modelli predefiniti, architettura ibrida {clientDevice.short} / {serverGpuName}, connessioni e dati.
               </p>
             </div>
+            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={onDownloadApk}
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#ECE9E2] hover:bg-[#FBFAF7] active:scale-95 text-zinc-800 text-xs font-medium transition-all cursor-pointer shrink-0"
+                title="Scarica e installa l'ultimo APK direttamente dal server"
+              >
+                <Download className="h-4 w-4" />
+                <span className="hidden sm:inline">Aggiorna APK</span>
+                <span className="sm:hidden">APK</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSaveGlobalSettings(settings)}
+                disabled={savingSettings}
+                className="flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 active:scale-95 text-white text-xs font-medium transition-all disabled:opacity-50 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                <span>{savingSettings ? 'Salvataggio...' : 'Salva modifiche'}</span>
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={onDownloadApk}
-              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold shadow-md transition-all cursor-pointer shrink-0"
-              title="Scarica e installa l'ultimo APK direttamente dal server"
-            >
-              <Download className="h-4 w-4" />
-              <span className="hidden sm:inline">Aggiorna APK</span>
-              <span className="sm:hidden">APK</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSaveGlobalSettings(settings)}
-              disabled={savingSettings}
-              className="flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold shadow-md transition-all disabled:opacity-50 cursor-pointer"
-            >
-              <Check className="h-4 w-4" />
-              <span>{savingSettings ? 'Salvataggio...' : 'Salva Modifiche'}</span>
-            </button>
+          {/* Categorie (stile tab a pillola): portano alla prima sezione del gruppo */}
+          <div className="flex gap-1 p-1 rounded-full bg-[#F1EFE9] w-fit max-w-full overflow-x-auto">
+            {SETTINGS_CATEGORIES.map(cat => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => scrollToSettingsSection(cat.anchor, cat.id)}
+                className={`px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap transition-all cursor-pointer ${
+                  settingsCategory === cat.id
+                    ? 'bg-white text-zinc-900 font-medium shadow-[0_1px_3px_rgba(16,16,16,0.10)]'
+                    : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
           </div>
         </div>
 
         {/* RICERCA RAPIDA SEZIONI IMPOSTAZIONI */}
         <div className="relative">
-          <div className="flex items-center gap-2 rounded-xl border border-[#E2DDD4] bg-[#F7F5F0] px-3 py-2">
+          <div className="flex items-center gap-2 rounded-full border border-[#ECE9E2] bg-[#FBFAF7] px-4 py-2.5">
             <Search className="h-4 w-4 text-zinc-500 shrink-0" />
             <input
               value={settingsQuery}
@@ -454,7 +508,7 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
           {settingsQuery.trim() && (
-            <div className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl border border-[#E2DDD4] bg-white shadow-xl overflow-hidden">
+            <div className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl border border-[#ECE9E2] bg-white shadow-xl overflow-hidden">
               {matchedSections.length === 0 ? (
                 <div className="px-3.5 py-2.5 text-xs text-zinc-500">
                   Nessuna sezione trovata per &quot;{settingsQuery}&quot;
@@ -464,7 +518,7 @@ export function SettingsView(props: SettingsViewProps) {
                   <button
                     key={s.id}
                     type="button"
-                    onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    onClick={() => scrollToSettingsSection(s.id)}
                     className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#EFECE6] cursor-pointer border-b border-[#EFECE6] last:border-b-0"
                   >
                     {s.label}
@@ -482,10 +536,10 @@ export function SettingsView(props: SettingsViewProps) {
           const fmt = (ms: number) =>
             new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
           return (
-            <div id="sec-apk" className="rounded-xl bg-blue-50/80 border border-blue-500/30 p-3 space-y-2.5 text-xs">
+            <div id="sec-apk" className="rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] p-4 space-y-2.5 text-xs scroll-mt-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-blue-700 flex items-center gap-1.5">
-                  <Download className="h-4 w-4 text-blue-700" />
+                <span className="font-semibold text-zinc-800 flex items-center gap-1.5">
+                  <Download className="h-4 w-4 text-zinc-500" />
                   Aggiornamento app (APK Android)
                 </span>
                 <span
@@ -506,13 +560,13 @@ export function SettingsView(props: SettingsViewProps) {
                   : 'Dal browser questa pagina mostra lo stesso stato; sul telefono l\'app controlla in automatico e avvisa con un banner quando esce una versione più nuova.'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                <div className="bg-white/70 rounded-lg p-2 border border-[#E2DDD4]">
+                <div className="bg-white/70 rounded-lg p-2 border border-[#ECE9E2]">
                   <div className="text-zinc-500">Build installata in questa app</div>
                   <div className="font-semibold text-zinc-800 font-mono">
                     {APP_BUILD_TS ? fmt(APP_BUILD_TS) : 'n/d (browser)'}
                   </div>
                 </div>
-                <div className="bg-white/70 rounded-lg p-2 border border-[#E2DDD4]">
+                <div className="bg-white/70 rounded-lg p-2 border border-[#ECE9E2]">
                   <div className="text-zinc-500">APK pubblicato sul server</div>
                   <div className="font-semibold text-zinc-800 font-mono">
                     {apkInfo ? `${fmt(apkInfo.apk_mtime * 1000)} · ${(apkInfo.apk_size / 1e6).toFixed(1)} MB` : '—'}
@@ -524,7 +578,7 @@ export function SettingsView(props: SettingsViewProps) {
                   type="button"
                   onClick={() => void checkApkVersion()}
                   disabled={apkChecking}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${apkChecking ? 'animate-spin' : ''}`} />
                   <span>Controlla ora</span>
@@ -554,8 +608,8 @@ export function SettingsView(props: SettingsViewProps) {
         })()}
 
         {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
-        <div id="sec-hardware" className="rounded-2xl border border-[#E2DDD4] bg-gradient-to-br from-white via-[#F7F5F0] to-[#EFECE6] p-5 space-y-4 shadow-xl backdrop-blur-xl">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DDD4] pb-3">
+        <div id="sec-hardware" className="rounded-3xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ECE9E2] pb-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-blue-700 border border-blue-600/20 shadow-inner">
                 {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-700" /> : <Cpu className="h-5 w-5" />}
@@ -585,7 +639,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 bg-[#F7F5F0] p-1 rounded-xl border border-[#E2DDD4]">
+              <div className="flex items-center gap-1 bg-[#FBFAF7] p-1 rounded-xl border border-[#ECE9E2]">
                 <button
                   type="button"
                   onClick={() => {
@@ -726,8 +780,8 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 1: SELEZIONE MODELLI & CARICAMENTO ISTANTANEO */}
-        <div id="sec-modelli" className="space-y-4 p-5 rounded-2xl bg-white border border-[#E2DDD4] shadow-lg backdrop-blur-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DDD4] pb-3">
+        <div id="sec-modelli" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
             <div>
               <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
                 <Zap className="h-4 w-4 text-blue-700" />
@@ -743,7 +797,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {models.length === 0 ? (
-            <div className="p-4 rounded-xl border border-[#E2DDD4] bg-[#F7F5F0] text-center space-y-3">
+            <div className="p-4 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] text-center space-y-3">
               <div className="text-zinc-600 text-xs">
                 {serverOnline
                   ? 'Nessun modello LLM trovato o scansione in corso...'
@@ -782,10 +836,10 @@ export function SettingsView(props: SettingsViewProps) {
                     key={m.id}
                     className={`p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
                       isActive
-                        ? 'bg-gradient-to-br from-purple-950/30 via-white to-[#F7F5F0] border-blue-600/60 shadow-md ring-1 ring-purple-500/30'
+                        ? 'bg-gradient-to-br from-purple-950/30 via-white to-[#FBFAF7] border-blue-600/60 shadow-md ring-1 ring-purple-500/30'
                         : isFlagship
-                          ? 'bg-white border-[#E2DDD4] hover:border-[#D6D0C4]'
-                          : 'bg-[#F7F5F0] border-[#E2DDD4] hover:border-[#E2DDD4]'
+                          ? 'bg-white border-[#ECE9E2] hover:border-[#D6D0C4]'
+                          : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
                     }`}
                   >
                     <div className="space-y-2">
@@ -827,7 +881,7 @@ export function SettingsView(props: SettingsViewProps) {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-1 border-t border-[#E2DDD4]">
+                    <div className="flex items-center gap-2 pt-1 border-t border-[#ECE9E2]">
                       {isActive ? (
                         <div className="flex-1 text-center py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-1.5">
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -863,7 +917,7 @@ export function SettingsView(props: SettingsViewProps) {
                         className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
                           isDefault
                             ? 'bg-amber-500/15 border-amber-500/40 text-amber-700'
-                            : 'bg-[#EFECE6] hover:bg-[#EFECE6] border-[#E2DDD4] text-zinc-700'
+                            : 'bg-[#EFECE6] hover:bg-[#EFECE6] border-[#ECE9E2] text-zinc-700'
                         }`}
                         title="Imposta come modello predefinito per tutte le nuove chat"
                       >
@@ -876,7 +930,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           )}
 
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-2">
+          <div className="pt-3 border-t border-[#ECE9E2] space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-zinc-700 flex items-center gap-2">
                 <ImageIcon className="h-3.5 w-3.5 text-blue-700" />
@@ -896,7 +950,7 @@ export function SettingsView(props: SettingsViewProps) {
                   setMediaGuidance(found.default_guidance);
                 }
               }}
-              className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2.5 text-xs text-blue-700 font-medium focus:outline-none focus:border-blue-600 cursor-pointer"
+              className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2.5 text-xs text-blue-700 font-medium focus:outline-none focus:border-blue-600 cursor-pointer"
             >
               {imageModels.map(m => (
                 <option key={m.id} value={m.id}>
@@ -908,7 +962,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
-        <div id="sec-ibrido" className="space-y-2 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-ibrido" className="space-y-2 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
             <Smartphone className="h-4 w-4 text-blue-700" />
             Target Architettura Ibrida (Edge vs Server):
@@ -920,7 +974,7 @@ export function SettingsView(props: SettingsViewProps) {
                 setSettings({ ...settings, default_device_target: 'server' });
               }}
               className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'server' ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+                deviceTarget === 'server' ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
@@ -936,7 +990,7 @@ export function SettingsView(props: SettingsViewProps) {
                 setSettings({ ...settings, default_device_target: 'device' });
               }}
               className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'device' ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+                deviceTarget === 'device' ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
@@ -952,7 +1006,7 @@ export function SettingsView(props: SettingsViewProps) {
                 setSettings({ ...settings, default_device_target: 'hybrid' });
               }}
               className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'hybrid' ? 'bg-sky-600/10 border-sky-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+                deviceTarget === 'hybrid' ? 'bg-sky-600/10 border-sky-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
               }`}
             >
               <div className="flex items-center gap-2 mb-1">
@@ -965,8 +1019,8 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE */}
-        <div id="sec-ondevice" className="space-y-4 p-5 rounded-2xl bg-white border border-emerald-500/30 shadow-xl backdrop-blur-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DDD4] pb-3">
+        <div id="sec-ondevice" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
                 <Smartphone className="h-5 w-5" />
@@ -1014,7 +1068,7 @@ export function SettingsView(props: SettingsViewProps) {
             </span>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4] text-xs space-y-2">
+          <div className="p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] text-xs space-y-2">
             <div className="flex items-center gap-2 text-zinc-700 font-semibold">
               <span className="text-amber-700">💡</span>
               <span>Perché Edge Gallery non mostra il file nelle altre app?</span>
@@ -1027,7 +1081,7 @@ export function SettingsView(props: SettingsViewProps) {
                 href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
                 target="_blank"
                 rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#E2DDD4]"
+                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
               >
                 <Download className="h-3.5 w-3.5 text-emerald-700" />
                 <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
@@ -1036,7 +1090,7 @@ export function SettingsView(props: SettingsViewProps) {
                 href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
                 target="_blank"
                 rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#E2DDD4]"
+                className="px-2.5 py-1.5 rounded-lg bg-[#EFECE6] hover:bg-[#E5E0D6] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
               >
                 <Download className="h-3.5 w-3.5 text-blue-700" />
                 <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
@@ -1054,7 +1108,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <div
                   key={dm.id}
                   className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
-                    isSelected ? 'bg-emerald-50/80 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30' : 'bg-[#F7F5F0] border-[#E2DDD4] hover:border-[#E2DDD4]'
+                    isSelected ? 'bg-emerald-50/80 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30' : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
                   }`}
                 >
                   <div>
@@ -1071,7 +1125,7 @@ export function SettingsView(props: SettingsViewProps) {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-1 border-t border-[#E2DDD4]">
+                  <div className="flex items-center gap-2 pt-1 border-t border-[#ECE9E2]">
                     <button
                       type="button"
                       onClick={() => {
@@ -1092,7 +1146,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
-        <div id="sec-discovery" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-discovery" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
               <HardDrive className="h-4 w-4 text-indigo-700" />
@@ -1115,15 +1169,15 @@ export function SettingsView(props: SettingsViewProps) {
 
           {scannedModels && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="p-3 rounded-lg bg-white border border-[#E2DDD4]">
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
                 <div className="text-[11px] text-zinc-600">Modelli Diffusione:</div>
                 <div className="text-sm font-bold text-blue-700 mt-0.5">{scannedModels.diffusion_models?.length || 0} trovati</div>
               </div>
-              <div className="p-3 rounded-lg bg-white border border-[#E2DDD4]">
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
                 <div className="text-[11px] text-zinc-600">Modelli LLM GGUF:</div>
                 <div className="text-sm font-bold text-indigo-700 mt-0.5">{scannedModels.llm_models?.length || 0} trovati</div>
               </div>
-              <div className="p-3 rounded-lg bg-white border border-[#E2DDD4]">
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
                 <div className="text-[11px] text-zinc-600">VAE & Text Encoders:</div>
                 <div className="text-sm font-bold text-zinc-800 mt-0.5">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</div>
               </div>
@@ -1132,7 +1186,7 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD 4: CONNESSIONE SERVER */}
-        <div id="sec-server" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
+        <div id="sec-server" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
               <Server className="h-4 w-4 text-emerald-700" />
@@ -1153,7 +1207,7 @@ export function SettingsView(props: SettingsViewProps) {
               value={serverUrl}
               onChange={e => setServerUrl(e.target.value)}
               placeholder="http://127.0.0.1:8000"
-              className="flex-1 bg-white border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
+              className="flex-1 bg-white border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
             />
             <button
               type="button"
@@ -1179,7 +1233,7 @@ export function SettingsView(props: SettingsViewProps) {
               <button
                 type="button"
                 onClick={() => onAutoDetectServer(`http://${status.lan_ip}:8000`)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
               >
                 <Server className="h-3.5 w-3.5 text-zinc-600" />
                 <span>🏠 Usa LAN ({status.lan_ip})</span>
@@ -1188,7 +1242,7 @@ export function SettingsView(props: SettingsViewProps) {
             <button
               type="button"
               onClick={() => onAutoDetectServer()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5 text-amber-700" />
               <span>⚡ Auto-Detect</span>
@@ -1196,7 +1250,7 @@ export function SettingsView(props: SettingsViewProps) {
             <button
               type="button"
               onClick={() => setShowPairingQr(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
               title="Mostra un QR con indirizzo e token da scansionare con il telefono"
             >
               <QrCode className="h-3.5 w-3.5 text-blue-700" />
@@ -1205,7 +1259,7 @@ export function SettingsView(props: SettingsViewProps) {
             <button
               type="button"
               onClick={() => setShowPairingScan(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
               title="Scansiona il QR mostrato sul PC per configurare questo dispositivo"
             >
               <Camera className="h-3.5 w-3.5 text-emerald-700" />
@@ -1216,7 +1270,7 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
 
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-1.5">
+          <div className="pt-3 border-t border-[#ECE9E2] space-y-1.5">
             <label className="text-[11px] font-semibold text-zinc-700 flex items-center gap-1.5">
               <KeyRound className="h-3.5 w-3.5 text-amber-700" />
               Token API (opzionale — richiesto se il server ha un token configurato)
@@ -1228,7 +1282,7 @@ export function SettingsView(props: SettingsViewProps) {
                 onChange={e => { setApiTokenDraft(e.target.value); setApiTokenSaved(false); }}
                 placeholder="Incolla qui il token del server PC"
                 autoComplete="off"
-                className="flex-1 min-w-[150px] bg-white border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
+                className="flex-1 min-w-[150px] bg-white border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
               />
               <button
                 type="button"
@@ -1241,7 +1295,7 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={runConnectionTest}
                 disabled={connTest.state === 'testing'}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
+                className="px-3 py-2 rounded-xl bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
                 title="Verifica che il server risponda e che il token (quello sopra, o quello salvato) sia accettato"
               >
                 <Zap className="h-3.5 w-3.5 text-amber-700" />
@@ -1270,8 +1324,8 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD MOTORE LLAMA.CPP BOOTSTRAPPER */}
-        <div id="sec-llama" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
-          <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-2">
+        <div id="sec-llama" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
             <div className="flex items-center gap-2">
               <Cpu className="h-4 w-4 text-emerald-700" />
               <span className="text-xs font-semibold text-zinc-800">Motore Inferenza Locale (llama.cpp)</span>
@@ -1313,7 +1367,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {ggufCatalog.length > 0 && (
-            <div className="pt-2 border-t border-[#E2DDD4] space-y-2">
+            <div className="pt-2 border-t border-[#ECE9E2] space-y-2">
               <div className="flex items-center justify-between text-[11px] text-zinc-700 font-medium">
                 <span>Modelli Chat GGUF (Download automatico):</span>
                 <button type="button" onClick={onFetchGgufCatalog} className="text-[10px] text-emerald-700 hover:underline">
@@ -1327,7 +1381,7 @@ export function SettingsView(props: SettingsViewProps) {
               )}
               <div className="space-y-1.5">
                 {ggufCatalog.map(item => (
-                  <div key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-[#E2DDD4] text-[11px]">
+                  <div key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-[#ECE9E2] text-[11px]">
                     <div className="min-w-0">
                       <div className="font-medium text-zinc-800 truncate">{item.name}</div>
                       <div className="text-[10px] text-zinc-500">{item.badge} • {item.size_gb} GB</div>
@@ -1374,7 +1428,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           )}
 
-          <div className="pt-2 border-t border-[#E2DDD4]">
+          <div className="pt-2 border-t border-[#ECE9E2]">
             <ModelDiscoverBar
               kind="llm"
               getApi={getApi}
@@ -1387,7 +1441,7 @@ export function SettingsView(props: SettingsViewProps) {
             />
           </div>
 
-          <div className="pt-2 border-t border-[#E2DDD4] space-y-1 text-[11px] text-zinc-600">
+          <div className="pt-2 border-t border-[#ECE9E2] space-y-1 text-[11px] text-zinc-600">
             <div>
               📱 Dispositivo rilevato: <strong className="text-zinc-800">{clientDevice.name}</strong> ({clientDevice.ramGb} GB RAM •{' '}
               {clientDevice.webgpuSupported ? 'WebGPU attivo' : 'WebGPU richiede HTTPS'})
@@ -1401,8 +1455,8 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
-        <div id="sec-media" className="space-y-3 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
-          <div className="flex items-center justify-between border-b border-[#E2DDD4] pb-2">
+        <div id="sec-media" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
             <div className="flex items-center gap-2">
               <ImageIcon className="h-4 w-4 text-blue-700" />
               <span className="text-xs font-semibold text-zinc-800">Motore Immagini Standalone (PyTorch CUDA + Diffusers)</span>
@@ -1445,13 +1499,13 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
 
         {/* CARD COMMUNITY GPU MESH */}
-        <div id="sec-mesh">
+        <div id="sec-mesh" className="scroll-mt-6">
           <MeshPanel getApi={getApi} />
         </div>
 
         {/* CARD 5: PARAMETRI DI INFERENZA, PROVIDER, VOCE & MEMORIA */}
-        <div id="sec-inferenza" className="space-y-4 p-4 rounded-xl bg-[#F7F5F0] border border-[#E2DDD4]">
-          <div className="flex justify-between items-center text-xs font-semibold text-zinc-800 border-b border-[#E2DDD4] pb-2">
+        <div id="sec-inferenza" className="space-y-4 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex justify-between items-center text-xs font-semibold text-zinc-800 border-b border-[#ECE9E2] pb-2">
             <span>Parametri di Inferenza & Creatività</span>
             <span className="text-blue-700 font-mono">T° {settings.temperature}</span>
           </div>
@@ -1473,7 +1527,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
 
-          <div className="space-y-1.5 pt-2 border-t border-[#E2DDD4]">
+          <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
             <label className="text-xs font-medium text-zinc-700 flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-blue-700" />
               Processo di Pensiero (Thinking Effort)
@@ -1487,7 +1541,7 @@ export function SettingsView(props: SettingsViewProps) {
                   className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                     settings.reasoning_effort === effort
                       ? 'bg-blue-600/10 text-blue-700 border-blue-600'
-                      : 'bg-white border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+                      : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
                   }`}
                 >
                   {effort === 'off' && 'Spento'}
@@ -1499,7 +1553,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
 
-          <div className="space-y-1.5 pt-2 border-t border-[#E2DDD4]">
+          <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
             <label className="text-xs font-semibold text-zinc-800 flex items-center justify-between">
               <span>Finestra di Contesto (Context Window)</span>
               <span className="font-mono text-blue-700">{Math.round((settings.context_window || 51200) / 1024)}K token</span>
@@ -1507,7 +1561,7 @@ export function SettingsView(props: SettingsViewProps) {
             <select
               value={settings.context_window || 51200}
               onChange={e => setSettings({ ...settings, context_window: parseInt(e.target.value) })}
-              className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-blue-400"
+              className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-blue-400"
             >
               <option value={16384}>16.384 token (~16K)</option>
               <option value={32768}>32.768 token (~32K)</option>
@@ -1518,7 +1572,7 @@ export function SettingsView(props: SettingsViewProps) {
             </select>
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-[#E2DDD4]">
+          <div className="flex items-center justify-between pt-2 border-t border-[#ECE9E2]">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Globe className="h-4 w-4 text-blue-700" />
@@ -1546,7 +1600,7 @@ export function SettingsView(props: SettingsViewProps) {
           />
 
           {/* MOTORE LLM, GPU A RIPOSO & PROVIDER API */}
-          <div id="sec-provider" className="pt-3 border-t border-[#E2DDD4] space-y-3">
+          <div id="sec-provider" className="pt-4 border-t border-[#ECE9E2] space-y-3 scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Server className="h-4 w-4 text-sky-700" />
@@ -1561,7 +1615,7 @@ export function SettingsView(props: SettingsViewProps) {
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl p-3">
+            <div className="flex items-center justify-between gap-3 bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3">
               <div className="space-y-0.5">
                 <div className="text-xs font-medium text-zinc-800">Pre-carica modello in GPU all&apos;avvio</div>
                 <p className="text-[11px] text-zinc-600">
@@ -1593,7 +1647,7 @@ export function SettingsView(props: SettingsViewProps) {
                     setProviderTestMsg(null);
                   }}
                   className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    (settings.llm_provider || 'local') === tab.id ? 'bg-sky-500/15 border-sky-500/50 text-sky-700' : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-800'
+                    (settings.llm_provider || 'local') === tab.id ? 'bg-sky-500/15 border-sky-500/50 text-sky-700' : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
                   }`}
                 >
                   <div className="text-xs font-semibold">{tab.label}</div>
@@ -1603,7 +1657,7 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
 
             {(settings.llm_provider || 'local') === 'local' && (
-              <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap">
+              <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-xs text-zinc-700">
                   Stato GPU attuale: <strong className="text-zinc-900">{status?.active_model || 'Nessun modello carico'}</strong>
                 </div>
@@ -1618,7 +1672,7 @@ export function SettingsView(props: SettingsViewProps) {
             )}
 
             {settings.llm_provider === 'strata' && (
-              <div className="bg-[#F7F5F0] border border-emerald-500/25 rounded-xl p-3 space-y-2.5">
+              <div className="bg-[#FBFAF7] border border-emerald-500/25 rounded-xl p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-emerald-700">Istanze Strata rilevate automaticamente</span>
                   <button
@@ -1658,14 +1712,14 @@ export function SettingsView(props: SettingsViewProps) {
                     value={settings.strata_url || ''}
                     onChange={e => setSettings({ ...settings, strata_url: e.target.value })}
                     placeholder="URL Strata (vuoto = auto http://127.0.0.1:18500)"
-                    className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
                   />
                   <input
                     type="text"
                     value={settings.strata_model || ''}
                     onChange={e => setSettings({ ...settings, strata_model: e.target.value })}
                     placeholder="Modello Strata (es. qwen4-35b-a3b-balanced)"
-                    className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
                   />
                 </div>
                 <div className="flex gap-2 flex-wrap">
@@ -1689,7 +1743,7 @@ export function SettingsView(props: SettingsViewProps) {
             )}
 
             {settings.llm_provider === 'api' && (
-              <div className="bg-[#F7F5F0] border border-sky-500/25 rounded-xl p-3 space-y-2.5">
+              <div className="bg-[#FBFAF7] border border-sky-500/25 rounded-xl p-3 space-y-2.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
                     value={settings.api_provider_preset || 'openrouter'}
@@ -1703,7 +1757,7 @@ export function SettingsView(props: SettingsViewProps) {
                         api_model: prev.api_model || found?.sample_model || '',
                       }));
                     }}
-                    className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
                   >
                     {providerPresets.map(p => (
                       <option key={p.id} value={p.id}>{p.name}</option>
@@ -1714,7 +1768,7 @@ export function SettingsView(props: SettingsViewProps) {
                     value={settings.api_base_url || ''}
                     onChange={e => setSettings({ ...settings, api_base_url: e.target.value })}
                     placeholder="Base URL (es. https://openrouter.ai/api/v1)"
-                    className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
                   />
                 </div>
 
@@ -1725,7 +1779,7 @@ export function SettingsView(props: SettingsViewProps) {
                       value={apiKeyDraft}
                       onChange={e => setApiKeyDraft(e.target.value)}
                       placeholder={settings.has_api_key === 'true' ? `Chiave salvata (${settings.api_key_masked || '••••'}) — digita per cambiare` : 'API Key (sk-or-v1-...)'}
-                      className="flex-1 bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
+                      className="flex-1 bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
                     />
                     <button
                       type="button"
@@ -1740,7 +1794,7 @@ export function SettingsView(props: SettingsViewProps) {
                     value={settings.api_model || ''}
                     onChange={e => setSettings({ ...settings, api_model: e.target.value })}
                     placeholder="ID Modello (es. qwen/qwen3-235b-a22b)"
-                    className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
                   />
                 </div>
 
@@ -1778,12 +1832,12 @@ export function SettingsView(props: SettingsViewProps) {
             )}
 
             {providerTestMsg && (
-              <div className="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#E2DDD4] text-zinc-800">{providerTestMsg}</div>
+              <div className="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#ECE9E2] text-zinc-800">{providerTestMsg}</div>
             )}
           </div>
 
           {/* AGENT LOOP SUPERVISIONATO (CORD.MD: WORKER + SUPERVISORE) */}
-          <div id="sec-agent" className="pt-3 border-t border-[#E2DDD4] space-y-2.5">
+          <div id="sec-agent" className="pt-4 border-t border-[#ECE9E2] space-y-2.5 scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <RefreshCw className="h-4 w-4 text-blue-700" />
@@ -1803,7 +1857,7 @@ export function SettingsView(props: SettingsViewProps) {
                 className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                   (settings.loop_supervisor_mode || 'openrouter') === 'openrouter'
                     ? 'bg-blue-600/10 border-blue-600/40 text-blue-900'
-                    : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 <div className="text-xs font-semibold">Opzione 1 · Supervisore OpenRouter / API</div>
@@ -1817,7 +1871,7 @@ export function SettingsView(props: SettingsViewProps) {
                 className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                   settings.loop_supervisor_mode === 'inbox'
                     ? 'bg-emerald-600/10 border-emerald-600/40 text-emerald-900'
-                    : 'bg-[#F7F5F0] border-[#E2DDD4] text-zinc-600 hover:text-zinc-900'
+                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 <div className="text-xs font-semibold">Opzione 2 · Supervisore Antigravity / Codex (Cord.md)</div>
@@ -1830,7 +1884,7 @@ export function SettingsView(props: SettingsViewProps) {
               <select
                 value={settings.loop_worker_provider || 'auto'}
                 onChange={e => onQuickToggleSetting({ loop_worker_provider: e.target.value as any })}
-                className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
               >
                 <option value="auto">Worker: Auto (Strata Qwen4 → GPU Locale)</option>
                 <option value="strata">Worker: Solo Strata (127.0.0.1:18500)</option>
@@ -1839,7 +1893,7 @@ export function SettingsView(props: SettingsViewProps) {
               <select
                 value={settings.loop_max_corrections || 2}
                 onChange={e => onQuickToggleSetting({ loop_max_corrections: parseInt(e.target.value) })}
-                className="bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
               >
                 <option value={1}>Escalation Cord.md: max 1 correzione</option>
                 <option value={2}>Escalation Cord.md: max 2 correzioni (Standard)</option>
@@ -1849,7 +1903,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {/* LINGUA & VOCE AI MULTILINGUA */}
-          <div id="sec-voce" className="pt-3 border-t border-[#E2DDD4] space-y-2.5">
+          <div id="sec-voce" className="pt-4 border-t border-[#ECE9E2] space-y-2.5 scroll-mt-6">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Volume2 className="h-4 w-4 text-blue-700" />
@@ -1904,7 +1958,7 @@ export function SettingsView(props: SettingsViewProps) {
                     ...(nextOmniSpk ? { omni_speaker: nextOmniSpk } : {}),
                   });
                 }}
-                className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
+                className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
               >
                 {availableLanguages.map(l => (
                   <option key={l.code} value={l.code}>
@@ -1919,7 +1973,7 @@ export function SettingsView(props: SettingsViewProps) {
                   onQuickToggleSetting({ tts_voice: vid });
                   fetch(getApi(`/api/voice/warmup?voice=${encodeURIComponent(vid)}`), { method: 'POST' }).catch(() => {});
                 }}
-                className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
+                className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
               >
                 {availableVoices
                   .filter(v => !v.lang || v.lang === 'all' || v.lang === (settings.voice_language || 'it'))
@@ -1933,7 +1987,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {/* SMART ROUTER + PERSONA (Fase 5) */}
-          <div className="pt-3 border-t border-[#E2DDD4] space-y-3">
+          <div className="pt-3 border-t border-[#ECE9E2] space-y-3">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
@@ -1966,7 +2020,7 @@ export function SettingsView(props: SettingsViewProps) {
               <select
                 value={settings.persona || 'default'}
                 onChange={e => onQuickToggleSetting({ persona: e.target.value })}
-                className="w-full bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
+                className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-purple-400"
               >
                 {(status?.personas && status.personas.length > 0
                   ? status.personas
@@ -1994,7 +2048,7 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
 
           {/* MEMORIA PERSISTENTE GLOBALE */}
-          <div id="sec-memoria" className="pt-3 border-t border-[#E2DDD4] space-y-3">
+          <div id="sec-memoria" className="pt-4 border-t border-[#ECE9E2] space-y-3 scroll-mt-6">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
@@ -2016,7 +2070,7 @@ export function SettingsView(props: SettingsViewProps) {
               </button>
             </div>
 
-            <div className="bg-[#F7F5F0] border border-[#E2DDD4] rounded-xl p-3 space-y-2.5">
+            <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[11px] font-medium text-zinc-700">
@@ -2069,7 +2123,7 @@ export function SettingsView(props: SettingsViewProps) {
                     }
                   }}
                   placeholder="Aggiungi un ricordo permanente (es. Mi chiamo Matteo, usa porte alte...)"
-                  className="flex-1 bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-purple-400"
+                  className="flex-1 bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-purple-400"
                 />
                 <button
                   type="button"
@@ -2090,7 +2144,7 @@ export function SettingsView(props: SettingsViewProps) {
                     value={memoryFilter}
                     onChange={e => setMemoryFilter(e.target.value)}
                     placeholder="Filtra ricordi..."
-                    className="w-full bg-white border border-[#E2DDD4] rounded-lg pl-8 pr-2.5 py-1 text-[11px] text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-purple-400"
+                    className="w-full bg-white border border-[#ECE9E2] rounded-lg pl-8 pr-2.5 py-1 text-[11px] text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-purple-400"
                   />
                 </div>
               )}
@@ -2099,7 +2153,7 @@ export function SettingsView(props: SettingsViewProps) {
                 {memories
                   .filter(m => !memoryFilter.trim() || m.content.toLowerCase().includes(memoryFilter.toLowerCase()) || (m.project_name || '').toLowerCase().includes(memoryFilter.toLowerCase()))
                   .map(m => (
-                    <div key={m.id} className="flex items-start justify-between gap-2 bg-white border border-[#E2DDD4] rounded-lg px-2.5 py-1.5">
+                    <div key={m.id} className="flex items-start justify-between gap-2 bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5">
                       <div className="space-y-0.5 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-600/10 text-blue-700 font-medium">{m.category}</span>
@@ -2126,7 +2180,7 @@ export function SettingsView(props: SettingsViewProps) {
         <ConnectionsSection getApi={getApi} />
 
         {/* BACKUP E RIPRISTINO DATI */}
-        <div id="sec-backup" className="pt-3 border-t border-[#E2DDD4] space-y-3">
+        <div id="sec-backup" className="pt-4 border-t border-[#ECE9E2] space-y-3 scroll-mt-6">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
               <DatabaseBackup className="h-4 w-4 text-blue-700" />
@@ -2151,7 +2205,7 @@ export function SettingsView(props: SettingsViewProps) {
               type="button"
               onClick={() => backupFileInputRef.current?.click()}
               disabled={backupBusy !== 'idle'}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#E2DDD4] text-zinc-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#EFECE6] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40"
             >
               <Upload className="h-3.5 w-3.5 text-emerald-700" />
               <span>{backupBusy === 'restoring' ? 'Ripristino...' : 'Ripristina da backup'}</span>
