@@ -17,6 +17,32 @@ _SMALLTALK_RE = re.compile(
     r'^[\s,\.!\?]*(ciao|salve|buongiorno|buonasera|ehi|hello|hi|hey|come stai|come va|tutto bene|chi sei|cosa puoi fare|cosa sai fare|grazie|prego|ok|perfetto|bene|d[\'’]accordo|e tu|tu come stai|piacere)([\s,\.!\?]+(ciao|salve|buongiorno|buonasera|come stai|come va|tutto bene|chi sei|grazie|e tu|piacere))*[\s,\.!\?]*$'
 )
 
+_META_FOLLOWUP_RE = re.compile(
+    r'^\s*('
+    r'(?:e\s+)?(?:quindi|allora|e\s+poi|ebbene|novit[aà]|vai\s+avanti|continua|approfondisci|rispondi|spiega\s+meglio|dimmi\s+di\s+pi[uù]|fammi\s+sapere|controlla|verifica|cerca(?:\s+(?:online|sul\s+web|su\s+internet))?)'
+    r'|(?:ma\s+|s[iì]\s+|no\s+)?(?:che\s+)?(?:tu\s+)?(?:hai|avresti|c[\'’][eè])\s+(?:il\s+)?(?:accesso\s+(?:a|ad)\s+internet|web(?:\s+attivo)?|internet)'
+    r'|(?:il\s+web\s+[eè]\s+attivo|usa\s+(?:il\s+)?(?:web|internet)|puoi\s+cercare\s+(?:online|su\s+internet|sul\s+web)|come\s+vedi\s+il\s+web\s+[eè]\s+attivo)'
+    r')[\s\?\!\.,]*$',
+    re.IGNORECASE,
+)
+
+
+def is_meta_followup_or_web_challenge(user_message: str) -> bool:
+    """True per follow-up puri ('quindi?', 'allora?') o obiezioni sull'accesso internet ('si che hai accesso ad internet')."""
+    text = (user_message or "").strip()
+    if not text:
+        return False
+    if _META_FOLLOWUP_RE.match(text):
+        return True
+    lower = text.lower()
+    if re.search(
+        r'\b(?:si|s[iì])\s+che\s+hai\s+(?:accesso\s+(?:a|ad)\s+)?internet\b|'
+        r'\b(?:ma|e)\s+(?:hai|non hai)\s+accesso\s+(?:a|ad)\s+internet\b',
+        lower,
+    ) and len(lower) <= 80:
+        return True
+    return False
+
 
 def should_search_web(user_message: str) -> bool:
     """Classificatore di intento: determina se il messaggio richiede una ricerca web."""
@@ -173,11 +199,14 @@ def _extract_topic_from_history(history: List[Dict[str, str]]) -> str:
             if not q.lower().startswith(("http", "web")):
                 return q.strip()
 
-    # 2. Cerca l'ultimo messaggio utente significativo (non saluto / troppo corto)
-    for msg in reversed(history[-6:]):
+    # 2. Cerca l'ultimo messaggio utente significativo (non saluto / troppo corto / meta follow-up)
+    for msg in reversed(history[-8:]):
         if msg.get("role") == "user":
-            prev = clean_search_query(msg.get("content") or "")
-            if len(prev) >= 3 and not _GREETING_RE.match(prev.lower()):
+            raw_prev = (msg.get("content") or "").strip()
+            if is_meta_followup_or_web_challenge(raw_prev):
+                continue
+            prev = clean_search_query(raw_prev)
+            if len(prev) >= 3 and not _GREETING_RE.match(prev.lower()) and not is_meta_followup_or_web_challenge(prev):
                 return prev[:100]
 
     return ""
@@ -187,6 +216,11 @@ def build_contextual_search_query(user_message: str, history: List[Dict[str, str
     """Costruisce la query di ricerca includendo il soggetto della conversazione se il messaggio è un follow-up."""
     base_query = clean_search_query(user_message)
     text_lower = user_message.lower()
+
+    if is_meta_followup_or_web_challenge(user_message) and history:
+        topic = _extract_topic_from_history(history)
+        if topic:
+            return topic[:140]
 
     has_self_contained_subject = bool(
         re.search(r'\b(mia|mio|miei|mie|nostr[oaie]|questo progetto|questo file|mia rete|mio pc)\b', text_lower)

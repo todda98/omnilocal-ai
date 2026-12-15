@@ -46,6 +46,7 @@ from llama_manager import llama_manager
 from search import (
     build_contextual_search_query,
     clean_search_query,
+    is_meta_followup_or_web_challenge,
     search_web,
     should_search_web,
 )
@@ -671,6 +672,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             web_search_enabled=web_search_enabled,
             has_project=bool(proj_id),
         )
+        is_meta_web_followup = is_meta_followup_or_web_challenge(effective_prompt)
         if (
             intent_mode == "chat_direct"
             and agent_enabled
@@ -679,6 +681,15 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             and not pc_agent.is_external_web_query(effective_prompt)
         ):
             intent_mode = "pc_agent"
+        elif (
+            intent_mode == "chat_direct"
+            and web_search_enabled
+            and is_meta_web_followup
+            and history_to_include
+        ):
+            prior_topic = build_contextual_search_query(effective_prompt, history_to_include)
+            if prior_topic and not is_meta_followup_or_web_challenge(prior_topic):
+                intent_mode = "web_live"
 
         if slash_meta and slash_meta.get("command") == "research":
             is_web_focus = True
@@ -704,10 +715,14 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
         web_context = ""
         if (intent_mode == "web_live" or (not run_with_tools and web_search_enabled and should_search_web(effective_prompt))):
-            search_query = build_contextual_search_query(effective_prompt, history_to_include) if not is_web_focus else clean_search_query(effective_prompt)
-            if is_web_focus and not re.search(r"\b202[0-9]\b", search_query):
+            search_query = build_contextual_search_query(effective_prompt, history_to_include) if not is_web_focus else (
+                build_contextual_search_query(effective_prompt, history_to_include)
+                if is_meta_web_followup
+                else clean_search_query(effective_prompt)
+            )
+            if is_web_focus and search_query and not is_meta_followup_or_web_challenge(search_query) and not re.search(r"\b202[0-9]\b", search_query):
                 search_query = f"{search_query} {now_dt.strftime('%B %Y')}"
-            if len(search_query.strip()) > 2 and not search_query.strip().isdigit():
+            if len(search_query.strip()) > 2 and not search_query.strip().isdigit() and not is_meta_followup_or_web_challenge(search_query):
                 yield f"data: {json.dumps({'type': 'status', 'message': f'Ricerca live Google News + Web ({now_dt.year}): {search_query}'})}\n\n"
                 snippets = await asyncio.to_thread(search_web, search_query, 6)
                 if snippets:
@@ -770,6 +785,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 "Stai parlando ad alta voce in una conversazione vocale diretta come Gemini Live. "
                 f"Rispondi SEMPRE in {vlang['native']} ({vlang['name']}) naturale, chiaro, conversazionale e diretto (2-5 frasi ben strutturate), "
                 "evitando tabelle markdown, elenchi eccessivi o caratteri speciali inutili per la sintesi vocale."
+            )
+        if web_search_enabled:
+            final_system_prompt += (
+                "\n\n[ACCESSO INTERNET & RICERCA WEB ATTIVO]: "
+                "La ricerca web in tempo reale è ATTIVA in questa sessione: puoi rispondere su notizie, prezzi ed eventi aggiornati "
+                "usando i risultati web eventualmente allegati al messaggio o i tool `web_search` / `fetch_url` se attivi. "
+                "NON rispondere MAI di non avere accesso a internet."
             )
         if run_with_tools:
             final_system_prompt += pc_agent.build_agent_system_addition(
@@ -1154,28 +1176,44 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 # Il messaggio finale (done.content + cronologia) conterrà SOLO la
                 # risposta corretta, senza il "non ho accesso".
                 if web_search_enabled and direct_answer and _admits_no_answer(direct_answer):
-                    yield f"data: {json.dumps({'type': 'status', 'message': '🔎 Risposta non certa: cerco su internet...'})}\n\n"
-                    retry_context = ""
-                    try:
-                        retry_context = await asyncio.to_thread(search_web, effective_prompt, 6) or ""
-                    except Exception:
-                        retry_context = ""
-                    if retry_context:
+                    retry_query = build_contextual_search_query(effective_prompt, history_to_include)
+                    if is_meta_followup_or_web_challenge(retry_query):
                         retry_messages = list(llm_messages) + [
                             {"role": "assistant", "content": direct_answer},
                             {"role": "user", "content": (
-                                f"[RISULTATI RICERCA WEB AGGIORNATI ({today_label})]:\n{retry_context}\n\n"
-                                f"Rispondi di nuovo a questa domanda: '{effective_prompt}'. "
-                                "Usa i risultati di ricerca sopra se rilevanti. Rispondi in italiano, "
-                                "in modo diretto e completo, senza menzionare una risposta precedente."
+                                "Nota di sistema: l'accesso a internet (ricerca web live) è ATTIVO in OmniLocal. "
+                                f"Rispondi nuovamente a '{effective_prompt}' in italiano senza dire che non hai accesso a internet: "
+                                "conferma che la ricerca web è attiva o chiedi quale argomento aggiornato vuoi cercare."
                             )},
                         ]
                         corrected_text = await _stream_followup_completion(retry_messages)
                         if corrected_text:
-                            # La risposta salvata conterrà solo la versione corretta.
                             collected_content.clear()
                             collected_content.append(corrected_text)
                             yield f"data: {json.dumps({'type': 'content', 'delta': corrected_text})}\n\n"
+                    else:
+                        yield f"data: {json.dumps({'type': 'status', 'message': f'🔎 Risposta non certa: cerco su internet ({retry_query})...'})}\n\n"
+                        retry_context = ""
+                        try:
+                            retry_context = await asyncio.to_thread(search_web, retry_query, 6) or ""
+                        except Exception:
+                            retry_context = ""
+                        if retry_context:
+                            retry_messages = list(llm_messages) + [
+                                {"role": "assistant", "content": direct_answer},
+                                {"role": "user", "content": (
+                                    f"[RISULTATI RICERCA WEB AGGIORNATI ({today_label})]:\n{retry_context}\n\n"
+                                    f"Rispondi di nuovo considerando la richiesta '{effective_prompt}' e il tema '{retry_query}'. "
+                                    "Usa i risultati di ricerca sopra se rilevanti. Rispondi in italiano, "
+                                    "in modo diretto e completo, senza menzionare una risposta precedente."
+                                )},
+                            ]
+                            corrected_text = await _stream_followup_completion(retry_messages)
+                            if corrected_text:
+                                # La risposta salvata conterrà solo la versione corretta.
+                                collected_content.clear()
+                                collected_content.append(corrected_text)
+                                yield f"data: {json.dumps({'type': 'content', 'delta': corrected_text})}\n\n"
 
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"

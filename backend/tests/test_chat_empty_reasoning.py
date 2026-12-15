@@ -187,3 +187,76 @@ def test_status_exposes_engine_loading_and_message_during_load(client, monkeypat
     assert data["engine_loading"] is True
     assert data["engine_online"] is False
     assert "LFM2.5" in data["active_model"]
+
+
+def test_admits_no_answer_does_not_search_literal_web_challenge(client, auth, monkeypatch):
+    import routers.chat as chat_router
+    from llama_manager import llama_manager
+
+    monkeypatch.setattr(llama_manager, "check_health", lambda: True)
+    monkeypatch.setattr(chat_router, "ensure_llama_server", lambda: True)
+    monkeypatch.setattr(
+        chat_router.llm_providers,
+        "resolve_active_llm_target",
+        lambda settings, lm, requested_model=None: {
+            "provider": "local",
+            "model_id": "LFM2.5-24B",
+            "v1_url": "http://127.0.0.1:8080/v1",
+            "headers": {"Content-Type": "application/json"},
+            "is_local_llama": True,
+            "configured": True,
+            "supports_vision": False,
+        },
+    )
+
+    searched_queries = []
+    monkeypatch.setattr(
+        chat_router,
+        "search_web",
+        lambda q, max_results=6: searched_queries.append(q) or "",
+    )
+
+    calls = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def stream(self, method, url, json=None, headers=None):
+            calls.append(json or {})
+            if len(calls) == 1:
+                return _FakeSSEResponse(_make_sse_lines("No, non ho accesso a internet."))
+            return _FakeSSEResponse(_make_sse_lines("Sì, il web live è attivo: dimmi cosa cercare."))
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
+    r = client.post("/api/conversations", json={"title": "pytest-web-challenge"}, headers=auth)
+    assert r.status_code == 200
+    conv_id = r.json()["id"]
+    try:
+        resp = client.post(
+            f"/api/conversations/{conv_id}/chat",
+            json={
+                "message": "si che hai accesso ad internet",
+                "agent_mode": False,
+                "web_search": True,
+                "reasoning_effort": "low",
+            },
+            headers=auth,
+        )
+        assert resp.status_code == 200
+        assert searched_queries == []
+        done_lines = [l[6:] for l in resp.text.splitlines() if l.startswith("data: ") and '"type": "done"' in l]
+        assert done_lines
+        done_ev = json.loads(done_lines[-1])
+        assert "Sì, il web live è attivo" in done_ev["content"]
+        system_msg = calls[0]["messages"][0]["content"]
+        assert "ACCESSO INTERNET" in system_msg
+    finally:
+        client.delete(f"/api/conversations/{conv_id}", headers=auth)

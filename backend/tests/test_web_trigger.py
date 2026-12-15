@@ -1,6 +1,11 @@
 """Trigger ricerca web: attualita' colloquiale e richieste esplicite."""
 from pc_agent_intent import classify_intent
-from search import clean_search_query, should_search_web
+from search import (
+    build_contextual_search_query,
+    clean_search_query,
+    is_meta_followup_or_web_challenge,
+    should_search_web,
+)
 
 
 def test_cosa_sta_succedendo_triggera_ricerca():
@@ -23,3 +28,18 @@ def test_niente_ricerca_per_chiaccchere_e_locale():
 
 def test_alias_carabinieri_nella_query_pulita():
     assert "due carabinieri" in clean_search_query("cerca il teorema dei 3 carabinieri")
+
+
+def test_meta_followup_and_web_challenge_resolve_prior_topic():
+    assert is_meta_followup_or_web_challenge("quindi?") is True
+    assert is_meta_followup_or_web_challenge("si che hai accesso ad internet") is True
+    assert is_meta_followup_or_web_challenge("come vedi il web è attivo") is True
+
+    history = [
+        {"role": "user", "content": "riassunto della giornata di oggi sui mercati finanziari"},
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": "quindi?"},
+    ]
+    resolved = build_contextual_search_query("si che hai accesso ad internet", history)
+    assert "mercati finanziari" in resolved.lower()
+    assert "accesso" not in resolved.lower()
