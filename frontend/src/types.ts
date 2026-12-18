@@ -295,6 +295,7 @@ export interface GlobalSettings {
   api_model?: string;
   strata_url?: string;
   strata_api_key?: string;
+  has_strata_api_key?: string;
   strata_model?: string;
   has_api_key?: string;
   api_key_masked?: string;

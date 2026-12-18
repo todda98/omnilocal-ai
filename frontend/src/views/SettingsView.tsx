@@ -273,6 +273,7 @@ export function SettingsView(props: SettingsViewProps) {
 
   const [apiTokenDraft, setApiTokenDraft] = React.useState(getApiToken());
   const [apiTokenSaved, setApiTokenSaved] = React.useState(false);
+  const [showLocalServerKey, setShowLocalServerKey] = React.useState(false);
   // Pannello provider visualizzato: cambiarlo NON cambia il provider attivo (serve solo a configurare le API in parallelo).
   const [providerPanel, setProviderPanel] = React.useState<'local' | 'strata' | 'api'>(() => ((settings.llm_provider as any) || 'local'));
   React.useEffect(() => {
@@ -641,7 +642,7 @@ export function SettingsView(props: SettingsViewProps) {
                   type="button"
                   onClick={onDiscardUnsavedSettings}
                   disabled={savingSettings}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-50 text-amber-900 text-xs font-medium cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-amber-950/60 border border-amber-300 dark:border-amber-500/50 hover:bg-amber-50 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   <X className="h-3.5 w-3.5" /> Annulla
                 </button>
@@ -1563,7 +1564,7 @@ export function SettingsView(props: SettingsViewProps) {
               <button
                 type="button"
                 onClick={onUnloadGpuAll}
-                className="text-[11px] px-2.5 py-1 rounded-lg bg-red-50/80 hover:bg-red-50/80 text-red-700 border border-red-500/20 cursor-pointer"
+                className="text-[11px] px-2.5 py-1 rounded-lg bg-red-50/80 dark:bg-red-950/60 hover:bg-red-100/80 dark:hover:bg-red-900/60 text-red-700 dark:text-red-200 border border-red-500/20 dark:border-red-500/40 cursor-pointer"
               >
                 Scarica tutta la VRAM ora
               </button>
@@ -1573,7 +1574,7 @@ export function SettingsView(props: SettingsViewProps) {
               <div className="space-y-0.5">
                 <div className="text-xs font-medium text-zinc-800">Pre-carica modello in GPU all&apos;avvio</div>
                 <p className="text-[11px] text-zinc-600">
-                  Consigliato <strong>Spento</strong>: all&apos;avvio OmniLocal lascia la GPU a riposo (`0 MB`) e carichi/usi solo ciò che decidi tu.
+                  Consigliato <strong>Spento</strong>: all&apos;avvio OmniLocal lascia la GPU a riposo (<code className="font-mono">0 MB</code>) e carichi/usi solo ciò che decidi tu.
                 </p>
               </div>
               <button
@@ -1740,17 +1741,56 @@ export function SettingsView(props: SettingsViewProps) {
                     type="text"
                     value={settings.strata_url || ''}
                     onChange={e => setSettings({ ...settings, strata_url: e.target.value })}
-                    placeholder="URL Server Locale (es. http://127.0.0.1:18500)"
-                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                    placeholder="URL Server Locale (es. http://127.0.0.1:18500/v1)"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
                   />
                   <input
                     type="text"
                     value={settings.strata_model || ''}
                     onChange={e => setSettings({ ...settings, strata_model: e.target.value })}
                     placeholder="Nome modello (opzionale — vuoto = automatico)"
-                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                    className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
                   />
                 </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type={showLocalServerKey ? 'text' : 'password'}
+                    value={settings.strata_api_key === '__KEEP__' ? '' : (settings.strata_api_key || '')}
+                    onChange={e => setSettings({ ...settings, strata_api_key: e.target.value })}
+                    placeholder={
+                      settings.has_strata_api_key === 'true'
+                        ? 'API Key / Token già salvato (inserisci qui per sostituirlo)'
+                        : 'API Key / Bearer Token (opzionale — richiesto se il server locale risponde 401)'
+                    }
+                    className="flex-1 bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLocalServerKey(v => !v)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-[11px] text-zinc-700 cursor-pointer shrink-0"
+                  >
+                    {showLocalServerKey ? 'Nascondi' : 'Mostra'}
+                  </button>
+                </div>
+                {providerModelsList.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                    <span className="text-[10.5px] text-zinc-500">Modelli rilevati:</span>
+                    {providerModelsList.slice(0, 8).map(m => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSettings({ ...settings, strata_model: m.id })}
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono border cursor-pointer transition-colors ${
+                          settings.strata_model === m.id
+                            ? 'ol-nav-active border-[var(--ol-accent)]'
+                            : 'bg-white border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+                        }`}
+                      >
+                        {m.id}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex gap-2 flex-wrap">
                   <button
                     type="button"
