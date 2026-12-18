@@ -251,3 +251,25 @@ def test_per_agent_runtime_local_api_cli_and_privacy_lock():
         else:
             database.delete_persona_override("salute")
 
+
+def test_skill_import_local_repo_and_references(tmp_path):
+    # Simula un repo esterno tipo REA con skills/<slug>/SKILL.md + references/
+    repo_dir = tmp_path / "demo-rea-repo"
+    sk_dir = repo_dir / "skills" / "demo-reverse"
+    refs_dir = sk_dir / "references"
+    refs_dir.mkdir(parents=True)
+    (sk_dir / "SKILL.md").write_text(
+        "---\nname: demo-reverse\ndescription: Skill demo di reverse engineering\n---\n\n# Demo Reverse\nPassi di analisi.\n",
+        encoding="utf-8",
+    )
+    (refs_dir / "guide.md").write_text("# Guida\nDettagli extra.\n", encoding="utf-8")
+
+    res = extensions_engine.import_skills_from_source(str(repo_dir))
+    assert res["count"] == 1
+    assert res["imported"][0]["name"] == "demo-reverse"
+    loaded = extensions_engine.read_skill_content("demo-reverse")
+    assert loaded and "Passi di analisi." in loaded["body"]
+    copied_ref = extensions_engine.get_extensions_root() / "skills" / "demo-reverse" / "references" / "guide.md"
+    assert copied_ref.is_file()
+    assert extensions_engine.delete_global_skill("demo-reverse") is True
+

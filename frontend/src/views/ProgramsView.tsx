@@ -26,7 +26,7 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
   const [trainingBusy, setTrainingBusy] = useState('');
   const [trainingMsg, setTrainingMsg] = useState('');
   const [form, setForm] = useState({
-    name: '', description: '', kind: 'cli', command: '', args: '', allowlist: 'python, node, git',
+    name: '', description: '', kind: 'webapp', template: 'static', command: '', args: '', allowlist: 'python, node, git',
     requires_approval: true, timeout_sec: '30', mcp_server_id: '',
   });
 
@@ -127,9 +127,29 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
 
   const create = async () => {
     if (!form.name.trim()) { setError('Il nome è obbligatorio'); return; }
-    const args = form.args.trim() ? form.args.trim().split(/\s+/) : [];
-    const allowlist = form.allowlist.split(',').map(s => s.trim()).filter(Boolean);
     try {
+      if (form.kind === 'webapp') {
+        const res = await fetch(getApi('/api/apps/factory/create'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: form.name.trim(),
+            description: form.description.trim(),
+            template: form.template || 'static',
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(json?.detail || `Errore ${res.status}`);
+        setShowForm(false);
+        setForm({ ...form, name: '', description: '', command: '', args: '', mcp_server_id: '' });
+        await load();
+        if (json?.program) {
+          setWebApp(json.program);
+        }
+        return;
+      }
+      const args = form.args.trim() ? form.args.trim().split(/\s+/) : [];
+      const allowlist = form.allowlist.split(',').map(s => s.trim()).filter(Boolean);
       const res = await fetch(getApi('/api/programs'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -180,15 +200,21 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
           <div className={`${CARD} p-4 space-y-3`}>
             <div className="font-semibold text-zinc-900">Nuovo programma</div>
             <div className="grid md:grid-cols-3 gap-2">
-              <input className={INPUT} placeholder="Nome" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+              <input className={INPUT} placeholder="Nome (es. Bloc Note)" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
               <input className={`${INPUT} md:col-span-2`} placeholder="Descrizione (opzionale)" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
               <select className={INPUT} value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })}>
+                <option value="webapp">App Web Interna (App Factory)</option>
                 <option value="cli">Comando CLI</option>
                 <option value="mcp">Connettore MCP</option>
               </select>
-              {form.kind === 'cli' ? (
+              {form.kind === 'webapp' ? (
+                <select className={`${INPUT} md:col-span-2`} value={form.template} onChange={e => setForm({ ...form, template: e.target.value })}>
+                  <option value="static">Template Note & Appunti (salvataggio locale in SQLite)</option>
+                  <option value="checklist">Template Checklist / Lista attività</option>
+                </select>
+              ) : form.kind === 'cli' ? (
                 <>
-                  <input className={`${INPUT} md:col-span-2`} placeholder='Comando eseguibile (es. "C:\\...\\python.exe")' value={form.command} onChange={e => setForm({ ...form, command: e.target.value })} />
+                  <input className={`${INPUT} md:col-span-2`} placeholder='Comando eseguibile (es. "python" o "C:\\...\\script.exe")' value={form.command} onChange={e => setForm({ ...form, command: e.target.value })} />
                   <input className={INPUT} placeholder="Argomenti separati da spazio" value={form.args} onChange={e => setForm({ ...form, args: e.target.value })} />
                   <input className={`${INPUT} md:col-span-2`} placeholder="Allowlist (separata da virgole)" value={form.allowlist} onChange={e => setForm({ ...form, allowlist: e.target.value })} />
                   <input className={INPUT} placeholder="Timeout secondi" inputMode="numeric" value={form.timeout_sec} onChange={e => setForm({ ...form, timeout_sec: e.target.value })} />
@@ -200,11 +226,19 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
                 </select>
               )}
             </div>
-            <label className="flex items-center gap-2 text-sm text-zinc-700">
-              <input type="checkbox" checked={form.requires_approval} onChange={e => setForm({ ...form, requires_approval: e.target.checked })} />
-              Chiedi conferma prima di ogni esecuzione
-            </label>
-            <div className="text-xs text-zinc-500">Allowlist di default: {(data?.default_allowlist || []).join(', ')}</div>
+            {form.kind === 'webapp' ? (
+              <div className="text-xs text-zinc-500">
+                Crea una mini-app locale in <code className="font-mono">programs/&lt;slug&gt;/</code> servita subito dentro OmniLocal con stato condiviso con gli agenti AI (puoi anche chiedere in chat di personalizzarla).
+              </div>
+            ) : (
+              <>
+                <label className="flex items-center gap-2 text-sm text-zinc-700">
+                  <input type="checkbox" checked={form.requires_approval} onChange={e => setForm({ ...form, requires_approval: e.target.checked })} />
+                  Chiedi conferma prima di ogni esecuzione
+                </label>
+                <div className="text-xs text-zinc-500">Allowlist di default: {(data?.default_allowlist || []).join(', ')}</div>
+              </>
+            )}
             <div className="flex gap-2">
               <button type="button" className={BTN_DARK} onClick={() => void create()}><Plus className="h-3.5 w-3.5" /> Crea</button>
               <button type="button" className={BTN_SOFT} onClick={() => setShowForm(false)}>Annulla</button>

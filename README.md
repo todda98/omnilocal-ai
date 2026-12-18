@@ -1,33 +1,63 @@
-# ⚡ OmniLocal AI
+<p align="center">
+  <img src="frontend/public/icons/logo-circle.png" alt="OmniLocal AI Emblem" width="96" height="96">
+</p>
 
-<p align="center"><img src="assets/banner.svg" alt="OmniLocal AI — self-hosted workstation AI & mobile companion" width="100%"></p>
+<h1 align="center">OmniLocal AI</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/Node.js-24%2B-339933.svg" alt="Node 24+">
-  <img src="https://img.shields.io/badge/React-19-61DAFB.svg" alt="React 19">
-  <img src="https://img.shields.io/badge/Android-Capacitor%208-3DDC84.svg" alt="Capacitor Android">
+  <img src="https://img.shields.io/badge/Windows-Desktop%20.exe-0078D4.svg" alt="Windows Desktop App">
+  <img src="https://img.shields.io/badge/Android-Capacitor%208%20APK-3DDC84.svg" alt="Capacitor Android">
+  <img src="https://img.shields.io/badge/MCP%202.0-Lazy%20Schemas%20%26%20ui%3A%2F%2F-7C3AED.svg" alt="MCP 2.0">
+  <img src="https://img.shields.io/badge/Agent%20Skills-SKILL.md-146553.svg" alt="Agent Skills">
   <img src="https://img.shields.io/badge/OpenAI%20API-Compatible-10A37F.svg" alt="OpenAI API Compatible">
 </p>
 
 <p align="center">
-  <strong>Self-hosted workstation AI suite with local LLM &amp; Diffusers orchestration, personal apps, and mobile access over LAN or Tailscale.</strong><br>
-  Run inference on your own NVIDIA GPU (or CPU), pair an Android/PWA client in one QR scan, and keep local data under your own SQLite database — while choosing explicitly when to enable external web search, voice services, or cloud APIs.
+  <strong>Self-hosted, hardware-agnostic Personal AI OS — Desktop App (Windows .exe), Web UI, and Android Companion over LAN or Tailscale.</strong><br>
+  Run local LLMs (<code>llama.cpp</code>, Ollama, LM Studio, Strata, vLLM, ninfer-v100) or external APIs per agent, extend with open-standard <code>SKILL.md</code> &amp; MCP 2.0 lazy tool loading, build internal micro-apps, and keep sensitive personal data strictly local in SQLite.
 </p>
 
 ---
 
-## 🧭 Architecture & Capabilities
+## 🖼️ Screenshots
 
-- **Chat, Reasoning & Multi-Provider Routing (`backend/routers/chat.py`, `llm_providers.py`):** Streams SSE responses from auto-bootstrapped `llama.cpp` (`llama-server`), Strata, or configured OpenAI-compatible cloud providers, plus optional on-device WebGPU inference (`@mlc-ai/web-llm`) on supported phones/browsers.
-- **Studio Immagini (`backend/media_engine.py`, `direct_engine.py`):** Headless Hugging Face Diffusers generation (`FLUX.2 Klein`, `Z-Image`, `Qwen-Image`, `SDXL`) with automatic VRAM arbitration against the active LLM and LoRA selection.
-- **Agenti & PC Agent (`backend/pc_agent.py`, `pc_action_gate.py`, `pc_computer_agent.py`):** Per-chat persona profiles, sandbox/standard/full workspace access levels, approval gates before sensitive actions, and optional standalone Windows widget (`pc_agent_widget.py`).
-- **App & Personal OS (`backend/features/`):** Unified launcher (`App`) for Pantry (`/api/pantry`), Dashboard (`/api/stats`), Programs (`/api/programs`), Expense Tracker iframe (`/apps/expense-tracker/`, local state sync up to 1 MiB UTF-8), and Memory v2 (`backend/memory_manager.py`).
-- **OpenAI-Compatible Gateway (`backend/routers/openai_gateway.py`):** Exposes:
-  - `GET /v1/models`
-  - `POST /v1/chat/completions` (streaming SSE & JSON)
-  - `POST /v1/images/generations`
+| Dark Ocean Workspace | Light Forest Workspace |
+| :---: | :---: |
+| ![OmniLocal Dark Ocean Home](docs/screenshots/01-home-dark-ocean.png) | ![OmniLocal Light Forest Home](docs/screenshots/02-home-light-forest.png) |
+
+| Engine-Agnostic Providers & Auto-Discovery | Clean-Room Plugins, Skills (`SKILL.md`) & Hooks |
+| :---: | :---: |
+| ![API and Local Server Auto-Discovery](docs/screenshots/03-settings-providers.png) | ![Plugins, Skills, Rules and Hooks](docs/screenshots/04-plugins-skills.png) |
+
+| Domain-Isolated Personal Agents (`local_only` Lock) | Programs & App Factory (Internal Web Apps) |
+| :---: | :---: |
+| ![Personal Domain Agents](docs/screenshots/05-agents-studio.png) | ![Programs and App Factory](docs/screenshots/06-programs-app-factory.png) |
+
+---
+
+## 🧭 Architecture & Capabilities (v2)
+
+- **Native Windows Desktop App (`desktop/omnilocal_desktop.py`, `OmniLocal.exe`):** Lightweight (~19 MB) Edge WebView2 desktop shell with System Tray, global `Alt+Space` toggle, Windows 11 DWM titlebar synced live to all 5 themes/palettes (Light & Dark), single-instance guard, and auto-managed hidden backend.
+- **Engine-Agnostic LLM Orchestration (`backend/routers/chat.py`, `llm_providers.py`, `llama_manager.py`):**
+  - Built-in **`llama.cpp` GGUF** bootstrapper with automatic hardware profiles, Flash Attention, quantized KV cache, PLE/MTP support, and integrated **Hugging Face Model Hub** browser.
+  - **Local OpenAI-Compatible API Server** auto-discovery for **Ollama (`:11434`)**, **LM Studio (`:1234`)**, **Strata (`:18500`)**, **ninfer-v100 (`:8080`)**, and **vLLM (`:8001`)**.
+  - **External Cloud APIs** (OpenRouter, OpenAI, Groq, custom endpoints) with encrypted API key storage.
+  - Optional **on-device WebGPU** inference (`@mlc-ai/web-llm`) on supported phones and browsers.
+- **Per-Agent Multi-Runtime & Privacy Lock (`backend/personas.py`, `AgentsView.tsx`):**
+  - Domain-isolated agents (`@salute`, `@mail`, `@coach`, `@casa`, `@coder`, etc.) with custom names, avatars, voices, and per-domain memories.
+  - Each agent can run independently on **`Auto`**, **`Local GPU`**, **`External API`**, or **`CLI Agent`** (`agy`, `codex`, `claude`, `gemini`, custom command).
+  - Sensitive domains enforce a strict **`local_only` Privacy Lock** so personal/health data never leaves your machine.
+- **Clean-Room Extensions & MCP 2.0 (`backend/extensions_engine.py`, `mcp_client.py`):**
+  - **Agent Skills (`SKILL.md`)** with **Progressive Disclosure** (only name + short description in the system prompt; full markdown loaded on demand via `read_skill`), plus 1-click **Import from Local Folder or GitHub URL**.
+  - Hierarchical **`AGENTS.md` / `OMNILOCAL.md` rules**, **pre/post-tool lifecycle hooks** (`hooks.json`), and a toggleable **Plugin Manager** with starter bundles.
+  - **MCP 2.0 Lazy Tool Schemas:** Automatically switches servers with `>6` tools (including 50–200+ tool servers like REA) into a compact index + on-demand schema loader so local models never overflow context. Supports `mcp_config.json` import/export and sandboxed **`ui://` MCP Apps (SEP-1865)**.
+- **Active Memory v2, Voice Studio & Media Studio:**
+  - Persistent domain memories with inline chat pills (edit/delete straight from messages) + automatic conversation compaction.
+  - Local **Qwen3-TTS** voice design/cloning & real-time Live Voice pipeline.
+  - Headless **Diffusers Studio** (`FLUX.2 Klein`, `Z-Image`, `Qwen-Image`, `SDXL`) with automatic VRAM arbitration.
+- **Personal OS & App Factory (`backend/features/`):** Unified launcher (`App`) for Dashboard, Pantry, Expense Tracker (`/apps/expense-tracker/`), and **App Factory** (`Programs → App Web Interna`) to spin up custom local HTML/JS micro-apps with shared SQLite state (`window.OmniApp`).
+- **OpenAI-Compatible Gateway (`backend/routers/openai_gateway.py`):** Exposes `GET /v1/models`, `POST /v1/chat/completions`, and `POST /v1/images/generations`.
 
 ---
 
@@ -59,7 +89,10 @@ Prerequisites: **Python 3.10+** (verified with Python 3.12+), **Node.js 24+** (o
 git clone https://github.com/todda98/omnilocal-ai.git
 cd omnilocal-ai
 
-# One-click launch (production mode) or auto-reload dev mode:
+# Build the standalone Windows Desktop App (OmniLocal.exe ~19 MB):
+powershell -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1
+
+# One-click server launch (production mode) or auto-reload dev mode:
 .\avvia-server.bat
 # or:
 .\start_server.bat
@@ -171,6 +204,8 @@ omnilocal-ai/
 │   │   └── views/               # ChatView, AppsView, MediaStudioView, ProjectsView, AgentsView, ModelHubView, SettingsView
 │   ├── tests/                   # node --test specs (navigation, settingsRegistry, searchPalette, chatSseContract, routing)
 │   └── android/                 # Capacitor 8 Android shell
+├── desktop/                     # Native Windows Desktop App (pywebview Edge WebView2, tray, Alt+Space, DWM titlebar)
+├── docs/screenshots/            # Verified UI screenshots
 ├── programs/expense-tracker/    # Standalone sub-app bundled into /apps/expense-tracker/
 ├── Dockerfile                   # Multi-stage Node 24 + Python 3.12 container (OMNILOCAL_PROFILE=full|slim)
 ├── docker-compose.yml

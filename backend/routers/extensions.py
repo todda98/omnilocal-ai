@@ -39,6 +39,10 @@ class SkillUpsertIn(BaseModel):
     tags: List[str] = Field(default_factory=list)
 
 
+class SkillImportIn(BaseModel):
+    source: str
+
+
 class RuleUpsertIn(BaseModel):
     filename: str
     body: str
@@ -155,6 +159,17 @@ def api_upsert_skill(req: SkillUpsertIn):
         raise HTTPException(status_code=400, detail="Nome e contenuto della skill sono obbligatori.")
     sk = extensions_engine.save_global_skill(req.name, req.description, req.body, req.tags)
     return {"ok": True, "skill": sk}
+
+
+@router.post("/api/extensions/skills/import")
+def api_import_skills(req: SkillImportIn):
+    try:
+        res = extensions_engine.import_skills_from_source(req.source)
+        return {"ok": True, **res}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Errore importazione skill: {exc}")
 
 
 @router.delete("/api/extensions/skills/{name}")

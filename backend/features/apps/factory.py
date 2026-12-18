@@ -203,6 +203,97 @@ App statica creata con App Factory di OmniLocal:
 """
 
 
+_TEMPLATE_CHECKLIST_INDEX = """<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{NAME}}</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-app-id="{{SLUG}}">
+  <header class="topbar">
+    <div>
+      <h1>{{NAME}}</h1>
+      <p class="sub">{{DESCRIPTION}}</p>
+    </div>
+    <span class="badge">App Factory · Checklist</span>
+  </header>
+  <main id="app" class="card">
+    <form id="add-form" class="row" style="margin-top:0;margin-bottom:14px;">
+      <input id="new-item" type="text" placeholder="Aggiungi una nuova voce..." style="flex:1;padding:10px 12px;border:1px solid #D9D4C8;border-radius:10px;font:inherit;" />
+      <button type="submit">Aggiungi</button>
+    </form>
+    <ul id="list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px;"></ul>
+    <div class="row" style="justify-content:space-between;margin-top:14px;">
+      <span id="summary" class="status">0 completate</span>
+      <span id="status" class="status"></span>
+    </div>
+  </main>
+  <script src="./omnilocal.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
+"""
+
+_TEMPLATE_CHECKLIST_JS = """(async function () {
+  const form = document.getElementById('add-form');
+  const input = document.getElementById('new-item');
+  const list = document.getElementById('list');
+  const summary = document.getElementById('summary');
+  const status = document.getElementById('status');
+  let items = [];
+
+  function render() {
+    list.innerHTML = '';
+    const doneCount = items.filter(i => i.done).length;
+    summary.textContent = doneCount + ' / ' + items.length + ' completate';
+    items.forEach((item, idx) => {
+      const li = document.createElement('li');
+      li.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #E7E3DA;border-radius:12px;background:#FBFAF7;';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!item.done;
+      cb.addEventListener('change', () => { items[idx].done = cb.checked; persist(); render(); });
+      const span = document.createElement('span');
+      span.textContent = item.text;
+      span.style.cssText = 'flex:1;font-size:14px;' + (item.done ? 'text-decoration:line-through;opacity:0.55;' : '');
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = '✕';
+      del.style.cssText = 'background:transparent;color:#6B665D;padding:4px 8px;';
+      del.addEventListener('click', () => { items.splice(idx, 1); persist(); render(); });
+      li.append(cb, span, del);
+      list.appendChild(li);
+    });
+  }
+
+  async function persist() {
+    try {
+      await window.OmniApp.save({ items });
+      status.textContent = 'Salvato';
+    } catch (e) { status.textContent = 'Errore salvataggio'; }
+  }
+
+  try {
+    const state = await window.OmniApp.load();
+    if (Array.isArray(state.items)) items = state.items;
+  } catch (e) { status.textContent = 'Stato locale pronto'; }
+  render();
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = (input.value || '').trim();
+    if (!text) return;
+    items.unshift({ id: Date.now(), text, done: false });
+    input.value = '';
+    persist();
+    render();
+  });
+})();
+"""
+
+
 def create_app(
     owner_id: str,
     name: str,
@@ -227,13 +318,23 @@ def create_app(
         raise ValueError(f"Programma {pid} già registrato; scegli un altro slug")
     directory.mkdir(parents=True, exist_ok=True)
     values = {"NAME": name, "DESCRIPTION": description or "App personale creata con App Factory.", "SLUG": slug}
-    files = {
-        "index.html": _TEMPLATE_INDEX,
-        "styles.css": _TEMPLATE_CSS,
-        "omnilocal.js": _OMNILOCAL_JS,
-        "app.js": _TEMPLATE_APP_JS,
-        "README.md": _TEMPLATE_README,
-    }
+    tpl = (template or "static").strip().lower()
+    if tpl == "checklist":
+        files = {
+            "index.html": _TEMPLATE_CHECKLIST_INDEX,
+            "styles.css": _TEMPLATE_CSS,
+            "omnilocal.js": _OMNILOCAL_JS,
+            "app.js": _TEMPLATE_CHECKLIST_JS,
+            "README.md": _TEMPLATE_README,
+        }
+    else:
+        files = {
+            "index.html": _TEMPLATE_INDEX,
+            "styles.css": _TEMPLATE_CSS,
+            "omnilocal.js": _OMNILOCAL_JS,
+            "app.js": _TEMPLATE_APP_JS,
+            "README.md": _TEMPLATE_README,
+        }
     written: List[str] = []
     for rel, text in files.items():
         content = text

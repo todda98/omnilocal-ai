@@ -824,6 +824,164 @@ def save_global_skill(name: str, description: str, body: str, tags: Optional[Lis
     return read_skill_content(clean) or {"name": clean, "description": description, "body": body}
 
 
+def _copy_skill_dir_safely(skill_md: Path) -> Dict[str, Any]:
+    """Importa un file SKILL.md locale (e l'eventuale sottocartella references/) nelle skill globali."""
+    raw = skill_md.read_text(encoding="utf-8", errors="replace")
+    if len(raw.encode("utf-8")) > 512_000:
+        raise ValueError(f"SKILL.md troppo grande ({skill_md.name}, max 512 KB).")
+    meta, _body = parse_markdown_frontmatter(raw)
+    clean = _slugify(str(meta.get("name") or skill_md.parent.name), "imported-skill")
+    dest_dir = get_extensions_root() / "skills" / clean
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / "SKILL.md").write_text(raw, encoding="utf-8")
+
+    # Copia eventuale cartella references/ affiancata (documentazione di supporto della skill)
+    src_refs = skill_md.parent / "references"
+    if src_refs.is_dir():
+        dst_refs = dest_dir / "references"
+        dst_refs.mkdir(parents=True, exist_ok=True)
+        total_bytes = 0
+        for item in sorted(src_refs.rglob("*")):
+            if not item.is_file() or item.suffix.lower() not in (".md", ".txt", ".json", ".yaml", ".yml"):
+                continue
+            sz = item.stat().st_size
+            if sz > 256_000 or total_bytes + sz > 2_000_000:
+                continue
+            rel = item.relative_to(src_refs)
+            target = dst_refs / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
+            total_bytes += sz
+    return read_skill_content(clean) or {"name": clean, "description": str(meta.get("description") or "")}
+
+
+def _github_blob_to_raw(url: str) -> str:
+    m = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", url.strip())
+    if m:
+        owner, repo, branch, path = m.groups()
+        return f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}"
+    return url.strip()
+
+
+def import_skills_from_source(source: str) -> Dict[str, Any]:
+    """
+    Importa una o piu' skill standard (`SKILL.md`) da:
+      - percorso locale (file `SKILL.md`, cartella di una skill, oppure root di un repository con `skills/*/SKILL.md`)
+      - URL GitHub/raw (file `SKILL.md` o repository GitHub pubblico con cartella `skills/`)
+    """
+    src = (source or "").strip().strip('"').strip("'")
+    if not src:
+        raise ValueError("Inserisci un percorso locale o un URL GitHub di una skill SKILL.md.")
+
+    # 1) URL remoto HTTPS (GitHub / raw)
+    if re.match(r"^https?://", src, re.IGNORECASE):
+        import urllib.request
+        raw_url = _github_blob_to_raw(src)
+        imported: List[Dict[str, Any]] = []
+
+        def _fetch_text(u: str, max_bytes: int = 512_000) -> str:
+            req = urllib.request.Request(u, headers={"User-Agent": "OmniLocal-AI/2.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = resp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError("File remoto troppo grande (max 512 KB).")
+                return data.decode("utf-8", errors="replace")
+
+        def _save_raw_skill(raw_text: str, fallback_slug: str) -> Dict[str, Any]:
+            meta, _body = parse_markdown_frontmatter(raw_text)
+            clean = _slugify(str(meta.get("name") or fallback_slug), "imported-skill")
+            dest = get_extensions_root() / "skills" / clean
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "SKILL.md").write_text(raw_text, encoding="utf-8")
+            return read_skill_content(clean) or {"name": clean, "description": str(meta.get("description") or "")}
+
+        if raw_url.lower().endswith(".md"):
+            text = _fetch_text(raw_url)
+            parent_slug = Path(raw_url.rstrip("/")).parent.name or "imported-skill"
+            imported.append(_save_raw_skill(text, parent_slug))
+            return {"imported": imported, "count": len(imported), "source": raw_url}
+
+        # Repository GitHub (es. https://github.com/owner/repo o .../tree/main/skills/name)
+        m_repo = re.match(r"^https?://github\.com/([^/]+)/([^/#?]+)(?:/tree/([^/]+)(?:/(.+))?)?/?$", src.rstrip("/"))
+        if not m_repo:
+            raise ValueError("URL non riconosciuto: passa un link diretto a SKILL.md oppure un repository GitHub (es. https://github.com/owner/repo).")
+        owner, repo, branch, subpath = m_repo.groups()
+        repo = repo[:-4] if repo.endswith(".git") else repo
+        ref_q = f"?ref={branch}" if branch else ""
+
+        # Prova prima SKILL.md nel subpath o nella root, poi la directory `skills/`
+        candidate_api_paths = []
+        if subpath:
+            candidate_api_paths.append(subpath.strip("/"))
+        else:
+            candidate_api_paths.extend(["skills", ".agents/skills", ""])
+
+        for ap in candidate_api_paths:
+            api_url = f"https://api.github.com/repos/{owner}/{repo}/contents/{ap}{ref_q}" if ap else f"https://api.github.com/repos/{owner}/{repo}/contents{ref_q}"
+            try:
+                listing = json.loads(_fetch_text(api_url, max_bytes=256_000))
+            except Exception:
+                continue
+            if not isinstance(listing, list):
+                continue
+            # SKILL.md diretto in questa cartella?
+            direct = next((item for item in listing if isinstance(item, dict) and item.get("name") == "SKILL.md" and item.get("download_url")), None)
+            if direct:
+                raw_text = _fetch_text(direct["download_url"])
+                slug_hint = Path(ap).name if ap else repo
+                imported.append(_save_raw_skill(raw_text, slug_hint))
+                break
+            # Sottocartelle di skill (es. skills/<slug>/SKILL.md)
+            for item in listing:
+                if len(imported) >= 10:
+                    break
+                if isinstance(item, dict) and item.get("type") == "dir" and item.get("path"):
+                    sub_api = f"https://api.github.com/repos/{owner}/{repo}/contents/{item['path']}/SKILL.md{ref_q}"
+                    try:
+                        meta_obj = json.loads(_fetch_text(sub_api, max_bytes=128_000))
+                        dl = meta_obj.get("download_url") if isinstance(meta_obj, dict) else None
+                        if dl:
+                            imported.append(_save_raw_skill(_fetch_text(dl), item.get("name") or repo))
+                    except Exception:
+                        continue
+            if imported:
+                break
+
+        if not imported:
+            raise ValueError("Nessun file SKILL.md trovato nel repository GitHub indicato.")
+        return {"imported": imported, "count": len(imported), "source": src}
+
+    # 2) Percorso locale (file SKILL.md, cartella skill, oppure root repo con skills/*/SKILL.md)
+    p = Path(src).expanduser()
+    if not p.exists():
+        raise ValueError(f"Percorso non trovato: {p}")
+
+    found_files: List[Path] = []
+    if p.is_file():
+        if p.suffix.lower() != ".md":
+            raise ValueError("Seleziona un file Markdown SKILL.md o una cartella.")
+        found_files.append(p)
+    else:
+        if (p / "SKILL.md").is_file():
+            found_files.append(p / "SKILL.md")
+        else:
+            for sub in (p / "skills", p / ".agents" / "skills", p):
+                if not sub.is_dir():
+                    continue
+                for child in sorted(sub.iterdir()):
+                    if child.is_dir() and (child / "SKILL.md").is_file():
+                        if (child / "SKILL.md") not in found_files:
+                            found_files.append(child / "SKILL.md")
+                if found_files:
+                    break
+
+    if not found_files:
+        raise ValueError(f"Nessun file SKILL.md trovato in: {p}")
+
+    imported = [_copy_skill_dir_safely(sm) for sm in found_files[:15]]
+    return {"imported": imported, "count": len(imported), "source": str(p)}
+
+
 def delete_global_skill(name: str) -> bool:
     clean = _slugify(name, name)
     sdir = get_extensions_root() / "skills" / clean

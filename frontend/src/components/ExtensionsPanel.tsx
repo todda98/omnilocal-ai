@@ -39,6 +39,8 @@ export function ExtensionsPanel({ getApi }: Props) {
 
   // Form Nuova Skill
   const [showNewSkill, setShowNewSkill] = useState(false);
+  const [showImportSkill, setShowImportSkill] = useState(false);
+  const [importSkillSource, setImportSkillSource] = useState('');
   const [skillName, setSkillName] = useState('');
   const [skillDesc, setSkillDesc] = useState('');
   const [skillBody, setSkillBody] = useState('');
@@ -162,6 +164,29 @@ export function ExtensionsPanel({ getApi }: Props) {
       await loadOverview();
     } catch (e: any) {
       flash('err', `Errore salvataggio skill: ${e?.message || e}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleImportSkills = async () => {
+    if (!importSkillSource.trim()) return;
+    setBusyId('import-skill');
+    try {
+      const res = await fetch(getApi('/api/extensions/skills/import'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: importSkillSource.trim() }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.detail || `HTTP ${res.status}`);
+      const names = (json?.imported || []).map((s: any) => s.name).join(', ');
+      setImportSkillSource('');
+      setShowImportSkill(false);
+      flash('ok', `Importate ${json?.count ?? 1} skill: ${names || 'ok'}.`);
+      await loadOverview();
+    } catch (e: any) {
+      flash('err', `Importazione fallita: ${e?.message || e}`);
     } finally {
       setBusyId(null);
     }
@@ -460,19 +485,66 @@ export function ExtensionsPanel({ getApi }: Props) {
         {/* TAB 2: SKILLS */}
         {tab === 'skills' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-zinc-600">
                 Nel prompt entra solo nome + descrizione; il modello usa <code className="font-mono">read_skill</code> on-demand.
               </p>
-              <button
-                type="button"
-                onClick={() => setShowNewSkill(v => !v)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full ol-btn-primary text-xs font-semibold cursor-pointer shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Nuova Skill
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => { setShowImportSkill(v => !v); setShowNewSkill(false); }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-zinc-800 text-xs font-semibold cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Importa (Cartella / GitHub)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowNewSkill(v => !v); setShowImportSkill(false); }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full ol-btn-primary text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Nuova Skill
+                </button>
+              </div>
             </div>
+
+            {showImportSkill && (
+              <div className="rounded-2xl border border-[#ECE9E2] bg-[#FBFAF7] p-3.5 space-y-2.5">
+                <div className="text-xs font-semibold text-zinc-900">
+                  Importa una o più skill standard (<code className="font-mono">SKILL.md</code>)
+                </div>
+                <p className="text-[11px] text-zinc-600 leading-relaxed">
+                  Incolla il percorso di una cartella locale (es. <code className="font-mono">C:\...\mio-repo</code> o <code className="font-mono">...\skills\nome-skill</code>) oppure l&apos;URL di un repository o file GitHub (es. <code className="font-mono">https://github.com/morluto/rea</code>). Se la skill richiede anche tool esterni (come REA), collega il relativo server MCP in <strong>Connessioni → Server MCP</strong>.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    value={importSkillSource}
+                    onChange={e => setImportSkillSource(e.target.value)}
+                    placeholder="Percorso locale o URL GitHub (es. https://github.com/owner/repo)"
+                    className="flex-1 rounded-xl border border-[#ECE9E2] bg-white px-3 py-2 text-xs font-mono text-zinc-900 outline-none"
+                  />
+                  <div className="flex gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowImportSkill(false)}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-[#ECE9E2] text-xs text-zinc-700 cursor-pointer"
+                    >
+                      Annulla
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === 'import-skill' || !importSkillSource.trim()}
+                      onClick={() => void handleImportSkills()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl ol-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {busyId === 'import-skill' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                      Importa Skill
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {showNewSkill && (
               <div className="rounded-2xl border border-[#ECE9E2] bg-[#FBFAF7] p-3.5 space-y-2.5">
