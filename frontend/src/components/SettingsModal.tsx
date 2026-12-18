@@ -1,266 +1,149 @@
-import React from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Code2,
+  AlertTriangle,
+  Bot,
   Globe,
-  HardDrive,
-  Lock,
-  RefreshCw,
-  Server,
-  ShieldCheck,
+  MousePointerClick,
+  RotateCcw,
+  Settings,
   Sliders,
-  Smartphone,
   Sparkles,
-  Unlock,
   X,
 } from 'lucide-react';
-import type { GlobalSettings, ImageModel, ModelItem } from '../types';
-import type { ClientHardwareInfo } from '../lib/webllm';
-import { getServerBaseUrl } from '../lib/server';
-import { getApiToken, setApiToken } from '../lib/token';
-import { AgentPermissionControls } from './AgentPermissionControls';
+import type { GlobalSettings, PersonaSpec } from '../types';
+import type { ChatTurnOverrides } from '../lib/settingsRegistry';
 
 interface SettingsModalProps {
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  activeConvId: string | null;
+  chatSettings: GlobalSettings;
+  globalSettings: GlobalSettings;
+  personas?: PersonaSpec[];
   serverUrl: string;
-  setServerUrl: (url: string) => void;
-  settings: GlobalSettings;
-  setSettings: React.Dispatch<React.SetStateAction<GlobalSettings>>;
-  models: ModelItem[];
-  selectedModel: string;
-  setSelectedModel: (id: string) => void;
-  imageModels: ImageModel[];
-  selectedImageModel: string;
-  setSelectedImageModel: (id: string) => void;
-  setMediaSteps: (n: number) => void;
-  setMediaGuidance: (n: number) => void;
-  deviceTarget: 'server' | 'device' | 'hybrid';
-  setDeviceTarget: (t: 'server' | 'device' | 'hybrid') => void;
-  serverGpuName: string;
-  serverGpuVram: string;
-  clientDevice: ClientHardwareInfo;
-  scannedModels: any;
-  scanningModels: boolean;
-  onScanSystemModels: () => void;
-  savingSettings: boolean;
-  onSaveGlobalSettings: (s: GlobalSettings) => void;
-  hostCaps: {
-    os: string;
-    arch: string;
-    shell: string;
-    workspace_root: string;
-    worker_blocked: boolean;
-  } | null;
-  phoneFullAccess: boolean;
-  setPhoneFullAccess: (v: boolean) => void;
+  onSaveChatOverrides: (patch: ChatTurnOverrides) => void;
+  onResetChatOverrides: () => void;
+  onOpenGlobalSettings: () => void;
 }
 
+/**
+ * Modale rapida della chat corrente (OL-16):
+ * - Modifica SOLO i parametri per-turno realmente supportati dall'API di chat
+ *   (`reasoning_effort`, `web_search`, `agent_mode`, `agent_access_level`,
+ *   `pc_control`, `persona`).
+ * - Mantiene una bozza locale isolata: "Annulla" ripristina tutto e la chat B
+ *   non eredita mai le modifiche applicate solo alla chat A.
+ * - I valori globali (`temperature`, `max_tokens`, `context_window`, modelli
+ *   predefiniti, server URL) restano dichiarati chiaramente come globali.
+ */
 export function SettingsModal({
   settingsOpen,
   setSettingsOpen,
+  activeConvId,
+  chatSettings,
+  globalSettings,
+  personas = [],
   serverUrl,
-  setServerUrl,
-  settings,
-  setSettings,
-  models,
-  selectedModel,
-  setSelectedModel,
-  imageModels,
-  selectedImageModel,
-  setSelectedImageModel,
-  setMediaSteps,
-  setMediaGuidance,
-  deviceTarget,
-  setDeviceTarget,
-  serverGpuName,
-  serverGpuVram,
-  clientDevice,
-  scannedModels,
-  scanningModels,
-  onScanSystemModels,
-  savingSettings,
-  onSaveGlobalSettings,
-  hostCaps,
-  phoneFullAccess,
-  setPhoneFullAccess,
+  onSaveChatOverrides,
+  onResetChatOverrides,
+  onOpenGlobalSettings,
 }: SettingsModalProps) {
-  const [tokenDraft, setTokenDraft] = React.useState<string>(() => getApiToken());
-  const [tokenSavedNotice, setTokenSavedNotice] = React.useState<string>('');
+  const [draft, setDraft] = useState<Required<ChatTurnOverrides>>({
+    reasoning_effort: chatSettings.reasoning_effort || 'medium',
+    web_search: chatSettings.web_search === 'on' ? 'on' : 'off',
+    agent_mode: chatSettings.agent_mode === 'off' ? 'off' : 'on',
+    agent_access_level: chatSettings.agent_access_level === 'standard' ? 'standard' : 'full',
+    pc_control: chatSettings.pc_control === 'on' ? 'on' : 'off',
+    persona: chatSettings.persona || 'default',
+  });
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    setDraft({
+      reasoning_effort: chatSettings.reasoning_effort || 'medium',
+      web_search: chatSettings.web_search === 'on' ? 'on' : 'off',
+      agent_mode: chatSettings.agent_mode === 'off' ? 'off' : 'on',
+      agent_access_level: chatSettings.agent_access_level === 'standard' ? 'standard' : 'full',
+      pc_control: chatSettings.pc_control === 'on' ? 'on' : 'off',
+      persona: chatSettings.persona || 'default',
+    });
+    setErrorMsg('');
+  }, [settingsOpen, activeConvId, chatSettings]);
+
   if (!settingsOpen) return null;
 
+  const isDirty =
+    draft.reasoning_effort !== (chatSettings.reasoning_effort || 'medium') ||
+    draft.web_search !== (chatSettings.web_search === 'on' ? 'on' : 'off') ||
+    draft.agent_mode !== (chatSettings.agent_mode === 'off' ? 'off' : 'on') ||
+    draft.agent_access_level !== (chatSettings.agent_access_level === 'standard' ? 'standard' : 'full') ||
+    draft.pc_control !== (chatSettings.pc_control === 'on' ? 'on' : 'off') ||
+    draft.persona !== (chatSettings.persona || 'default');
+
+  const handleSave = () => {
+    try {
+      onSaveChatOverrides(draft);
+      setSettingsOpen(false);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Impossibile salvare le regolazioni della chat.');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/30 p-4">
-      <div className="w-full max-w-lg rounded-3xl border border-[#ECE9E2] bg-white p-6 space-y-5 shadow-[0_8px_40px_rgba(16,16,16,0.12)] overflow-y-auto max-h-[85vh]">
-        <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-3">
-          <div className="flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-zinc-400" />
-            <h3 className="font-semibold text-base tracking-tight text-zinc-900">
-              Impostazioni rapide
-            </h3>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/35 p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Regolazioni di questa chat"
+    >
+      <div className="w-full max-w-lg rounded-3xl border border-[#ECE9E2] bg-white p-5 sm:p-6 space-y-4 shadow-[0_8px_40px_rgba(16,16,16,0.12)] overflow-y-auto max-h-[88dvh]">
+        <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-3 gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Sliders className="h-4 w-4 text-emerald-700 shrink-0" />
+              <h3 className="font-semibold text-base tracking-tight text-zinc-900 truncate">
+                Regolazioni chat
+              </h3>
+              <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0">
+                Solo questa chat
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-500 mt-0.5">
+              Le altre chat restano invariate e seguono le preferenze globali.
+            </p>
           </div>
           <button
+            type="button"
             onClick={() => setSettingsOpen(false)}
-            className="p-1 text-zinc-500 hover:text-zinc-900 rounded-md"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center text-zinc-500 hover:text-zinc-900 rounded-full hover:bg-[#F3F1EA] cursor-pointer"
+            aria-label="Chiudi"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* INDIRIZZO SERVER (PER APK MOBILE) */}
-        <div className="space-y-1.5 p-3 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2]">
-          <label className="text-xs font-medium text-zinc-900 flex items-center gap-1.5">
-            <Server className="h-3.5 w-3.5 text-emerald-600" />
-            Indirizzo Server AI (Tailscale o LAN)
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={serverUrl}
-              onChange={e => setServerUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8000"
-              className="flex-1 bg-white border border-[#ECE9E2] rounded-full px-3 py-1.5 text-xs text-zinc-900 font-mono outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => setServerUrl(getServerBaseUrl())}
-              className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-[10px] text-zinc-700 font-medium"
-            >
-              Reset
-            </button>
+        {errorMsg && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{errorMsg}</span>
           </div>
-          <p className="text-[10px] text-zinc-500">
-            Inserisci l&apos;IP LAN o Tailscale dell&apos;host GPU (es. <code>http://&lt;ip-host&gt;:8000</code>).
-          </p>
-          <div className="pt-2 mt-1.5 border-t border-[#ECE9E2] space-y-1">
-            <label className="text-[11px] font-medium text-zinc-800 flex items-center justify-between">
-              <span>Token API Server (opzionale / per 401 da APK)</span>
-              {tokenSavedNotice && <span className="text-[10px] text-emerald-700 font-semibold">{tokenSavedNotice}</span>}
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={tokenDraft}
-                onChange={e => setTokenDraft(e.target.value)}
-                placeholder="Incolla OMNILOCAL_API_TOKEN (se attivo)"
-                className="flex-1 bg-white border border-[#ECE9E2] rounded-full px-3 py-1.5 text-xs text-zinc-900 font-mono outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setApiToken(tokenDraft);
-                  setTokenSavedNotice('Salvato');
-                  setTimeout(() => setTokenSavedNotice(''), 2000);
-                }}
-                className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 text-[10px] text-white font-medium cursor-pointer"
-              >
-                Salva Token
-              </button>
-            </div>
-          </div>
-        </div>
+        )}
 
-        {/* SELEZIONE MODELLI PREDEFINITI & GESTIONE MANUALE */}
-        <div className="space-y-3 p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
-          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-zinc-400" />
-              <span className="text-xs font-semibold text-zinc-900">Modelli Predefiniti & Selezione Manuale</span>
-            </div>
-            <span className="text-[10px] text-zinc-400 font-mono font-medium">Persistente</span>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-800 flex items-center justify-between">
-              <span>💬 Modello Chat & Vision Predefinito:</span>
-              <span className="text-[10px] text-zinc-500">{models.length} disponibili</span>
-            </label>
-            <select
-              value={settings.default_chat_model || selectedModel}
-              onChange={e => {
-                const val = e.target.value;
-                setSettings({ ...settings, default_chat_model: val });
-                setSelectedModel(val);
-              }}
-              className="w-full bg-white border border-[#ECE9E2] rounded-full px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400 cursor-pointer"
-            >
-              {models.map(m => (
-                <option key={m.id} value={m.id}>
-                  {m.name} {m.id === (settings.default_chat_model || selectedModel) ? '⭐ (Predefinito)' : ''}
-                </option>
-              ))}
-            </select>
-            <p className="text-[10px] text-zinc-500">
-              Modello linguistico principale che verrà caricato automaticamente per tutte le nuove chat.
-            </p>
-          </div>
-
-          <div className="space-y-1 pt-1 border-t border-[#ECE9E2]">
-            <label className="text-xs font-medium text-zinc-800 flex items-center justify-between">
-              <span>🎨 Modello Immagini / Diffusione Predefinito:</span>
-              <span className="text-[10px] text-zinc-400">{imageModels.length} disponibili</span>
-            </label>
-            <select
-              value={settings.default_image_model || selectedImageModel}
-              onChange={e => {
-                const val = e.target.value;
-                setSettings({ ...settings, default_image_model: val });
-                setSelectedImageModel(val);
-                const found = imageModels.find(m => m.id === val);
-                if (found) {
-                  setMediaSteps(found.default_steps);
-                  setMediaGuidance(found.default_guidance);
-                }
-              }}
-              className="w-full bg-white border border-[#ECE9E2] rounded-full px-3 py-2 text-xs text-zinc-900 font-medium focus:outline-none focus:border-zinc-400 cursor-pointer"
-            >
-              {imageModels.map(m => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.badge}) {m.id === (settings.default_image_model || selectedImageModel) ? '⭐ (Predefinito)' : ''}
-                </option>
-              ))}
-            </select>
-            <p className="text-[10px] text-zinc-500">
-              Modello artistico primario selezionato nello Studio Immagini (Qwen-Image 2.1, Krea 2 o safetensors locali).
-            </p>
-          </div>
-        </div>
-
-        {/* 1. TEMPERATURA */}
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-xs font-medium">
-            <span className="text-zinc-900">Temperatura (Creatività vs Precisione)</span>
-            <span className="text-zinc-900 font-mono font-semibold">{settings.temperature}</span>
-          </div>
-          <input
-            type="range"
-            min="0.0"
-            max="1.5"
-            step="0.05"
-            value={settings.temperature}
-            onChange={e => setSettings({ ...settings, temperature: parseFloat(e.target.value) })}
-            className="w-full accent-zinc-900 cursor-pointer"
-          />
-          <div className="flex justify-between text-[10px] text-zinc-500">
-            <span>0.0 (Deterministico / Codice)</span>
-            <span>0.7 (Bilanciato)</span>
-            <span>1.5 (Molto creativo)</span>
-          </div>
-        </div>
-
-        {/* 2. LIVELLO DI RAGIONAMENTO (THINKING EFFORT) */}
+        {/* 1. LIVELLO DI RAGIONAMENTO */}
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-zinc-900 flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-zinc-500" />
-            Livello di Ragionamento (Processo di Pensiero)
+            Livello di pensiero (Ragionamento)
           </label>
           <div className="grid grid-cols-4 gap-2">
             {(['off', 'low', 'medium', 'high'] as const).map(effort => (
               <button
                 key={effort}
                 type="button"
-                onClick={() => setSettings({ ...settings, reasoning_effort: effort })}
-                className={`px-2 py-2 rounded-xl text-xs font-medium border transition-colors ${
-                  settings.reasoning_effort === effort
+                onClick={() => setDraft({ ...draft, reasoning_effort: effort })}
+                className={`min-h-[44px] sm:min-h-[36px] px-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  draft.reasoning_effort === effort
                     ? 'bg-zinc-900 text-white border-zinc-900 font-semibold'
                     : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                 }`}
@@ -268,249 +151,173 @@ export function SettingsModal({
                 {effort === 'off' && 'Spento'}
                 {effort === 'low' && 'Basso'}
                 {effort === 'medium' && 'Medio'}
-                {effort === 'high' && 'Profondo'}
+                {effort === 'high' && 'Alto'}
               </button>
             ))}
           </div>
         </div>
 
-        {/* 3. FINESTRA DI CONTESTO & MAX TOKENS */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-zinc-900">
-            Lunghezza Massima Risposta (Max Tokens)
-          </label>
-          <select
-            value={settings.max_tokens}
-            onChange={e => setSettings({ ...settings, max_tokens: parseInt(e.target.value) })}
-            className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-          >
-            <option value={2048}>2.048 token (Breve e compatto)</option>
-            <option value={4096}>4.096 token (Standard raccomandato)</option>
-            <option value={8192}>8.192 token (Risposte lunghe e dettagliate)</option>
-            <option value={16384}>16.384 token (Generazione codice esteso)</option>
-          </select>
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-zinc-900 flex items-center justify-between">
-            <span>Finestra di Contesto (Context Window)</span>
-            <span className="text-[10px] font-mono text-zinc-600 font-semibold">{Math.round((settings.context_window || 51200) / 1024)}K token</span>
-          </label>
-          <select
-            value={settings.context_window || 51200}
-            onChange={e => setSettings({ ...settings, context_window: parseInt(e.target.value) })}
-            className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-          >
-            <option value={16384}>16.384 token (~16K • Leggero)</option>
-            <option value={32768}>32.768 token (~32K • Bilanciato)</option>
-            <option value={51200}>51.200 token (~50K • Consigliato)</option>
-            <option value={65536}>65.536 token (~64K • Lungo)</option>
-            <option value={98304}>98.304 token (~96K • Extra)</option>
-            <option value={131072}>131.072 token (~128K • Massimo)</option>
-          </select>
-        </div>
-
-        {/* 4. ACCESSO A INTERNET (WEB SEARCH) */}
-        <div className="flex items-center justify-between p-3 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2]">
-          <div className="space-y-0.5">
+        {/* 2. ACCESSO WEB */}
+        <div className="flex items-center justify-between p-3 rounded-2xl bg-[#FBFAF7] border border-[#ECE9E2] gap-3">
+          <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 text-xs font-medium text-zinc-900">
-              <Globe className="h-4 w-4 text-zinc-500" />
-              Accesso a Internet in tempo reale
+              <Globe className="h-4 w-4 text-zinc-500 shrink-0" />
+              <span>Ricerca web in tempo reale</span>
             </div>
-            <p className="text-[11px] text-zinc-600">
-              Cerca informazioni web recenti prima di rispondere.
-            </p>
+            <p className="text-[11px] text-zinc-500">Abilita Google News / Web per i prossimi messaggi di questa chat.</p>
           </div>
           <button
             type="button"
-            onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
-            className={`w-12 h-6 rounded-full transition-colors relative p-0.5 ${
-              settings.web_search === 'on' ? 'bg-emerald-500' : 'bg-[#D8D5CC]'
+            onClick={() => setDraft({ ...draft, web_search: draft.web_search === 'on' ? 'off' : 'on' })}
+            className={`min-w-[48px] h-7 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+              draft.web_search === 'on' ? 'bg-emerald-600' : 'bg-[#D8D5CC]'
             }`}
+            aria-label="Attiva ricerca web in questa chat"
           >
-            <div
-              className={`w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
-                settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'
+            <span
+              className={`block w-6 h-6 rounded-full bg-white shadow-xs transition-transform ${
+                draft.web_search === 'on' ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>
         </div>
 
-        {/* 4-BIS. MODALITÀ AGENTE PC UNIVERSALE */}
-        <AgentPermissionControls
-          settings={settings}
-          setSettings={setSettings}
-          hostCaps={hostCaps}
-          phoneFullAccess={phoneFullAccess}
-          setPhoneFullAccess={setPhoneFullAccess}
-        />
-
-        {/* 5. LIVELLI DI RESTRIZIONE & MODALITÀ */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-zinc-900 flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Livello di Restrizione & Modalità
-          </label>
-          <div className="space-y-2">
-            {[
-              {
-                id: 'uncensored',
-                title: 'Libero / Uncensored (Consigliato per Qwen)',
-                desc: 'Nessun rifiuto morale o censura non necessaria.',
-                icon: Unlock,
-              },
-              {
-                id: 'coder',
-                title: 'Senior Coder & Reverse Engineering',
-                desc: 'Focalizzato su architettura software e codice pulito.',
-                icon: Code2,
-              },
-              {
-                id: 'helpful',
-                title: 'Assistente Standard',
-                desc: 'Tono amichevole, strutturato e rassicurante.',
-                icon: Lock,
-              },
-            ].map(item => {
-              const IconComp = item.icon;
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => setSettings({ ...settings, restriction_level: item.id as any })}
-                  className={`p-3 rounded-3xl border cursor-pointer transition-colors flex items-start gap-3 ${
-                    settings.restriction_level === item.id
-                      ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
-                      : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
-                  }`}
-                >
-                  <IconComp className={`h-4 w-4 mt-0.5 shrink-0 ${settings.restriction_level === item.id ? 'text-zinc-800' : 'text-zinc-400'}`} />
-                  <div>
-                    <div className="text-xs font-medium text-zinc-900">{item.title}</div>
-                    <div className="text-[10px] text-zinc-500">{item.desc}</div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* SELEZIONE TARGET ESECUZIONE IBRIDA (SERVER VS TELEFONO) */}
-        <div className="space-y-2 pt-2 border-t border-[#ECE9E2]">
-          <label className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
-            <Smartphone className="h-4 w-4 text-zinc-500" />
-            Target Architettura Ibrida (Edge vs Server):
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div
-              onClick={() => setDeviceTarget('server')}
-              className={`p-2.5 rounded-3xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'server'
-                  ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
-                  : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Server className="h-4 w-4 text-zinc-500" />
-                <span className="text-xs font-semibold">🖥️ Server GPU</span>
-              </div>
-              <span className="text-[10px] text-zinc-500">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
+        {/* 3. AGENTE WORKSPACE & CONTROLLO PC */}
+        <div className="space-y-2.5 p-3 rounded-2xl bg-[#FBFAF7] border border-[#ECE9E2]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-900">
+              <Bot className="h-4 w-4 text-zinc-500 shrink-0" />
+              <span>Agente PC (file e comandi)</span>
             </div>
-
-            <div
-              onClick={() => setDeviceTarget('device')}
-              className={`p-2.5 rounded-3xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'device'
-                  ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
-                  : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Smartphone className="h-4 w-4 text-zinc-500" />
-                <span className="text-xs font-semibold">📱 {clientDevice.name}</span>
-              </div>
-              <span className="text-[10px] text-zinc-500">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS)</span>
-            </div>
-
-            <div
-              onClick={() => setDeviceTarget('hybrid')}
-              className={`p-2.5 rounded-3xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'hybrid'
-                  ? 'bg-[#F1EFE9] border-zinc-900/60 text-zinc-900'
-                  : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Sparkles className="h-4 w-4 text-zinc-500" />
-                <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
-              </div>
-              <span className="text-[10px] text-zinc-500">Prompt sul dispositivo, elaborazione pesante su server</span>
-            </div>
-          </div>
-        </div>
-
-        {/* GESTIONE CARTELLE & AUTO-DISCOVERY MODELLI */}
-        <div className="space-y-2 pt-2 border-t border-[#ECE9E2]">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
-              <HardDrive className="h-4 w-4 text-zinc-500" />
-              Auto-Discovery & Cartelle Modelli:
-            </label>
             <button
               type="button"
-              onClick={onScanSystemModels}
-              disabled={scanningModels}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] text-zinc-800 text-xs font-medium transition-colors disabled:opacity-50"
+              onClick={() => setDraft({ ...draft, agent_mode: draft.agent_mode === 'on' ? 'off' : 'on' })}
+              className={`min-w-[48px] h-7 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                draft.agent_mode === 'on' ? 'bg-emerald-600' : 'bg-[#D8D5CC]'
+              }`}
+              aria-label="Attiva agente in questa chat"
             >
-              <RefreshCw className={`h-3 w-3 ${scanningModels ? 'animate-spin text-zinc-500' : ''}`} />
-              <span>{scanningModels ? 'Scansione...' : 'Scansiona Dischi'}</span>
+              <span
+                className={`block w-6 h-6 rounded-full bg-white shadow-xs transition-transform ${
+                  draft.agent_mode === 'on' ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
             </button>
           </div>
 
-          <div className="bg-[#FBFAF7] rounded-xl p-3 border border-[#ECE9E2] text-xs space-y-2">
-            <div className="text-[11px] text-zinc-600">
-              💡 <strong className="text-zinc-900">Zero-Config Open Source:</strong> Il sistema scansiona automaticamente Hugging Face Hub, <code className="text-zinc-600">MODELS_DIR</code> e <code className="text-zinc-600">./models</code>.
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#ECE9E2]">
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-900">
+              <MousePointerClick className="h-4 w-4 text-zinc-500 shrink-0" />
+              <span>Controllo GUI (mouse / tastiera)</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setDraft({ ...draft, pc_control: draft.pc_control === 'on' ? 'off' : 'on' })}
+              className={`min-w-[48px] h-7 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                draft.pc_control === 'on' ? 'bg-emerald-600' : 'bg-[#D8D5CC]'
+              }`}
+              aria-label="Attiva controllo PC in questa chat"
+            >
+              <span
+                className={`block w-6 h-6 rounded-full bg-white shadow-xs transition-transform ${
+                  draft.pc_control === 'on' ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
 
-            {scannedModels && (
-              <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-600">Modelli Diffusione (Immagini):</span>
-                  <span className="font-semibold text-zinc-600">{scannedModels.diffusion_models?.length || 0} trovati</span>
-                </div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-600">Modelli Linguistici (LLM GGUF):</span>
-                  <span className="font-semibold text-emerald-700">{scannedModels.llm_models?.length || 0} trovati</span>
-                </div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-zinc-600">VAE & Text Encoders:</span>
-                  <span className="font-semibold text-zinc-800">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</span>
-                </div>
-              </div>
-            )}
-
-            <div className="text-[10px] text-zinc-500 pt-1">
-              📱 <strong className="text-zinc-700">Auto-Scan {clientDevice.short}:</strong> Sul dispositivo puoi posizionare file <code className="text-zinc-700">.gguf</code> nella cartella Download o modelli per usarli direttamente offline.
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE9E2]">
+            <span className="text-xs font-medium text-zinc-800">Livello accesso</span>
+            <div className="inline-flex rounded-full bg-white border border-[#ECE9E2] p-0.5 text-[11px]">
+              {(['standard', 'full'] as const).map(lvl => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setDraft({ ...draft, agent_access_level: lvl })}
+                  className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
+                    draft.agent_access_level === lvl
+                      ? 'bg-zinc-900 text-white font-semibold'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {lvl === 'full' ? 'Full' : 'Standard'}
+                </button>
+              ))}
             </div>
           </div>
         </div>
 
+        {/* 4. PROFILO AGENTE PER QUESTA CHAT */}
+        {personas.length > 0 && (
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-zinc-900">Profilo / Agente della chat</label>
+            <select
+              value={draft.persona}
+              onChange={e => setDraft({ ...draft, persona: e.target.value })}
+              className="w-full min-h-[44px] sm:min-h-[38px] bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 text-xs text-zinc-900"
+            >
+              {personas.map(p => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* SEZIONE TRASPARENTE: VALORI GLOBALI */}
+        <div className="rounded-2xl border border-[#ECE9E2] bg-[#FBFAF7] p-3.5 space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-zinc-800">Valori globali (tutte le chat)</span>
+            <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
+              Globale
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-zinc-600">
+            <span className="truncate">Temperatura: <strong>{globalSettings.temperature}</strong></span>
+            <span className="truncate">Max token: <strong>{globalSettings.max_tokens}</strong></span>
+            <span className="truncate">Contesto: <strong>{Math.round((globalSettings.context_window || 51200) / 1024)}K</strong></span>
+            <span className="truncate">Modello: <strong>{(globalSettings.default_chat_model || 'Predefinito').split('.')[0]}</strong></span>
+            <span className="col-span-2 truncate">Server: <code className="text-[10px]">{serverUrl || 'auto'}</code></span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsOpen(false);
+              onOpenGlobalSettings();
+            }}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer pt-0.5"
+          >
+            <Settings className="h-3.5 w-3.5" /> Modifica parametri globali nelle Impostazioni
+          </button>
+        </div>
+
         {/* PULSANTI AZIONE MODALE */}
-        <div className="flex justify-end gap-2 pt-2 border-t border-[#ECE9E2]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE9E2]">
           <button
             type="button"
-            onClick={() => setSettingsOpen(false)}
-            className="px-4 py-2 rounded-full text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors"
+            onClick={() => {
+              onResetChatOverrides();
+              setSettingsOpen(false);
+            }}
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 rounded-full text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
           >
-            Annulla
+            <RotateCcw className="h-3.5 w-3.5" /> Ripristina default
           </button>
-          <button
-            type="button"
-            onClick={() => onSaveGlobalSettings(settings)}
-            disabled={savingSettings}
-            className="px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors"
-          >
-            {savingSettings ? 'Salvataggio...' : 'Applica a Tutte le Chat'}
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="min-h-[44px] sm:min-h-[38px] px-4 rounded-full text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer"
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="min-h-[44px] sm:min-h-[38px] px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
+            >
+              {isDirty ? 'Salva per questa chat' : 'Fatto'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

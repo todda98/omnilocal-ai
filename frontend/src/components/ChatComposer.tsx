@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { AudioWaveform, Brain, ChevronDown, Cpu, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { AgentMeta, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, PersonaSpec, ServerStatus, SlashCommandSpec } from '../types';
 import type { ChatRouteDecision } from '../lib/chatRouting';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
@@ -52,6 +52,8 @@ interface ChatComposerProps {
   onConfirmPendingRoute?: () => void;
   onCancelPendingRoute?: () => void;
   onDismissRouteBlockedNotice?: () => void;
+  modelBadgeLabel?: string;
+  onOpenModelPicker?: () => void;
 }
 
 export function ChatComposer({
@@ -99,6 +101,8 @@ export function ChatComposer({
   onConfirmPendingRoute,
   onCancelPendingRoute,
   onDismissRouteBlockedNotice,
+  modelBadgeLabel = 'Modello',
+  onOpenModelPicker,
 }: ChatComposerProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -587,8 +591,27 @@ export function ChatComposer({
           className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
 
-        <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 sm:pt-2">
+        <div className="flex items-end justify-between gap-1.5 sm:gap-2 pt-1.5 sm:pt-2">
           <div className="flex flex-1 flex-wrap items-center gap-1 sm:gap-1.5 min-w-0">
+            {onOpenModelPicker && (
+              <button
+                type="button"
+                onClick={onOpenModelPicker}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] rounded-full text-xs font-semibold border transition-colors cursor-pointer shrink-0 max-w-[165px] sm:max-w-[210px] ${
+                  settings.llm_provider === 'strata'
+                    ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800 hover:bg-emerald-600/15'
+                    : settings.llm_provider === 'api'
+                      ? 'bg-blue-600/10 border-blue-600/30 text-blue-800 hover:bg-blue-600/15'
+                      : 'bg-[#F3F1EA] border-[#E3E0D6] text-zinc-800 hover:bg-[#ECE9E2]'
+                }`}
+                title="Scegli modello o motore per questa chat"
+              >
+                <Cpu className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{modelBadgeLabel}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -758,8 +781,9 @@ export function ChatComposer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer"
+                className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer"
                 title="Allega file o immagine"
+                aria-label="Allega file o immagine"
               >
                 <Paperclip className="h-4 w-4" />
               </button>
@@ -770,8 +794,9 @@ export function ChatComposer({
                 type="button"
                 onClick={onExportChat}
                 disabled={!canExportChat}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Esporta la chat corrente in Markdown (.md)"
+                aria-label="Esporta chat in Markdown"
               >
                 <FileDown className="h-4 w-4" />
               </button>
@@ -780,12 +805,13 @@ export function ChatComposer({
             <button
               type="button"
               onClick={onToggleDictation}
-              className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
+              className={`flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
                 isDictating
                   ? 'bg-red-600/15 text-red-700 border border-red-500/40 animate-pulse'
                   : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700'
               }`}
               title={isDictating ? 'Ferma dettatura' : 'Detta con microfono'}
+              aria-label={isDictating ? 'Ferma dettatura' : 'Detta con microfono'}
             >
               <Mic className="h-4 w-4" />
             </button>
@@ -796,8 +822,9 @@ export function ChatComposer({
                 unlockSharedAudioSync();
                 onOpenVoiceLive();
               }}
-              className="flex h-8 sm:h-9 px-2.5 sm:px-3 items-center justify-center gap-1.5 rounded-full bg-[#F1EFE9] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-zinc-800 text-xs font-medium shrink-0 transition-all cursor-pointer"
+              className="flex h-11 sm:h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-[#F1EFE9] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-zinc-800 text-xs font-medium shrink-0 transition-all cursor-pointer"
               title="Apri Chat Vocale Live"
+              aria-label="Apri Chat Vocale Live"
             >
               <AudioWaveform className="h-4 w-4" />
               <span className="hidden sm:inline">Live</span>
@@ -808,16 +835,18 @@ export function ChatComposer({
                 <button
                   type="submit"
                   disabled={!inputText.trim() && attachments.length === 0}
-                  className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                  className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                   title={queuedMessages.length > 0 ? 'Invia altro messaggio in coda' : 'Invia: parte appena finisce la risposta attuale'}
+                  aria-label="Invia messaggio in coda"
                 >
                   <Send className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
                   onClick={onStopStreaming}
-                  className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
+                  className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
                   title="Interrompi generazione"
+                  aria-label="Interrompi generazione"
                 >
                   <Square className="h-4 w-4" />
                 </button>
@@ -826,8 +855,9 @@ export function ChatComposer({
               <button
                 type="submit"
                 disabled={!inputText.trim() && attachments.length === 0}
-                className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
                 title="Invia messaggio"
+                aria-label="Invia messaggio"
               >
                 <Send className="h-4 w-4" />
               </button>

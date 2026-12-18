@@ -55,15 +55,15 @@ export function ModelPickerSheet({
   const close = () => onClose();
 
   const content = (
-    <div className="fixed inset-0 z-[100] sm:hidden" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={activeTab === 'media' ? 'Modello immagine' : 'Modello e provider'}>
       {/* backdrop */}
       <div
         className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
         onClick={close}
         aria-hidden="true"
       />
-      {/* sheet */}
-      <div className="ol-sheet absolute inset-x-0 bottom-0 max-h-[78dvh] flex flex-col rounded-t-3xl bg-[#FFFFFF] border-t border-[#ECE9E2] shadow-2xl">
+      {/* sheet mobile / dialog centrata desktop */}
+      <div className="ol-sheet absolute inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:w-full sm:max-w-lg max-h-[80dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white border-t sm:border border-[#ECE9E2] shadow-2xl">
         <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-[#F3F1EA]">
           <div className="flex items-center gap-2">
             <span className="h-1 w-8 rounded-full bg-[#E3E0D6]" aria-hidden="true" />
@@ -120,7 +120,7 @@ export function ModelPickerSheet({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
                   provider === 'local'
-                    ? 'bg-violet-600/10 text-violet-800 font-semibold'
+                    ? 'ol-nav-active'
                     : 'text-zinc-800 hover:bg-[#F3F1EA]'
                 }`}
               >
@@ -137,7 +137,7 @@ export function ModelPickerSheet({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
                   provider === 'strata'
-                    ? 'bg-emerald-600/10 text-emerald-800 font-semibold'
+                    ? 'ol-nav-active'
                     : 'text-zinc-800 hover:bg-[#F3F1EA]'
                 }`}
               >
@@ -160,7 +160,7 @@ export function ModelPickerSheet({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
                   provider === 'api'
-                    ? 'bg-blue-600/10 text-blue-800 font-semibold'
+                    ? 'ol-nav-active'
                     : 'text-zinc-800 hover:bg-[#F3F1EA]'
                 }`}
               >

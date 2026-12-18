@@ -6,7 +6,6 @@ import type {
   ExtensionClipItem,
   GlobalSettings,
   Message,
-  MessageTelemetry,
   PlanStepItem,
   ServerStatus,
   ToolEvent,
@@ -15,6 +14,11 @@ import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync 
 import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
 import { resolveWebLlmUiAction } from '../lib/webllmStream';
 import { createConversationApi, openChatStreamApi, apiJson, type ApiUrlResolver } from '../lib/api';
+import {
+  buildFinalizedAssistantMessage,
+  createInitialStreamState,
+  reduceChatSseEvent,
+} from '../lib/chatStreamReducer';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
 import { notifyCompletion } from '../lib/notifications';
 import type { VoiceLiveTurnResult } from '../hooks/useVoiceLiveSession';
@@ -28,6 +32,8 @@ import {
 export function useChat(deps: {
   getApi: ApiUrlResolver;
   settings: GlobalSettings;
+  getChatSettings?: (convId: string | null) => GlobalSettings;
+  onConversationCreated?: (convId: string) => void;
   selectedModel: string;
   setSelectedModel: (m: string) => void;
   getEffectiveChatModel: () => string;
@@ -47,6 +53,8 @@ export function useChat(deps: {
   const {
     getApi,
     settings,
+    getChatSettings,
+    onConversationCreated,
     selectedModel,
     setSelectedModel,
     getEffectiveChatModel,
@@ -333,8 +341,10 @@ export function useChat(deps: {
       setMessages([]);
       setLastTurnAgentMeta(null);
       setSidebarOpen(false);
+      return newConv;
     } catch (e) {
       console.error('Errore creazione chat:', e);
+      return null;
     }
   };
 
@@ -431,6 +441,7 @@ export function useChat(deps: {
       const newConv = await createConversationApi(getApi, getEffectiveChatModel());
       setActiveConvId(newConv.id);
       setConversations(prev => [newConv, ...prev]);
+      onConversationCreated?.(newConv.id);
       return newConv.id;
     } catch (err) {
       console.error(err);
@@ -473,15 +484,20 @@ export function useChat(deps: {
   } | null>(null);
   const [routeBlockedNotice, setRouteBlockedNotice] = useState<string | null>(null);
 
+  const chatSettingsForActive = useMemo(
+    () => (getChatSettings ? getChatSettings(activeConvId) : settings),
+    [getChatSettings, activeConvId, settings],
+  );
+
   const routePreview = useMemo<ChatRouteDecision>(
     () =>
       decideChatRoute({
         preference: deviceTarget,
         text: inputText,
         attachments,
-        webSearch: settings.web_search === 'on',
-        agentMode: settings.agent_mode !== 'off',
-        pcControl: settings.pc_control === 'on',
+        webSearch: chatSettingsForActive.web_search === 'on',
+        agentMode: chatSettingsForActive.agent_mode !== 'off',
+        pcControl: chatSettingsForActive.pc_control === 'on',
         webgpuSupported: clientDevice.webgpuSupported,
         deviceVisionSupported: false,
         serverOnline: Boolean(status),
@@ -493,9 +509,9 @@ export function useChat(deps: {
       deviceTarget,
       inputText,
       attachments,
-      settings.web_search,
-      settings.agent_mode,
-      settings.pc_control,
+      chatSettingsForActive.web_search,
+      chatSettingsForActive.agent_mode,
+      chatSettingsForActive.pc_control,
       clientDevice.webgpuSupported,
       clientDevice.name,
       status,
@@ -525,15 +541,16 @@ export function useChat(deps: {
       return;
     }
     const text = rawTyped || 'Analizza questi allegati.';
+    const chatSettings = getChatSettings ? getChatSettings(activeConvId) : settings;
 
     // OL-10: decisione pura PRIMA di svuotare la bozza o fare chiamate di rete (es. createConversation).
     const routeDecision = decideChatRoute({
       preference: deviceTarget,
       text,
       attachments: currentAttachments,
-      webSearch: settings.web_search === 'on',
-      agentMode: settings.agent_mode !== 'off',
-      pcControl: settings.pc_control === 'on',
+      webSearch: chatSettings.web_search === 'on',
+      agentMode: chatSettings.agent_mode !== 'off',
+      pcControl: chatSettings.pc_control === 'on',
       webgpuSupported: clientDevice.webgpuSupported,
       deviceVisionSupported: false,
       serverOnline: Boolean(status),
@@ -579,6 +596,7 @@ export function useChat(deps: {
         targetConvId = `local-conv-${Date.now()}`;
         activeConvIdRef.current = targetConvId;
         setActiveConvId(targetConvId);
+        onConversationCreated?.(targetConvId);
       } else {
         try {
           const newConv = await createConversationApi(getApi, effectiveChatModel);
@@ -586,6 +604,7 @@ export function useChat(deps: {
           activeConvIdRef.current = newConv.id;
           setActiveConvId(newConv.id);
           setConversations(prev => [newConv, ...prev]);
+          onConversationCreated?.(newConv.id);
         } catch (err) {
           console.error(err);
           setRouteBlockedNotice(`Impossibile creare la conversazione su ${serverGpuName}: server non raggiungibile.`);
@@ -645,8 +664,8 @@ export function useChat(deps: {
           ...localHistory,
           { role: 'user', content: localUserPrompt },
         ],
-        temperature: settings.temperature,
-        maxTokens: Math.min(2048, settings.max_tokens || 1024),
+        temperature: chatSettings.temperature,
+        maxTokens: Math.min(2048, chatSettings.max_tokens || 1024),
         signal: controller.signal,
         onProgress: msg => {
           if (activeConvIdRef.current === targetConvId && !controller.signal.aborted) {
@@ -689,7 +708,7 @@ export function useChat(deps: {
           role: 'assistant',
           content: uiAction.content,
           reasoning_content:
-            settings.reasoning_effort !== 'off'
+            chatSettings.reasoning_effort !== 'off'
               ? `${clientDevice.name} • WebGPU Reale (${clientDevice.gpuRenderer || clientDevice.type})`
               : undefined,
           model: selectedModel,
@@ -739,12 +758,13 @@ export function useChat(deps: {
         {
           message: text,
           model: effectiveChatModel,
-          web_search: settings.web_search === 'on',
-          agent_mode: settings.agent_mode !== 'off',
-          agent_access_level: settings.agent_access_level || 'full',
-          pc_control: settings.pc_control === 'on',
-          reasoning_effort: settings.reasoning_effort,
+          web_search: chatSettings.web_search === 'on',
+          agent_mode: chatSettings.agent_mode !== 'off',
+          agent_access_level: chatSettings.agent_access_level || 'full',
+          pc_control: chatSettings.pc_control === 'on',
+          reasoning_effort: chatSettings.reasoning_effort,
           voice_mode: liveAutoVoice,
+          persona: chatSettings.persona || 'default',
           attachments: currentAttachments.map(a => ({
             name: a.name,
             kind: a.kind,
@@ -764,6 +784,7 @@ export function useChat(deps: {
           const newConv = await createConversationApi(getApi, effectiveChatModel);
           targetConvId = newConv.id;
           setActiveConvId(newConv.id);
+          onConversationCreated?.(newConv.id);
           fetchConversations();
           response = await openChatStream(newConv.id);
         } catch {}
@@ -773,18 +794,10 @@ export function useChat(deps: {
         throw new Error(`Errore HTTP ${response.status}`);
       }
 
-      let finalContent = '';
-      let finalReasoning = '';
-      let finalTools: ToolEvent[] = [];
-      let finalPlanSteps: PlanStepItem[] = [];
-      let streamAgentMeta: AgentMeta | null = null;
-      const activePersonaObj = (status?.personas || []).find(p => p.id === (settings.persona || 'default'));
+      let streamState = createInitialStreamState(performance.now());
+      const activePersonaObj = (status?.personas || []).find(p => p.id === (chatSettings.persona || 'default'));
       const activePersonaVoice = activePersonaObj?.voice || '';
       const activePersonaVoiceStyle = activePersonaObj?.voice_style;
-      let gotDone = false;
-      const streamStartMs = performance.now();
-      let chunkUnits = 0;
-      let toolStreamChars = 0;
 
       let statsClosed = false;
       let lastStatsAt = 0;
@@ -792,10 +805,10 @@ export function useChat(deps: {
       const pushLiveStats = () => {
         if (statsClosed) return;
         lastStatsAt = performance.now();
-        const elapsedS = Math.max(0.1, (performance.now() - streamStartMs) / 1000);
+        const elapsedS = Math.max(0.1, (performance.now() - streamState.streamStartMs) / 1000);
         const estTokens = Math.max(
-          chunkUnits,
-          Math.round((finalContent.length + finalReasoning.length + toolStreamChars) / 3.8),
+          streamState.chunkUnits,
+          Math.round((streamState.finalContent.length + streamState.finalReasoning.length + streamState.toolStreamChars) / 3.8),
         );
         setStreamingStats({
           elapsedS: Number(elapsedS.toFixed(1)),
@@ -822,13 +835,12 @@ export function useChat(deps: {
         }, Math.max(16, 250 - (now - lastStatsAt)));
       };
 
-      let ttsSentenceBuf = '';
       const streamMsgId = `asst-${Date.now()}`;
       if (liveAutoVoice) {
         liveSetSpeakingMsgId(streamMsgId);
         liveChatTtsRef.current = createStreamingTtsQueue(
           getApi,
-          () => (streamAgentMeta?.voice_style?.speed || activePersonaVoiceStyle?.speed || 1.05),
+          () => (streamState.streamAgentMeta?.voice_style?.speed || activePersonaVoiceStyle?.speed || 1.05),
           speaking => {
             if (!speaking) {
               liveSetSpeakingMsgId(prev => (prev === streamMsgId ? null : prev));
@@ -836,129 +848,48 @@ export function useChat(deps: {
           },
           () => liveSetSpeakingMsgId(prev => (prev === streamMsgId ? null : prev)),
           errMsg => setWebSearchProgress(errMsg),
-          () => streamAgentMeta?.voice || activePersonaVoice || settings.tts_voice || 'edge:it-IT-IsabellaNeural',
-          () => settings.voice_language || 'it',
-          () => streamAgentMeta?.voice_style || activePersonaVoiceStyle,
+          () => streamState.streamAgentMeta?.voice || activePersonaVoice || chatSettings.tts_voice || 'edge:it-IT-IsabellaNeural',
+          () => chatSettings.voice_language || 'it',
+          () => streamState.streamAgentMeta?.voice_style || activePersonaVoiceStyle,
         );
       }
 
+      const allowReasoning = chatSettings.reasoning_effort !== 'off';
       await consumeSseJsonStream<ChatSseEvent>(response, data => {
-        if (data.type === 'status') {
-          setWebSearchProgress(data.message || '');
-        } else if (data.type === 'agent_handoff' && data.agent_meta) {
-          streamAgentMeta = data.agent_meta;
-          setStreamingAgentMeta(data.agent_meta);
-          setLastTurnAgentMeta(data.agent_meta);
-        } else if (data.type === 'plan_steps' && Array.isArray(data.steps)) {
-          finalPlanSteps = data.steps;
-          setStreamingPlanSteps(data.steps);
-        } else if (data.type === 'tool_progress') {
-          if (data.message) {
-            setWebSearchProgress(data.message);
-            refreshLiveStats();
-          } else {
-            const deltaChars = Number(data.delta_chars || 0);
-            toolStreamChars += Math.max(0, deltaChars);
-            chunkUnits += Math.max(1, Math.round(deltaChars / 4));
-            const kb = (Math.max(Number(data.total_chars || 0), 0) / 1024).toFixed(1);
-            const fnName = data.name || 'tool';
-            setWebSearchProgress(`Generazione ${fnName} (${kb} KB)...`);
-            refreshLiveStats();
+        const step = reduceChatSseEvent(streamState, data, {
+          allowReasoning,
+          collectTtsSentences: Boolean(liveAutoVoice && liveChatTtsRef.current),
+        });
+        streamState = step.state;
+
+        if (step.progressUpdated) setWebSearchProgress(streamState.progressText);
+        if (step.agentUpdated && streamState.streamAgentMeta) {
+          setStreamingAgentMeta(streamState.streamAgentMeta);
+          setLastTurnAgentMeta(streamState.streamAgentMeta);
+        }
+        if (step.planUpdated) setStreamingPlanSteps(streamState.finalPlanSteps);
+        if (step.toolsUpdated) setStreamingTools(streamState.finalTools);
+        if (step.approvalsUpdated) setPendingApprovals(streamState.pendingApprovals);
+        if (step.reasoningUpdated) setStreamingReasoning(streamState.finalReasoning);
+        if (step.contentUpdated) setStreamingContent(streamState.finalContent);
+        if (step.statsChanged) refreshLiveStats();
+
+        if (liveAutoVoice && liveChatTtsRef.current && step.ttsSentences.length > 0) {
+          for (const sentenceChunk of step.ttsSentences) {
+            liveChatTtsRef.current.enqueue(sentenceChunk);
           }
-        } else if (data.type === 'tool_call') {
-          setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
-          finalTools = [
-            ...finalTools,
-            {
-              id: data.id,
-              step: data.step,
-              name: data.name,
-              arguments: data.arguments || {},
-              status: 'running',
-            },
-          ];
-          setStreamingTools([...finalTools]);
-          refreshLiveStats();
-        } else if (data.type === 'tool_approval_required') {
-          // Agent safety: il modello vuole eseguire un'azione sensibile e serve
-          // l'approvazione esplicita dell'utente (human-in-the-loop).
-          setPendingApprovals(prev =>
-            prev.some(a => a.call_id === data.call_id)
-              ? prev
-              : [...prev, { call_id: data.call_id, tool: data.tool, arguments: data.arguments || {} }],
-          );
-        } else if (data.type === 'tool_result') {
-          const idx = finalTools.findIndex(t => t.id === data.id);
-          const updated: ToolEvent = {
-            ...(idx >= 0 ? finalTools[idx] : { id: data.id, name: data.name || '' }),
-            result_preview: data.result,
-            duration_ms: data.duration_ms,
-            ok: data.ok,
-            status: data.ok ? 'done' : 'error',
-          };
-          if (idx >= 0) {
-            finalTools[idx] = updated;
-          } else {
-            finalTools.push(updated);
-          }
-          finalTools = [...finalTools];
-          setStreamingTools(finalTools);
-          refreshLiveStats();
-        } else if (data.type === 'reasoning') {
-          if (settings.reasoning_effort !== 'off') {
-            finalReasoning += data.delta;
-            chunkUnits += 1;
-            setStreamingReasoning(finalReasoning);
-            refreshLiveStats();
-          }
-        } else if (data.type === 'content') {
-          setWebSearchProgress('');
-          finalContent += data.delta;
-          chunkUnits += 1;
-          setStreamingContent(finalContent);
-          refreshLiveStats();
-          if (liveAutoVoice && liveChatTtsRef.current) {
-            ttsSentenceBuf += data.delta;
-            while (true) {
-              const match = ttsSentenceBuf.match(/^([\s\S]{18,}?(?:[.!?]+(?:\s+|$)|\n+))/);
-              if (!match) break;
-              const sentenceChunk = match[1];
-              ttsSentenceBuf = ttsSentenceBuf.slice(sentenceChunk.length);
-              liveChatTtsRef.current.enqueue(sentenceChunk);
-            }
-          }
-        } else if (data.type === 'error') {
-          setWebSearchProgress('');
-          setPendingApprovals([]);
-          finalContent += (finalContent ? '\n\n' : '') + `⚠️ ${data.error || 'Errore durante la generazione.'}`;
-          setStreamingContent(finalContent);
-        } else if (data.type === 'done') {
-          gotDone = true;
-          const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
-          const estTokensFallback = Math.max(
-            chunkUnits,
-            Math.round((finalContent.length + finalReasoning.length + toolStreamChars) / 3.8),
-          );
-          const resolvedTelemetry: MessageTelemetry = data.telemetry || {
-            duration_s: elapsedFallback,
-            completion_tokens: estTokensFallback,
-            tokens_per_sec: Number((estTokensFallback / Math.max(0.1, elapsedFallback)).toFixed(1)),
-          };
-          const resolvedAgentMeta = data.agent_meta || streamAgentMeta || null;
-          const assistantMsg: Message = {
-            id: streamMsgId,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content: data.content || finalContent,
-            reasoning_content: settings.reasoning_effort !== 'off' ? data.reasoning || finalReasoning : undefined,
-            tool_events: data.tool_events && data.tool_events.length > 0 ? data.tool_events : finalTools,
-            plan_steps: data.plan_steps && data.plan_steps.length > 0 ? data.plan_steps : finalPlanSteps,
-            telemetry: resolvedTelemetry,
-            agent_meta: resolvedAgentMeta,
-            model: data.model || effectiveChatModel,
-            created_at: new Date().toISOString(),
-          };
+        }
+
+        if (data.type === 'done') {
+          const { message: assistantMsg, ttsTail } = buildFinalizedAssistantMessage(streamState, {
+            msgId: streamMsgId,
+            conversationId: targetConvId!,
+            effectiveModel: effectiveChatModel,
+            allowReasoning,
+            nowMs: performance.now(),
+          });
           setMessages(prev => [...prev, assistantMsg]);
+          const resolvedAgentMeta = assistantMsg.agent_meta || null;
           setLastTurnAgentMeta(resolvedAgentMeta && resolvedAgentMeta.persona_id !== 'default' ? resolvedAgentMeta : null);
           setStreamingAgentMeta(null);
           setStreamingContent('');
@@ -975,41 +906,21 @@ export function useChat(deps: {
           setPendingApprovals([]);
           fetchConversations();
           void notifyCompletion('OmniLocal AI', 'La risposta del modello è pronta nella chat corrente.');
-          if (liveAutoVoice && liveChatTtsRef.current) {
-            const tail = ttsSentenceBuf.trim();
-            ttsSentenceBuf = '';
-            if (tail) {
-              liveChatTtsRef.current.enqueue(tail);
-            } else if (!finalContent.trim() && data.content) {
-              liveChatTtsRef.current.enqueue(data.content);
-            }
+          if (liveAutoVoice && liveChatTtsRef.current && ttsTail) {
+            liveChatTtsRef.current.enqueue(ttsTail);
           }
         }
       });
 
-      if (!gotDone) {
-        const elapsedFallback = Number(Math.max(0.1, (performance.now() - streamStartMs) / 1000).toFixed(2));
-        setMessages(prev => [
-          ...prev,
-          {
-            id: streamMsgId,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content:
-              finalContent.trim() ||
-              '⚠️ Lo stream si è chiuso in modo imprevisto prima del completamento. Riprova o controlla i log del backend.',
-            reasoning_content: settings.reasoning_effort !== 'off' ? finalReasoning || undefined : undefined,
-            tool_events: finalTools,
-            plan_steps: finalPlanSteps,
-            telemetry: {
-              duration_s: elapsedFallback,
-              completion_tokens: Math.max(chunkUnits, Math.round(finalContent.length / 3.8)),
-              tokens_per_sec: Number((Math.max(chunkUnits, 1) / Math.max(0.1, elapsedFallback)).toFixed(1)),
-            },
-            model: effectiveChatModel,
-            created_at: new Date().toISOString(),
-          },
-        ]);
+      if (!streamState.gotDone) {
+        const { message: fallbackMsg } = buildFinalizedAssistantMessage(streamState, {
+          msgId: streamMsgId,
+          conversationId: targetConvId!,
+          effectiveModel: effectiveChatModel,
+          allowReasoning,
+          nowMs: performance.now(),
+        });
+        setMessages(prev => [...prev, fallbackMsg]);
         setStreamingContent('');
         setStreamingReasoning('');
         setStreamingTools([]);
@@ -1096,10 +1007,10 @@ export function useChat(deps: {
       const response = await openChatStreamApi(getApi, convId, {
         message: text,
         model,
-        web_search: settings.web_search === 'on',
+        web_search: chatSettingsForActive.web_search === 'on',
         agent_mode: false,
-        agent_access_level: settings.agent_access_level || 'full',
-        reasoning_effort: settings.reasoning_effort,
+        agent_access_level: chatSettingsForActive.agent_access_level || 'full',
+        reasoning_effort: chatSettingsForActive.reasoning_effort,
         voice_mode: false,
         attachments: [],
       }, controller.signal);
@@ -1134,7 +1045,7 @@ export function useChat(deps: {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [btwStreaming, getApi, getEffectiveChatModel, settings.web_search, settings.agent_access_level, settings.reasoning_effort]);
+  }, [btwStreaming, getApi, getEffectiveChatModel, chatSettingsForActive.web_search, chatSettingsForActive.agent_access_level, chatSettingsForActive.reasoning_effort]);
 
   const stopBtwStreaming = useCallback(() => {
     btwAbortRef.current?.abort();

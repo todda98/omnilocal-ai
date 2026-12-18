@@ -3,7 +3,7 @@
  * Estratti da App.tsx (Fase 1 refactor) — nessuna logica, solo tipi.
  */
 
-export type AppTab = 'chat' | 'hub' | 'media' | 'projects' | 'agents' | 'pantry' | 'dashboard' | 'programs' | 'settings';
+export type AppTab = 'chat' | 'apps' | 'hub' | 'media' | 'projects' | 'agents' | 'pantry' | 'dashboard' | 'programs' | 'settings';
 
 export interface Conversation {
   id: string;

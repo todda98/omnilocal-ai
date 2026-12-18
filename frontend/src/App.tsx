@@ -1,10 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
 import { detectClientHardware } from './lib/webllm';
+import { canOpenModelPicker, getNavBackTarget, isAppTab, validateTabNavigation } from './lib/navigation';
 import { VoiceLiveModal } from './components/VoiceLiveModal';
 import type { StreamingTtsQueue } from './lib/ttsPlayer';
 import type { AppTab, GlobalSettings } from './types';
 import { copyTextUniversal } from './lib/clipboard';
 import { useSettings } from './hooks/useSettings';
+import { splitSettingsPatch } from './lib/settingsRegistry';
 import { useMemories } from './hooks/useMemories';
 import { useModels, DEFAULT_SLASH_COMMANDS } from './hooks/useModels';
 import { useAuthGuard } from './hooks/useAuthGuard';
@@ -18,7 +20,10 @@ import { Sidebar } from './components/Sidebar';
 import { HeaderBar } from './components/HeaderBar';
 import { BottomNav } from './components/BottomNav';
 import { SettingsModal } from './components/SettingsModal';
+import { ModelPickerSheet } from './components/ModelPickerSheet';
+import { SearchPaletteModal } from './components/SearchPaletteModal';
 import { ChatView } from './views/ChatView';
+import { AppsView } from './views/AppsView';
 import { ModelHubView } from './views/ModelHubView';
 import { MediaStudioView } from './views/MediaStudioView';
 import { ProjectsView } from './views/ProjectsView';
@@ -32,6 +37,32 @@ export { DEFAULT_SLASH_COMMANDS };
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('chat');
+  const [navNotice, setNavNotice] = useState('');
+  const [modelSheetOpen, setModelSheetOpen] = useState(false);
+  const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
+  const [autoOpenExpense, setAutoOpenExpense] = useState(false);
+  const [settingsInitialCategory, setSettingsInitialCategory] = useState<string>('tutto');
+  const activeTabRef = useRef<AppTab>('chat');
+  activeTabRef.current = activeTab;
+
+  const navigateToTab = useCallback((target: unknown, fallback: AppTab = 'chat') => {
+    const res = validateTabNavigation(target, fallback);
+    setModelSheetOpen(false);
+    if (res.ok) {
+      setNavNotice('');
+      if (res.tab !== activeTabRef.current) {
+        try {
+          window.history.pushState({ tab: res.tab }, '');
+        } catch {
+          /* ignore */
+        }
+      }
+      setActiveTab(res.tab);
+    } else {
+      setNavNotice(res.message);
+      setActiveTab(res.tab);
+    }
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Finestra staccata: ?detached=1&conv=<id> apre solo la chat in una finestra
   // separata (senza sidebar/header), cosi' le richieste di autorizzazione
@@ -51,10 +82,17 @@ export default function App() {
     getApi,
     settings,
     setSettings,
+    hasUnsavedChanges,
+    saveError,
+    discardUnsavedSettings,
     savingSettings,
     phoneFullAccess,
     setPhoneFullAccess,
     refreshPhoneAccess,
+    getChatSettings,
+    setChatOverride,
+    clearChatOverrides,
+    promoteDraftChatOverrides,
   } = settingsState;
 
   const diffusionScanRef = useRef<(list: any[]) => void>(() => {});
@@ -151,6 +189,8 @@ export default function App() {
   const chatState = useChat({
     getApi,
     settings,
+    getChatSettings,
+    onConversationCreated: promoteDraftChatOverrides,
     selectedModel,
     setSelectedModel,
     getEffectiveChatModel,
@@ -216,18 +256,21 @@ export default function App() {
     handleExportChat,
   } = chatState;
 
+  const effectiveChatSettings = getChatSettings(activeConvId);
+
   // Click su un agente (sidebar/Agenti): apre una chat NUOVA e vuota con lui
   // attivo (riusa la corrente solo se gia' vuota, per non riempire la
   // cronologia di chat vuote). Prima cambiava solo l'impostazione persona
   // restando nella chat gia' aperta.
   const handleOpenPersonaInChat = async (personaId: string) => {
     chatState.clearLastTurnAgentMeta();
-    quickToggleSetting({ persona: personaId });
     if (messages.length === 0 && activeConvId) {
+      setChatOverride(activeConvId, { persona: personaId });
       setActiveTab('chat');
     } else {
       const label = (status?.personas || []).find(p => p.id === personaId)?.label;
-      await handleNewChatForPersona(personaId, label);
+      const created = await handleNewChatForPersona(personaId, label);
+      setChatOverride(created?.id ?? null, { persona: personaId });
       setActiveTab('chat');
     }
     setTimeout(() => chatInputRef.current?.focus(), 80);
@@ -293,20 +336,29 @@ export default function App() {
       },
     });
 
-  const quickToggleSetting = (patch: Partial<GlobalSettings>) =>
-    settingsState.quickToggleSetting(patch, {
-      selectedModel,
-      selectedImageModel,
-      deviceTarget,
-    });
+  const quickToggleSetting = (patch: Partial<GlobalSettings>) => {
+    const { chatPatch, globalPatch } = splitSettingsPatch(patch);
+    if (Object.keys(chatPatch).length > 0) {
+      setChatOverride(activeConvId, chatPatch);
+    }
+    if (Object.keys(globalPatch).length > 0) {
+      return settingsState.quickToggleSetting(globalPatch, {
+        selectedModel,
+        selectedImageModel,
+        deviceTarget,
+      });
+    }
+    return Promise.resolve();
+  };
 
   // "Nuova chat" parte sempre con il profilo Predefinita, non con l'ultima
   // persona usata (es. Personal Trainer).
   const handleNewChatDefault = async () => {
+    clearChatOverrides(null);
+    const created = await handleNewChat();
     if ((settings.persona || 'default') !== 'default') {
-      await quickToggleSetting({ persona: 'default' });
+      setChatOverride(created?.id ?? null, { persona: 'default' });
     }
-    await handleNewChat();
   };
 
   const autoDetectServer = (manualTarget?: string) =>
@@ -369,13 +421,28 @@ export default function App() {
     fetchVoicesCatalog();
     fetchProvidersStatus();
     fetchConversations();
+    fetchProjects(false);
     fetchImageModels();
     fetchGgufCatalog();
     fetchGallery();
     scanSystemModels();
     autoDetectServer();
     const interval = setInterval(fetchStatus, 8000);
-    return () => clearInterval(interval);
+    const onShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchPaletteOpen(prev => {
+          const next = !prev;
+          if (next) void fetchProjects(false);
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('keydown', onShortcut);
+    };
   }, []);
 
   // Android Share Intent bridge: riceve foto/PDF di referti o export Samsung Health
@@ -467,6 +534,57 @@ export default function App() {
   }, [mediaJob.status, mediaJob.job_id, getApi]);
 
   useEffect(() => {
+    const handleBack = (e?: Event) => {
+      if (modelSheetOpen) {
+        e?.preventDefault?.();
+        setModelSheetOpen(false);
+        return;
+      }
+      if (settingsOpen) {
+        e?.preventDefault?.();
+        setSettingsOpen(false);
+        return;
+      }
+      if (voiceLiveOpen) {
+        e?.preventDefault?.();
+        setVoiceLiveOpen(false);
+        return;
+      }
+      if (sidebarOpen) {
+        e?.preventDefault?.();
+        setSidebarOpen(false);
+        return;
+      }
+      const parent = getNavBackTarget(activeTabRef.current);
+      if (parent) {
+        e?.preventDefault?.();
+        setActiveTab(parent);
+      } else if (activeTabRef.current !== 'chat') {
+        e?.preventDefault?.();
+        setActiveTab('chat');
+      }
+    };
+    const onPopState = (ev: PopStateEvent) => {
+      const next = (ev.state as any)?.tab;
+      setModelSheetOpen(false);
+      if (isAppTab(next)) {
+        setActiveTab(next);
+      } else {
+        handleBack();
+      }
+    };
+    const onBackButton = (ev: Event) => {
+      handleBack(ev);
+    };
+    window.addEventListener('popstate', onPopState);
+    document.addEventListener('backbutton', onBackButton);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      document.removeEventListener('backbutton', onBackButton);
+    };
+  }, [modelSheetOpen, settingsOpen, voiceLiveOpen, sidebarOpen, setSettingsOpen, setVoiceLiveOpen]);
+
+  useEffect(() => {
     if (activeTab === 'media') {
       fetchImageModels();
       fetchGallery();
@@ -476,21 +594,13 @@ export default function App() {
 
   return (
     <div className={`flex h-[100dvh] w-screen overflow-hidden bg-[#FBFAF7] text-[#18181B] font-sans select-none relative${isDetached ? ' detached-window' : ''}`}>
-      <OfflineBanner
-        serverOnline={serverOnline}
-        serverUrl={serverUrl}
-        status={status}
-        onAutoDetect={autoDetectServer}
-        authFailed={authFailed}
-        onOpenSettings={() => setActiveTab('settings')}
-      />
       <ApkUpdateBanner />
 
       <Sidebar
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={navigateToTab}
         status={status}
         settings={settings}
         serverOnline={serverOnline}
@@ -518,74 +628,87 @@ export default function App() {
         onOpenPersonaInChat={handleOpenPersonaInChat}
         onOpenSettingsModal={() => setSettingsOpen(true)}
         onManagePersona={personaId => {
-          setActiveTab('agents');
+          navigateToTab('agents');
           setAgentsEditorRequest(personaId);
+        }}
+        onOpenExpenseTracker={() => {
+          setAutoOpenExpense(true);
+          navigateToTab('apps');
+        }}
+        onNavigationWarning={msg => setNavNotice(msg)}
+        onOpenSearch={() => {
+          void fetchProjects(false);
+          setSearchPaletteOpen(true);
         }}
       />
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#FBFAF7] relative pb-14 md:pb-0">
         <HeaderBar
           activeTab={activeTab}
-          setActiveTab={setActiveTab}
+          setActiveTab={navigateToTab}
           setSidebarOpen={setSidebarOpen}
           setSettingsOpen={setSettingsOpen}
           settings={settings}
           status={status}
           strataInstances={strataInstances}
-          selectedImageModel={selectedImageModel}
-          setSelectedImageModel={setSelectedImageModel}
-          imageModels={imageModels}
-          setMediaSteps={mediaState.setMediaSteps}
-          setMediaGuidance={mediaState.setMediaGuidance}
           selectedModel={selectedModel}
-          setSelectedModel={setSelectedModel}
           models={models}
-          deviceModels={deviceModels}
           deviceTarget={deviceTarget}
           isLoadingModel={isLoadingModel}
           modelLoadingMessage={modelLoadingMessage}
           activeModelInfo={activeModelInfo}
           gpuTelemetry={gpuTelemetry}
-          onActivateProvider={handleActivateProvider}
-          onLoadModelToGpu={handleLoadModelToGpu}
           onUnloadGpuAll={handleUnloadGpuAll}
           getApi={getApi}
+          onOpenSearch={() => {
+            void fetchProjects(false);
+            setSearchPaletteOpen(true);
+          }}
           onOpenConversation={async (convId: string) => {
             await loadConversation(convId);
-            setActiveTab('chat');
+            navigateToTab('chat');
             setTimeout(() => chatInputRef.current?.focus(), 120);
+          }}
+        />
+
+        <OfflineBanner
+          serverOnline={serverOnline}
+          serverUrl={serverUrl}
+          status={status}
+          onAutoDetect={autoDetectServer}
+          authFailed={authFailed}
+          onOpenSettings={() => {
+            setSettingsInitialCategory('connessione');
+            navigateToTab('settings');
           }}
         />
 
         <SettingsModal
           settingsOpen={settingsOpen}
           setSettingsOpen={setSettingsOpen}
+          activeConvId={activeConvId}
+          chatSettings={effectiveChatSettings}
+          globalSettings={settings}
+          personas={status?.personas}
           serverUrl={serverUrl}
-          setServerUrl={setServerUrl}
-          settings={settings}
-          setSettings={setSettings}
-          models={models}
-          selectedModel={selectedModel}
-          setSelectedModel={setSelectedModel}
-          imageModels={imageModels}
-          selectedImageModel={selectedImageModel}
-          setSelectedImageModel={setSelectedImageModel}
-          setMediaSteps={mediaState.setMediaSteps}
-          setMediaGuidance={mediaState.setMediaGuidance}
-          deviceTarget={deviceTarget}
-          setDeviceTarget={setDeviceTarget}
-          serverGpuName={serverGpuName}
-          serverGpuVram={serverGpuVram}
-          clientDevice={clientDevice}
-          scannedModels={scannedModels}
-          scanningModels={scanningModels}
-          onScanSystemModels={scanSystemModels}
-          savingSettings={savingSettings}
-          onSaveGlobalSettings={saveGlobalSettings}
-          hostCaps={hostCaps}
-          phoneFullAccess={phoneFullAccess}
-          setPhoneFullAccess={setPhoneFullAccess}
+          onSaveChatOverrides={patch => setChatOverride(activeConvId, patch)}
+          onResetChatOverrides={() => clearChatOverrides(activeConvId)}
+          onOpenGlobalSettings={() => navigateToTab('settings')}
         />
+
+        {navNotice && (
+          <div className="mx-3 mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-900 flex items-center justify-between gap-3">
+            <span>{navNotice}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button type="button" onClick={() => { setNavNotice(''); navigateToTab('chat'); }} className="font-semibold underline cursor-pointer">
+                Torna a Chat
+              </button>
+              <button type="button" onClick={() => setNavNotice('')} className="text-amber-700 cursor-pointer" aria-label="Chiudi avviso">
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
 
         {activeTab === 'chat' && (
           <ChatView
@@ -604,7 +727,7 @@ export default function App() {
             serverGpuName={serverGpuName}
             clientDevice={clientDevice}
             status={status}
-            settings={settings}
+            settings={effectiveChatSettings}
             quickToggleSetting={quickToggleSetting}
             messages={messages}
             isStreaming={isStreaming}
@@ -668,6 +791,31 @@ export default function App() {
             onConfirmPendingRoute={chatState.confirmPendingRoute}
             onCancelPendingRoute={chatState.cancelPendingRoute}
             onDismissRouteBlockedNotice={chatState.dismissRouteBlockedNotice}
+            modelBadgeLabel={(() => {
+              const prov = settings.llm_provider || 'local';
+              if (prov === 'strata') return 'Strata';
+              if (prov === 'api') return (settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase());
+              const raw = (deviceTarget === 'device' ? deviceModels : models).find(m => m.id === selectedModel)?.name.split('(')[0].trim()
+                || (status?.active_model && !status.active_model.startsWith('Nessuno') ? status.active_model.split(/[/\\]/).pop()?.replace(/\.gguf$/i, '') : '')
+                || 'Modello';
+              return raw.replace(/-00001-of-\d+$/i, '');
+            })()}
+            onOpenModelPicker={() => {
+              if (canOpenModelPicker('chat')) setModelSheetOpen(true);
+            }}
+            onOpenAppearanceSettings={() => {
+              setSettingsInitialCategory('aspetto');
+              navigateToTab('settings');
+            }}
+          />
+        )}
+
+        {activeTab === 'apps' && (
+          <AppsView
+            getApi={getApi}
+            onOpenTab={navigateToTab}
+            autoOpenExpense={autoOpenExpense}
+            onAutoOpenConsumed={() => setAutoOpenExpense(false)}
           />
         )}
 
@@ -833,10 +981,23 @@ export default function App() {
 
         {activeTab === 'dashboard' && <DashboardView getApi={getApi} />}
 
-        {activeTab === 'programs' && <ProgramsView getApi={getApi} onOpenTab={setActiveTab} />}
+        {activeTab === 'programs' && <ProgramsView getApi={getApi} onOpenTab={navigateToTab} />}
+
+        {!isAppTab(activeTab) && (
+          <div className="flex-1 flex items-center justify-center p-6">
+            <div className="rounded-2xl border border-[#E7E3DA] bg-white p-6 max-w-md text-center space-y-3">
+              <p className="text-sm font-medium text-zinc-900">Destinazione sconosciuta</p>
+              <p className="text-xs text-zinc-500">La vista richiesta non è disponibile. Ritorna alla chat principale.</p>
+              <button type="button" onClick={() => navigateToTab('chat')} className="rounded-full bg-zinc-900 text-white px-4 py-2 text-xs font-medium cursor-pointer">
+                Torna a Chat
+              </button>
+            </div>
+          </div>
+        )}
 
         {activeTab === 'settings' && (
           <SettingsView
+            initialCategory={settingsInitialCategory}
             getApi={getApi}
             serverUrl={serverUrl}
             setServerUrl={setServerUrl}
@@ -844,6 +1005,9 @@ export default function App() {
             status={status}
             settings={settings}
             setSettings={setSettings}
+            hasUnsavedChanges={hasUnsavedChanges}
+            saveError={saveError}
+            onDiscardUnsavedSettings={discardUnsavedSettings}
             savingSettings={savingSettings}
             onSaveGlobalSettings={saveGlobalSettings}
             onQuickToggleSetting={quickToggleSetting}
@@ -933,13 +1097,13 @@ export default function App() {
         conversationId={activeConvId}
         ensureConversationId={ensureActiveConversation}
         selectedModel={getEffectiveChatModel()}
-        webSearch={settings.web_search === 'on'}
-        agentMode={settings.agent_mode !== 'off'}
-        agentAccessLevel={settings.agent_access_level || 'full'}
-        reasoningEffort={settings.reasoning_effort || 'medium'}
-        ttsVoice={settings.tts_voice || 'edge:it-IT-IsabellaNeural'}
+        webSearch={effectiveChatSettings.web_search === 'on'}
+        agentMode={effectiveChatSettings.agent_mode !== 'off'}
+        agentAccessLevel={effectiveChatSettings.agent_access_level || 'full'}
+        reasoningEffort={effectiveChatSettings.reasoning_effort || 'medium'}
+        ttsVoice={effectiveChatSettings.tts_voice || 'edge:it-IT-IsabellaNeural'}
         onChangeTtsVoice={vid => quickToggleSetting({ tts_voice: vid })}
-        voiceLanguage={settings.voice_language || 'it'}
+        voiceLanguage={effectiveChatSettings.voice_language || 'it'}
         onChangeVoiceLanguage={(lang, nextVoice, nextOmniSpk) => {
           quickToggleSetting({
             voice_language: lang,
@@ -948,8 +1112,8 @@ export default function App() {
           });
         }}
         voiceEngine={'pipeline'} // Decisione definitiva 2026-12-14: Live = pipeline Qwen35+Qwen3-TTS (Omni rimosso dal percorso: non sta in VRAM con Strata)
-        omniModel={settings.omni_model || 'Qwen/Qwen2.5-Omni-3B'}
-        omniSpeaker={settings.omni_speaker || 'edge:it-IT-IsabellaNeural'}
+        omniModel={effectiveChatSettings.omni_model || 'Qwen/Qwen2.5-Omni-3B'}
+        omniSpeaker={effectiveChatSettings.omni_speaker || 'edge:it-IT-IsabellaNeural'}
         onChangeVoiceEngine={eng => quickToggleSetting({ voice_engine: eng })}
         onChangeOmniModel={mid => quickToggleSetting({ omni_model: mid })}
         onChangeOmniSpeaker={spk => quickToggleSetting({ omni_speaker: spk })}
@@ -957,8 +1121,60 @@ export default function App() {
         onTurnComplete={handleVoiceTurnComplete}
       />
 
-      {/* Fase 4: navigazione mobile a fondo schermo (solo < md) */}
-      <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      {/* Fase 4 / OL-15: navigazione mobile a fondo schermo + Back hardware Android */}
+      <ModelPickerSheet
+        open={modelSheetOpen && canOpenModelPicker(activeTab)}
+        onClose={() => setModelSheetOpen(false)}
+        activeTab={activeTab}
+        settings={settings}
+        strataInstances={strataInstances}
+        isLoadingModel={isLoadingModel}
+        selectedModel={selectedModel}
+        models={models}
+        deviceModels={deviceModels}
+        deviceTarget={deviceTarget}
+        selectedImageModel={selectedImageModel}
+        imageModels={imageModels}
+        onSelectModel={async val => {
+          if ((settings.llm_provider || 'local') !== 'local') {
+            await handleActivateProvider('local', { unload_gpu: false });
+          }
+          setSelectedModel(val);
+          if (deviceTarget === 'server') handleLoadModelToGpu(val);
+        }}
+        onActivateProvider={handleActivateProvider}
+        onSelectImageModel={id => {
+          setSelectedImageModel(id);
+          const found = imageModels.find(m => m.id === id);
+          if (found) {
+            mediaState.setMediaSteps(found.default_steps);
+            mediaState.setMediaGuidance(found.default_guidance);
+          }
+        }}
+        onOpenSettings={() => navigateToTab('settings')}
+      />
+
+      <SearchPaletteModal
+        open={searchPaletteOpen}
+        onClose={() => setSearchPaletteOpen(false)}
+        conversations={conversations}
+        projects={projectState.projects}
+        onSelectResult={async item => {
+          if (item.kind === 'destination' && item.tab) {
+            navigateToTab(item.tab);
+          } else if (item.kind === 'chat' && item.conversationId) {
+            await loadConversation(item.conversationId);
+            navigateToTab('chat');
+            window.setTimeout(() => chatInputRef.current?.focus(), 80);
+          } else if (item.kind === 'project' && item.projectId) {
+            const proj = projectState.projects.find(p => p.id === item.projectId);
+            if (proj) void projectState.handleOpenProjectExplorer(proj);
+            navigateToTab('projects');
+          }
+        }}
+      />
+
+      <BottomNav activeTab={activeTab} setActiveTab={navigateToTab} />
     </div>
   );
 }

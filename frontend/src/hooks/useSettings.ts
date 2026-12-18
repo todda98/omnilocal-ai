@@ -1,6 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { GlobalSettings } from '../types';
 import { getServerBaseUrl, makeGetApi } from '../lib/server';
+import {
+  applyChatOverridePatch,
+  chatOverrideKeyFor,
+  DRAFT_CONV_KEY,
+  getUnsavedSettingKeys,
+  loadChatOverridesMap,
+  persistChatOverridesMap,
+  resolveChatSettings,
+  type ChatOverridesMap,
+  type ChatTurnOverrides,
+} from '../lib/settingsRegistry';
 
 const DEFAULT_SETTINGS: GlobalSettings = {
   temperature: 0.7,
@@ -44,7 +55,10 @@ export function useSettings() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [serverUrl, setServerUrl] = useState<string>(getServerBaseUrl());
   const [settings, setSettings] = useState<GlobalSettings>(DEFAULT_SETTINGS);
+  const [savedBaseline, setSavedBaseline] = useState<GlobalSettings>(DEFAULT_SETTINGS);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [chatOverrides, setChatOverrides] = useState<ChatOverridesMap>(() => loadChatOverridesMap());
   const [phoneFullAccess, setPhoneFullAccess] = useState<boolean>(() => {
     try {
       return Boolean((window as any).OmniLocalDevice?.hasFullStorageAccess?.());
@@ -54,6 +68,8 @@ export function useSettings() {
   });
 
   const getApi = useMemo(() => makeGetApi(serverUrl), [serverUrl]);
+  const unsavedKeys = useMemo(() => getUnsavedSettingKeys(settings, savedBaseline), [settings, savedBaseline]);
+  const hasUnsavedChanges = unsavedKeys.length > 0;
 
   const refreshPhoneAccess = () => {
     try {
@@ -64,6 +80,47 @@ export function useSettings() {
       // ignore webview check
     }
   };
+
+  const getChatSettings = useCallback(
+    (convId: string | null | undefined) => resolveChatSettings(settings, chatOverrides, convId),
+    [settings, chatOverrides],
+  );
+
+  const setChatOverride = useCallback((convId: string | null | undefined, patch: ChatTurnOverrides) => {
+    setChatOverrides(prev => {
+      const next = applyChatOverridePatch(prev, convId, patch);
+      persistChatOverridesMap(next);
+      return next;
+    });
+  }, []);
+
+  const clearChatOverrides = useCallback((convId: string | null | undefined) => {
+    const key = chatOverrideKeyFor(convId);
+    setChatOverrides(prev => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      persistChatOverridesMap(next);
+      return next;
+    });
+  }, []);
+
+  const promoteDraftChatOverrides = useCallback((convId: string) => {
+    if (!convId || !convId.trim()) return;
+    setChatOverrides(prev => {
+      const draft = prev[DRAFT_CONV_KEY];
+      if (!draft || Object.keys(draft).length === 0) return prev;
+      const next: ChatOverridesMap = { ...prev, [convId.trim()]: { ...(prev[convId.trim()] || {}), ...draft } };
+      delete next[DRAFT_CONV_KEY];
+      persistChatOverridesMap(next);
+      return next;
+    });
+  }, []);
+
+  const discardUnsavedSettings = useCallback(() => {
+    setSettings(savedBaseline);
+    setSaveError(null);
+  }, [savedBaseline]);
 
   const fetchSettings = async (onLoadedDefaults?: {
     setSelectedModel?: (m: string) => void;
@@ -114,6 +171,8 @@ export function useSettings() {
           persona: data.persona || 'default',
         };
         setSettings(loadedSettings);
+        setSavedBaseline(loadedSettings);
+        setSaveError(null);
 
         if (data.default_chat_model && onLoadedDefaults?.setSelectedModel) {
           onLoadedDefaults.setSelectedModel(data.default_chat_model);
@@ -141,21 +200,10 @@ export function useSettings() {
       setDeviceTarget: (t: 'server' | 'device' | 'hybrid') => void;
       onAfterSave?: () => void;
     },
-  ) => {
+  ): Promise<{ ok: boolean; error?: string }> => {
     setSavingSettings(true);
+    setSaveError(null);
     localStorage.setItem('omnilocal_server_url', serverUrl);
-    if (newSettings.default_chat_model) {
-      localStorage.setItem('omnilocal_default_chat_model', newSettings.default_chat_model);
-      ctx.setSelectedModel(newSettings.default_chat_model);
-    }
-    if (newSettings.default_image_model) {
-      localStorage.setItem('omnilocal_default_image_model', newSettings.default_image_model);
-      ctx.setSelectedImageModel(newSettings.default_image_model);
-    }
-    if (newSettings.default_device_target) {
-      localStorage.setItem('omnilocal_default_device_target', newSettings.default_device_target);
-      ctx.setDeviceTarget(newSettings.default_device_target);
-    }
 
     try {
       const res = await fetch(getApi('/api/settings'), {
@@ -168,25 +216,45 @@ export function useSettings() {
           default_device_target: newSettings.default_device_target || ctx.deviceTarget,
         }),
       });
-      if (res.ok) {
-        const resJson = await res.json().catch(() => null);
-        const saved = resJson?.settings;
-        setSettings(
-          saved
-            ? {
-                ...newSettings,
-                api_key: saved.has_api_key === 'true' ? '__KEEP__' : '',
-                has_api_key: saved.has_api_key || 'false',
-                api_key_masked: saved.api_key_masked || '',
-                strata_api_key: saved.has_strata_api_key === 'true' ? '__KEEP__' : '',
-              }
-            : newSettings,
-        );
-        setSettingsOpen(false);
-        ctx.onAfterSave?.();
+      const resJson = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = resJson?.detail || `Errore salvataggio impostazioni (HTTP ${res.status}). Input mantenuto.`;
+        setSaveError(msg);
+        return { ok: false, error: msg };
       }
-    } catch (e) {
-      console.error('Errore salvataggio settings:', e);
+
+      if (newSettings.default_chat_model) {
+        localStorage.setItem('omnilocal_default_chat_model', newSettings.default_chat_model);
+        ctx.setSelectedModel(newSettings.default_chat_model);
+      }
+      if (newSettings.default_image_model) {
+        localStorage.setItem('omnilocal_default_image_model', newSettings.default_image_model);
+        ctx.setSelectedImageModel(newSettings.default_image_model);
+      }
+      if (newSettings.default_device_target) {
+        localStorage.setItem('omnilocal_default_device_target', newSettings.default_device_target);
+        ctx.setDeviceTarget(newSettings.default_device_target);
+      }
+
+      const saved = resJson?.settings;
+      const committed: GlobalSettings = saved
+        ? {
+            ...newSettings,
+            api_key: saved.has_api_key === 'true' ? '__KEEP__' : '',
+            has_api_key: saved.has_api_key || 'false',
+            api_key_masked: saved.api_key_masked || '',
+            strata_api_key: saved.has_strata_api_key === 'true' ? '__KEEP__' : '',
+          }
+        : newSettings;
+      setSettings(committed);
+      setSavedBaseline(committed);
+      setSettingsOpen(false);
+      ctx.onAfterSave?.();
+      return { ok: true };
+    } catch (e: any) {
+      const msg = e?.message ? `Server non raggiungibile (${e.message}). Input mantenuto.` : 'Errore di rete nel salvataggio.';
+      setSaveError(msg);
+      return { ok: false, error: msg };
     } finally {
       setSavingSettings(false);
     }
@@ -214,14 +282,20 @@ export function useSettings() {
         }),
       });
       const data = await res.json().catch(() => null);
-      const saved = data?.settings;
-      if (saved) {
-        setSettings(prev => ({
-          ...prev,
-          has_api_key: saved.has_api_key ?? prev.has_api_key,
-          api_key_masked: saved.api_key_masked ?? prev.api_key_masked,
-          api_key: saved.has_api_key === 'true' ? '__KEEP__' : prev.api_key,
-        }));
+      if (res.ok) {
+        const saved = data?.settings;
+        if (saved) {
+          const synced = {
+            ...updated,
+            has_api_key: saved.has_api_key ?? updated.has_api_key,
+            api_key_masked: saved.api_key_masked ?? updated.api_key_masked,
+            api_key: saved.has_api_key === 'true' ? '__KEEP__' : updated.api_key,
+          };
+          setSettings(synced);
+          setSavedBaseline(synced);
+        } else {
+          setSavedBaseline(updated);
+        }
       }
     } catch {
       // ignore quick save error
@@ -236,10 +310,21 @@ export function useSettings() {
     getApi,
     settings,
     setSettings,
+    savedBaseline,
+    hasUnsavedChanges,
+    unsavedKeys,
+    saveError,
+    setSaveError,
+    discardUnsavedSettings,
     savingSettings,
     phoneFullAccess,
     setPhoneFullAccess,
     refreshPhoneAccess,
+    chatOverrides,
+    getChatSettings,
+    setChatOverride,
+    clearChatOverrides,
+    promoteDraftChatOverrides,
     fetchSettings,
     saveGlobalSettings,
     quickToggleSetting,

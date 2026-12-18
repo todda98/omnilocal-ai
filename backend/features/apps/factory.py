@@ -338,7 +338,7 @@ def read_file(slug: str, rel_path: str, max_chars: int = 20000) -> Dict[str, Any
 
 
 def app_root_for(slug: str) -> Optional[Path]:
-    """Cartella pubblica da servire per /apps/<slug>/ (dist se presente, altrimenti sorgente)."""
+    """Cartella pubblica da servire per /apps/<slug>/ (dist per app Vite, altrimenti sorgente statica)."""
     try:
         slug = _check_slug(slug)
     except ValueError:
@@ -349,6 +349,9 @@ def app_root_for(slug: str) -> Optional[Path]:
     dist = directory / "dist"
     if dist.is_dir() and (dist / "index.html").is_file():
         return dist
+    # Un'app con package.json (es. Vite/React) non può essere servita dai sorgenti grezzi.
+    if (directory / "package.json").is_file():
+        return None
     if (directory / "index.html").is_file():
         return directory
     return None

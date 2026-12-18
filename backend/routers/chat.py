@@ -51,6 +51,14 @@ from search import (
     should_search_web,
 )
 from server_core import _save_data_url_upload, ensure_llama_server, get_gpu_status
+from services.chat_helpers import (
+    filter_workspace_history,
+    finalize_turn_output,
+    format_sse,
+    parse_upstream_sse_line,
+    resolve_reasoning_config,
+    serialize_history_messages,
+)
 from worker_security import is_worker_role
 
 logger = logging.getLogger("omnilocal")
@@ -393,7 +401,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     global_settings = get_settings()
     temperature = float(global_settings.get("temperature", 0.7))
     max_tokens = int(global_settings.get("max_tokens", 4096))
-    reasoning_effort = global_settings.get("reasoning_effort", "medium")
+    reasoning_effort, llama_reasoning_effort, reasoning_directive = resolve_reasoning_config(
+        req.reasoning_effort,
+        global_settings,
+    )
     slash_meta, effective_prompt = pc_agent.resolve_slash_command(req.message)
     req_persona_clean = (req.persona or "").strip().lower()
     base_persona_id = str(
@@ -567,19 +578,6 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     combined_persona_block = "\n\n".join(p for p in (identity_banner, persona_prompt, style_directive) if p)
     if combined_persona_block:
         system_text = f"{combined_persona_block}\n\n{system_text}"
-
-    if reasoning_effort == "off":
-        llama_reasoning_effort = "none"
-        reasoning_directive = "\n[IMPORTANTE: Non effettuare alcun ragionamento preliminare né mostrare il processo di pensiero. Rispondi direttamente ed esclusivamente con la risposta finale.]"
-    elif reasoning_effort == "low":
-        llama_reasoning_effort = "low"
-        reasoning_directive = "\n[RAGIONAMENTO SINTETICO: Mantieni il processo di pensiero estremamente conciso (1 o 2 brevi frasi prima di rispondere).]"
-    elif reasoning_effort == "high":
-        llama_reasoning_effort = "xhigh"
-        reasoning_directive = "\n[RAGIONAMENTO PROFONDO: Esegui un processo di pensiero critico ed approfondito prima della risposta finale.]"
-    else:
-        llama_reasoning_effort = "medium"
-        reasoning_directive = ""
 
     memory_enabled = (global_settings.get("memory_enabled", "on") != "off")
     if memory_enabled:
@@ -859,44 +857,14 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         is_correction_affirmative = bool(re.match(r"^(no[\s,]+(voglio|vorrei|dico|parlami|dimmi|dammi|cerca)|non ho chiesto|non c[\'’]entra)\b", effective_prompt.strip().lower()))
 
         # Isola topic esterni/correzioni SOLO per ricerche web esterne (is_web_focus); nelle chat/follow-up conserva tutta la cronologia!
-        filtered_history: List[Dict[str, Any]] = []
-        if is_web_focus and not proj_id:
-            if not (is_correction_affirmative and is_web_focus):
-                idx = 0
-                while idx < len(history_to_include):
-                    cur = history_to_include[idx]
-                    nxt = history_to_include[idx + 1] if (idx + 1 < len(history_to_include) and cur.get("role") == "user" and history_to_include[idx + 1].get("role") == "assistant") else None
-                    if _is_pc_workspace_msg(cur) or (nxt and _is_pc_workspace_msg(nxt)):
-                        idx += 2 if nxt else 1
-                        continue
-                    filtered_history.append(cur)
-                    if nxt:
-                        filtered_history.append(nxt)
-                        idx += 2
-                    else:
-                        idx += 1
-        else:
-            filtered_history = list(history_to_include)
-
-        for msg in filtered_history:
-            msg_content = str(msg.get("content") or "")
-            if msg.get("role") == "assistant" and not msg_content.strip() and msg.get("reasoning_content"):
-                r_excerpt = str(msg.get("reasoning_content") or "").strip()[-700:]
-                msg_content = f"[Nota dal turno precedente — solo ragionamento interno]:\n{r_excerpt}"
-            tev = msg.get("tool_events") or []
-            if msg.get("role") == "assistant" and tev:
-                touched_items: List[str] = []
-                for ev in tev[-8:]:
-                    if not isinstance(ev, dict):
-                        continue
-                    tname = ev.get("name") or ev.get("tool") or ""
-                    args = ev.get("arguments") or {}
-                    target_val = args.get("path") or args.get("target") or args.get("command") or ""
-                    if tname:
-                        touched_items.append(f"{tname}({str(target_val)[:90]})" if target_val else str(tname))
-                if touched_items:
-                    msg_content = f"{msg_content}\n[Tool/file usati nel turno: {', '.join(touched_items)}]"
-            llm_messages.append({"role": msg["role"], "content": msg_content})
+        filtered_history = filter_workspace_history(
+            history_to_include,
+            is_web_focus=is_web_focus,
+            proj_id=proj_id,
+            is_correction_affirmative=is_correction_affirmative,
+            is_workspace_fn=_is_pc_workspace_msg,
+        )
+        llm_messages.extend(serialize_history_messages(filtered_history))
 
         correction_hint = (
             f"\n[NOTA: Con '{effective_prompt.strip()}', l'utente sta correggendo il turno precedente per CHIEDERE QUESTO argomento (non sta rifiutando l'argomento). Fornisci direttamente le informazioni aggiornate al {now_dt.year}.]"
@@ -1137,48 +1105,44 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                             return
 
                         async for line in response.aiter_lines():
-                            if not line:
+                            parsed = parse_upstream_sse_line(line)
+                            if not parsed:
                                 continue
-                            if line.startswith("data: "):
-                                raw_data = line[6:].strip()
-                                if raw_data == "[DONE]":
-                                    break
-                                try:
-                                    chunk = json.loads(raw_data)
-                                    timings = chunk.get("timings")
-                                    if isinstance(timings, dict):
-                                        if timings.get("predicted_n"):
-                                            non_agent_comp_tokens = int(timings["predicted_n"])
-                                        if timings.get("prompt_n"):
-                                            non_agent_prompt_tokens = int(timings["prompt_n"])
-                                        if timings.get("predicted_per_second"):
-                                            non_agent_tps = round(float(timings["predicted_per_second"]), 1)
-                                    usage = chunk.get("usage")
-                                    if isinstance(usage, dict):
-                                        if usage.get("completion_tokens") and non_agent_comp_tokens == 0:
-                                            non_agent_comp_tokens = int(usage["completion_tokens"])
-                                        if usage.get("prompt_tokens") and non_agent_prompt_tokens == 0:
-                                            non_agent_prompt_tokens = int(usage["prompt_tokens"])
+                            if parsed["kind"] == "done":
+                                break
+                            chunk = parsed["chunk"]
+                            timings = chunk.get("timings")
+                            if isinstance(timings, dict):
+                                if timings.get("predicted_n"):
+                                    non_agent_comp_tokens = int(timings["predicted_n"])
+                                if timings.get("prompt_n"):
+                                    non_agent_prompt_tokens = int(timings["prompt_n"])
+                                if timings.get("predicted_per_second"):
+                                    non_agent_tps = round(float(timings["predicted_per_second"]), 1)
+                            usage = chunk.get("usage")
+                            if isinstance(usage, dict):
+                                if usage.get("completion_tokens") and non_agent_comp_tokens == 0:
+                                    non_agent_comp_tokens = int(usage["completion_tokens"])
+                                if usage.get("prompt_tokens") and non_agent_prompt_tokens == 0:
+                                    non_agent_prompt_tokens = int(usage["prompt_tokens"])
 
-                                    choices = chunk.get("choices", [])
-                                    if choices:
-                                        delta = choices[0].get("delta", {})
-                                        if reasoning_effort != "off":
-                                            reasoning_piece = delta.get("reasoning_content")
-                                            if reasoning_piece:
-                                                if first_tok_t is None:
-                                                    first_tok_t = round(time.perf_counter() - stream_start_t, 2)
-                                                collected_reasoning.append(reasoning_piece)
-                                                yield f"data: {json.dumps({'type': 'reasoning', 'delta': reasoning_piece})}\n\n"
+                            choices = chunk.get("choices", [])
+                            if choices:
+                                delta = choices[0].get("delta", {})
+                                if reasoning_effort != "off":
+                                    reasoning_piece = delta.get("reasoning_content")
+                                    if reasoning_piece:
+                                        if first_tok_t is None:
+                                            first_tok_t = round(time.perf_counter() - stream_start_t, 2)
+                                        collected_reasoning.append(reasoning_piece)
+                                        yield format_sse({"type": "reasoning", "delta": reasoning_piece})
 
-                                        content_piece = delta.get("content")
-                                        if content_piece:
-                                            if first_tok_t is None:
-                                                first_tok_t = round(time.perf_counter() - stream_start_t, 2)
-                                            collected_content.append(content_piece)
-                                            yield f"data: {json.dumps({'type': 'content', 'delta': content_piece})}\n\n"
-                                except Exception:
-                                    pass
+                                content_piece = delta.get("content")
+                                if content_piece:
+                                    if first_tok_t is None:
+                                        first_tok_t = round(time.perf_counter() - stream_start_t, 2)
+                                    collected_content.append(content_piece)
+                                    yield format_sse({"type": "content", "delta": content_piece})
                     finally:
                         await stream_ctx.__aexit__(None, None, None)
 
@@ -1296,20 +1260,20 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
 
         finally:
-            full_text = "".join(collected_content).strip()
-            full_text = _trim_degenerate_output(full_text)
-            if reasoning_effort == "off":
-                full_text = re.sub(r'<think>.*?</think>', '', full_text, flags=re.DOTALL).strip()
-                full_reasoning = None
-            else:
-                full_reasoning = "".join(collected_reasoning).strip() if (collected_reasoning and reasoning_effort != "off") else None
-
-            if not full_text and full_reasoning:
-                full_text = (
-                    "⚠️ Il modello ha completato il ragionamento interno ma non ha generato una risposta visibile. "
-                    "Apri \"Mostra pensiero\" qui sopra per leggerlo oppure premi \"Rigenera\"."
-                )
-                yield f"data: {json.dumps({'type': 'content', 'delta': full_text})}\n\n"
+            full_text, full_reasoning, response_telemetry, fallback_notice = finalize_turn_output(
+                collected_content=collected_content,
+                collected_reasoning=collected_reasoning,
+                reasoning_effort=reasoning_effort,
+                response_telemetry=response_telemetry,
+                stream_start_t=stream_start_t,
+                first_tok_t=first_tok_t,
+                non_agent_comp_tokens=non_agent_comp_tokens,
+                non_agent_prompt_tokens=non_agent_prompt_tokens,
+                non_agent_tps=non_agent_tps,
+                trim_fn=_trim_degenerate_output,
+            )
+            if fallback_notice:
+                yield format_sse({"type": "content", "delta": fallback_notice})
 
             if tts_push_enabled and full_text and not full_text.startswith("⚠️"):
                 # Sintesi SINGOLA dell'intera risposta: su questa GPU Qwen3-TTS
@@ -1318,27 +1282,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 # il cambio di stile tra chiamate. Un unico wav = audio
                 # continuativo e prosodia coerente dall'inizio alla fine.
                 _spawn_tts_sentence(full_text)
-                yield f"data: {json.dumps({'type': 'status', 'message': 'Sintesi vocale della risposta in corso...'})}\n\n"
+                yield format_sse({"type": "status", "message": "Sintesi vocale della risposta in corso..."})
                 if tts_tasks:
                     await asyncio.gather(*tts_tasks, return_exceptions=True)
                 while not tts_queue.empty():
                     kind, payload, sent_text = tts_queue.get_nowait()
                     if kind == "ok":
-                        yield f"data: {json.dumps({'type': 'tts', 'wav_b64': payload, 'text': sent_text})}\n\n"
-
-            if response_telemetry is None:
-                dur_s = round(max(0.05, time.perf_counter() - stream_start_t), 2)
-                if non_agent_comp_tokens == 0:
-                    est_chars = len(full_text) + len(full_reasoning or "")
-                    non_agent_comp_tokens = max(1, est_chars // 4) if est_chars else 0
-                tps_val = non_agent_tps if non_agent_tps is not None else round(non_agent_comp_tokens / max(0.1, dur_s), 1)
-                response_telemetry = {
-                    "duration_s": dur_s,
-                    "ttft_s": first_tok_t,
-                    "completion_tokens": non_agent_comp_tokens,
-                    "prompt_tokens": non_agent_prompt_tokens,
-                    "tokens_per_sec": tps_val,
-                }
+                        yield format_sse({"type": "tts", "wav_b64": payload, "text": sent_text})
 
             if full_text or full_reasoning or collected_tool_events:
                 add_message(
@@ -1352,7 +1302,16 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     agent_meta=agent_meta if (active_profile["id"] != "default" or handoff_reason) else None,
                     plan_steps=collected_plan_steps or None,
                 )
-            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'plan_steps': collected_plan_steps, 'telemetry': response_telemetry, 'model': model_id, 'agent_meta': agent_meta})}\n\n"
+            yield format_sse({
+                "type": "done",
+                "content": full_text,
+                "reasoning": full_reasoning,
+                "tool_events": collected_tool_events,
+                "plan_steps": collected_plan_steps,
+                "telemetry": response_telemetry,
+                "model": model_id,
+                "agent_meta": agent_meta,
+            })
 
             if memory_enabled and full_text and not is_worker_role():
                 asyncio.create_task(

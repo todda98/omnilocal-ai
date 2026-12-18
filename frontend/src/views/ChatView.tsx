@@ -13,8 +13,10 @@ import { ToolTraceList } from '../components/ToolTraceList';
 import { MessageBubble } from '../components/MessageBubble';
 import { ChatComposer } from '../components/ChatComposer';
 import { CordLoopBanner } from '../components/CordLoopBanner';
+import { HomeHero } from '../components/HomeHero';
 import { WorkspacePreviewDrawer } from '../components/WorkspacePreviewDrawer';
 import { TaskPlanCard } from '../components/TaskPlanCard';
+import { getHomeAppearance, type HomeAppearanceConfig } from '../lib/theme';
 
 interface ChatViewProps {
   getApi?: (path: string) => string;
@@ -96,6 +98,9 @@ interface ChatViewProps {
   onConfirmPendingRoute?: () => void;
   onCancelPendingRoute?: () => void;
   onDismissRouteBlockedNotice?: () => void;
+  modelBadgeLabel?: string;
+  onOpenModelPicker?: () => void;
+  onOpenAppearanceSettings?: () => void;
 }
 
 export function ChatView(props: ChatViewProps) {
@@ -167,8 +172,12 @@ export function ChatView(props: ChatViewProps) {
     onConfirmPendingRoute,
     onCancelPendingRoute,
     onDismissRouteBlockedNotice,
+    modelBadgeLabel,
+    onOpenModelPicker,
+    onOpenAppearanceSettings,
   } = props;
 
+  const [homeCfg, setHomeCfg] = useState<HomeAppearanceConfig>(() => getHomeAppearance());
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
 
@@ -317,37 +326,32 @@ export function ChatView(props: ChatViewProps) {
         className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 space-y-6 flex flex-col"
       >
         {messages.length === 0 && !isStreaming && (
-          <div className="flex flex-col items-start sm:items-center justify-center my-auto max-w-2xl mx-auto w-full py-6 px-2 space-y-6">
-            <div className="space-y-1.5 sm:text-center w-full">
-              <div className="flex sm:justify-center mb-3">
-                <GeminiSparkle size="lg" />
-              </div>
-              <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight gemini-gradient-text">
-                Ciao
-              </h2>
-              <p className="text-xl sm:text-2xl text-zinc-500 font-normal">
-                Come posso aiutarti oggi?
-              </p>
-            </div>
+          <div className="ol-empty-hero flex flex-col items-start sm:items-center justify-center my-auto max-w-3xl mx-auto w-full py-4 sm:py-6 px-2 space-y-5">
+            <HomeHero
+              onOpenAppearanceSettings={onOpenAppearanceSettings}
+              onConfigChange={setHomeCfg}
+            />
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
-              {[
-                { label: 'Audit Rete', sub: '/audit sicurezza', cmd: '/audit' },
-                { label: 'Stato PC', sub: '/sys dischi & GPU', cmd: '/sys' },
-                { label: 'Codice', sub: '/coder progetto', cmd: '/coder Verifica lo stato del progetto' },
-                { label: 'Multi-Agente', sub: '/team parallelo', cmd: '/team Analizza sistema e sicurezza della rete' },
-              ].map(card => (
-                <button
-                  key={card.label}
-                  type="button"
-                  onClick={() => onSendMessage(card.cmd)}
-                  className="p-3.5 text-left rounded-2xl bg-white hover:bg-[#F3F1EA] active:scale-98 border border-[#ECE9E2] shadow-2xs transition-all cursor-pointer flex flex-col justify-between min-h-[76px]"
-                >
-                  <span className="text-xs font-semibold text-zinc-900">{card.label}</span>
-                  <span className="text-[11px] text-zinc-500 font-mono truncate mt-1">{card.sub}</span>
-                </button>
-              ))}
-            </div>
+            {homeCfg.showSuggestions && (
+              <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+                {[
+                  { label: 'Audit Rete', sub: '/audit', cmd: '/audit' },
+                  { label: 'Stato PC', sub: '/sys', cmd: '/sys' },
+                  { label: 'Codice progetto', sub: '/coder', cmd: '/coder Verifica lo stato del progetto' },
+                  { label: 'Multi-Agente', sub: '/team', cmd: '/team Analizza sistema e sicurezza della rete' },
+                ].map(card => (
+                  <button
+                    key={card.label}
+                    type="button"
+                    onClick={() => onSendMessage(card.cmd)}
+                    className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] rounded-full bg-white hover:bg-[#F3F1EA] active:scale-98 border border-[#ECE9E2] shadow-2xs transition-all cursor-pointer"
+                  >
+                    <span className="text-xs font-medium text-zinc-900">{card.label}</span>
+                    <span className="text-[11px] text-[var(--ol-accent)] font-mono">{card.sub}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -506,9 +510,9 @@ export function ChatView(props: ChatViewProps) {
                 </ReactMarkdown>
               </div>
 
-              <div className="mt-2.5 flex items-center gap-2 text-[11px] font-mono text-zinc-500">
+              <div className="mt-2.5 flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-500">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 shadow-2xs">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" aria-hidden="true" />
                   {streamingStats ? (
                     <span>
                       ⚡ {streamingStats.tps} tok/s • {streamingStats.elapsedS}s • ~{streamingStats.estTokens} tok
@@ -582,6 +586,8 @@ export function ChatView(props: ChatViewProps) {
         onConfirmPendingRoute={onConfirmPendingRoute}
         onCancelPendingRoute={onCancelPendingRoute}
         onDismissRouteBlockedNotice={onDismissRouteBlockedNotice}
+        modelBadgeLabel={modelBadgeLabel}
+        onOpenModelPicker={onOpenModelPicker}
       />
 
       <WorkspacePreviewDrawer

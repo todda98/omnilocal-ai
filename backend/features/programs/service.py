@@ -62,6 +62,21 @@ def serialize_program(row: Dict[str, Any]) -> Dict[str, Any]:
     out["enabled"] = bool(out.get("enabled"))
     out["requires_approval"] = bool(out.get("requires_approval"))
     out["builtin"] = bool(out.get("builtin"))
+    out["available"] = True
+    out["unavailable_reason"] = ""
+    if out.get("kind") == "webapp":
+        target_url = str(out.get("target_url") or "").strip()
+        if target_url.startswith("/apps/"):
+            slug = target_url[len("/apps/") :].strip("/").split("/", 1)[0]
+            if slug:
+                from features.apps.factory import app_root_for
+                if app_root_for(slug) is None:
+                    out["available"] = False
+                    out["unavailable_reason"] = (
+                        f"Bundle web non disponibile per '{slug}': esegui la build dell'app "
+                        "(o usa il profilo Docker completo)."
+                    )
+                    out["last_status"] = "non disponibile"
     return out
 
 

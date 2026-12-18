@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppWindow, Brain, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
+import { resolveProgramNavigation } from '../lib/navigation';
 import type { AppTab } from '../types';
 
 interface Props {
@@ -74,12 +75,17 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
   };
 
   const run = async (prog: any) => {
-    if (prog.kind === 'internal') {
-      if (prog.target_tab) onOpenTab(prog.target_tab as AppTab);
+    const resolved = resolveProgramNavigation(prog);
+    if (resolved.type === 'internal') {
+      onOpenTab(resolved.tab);
       return;
     }
-    if (prog.kind === 'webapp') {
+    if (resolved.type === 'webapp') {
       setWebApp(prog);
+      return;
+    }
+    if (resolved.type === 'invalid') {
+      setError(resolved.message);
       return;
     }
     if (prog.requires_approval) {
@@ -251,6 +257,11 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
                   </div>
                   <span className="text-[10px] uppercase tracking-wide text-zinc-400 shrink-0">{p.kind === 'webapp' ? 'app web' : p.kind}</span>
                 </div>
+                {p.available === false && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    {p.unavailable_reason || 'App non disponibile in questo profilo.'}
+                  </div>
+                )}
                 {p.kind === 'cli' && (
                   <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] px-3 py-2 text-xs font-mono text-zinc-600 truncate" title={`${p.command} ${(p.args || []).join(' ')}`}>
                     {p.command} {(p.args || []).join(' ')}
@@ -263,7 +274,7 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
                   {p.kind === 'mcp' && <span>· server: {servers.find(s => s.id === p.mcp_server_id)?.name || p.mcp_server_id || '—'}</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-auto">
-                  <button type="button" className={BTN_DARK} disabled={busyId === p.id} onClick={() => void run(p)}>
+                  <button type="button" className={BTN_DARK} disabled={busyId === p.id || p.available === false} onClick={() => void run(p)}>
                     {p.kind === 'internal' || p.kind === 'webapp' ? <ExternalLink className="h-3.5 w-3.5" /> : p.kind === 'mcp' ? <RefreshCw className={`h-3.5 w-3.5 ${busyId === p.id ? 'animate-spin' : ''}`} /> : <Play className="h-3.5 w-3.5" />}
                     {p.kind === 'internal' || p.kind === 'webapp' ? 'Apri' : p.kind === 'mcp' ? 'Scopri strumenti' : 'Esegui'}
                   </button>

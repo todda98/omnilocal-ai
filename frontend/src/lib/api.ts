@@ -11,6 +11,7 @@ export interface ChatRequestPayload {
   pc_control?: boolean;
   reasoning_effort: string;
   voice_mode: boolean;
+  persona?: string;
   attachments?: Array<{
     name: string;
     kind: string;

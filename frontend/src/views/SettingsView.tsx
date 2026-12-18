@@ -14,11 +14,15 @@ import {
   Image as ImageIcon,
   KeyRound,
   Layers,
+  LayoutGrid,
+  Palette,
   Plus,
   QrCode,
   RefreshCw,
   Search,
   Server,
+  ShieldCheck,
+  Sliders,
   Smartphone,
   Sparkles,
   Trash2,
@@ -44,6 +48,10 @@ import { PairingQr } from '../components/PairingQr';
 import { PairingScan, type PairingPayload } from '../components/PairingScan';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { ConnectionsSection } from '../components/ConnectionsSection';
+import { SettingsAppearanceCard } from '../components/settings/SettingsAppearanceCard';
+import { SettingsConnectionGroup } from '../components/settings/SettingsConnectionGroup';
+import { SettingsModelsGroup } from '../components/settings/SettingsModelsGroup';
+import { SECTION_CATEGORY, SETTINGS_GROUPS, searchSettingsSections } from '../lib/settingsRegistry';
 import {
   APP_BUILD_TS,
   fetchApkVersion,
@@ -56,6 +64,7 @@ import { MeshPanel } from '../MeshPanel';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
 
 interface SettingsViewProps {
+  initialCategory?: string;
   getApi: ApiUrlResolver;
   serverUrl: string;
   setServerUrl: (url: string) => void;
@@ -63,6 +72,9 @@ interface SettingsViewProps {
   status: ServerStatus | null;
   settings: GlobalSettings;
   setSettings: React.Dispatch<React.SetStateAction<GlobalSettings>>;
+  hasUnsavedChanges?: boolean;
+  saveError?: string | null;
+  onDiscardUnsavedSettings?: () => void;
   savingSettings: boolean;
   onSaveGlobalSettings: (s: GlobalSettings) => void;
   onQuickToggleSetting: (patch: Partial<GlobalSettings>) => void;
@@ -158,63 +170,11 @@ interface SettingsViewProps {
   onClearMemories: () => void;
 }
 
-/** Sezioni delle impostazioni usate dalla ricerca rapida (anchor + keyword). */
-const SETTINGS_SECTIONS: { id: string; label: string; keywords: string }[] = [
-  { id: 'sec-apk', label: 'Download e aggiornamento APK', keywords: 'apk android install update scarica' },
-  { id: 'sec-hardware', label: 'Hardware e acceleratore neurale', keywords: 'gpu cpu compute device smartphone npu' },
-  { id: 'sec-modelli', label: 'Selezione modelli e caricamento', keywords: 'modelli llm gguf caricamento default' },
-  { id: 'sec-ibrido', label: 'Target architettura ibrida', keywords: 'ibrido server device target architettura' },
-  { id: 'sec-ondevice', label: 'Modelli locali on-device', keywords: 'on-device locale smartphone quantizzazione q4' },
-  { id: 'sec-discovery', label: 'Auto-discovery e scansione dischi', keywords: 'scan discovery vae diffusion text encoder trovati' },
-  { id: 'sec-server', label: 'Connessione server e Token API', keywords: 'server url token api lan tailscale 401 connessione autodetect' },
-  { id: 'sec-llama', label: 'Motore llama.cpp', keywords: 'llama bootstrapper runtime gguf context window' },
-  { id: 'sec-media', label: 'Motore media (diffusion)', keywords: 'immagini image diffusion cuda pytorch media studio' },
-  { id: 'sec-mesh', label: 'GPU Mesh community', keywords: 'mesh gpu peer community-shared' },
-  { id: 'sec-inferenza', label: 'Parametri di inferenza', keywords: 'inferenza temperatura max token parametri sampling' },
-  { id: 'sec-provider', label: 'Provider API e modelli cloud', keywords: 'provider strata api key cloud modelli openai' },
-  { id: 'sec-agent', label: 'Agent loop (Cord.md)', keywords: 'agent worker supervisore loop permessi cord' },
-  { id: 'sec-voce', label: 'Lingua e voce AI', keywords: 'voce tts stt lingua voice omni audio microfono' },
-  { id: 'sec-memoria', label: 'Memoria persistente globale', keywords: 'memorie memory vettoriale reindex progetto' },
-  { id: 'sec-connessioni', label: 'Connessioni: Email, Samsung Health & MCP', keywords: 'connessioni email imap smtp gmail mcp samsung health connect domotica calendar' },
-  { id: 'sec-backup', label: 'Backup e ripristino dati', keywords: 'backup restore esporta importa zip database salvataggio ripristino dati copia sicurezza' },
-];
-
-/** Categorie pagina (tab a pillola, stile Unsloth): anchor = prima sezione del gruppo. */
-const SETTINGS_CATEGORIES: { id: string; label: string; anchor: string }[] = [
-  { id: 'tutto', label: 'Tutto', anchor: 'sec-apk' },
-  { id: 'modello', label: 'Modello', anchor: 'sec-modelli' },
-  { id: 'voce', label: 'Voce', anchor: 'sec-voce' },
-  { id: 'connessione', label: 'Connessione', anchor: 'sec-server' },
-  { id: 'agenti', label: 'Agenti', anchor: 'sec-agent' },
-  { id: 'connessioni', label: 'Connessioni esterne', anchor: 'sec-connessioni' },
-  { id: 'media', label: 'Media', anchor: 'sec-media' },
-  { id: 'sistema', label: 'Sistema', anchor: 'sec-hardware' },
-  { id: 'dati', label: 'Dati', anchor: 'sec-memoria' },
-];
-
-/** Sezione → categoria (per evidenziare la pillola giusta dalla ricerca rapida). */
-const SECTION_CATEGORY: Record<string, string> = {
-  'sec-apk': 'connessione',
-  'sec-hardware': 'sistema',
-  'sec-modelli': 'modello',
-  'sec-ibrido': 'sistema',
-  'sec-ondevice': 'modello',
-  'sec-discovery': 'media',
-  'sec-server': 'connessione',
-  'sec-llama': 'modello',
-  'sec-media': 'media',
-  'sec-mesh': 'connessione',
-  'sec-inferenza': 'modello',
-  'sec-provider': 'modello',
-  'sec-agent': 'agenti',
-  'sec-voce': 'voce',
-  'sec-memoria': 'dati',
-  'sec-connessioni': 'connessioni',
-  'sec-backup': 'dati',
-};
+/** Registro canonico 6 gruppi + ricerca sinonimi importato da ../lib/settingsRegistry (OL-16). */
 
 export function SettingsView(props: SettingsViewProps) {
   const {
+    initialCategory,
     getApi,
     serverUrl,
     setServerUrl,
@@ -222,6 +182,9 @@ export function SettingsView(props: SettingsViewProps) {
     status,
     settings,
     setSettings,
+    hasUnsavedChanges = false,
+    saveError = null,
+    onDiscardUnsavedSettings,
     savingSettings,
     onSaveGlobalSettings,
     onQuickToggleSetting,
@@ -310,21 +273,40 @@ export function SettingsView(props: SettingsViewProps) {
     if (settings.llm_provider) setProviderPanel(settings.llm_provider as any);
   }, [settings.llm_provider]);
 
-  // --- ricerca rapido nelle sezioni impostazioni ---
+  // --- ricerca rapida nelle sezioni impostazioni ---
   const [settingsQuery, setSettingsQuery] = React.useState('');
-  const matchedSections = React.useMemo(() => {
-    const q = settingsQuery.trim().toLowerCase();
-    if (!q) return [];
-    return SETTINGS_SECTIONS.filter(
-      s => s.label.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q),
-    );
-  }, [settingsQuery]);
+  const matchedSections = React.useMemo(
+    () => searchSettingsSections(settingsQuery),
+    [settingsQuery],
+  );
 
-  // --- categoria attiva (tab a pillola) + scorrimento alla sezione ---
-  const [settingsCategory, setSettingsCategory] = React.useState('tutto');
+  // --- categoria attiva (navigazione pulita stile Antigravity) ---
+  const [settingsCategory, setSettingsCategory] = React.useState<string>(initialCategory || 'tutto');
+  React.useEffect(() => {
+    if (initialCategory) setSettingsCategory(initialCategory);
+  }, [initialCategory]);
+
+  const showGroup = (groupId: string) => settingsCategory === 'tutto' || settingsCategory === groupId;
+
   const scrollToSettingsSection = (sectionId: string, categoryId?: string) => {
-    setSettingsCategory(categoryId || SECTION_CATEGORY[sectionId] || 'tutto');
-    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const nextCat = categoryId || SECTION_CATEGORY[sectionId] || 'tutto';
+    setSettingsCategory(nextCat);
+    setSettingsQuery('');
+    window.setTimeout(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 45);
+  };
+
+  const categoryIcon = (id: string) => {
+    switch (id) {
+      case 'connessione': return Globe;
+      case 'modelli': return Cpu;
+      case 'voce': return Volume2;
+      case 'dati_permessi': return ShieldCheck;
+      case 'aspetto': return Palette;
+      case 'avanzate': return Sliders;
+      default: return LayoutGrid;
+    }
   };
 
   // --- pairing QR (mostra/scansiona) ---
@@ -453,23 +435,41 @@ export function SettingsView(props: SettingsViewProps) {
   };
 
   return (
-    <div className="flex-1 p-4 sm:p-8 pb-28 safe-bottom-padding overflow-y-auto max-w-5xl mx-auto w-full space-y-6">
-      <div className="rounded-3xl border border-[#ECE9E2] bg-white p-6 space-y-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
+    <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-6xl mx-auto w-full">
+      <div className="rounded-3xl border border-[#ECE9E2] bg-white p-4 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
         <div className="space-y-4 border-b border-[#ECE9E2] pb-5">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
-                Impostazioni
-              </h2>
-              <p className="text-sm text-zinc-500 mt-1">
-                Modelli predefiniti, architettura ibrida {clientDevice.short} / {serverGpuName}, connessioni e dati.
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="ol-display-serif text-2xl sm:text-3xl font-normal tracking-tight text-zinc-900">
+                  Impostazioni
+                </h2>
+                {hasUnsavedChanges && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-600/50 px-2.5 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-100">
+                    Modifiche non salvate
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm text-zinc-500 mt-1">
+                Gestione globale di connessione, modelli, voce, dati e aspetto ({clientDevice.short} / {serverGpuName}).
               </p>
             </div>
-            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 flex-wrap">
+              {hasUnsavedChanges && onDiscardUnsavedSettings && (
+                <button
+                  type="button"
+                  onClick={onDiscardUnsavedSettings}
+                  disabled={savingSettings}
+                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-50 text-amber-900 text-xs font-medium transition-all cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Annulla</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onDownloadApk}
-                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#ECE9E2] hover:bg-[#FBFAF7] active:scale-95 text-zinc-800 text-xs font-medium transition-all cursor-pointer shrink-0"
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] hover:bg-[#F3F1EA] active:scale-95 text-zinc-800 text-xs font-medium transition-all cursor-pointer shrink-0"
                 title="Scarica e installa l'ultimo APK direttamente dal server"
               >
                 <Download className="h-4 w-4" />
@@ -480,24 +480,30 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={() => onSaveGlobalSettings(settings)}
                 disabled={savingSettings}
-                className="flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 active:scale-95 text-white text-xs font-medium transition-all disabled:opacity-50 cursor-pointer"
+                className="flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2 rounded-xl ol-btn-primary active:scale-95 text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
               >
                 <Check className="h-4 w-4" />
                 <span>{savingSettings ? 'Salvataggio...' : 'Salva modifiche'}</span>
               </button>
             </div>
           </div>
-          {/* Categorie (stile tab a pillola): portano alla prima sezione del gruppo */}
-          <div className="flex gap-1 p-1 rounded-full bg-[#F1EFE9] w-fit max-w-full overflow-x-auto">
-            {SETTINGS_CATEGORIES.map(cat => (
+          {saveError && (
+            <div role="alert" className="rounded-2xl border border-red-300 bg-red-50 dark:bg-red-950/70 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-100 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>{saveError}</span>
+            </div>
+          )}
+          {/* Categorie canoniche su mobile/tablet (< lg) */}
+          <div className="lg:hidden flex gap-1 p-1 rounded-2xl bg-[#F1EFE9] w-full overflow-x-auto">
+            {SETTINGS_GROUPS.map(cat => (
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => scrollToSettingsSection(cat.anchor, cat.id)}
-                className={`px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap transition-all cursor-pointer ${
+                onClick={() => setSettingsCategory(cat.id)}
+                className={`px-3.5 py-2 rounded-xl text-[13px] whitespace-nowrap transition-all cursor-pointer ${
                   settingsCategory === cat.id
-                    ? 'bg-white text-zinc-900 font-medium shadow-[0_1px_3px_rgba(16,16,16,0.10)]'
-                    : 'text-zinc-500 hover:text-zinc-800'
+                    ? 'ol-nav-active shadow-2xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 {cat.label}
@@ -508,12 +514,12 @@ export function SettingsView(props: SettingsViewProps) {
 
         {/* RICERCA RAPIDA SEZIONI IMPOSTAZIONI */}
         <div className="relative">
-          <div className="flex items-center gap-2 rounded-full border border-[#ECE9E2] bg-[#FBFAF7] px-4 py-2.5">
+          <div className="flex items-center gap-2 rounded-2xl border border-[#ECE9E2] bg-[#FBFAF7] px-4 py-2.5">
             <Search className="h-4 w-4 text-zinc-500 shrink-0" />
             <input
               value={settingsQuery}
               onChange={e => setSettingsQuery(e.target.value)}
-              placeholder="Cerca nelle impostazioni (es. token, voce, gpu, memoria...)"
+              placeholder="Cerca nelle impostazioni (es. tema, foto, token, voce, gpu, memoria...)"
               className="w-full bg-transparent border-0 text-sm text-zinc-900 placeholder-zinc-400 outline-none"
             />
             {settingsQuery && (
@@ -539,9 +545,10 @@ export function SettingsView(props: SettingsViewProps) {
                     key={s.id}
                     type="button"
                     onClick={() => scrollToSettingsSection(s.id)}
-                    className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer border-b border-[#F3F1EA] last:border-b-0"
+                    className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer border-b border-[#F3F1EA] last:border-b-0 flex items-center justify-between gap-2"
                   >
-                    {s.label}
+                    <span>{s.label}</span>
+                    <span className="text-[10px] font-mono text-zinc-500 uppercase">{s.group}</span>
                   </button>
                 ))
               )}
@@ -549,6 +556,181 @@ export function SettingsView(props: SettingsViewProps) {
           )}
         </div>
 
+        {/* LAYOUT PULITO A DUE COLONNE (MENU LATERALE STILE ANTIGRAVITY SU DESKTOP) */}
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          <nav
+            aria-label="Sezioni impostazioni"
+            className="hidden lg:flex flex-col w-56 shrink-0 gap-1 sticky top-4 rounded-2xl bg-[#FBFAF7] border border-[#ECE9E2] p-2"
+          >
+            {SETTINGS_GROUPS.map(cat => {
+              const Icon = categoryIcon(cat.id);
+              const active = settingsCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSettingsCategory(cat.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] transition-all cursor-pointer text-left ${
+                    active
+                      ? 'ol-nav-active'
+                      : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{cat.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex-1 min-w-0 w-full space-y-6">
+        {/* GRUPPO 1: CONNESSIONE */}
+        {showGroup('connessione') && (
+        <SettingsConnectionGroup>
+        {/* CARD 4: CONNESSIONE SERVER */}
+        <div id="sec-server" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
+              <Server className="h-4 w-4 text-emerald-700" />
+              Indirizzo Endpoint Server PC (Tailscale VPN / Wi-Fi)
+            </label>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                serverOnline ? 'bg-emerald-500/10 text-emerald-700 border border-emerald-500/20' : 'bg-red-500/10 text-red-700 border border-red-500/20'
+              }`}
+            >
+              {serverOnline ? '● Connesso' : '○ Disconnesso'}
+            </span>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={serverUrl}
+              onChange={e => setServerUrl(e.target.value)}
+              placeholder="http://127.0.0.1:8000"
+              className="flex-1 bg-white border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
+            />
+            <button
+              type="button"
+              onClick={() => onAutoDetectServer(serverUrl)}
+              className="px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs text-white font-semibold cursor-pointer shrink-0"
+            >
+              Testa
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {status?.tailscale_ip && (
+              <button
+                type="button"
+                onClick={() => onAutoDetectServer(`http://${status.tailscale_ip}:8000`)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50/80 hover:bg-blue-50/80 border border-blue-600/30 text-blue-700 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5 text-blue-700" />
+                <span>🌐 Usa Tailscale ({status.tailscale_ip})</span>
+              </button>
+            )}
+            {status?.lan_ip && (
+              <button
+                type="button"
+                onClick={() => onAutoDetectServer(`http://${status.lan_ip}:8000`)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Server className="h-3.5 w-3.5 text-zinc-600" />
+                <span>🏠 Usa LAN ({status.lan_ip})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onAutoDetectServer()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-amber-700" />
+              <span>⚡ Auto-Detect</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPairingQr(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              title="Mostra un QR con indirizzo e token da scansionare con il telefono"
+            >
+              <QrCode className="h-3.5 w-3.5 text-blue-700" />
+              <span>QR pairing</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPairingScan(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
+              title="Scansiona il QR mostrato sul PC per configurare questo dispositivo"
+            >
+              <Camera className="h-3.5 w-3.5 text-emerald-700" />
+              <span>Scansiona QR</span>
+            </button>
+            {pairingMsg && (
+              <span className="text-[11px] text-emerald-700 font-semibold">{pairingMsg}</span>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-[#ECE9E2] space-y-1.5">
+            <label className="text-[11px] font-semibold text-zinc-700 flex items-center gap-1.5">
+              <KeyRound className="h-3.5 w-3.5 text-amber-700" />
+              Token API (opzionale — richiesto se il server ha un token configurato)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={apiTokenDraft}
+                onChange={e => { setApiTokenDraft(e.target.value); setApiTokenSaved(false); }}
+                placeholder="Incolla qui il token del server PC"
+                autoComplete="off"
+                className="flex-1 min-w-[150px] bg-white border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => { setApiToken(apiTokenDraft); setApiTokenSaved(true); }}
+                className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-xs text-white font-semibold cursor-pointer shrink-0"
+              >
+                Salva
+              </button>
+              <button
+                type="button"
+                onClick={runConnectionTest}
+                disabled={connTest.state === 'testing'}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
+                title="Verifica che il server risponda e che il token (quello sopra, o quello salvato) sia accettato"
+              >
+                <Zap className="h-3.5 w-3.5 text-amber-700" />
+                {connTest.state === 'testing' ? 'Test in corso...' : 'Test connessione'}
+              </button>
+            </div>
+            {connTest.state !== 'idle' && connTest.state !== 'testing' && (
+              <div
+                className={`text-[11px] px-3 py-2 rounded-lg border ${
+                  connTest.state === 'ok'
+                    ? 'bg-emerald-50 border-emerald-500/30 text-emerald-800'
+                    : connTest.state === 'bad-token'
+                      ? 'bg-red-50 border-red-500/30 text-red-800'
+                      : 'bg-amber-50 border-amber-500/30 text-amber-800'
+                }`}
+              >
+                {connTest.msg}
+              </div>
+            )}
+            <p className="text-[10px] text-zinc-500">
+              {apiTokenSaved
+                ? '✓ Token salvato su questo dispositivo: verrà inviato come header X-OmniLocal-Token alle API.'
+                : 'Il token resta solo su questo dispositivo. Senza token il server deve essere esposto in locale (127.0.0.1) o su LAN fidata.'}
+            </p>
+          </div>
+        </div>
+        {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
+        <ConnectionsSection getApi={getApi} />
+        {/* CARD COMMUNITY GPU MESH */}
+        <div id="sec-mesh" className="scroll-mt-6">
+          <MeshPanel getApi={getApi} />
+        </div>
         {/* AGGIORNAMENTO APP (APK) */}
         {(() => {
           const updateAvailable = isApkUpdateAvailable(apkInfo);
@@ -626,179 +808,12 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           );
         })()}
+        </SettingsConnectionGroup>
+        )}
 
-        {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
-        <div id="sec-hardware" className="rounded-3xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ECE9E2] pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-blue-700 border border-blue-600/20 shadow-inner">
-                {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-700" /> : <Cpu className="h-5 w-5" />}
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    {deviceTarget === 'device' ? `Acceleratore On-Device • ${clientDevice.name}` : 'Acceleratore Neurale & Compute Engine'}
-                  </h3>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border flex items-center gap-1 ${
-                      deviceTarget === 'device'
-                        ? 'bg-blue-500/10 text-blue-700 border-blue-500/20'
-                        : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${deviceTarget === 'device' ? 'bg-blue-600' : 'bg-emerald-600'} animate-pulse`} />
-                    {deviceTarget === 'device' ? clientDevice.tag : 'Accelerazione Server'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-zinc-600">
-                  {deviceTarget === 'device'
-                    ? `${clientDevice.name} • ${clientDevice.npu} • ~${phoneRam.totalRamGb} GB RAM Totale`
-                    : `${serverGpuName} • ${serverGpuVram}`}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 bg-[#FBFAF7] p-1 rounded-xl border border-[#ECE9E2]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeviceTarget('device');
-                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    deviceTarget === 'device' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
-                  }`}
-                >
-                  📱 {clientDevice.short}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeviceTarget('server');
-                    const best = pickBestServerModelId(models);
-                    if (best) setSelectedModel(best);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    deviceTarget === 'server' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
-                  }`}
-                >
-                  🖥️ {serverGpuName}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={onFetchModels}
-                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
-                title="Aggiorna telemetria hardware"
-              >
-                <RefreshCw className="h-3 w-3" />
-                <span>Aggiorna</span>
-              </button>
-              {deviceTarget !== 'device' && activeModelInfo?.status === 'ready' && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await fetch(getApi('/api/models/unload'), { method: 'POST' });
-                    onFetchModels();
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-red-50/80 hover:bg-red-50/80 border border-red-500/30 text-red-700 text-xs font-medium transition-colors"
-                  title="Scarica il modello dalla VRAM per liberare tutta la memoria"
-                >
-                  Libera VRAM
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-600">
-                <span>{deviceTarget === 'device' ? 'RAM Dispositivo' : 'VRAM Allocata'}</span>
-                <span className={`font-mono font-semibold ${deviceTarget === 'device' ? 'text-blue-700' : 'text-blue-700'}`}>
-                  {deviceTarget === 'device'
-                    ? `${phoneRam.totalUsedGb} / ${phoneRam.totalRamGb} GB`
-                    : `${gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'} / ${status?.gpu?.memory_total_mb ? (status.gpu.memory_total_mb / 1024).toFixed(0) : '32'} GB`}
-                </span>
-              </div>
-              <div className="h-2 w-full bg-[#F3F1EA] rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    deviceTarget === 'device'
-                      ? 'bg-gradient-to-r from-blue-500 to-cyan-400'
-                      : 'bg-gradient-to-r from-purple-500 to-indigo-400'
-                  }`}
-                  style={{
-                    width: `${deviceTarget === 'device' ? phoneRam.pct : Math.min(100, Math.max(5, ((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100))}%`,
-                  }}
-                />
-              </div>
-              <span className="text-[10px] text-zinc-600 block text-right font-mono">
-                {deviceTarget === 'device'
-                  ? `Modello: ~${phoneRam.modelGb} GB (${phoneRam.pct}%)`
-                  : `${Math.round(((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100)}% Utilizzato`}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
-              <span className="text-[11px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Temperatura Dispositivo' : 'Temperatura GPU'}
-              </span>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-lg font-bold text-zinc-900 font-mono">
-                  {deviceTarget === 'device' ? '33°C' : `${gpuTelemetry?.temperature_c || 29}°C`}
-                </span>
-                <span className="text-[10px] text-emerald-700 font-medium">Ottimale</span>
-              </div>
-              <span className="text-[10px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Operativo' : 'Raffreddamento attivo'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
-              <span className="text-[11px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Assorbimento Batteria' : 'Assorbimento TDP'}
-              </span>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-lg font-bold text-zinc-900 font-mono">
-                  {deviceTarget === 'device' ? '~3.5W' : `${gpuTelemetry?.power_w || 25}W`}
-                </span>
-                <span className="text-[10px] text-zinc-600 font-mono">
-                  {deviceTarget === 'device' ? '/ Batteria' : '/ 250W'}
-                </span>
-              </div>
-              <span className="text-[10px] text-emerald-700 block">
-                {deviceTarget === 'device' ? 'Basso consumo' : 'Efficienza massima'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
-              <span className="text-[11px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Modello in RAM' : 'Modello in VRAM'}
-              </span>
-              <span
-                className="text-xs font-semibold text-zinc-800 block truncate"
-                title={deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
-              >
-                {deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
-              </span>
-              <span
-                className={`text-[10px] font-medium flex items-center gap-1 ${
-                  deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'text-emerald-700' : 'text-amber-700'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-600' : 'bg-amber-600 animate-pulse'
-                  }`}
-                />
-                {deviceTarget === 'device' ? '100% In-Memory' : activeModelInfo?.status_message || 'Pronto su GPU'}
-              </span>
-            </div>
-          </div>
-        </div>
-
+        {/* GRUPPO 2: MODELLI & INFERENZA */}
+        {showGroup('modelli') && (
+        <SettingsModelsGroup>
         {/* CARD 1: SELEZIONE MODELLI & CARICAMENTO ISTANTANEO */}
         <div id="sec-modelli" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
@@ -1007,737 +1022,8 @@ export function SettingsView(props: SettingsViewProps) {
             </select>
           </div>
         </div>
-
-        {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
-        <div id="sec-ibrido" className="space-y-2 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
-            <Smartphone className="h-4 w-4 text-blue-700" />
-            Target Architettura Ibrida (Edge vs Server):
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div
-              onClick={() => {
-                setDeviceTarget('server');
-                setSettings({ ...settings, default_device_target: 'server' });
-              }}
-              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'server' ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Server className="h-4 w-4 text-blue-700" />
-                <span className="text-xs font-semibold">🖥️ Server GPU</span>
-              </div>
-              <span className="text-[11px] text-zinc-600">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
-            </div>
-
-            <div
-              onClick={() => {
-                setDeviceTarget('device');
-                setSettings({ ...settings, default_device_target: 'device' });
-              }}
-              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'device' ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Smartphone className="h-4 w-4 text-emerald-700" />
-                <span className="text-xs font-semibold">📱 {clientDevice.short} Locale</span>
-              </div>
-              <span className="text-[11px] text-zinc-600">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS compatti)</span>
-            </div>
-
-            <div
-              onClick={() => {
-                setDeviceTarget('hybrid');
-                setSettings({ ...settings, default_device_target: 'hybrid' });
-              }}
-              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'hybrid' ? 'bg-sky-600/10 border-sky-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Sparkles className="h-4 w-4 text-sky-700" />
-                <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
-              </div>
-              <span className="text-[11px] text-zinc-600">Prompt sul dispositivo, elaborazione pesante su server</span>
-            </div>
-          </div>
-        </div>
-
-        {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE */}
-        <div id="sec-ondevice" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
-                <Smartphone className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
-                  Modelli sul {clientDevice.name} ({clientDevice.type})
-                </h3>
-                <p className="text-xs text-zinc-600 mt-0.5">
-                  Esecuzione 100% offline in memoria locale per Gemma 4B e modelli GGUF memorizzati sul dispositivo.
-                </p>
-              </div>
-            </div>
-            <span className="text-xs text-emerald-700 font-medium bg-emerald-50/80 border border-emerald-500/30 px-2.5 py-1 rounded-full">
-              {deviceModels.length} Modelli sul Dispositivo
-            </span>
-          </div>
-
-          <input
-            type="file"
-            ref={localModelFileInputRef}
-            onChange={onSelectLocalModelFile}
-            accept=".gguf,.bin,.task,.litertlm,.tflite,.safetensors,*"
-            className="hidden"
-          />
-          <div
-            onClick={() => localModelFileInputRef.current?.click()}
-            className="p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-50/80 hover:bg-emerald-50/80 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left"
-          >
-            <div className="flex w-full sm:w-auto items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700 shrink-0">
-                <Upload className="h-5 w-5" />
-              </div>
-              <div>
-                <span className="text-xs font-bold text-emerald-700 block">
-                  📂 Seleziona file Modello (.gguf / .bin) dal Dispositivo
-                </span>
-                <span className="text-[11px] text-zinc-600 block mt-0.5">
-                  Tocca per sfogliare la cartella Download o l&apos;archivio interno del tuo dispositivo.
-                </span>
-              </div>
-            </div>
-            <span className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">
-              Sfoglia File
-            </span>
-          </div>
-
-          <div className="p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] text-xs space-y-2">
-            <div className="flex items-center gap-2 text-zinc-700 font-semibold">
-              <span className="text-amber-700">💡</span>
-              <span>Perché Edge Gallery non mostra il file nelle altre app?</span>
-            </div>
-            <p className="text-[11px] text-zinc-600 leading-relaxed">
-              L&apos;app <strong>AI Edge Gallery</strong> salva i modelli nella sua sandbox privata protetta (<code className="text-zinc-700">/data/data/com.google.ai.edge.gallery/files/</code>) in formato proprietario LiteRT (<code className="text-zinc-700">.litertlm</code>). Per motivi di sicurezza, Android impedisce alle altre app di leggere direttamente quella cartella privata.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <a
-                href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
-                target="_blank"
-                rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
-              >
-                <Download className="h-3.5 w-3.5 text-emerald-700" />
-                <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
-              </a>
-              <a
-                href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
-                target="_blank"
-                rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
-              >
-                <Download className="h-3.5 w-3.5 text-blue-700" />
-                <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
-              </a>
-            </div>
-            <p className="text-[10px] text-zinc-500">
-              I file scaricati tramite browser finiscono nella cartella <strong>Download</strong> del dispositivo e possono essere selezionati all&apos;istante con il tasto &quot;Sfoglia File&quot;!
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {deviceModels.map(dm => {
-              const isSelected = selectedModel === dm.id && deviceTarget === 'device';
-              return (
-                <div
-                  key={dm.id}
-                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
-                    isSelected ? 'bg-emerald-50/80 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30' : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-zinc-900 truncate">{dm.name}</span>
-                      {isSelected && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 font-semibold border border-emerald-500/30 shrink-0">
-                          ATTIVO
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[11px] text-zinc-600 block mt-1">
-                      {dm.type} • RAM: ~{Math.round(dm.vram_mb / 1024)} GB
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1 border-t border-[#ECE9E2]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedModel(dm.id);
-                        setDeviceTarget('device');
-                      }}
-                      className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        isSelected ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/40' : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800'
-                      }`}
-                    >
-                      {isSelected ? '✓ Modello Attivo' : `Attiva su ${clientDevice.short}`}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
-        <div id="sec-discovery" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-indigo-700" />
-              Auto-Discovery & Cartelle Modelli Rilevate
-            </label>
-            <button
-              type="button"
-              onClick={onScanSystemModels}
-              disabled={scanningModels}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanningModels ? 'animate-spin text-blue-700' : ''}`} />
-              <span>{scanningModels ? 'Scansione in corso...' : 'Scansiona Dischi'}</span>
-            </button>
-          </div>
-
-          <p className="text-xs text-zinc-600">
-            Il sistema individua automaticamente i modelli presenti su Hugging Face Hub, <code className="text-blue-700">MODELS_DIR</code> e nella cartella locale <code className="text-blue-700">./models</code>.
-          </p>
-
-          {scannedModels && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
-                <div className="text-[11px] text-zinc-600">Modelli Diffusione:</div>
-                <div className="text-sm font-bold text-blue-700 mt-0.5">{scannedModels.diffusion_models?.length || 0} trovati</div>
-              </div>
-              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
-                <div className="text-[11px] text-zinc-600">Modelli LLM GGUF:</div>
-                <div className="text-sm font-bold text-indigo-700 mt-0.5">{scannedModels.llm_models?.length || 0} trovati</div>
-              </div>
-              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
-                <div className="text-[11px] text-zinc-600">VAE & Text Encoders:</div>
-                <div className="text-sm font-bold text-zinc-800 mt-0.5">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* CARD 4: CONNESSIONE SERVER */}
-        <div id="sec-server" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
-              <Server className="h-4 w-4 text-emerald-700" />
-              Indirizzo Endpoint Server PC (Tailscale VPN / Wi-Fi)
-            </label>
-            <span
-              className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                serverOnline ? 'bg-emerald-500/10 text-emerald-700 border border-emerald-500/20' : 'bg-red-500/10 text-red-700 border border-red-500/20'
-              }`}
-            >
-              {serverOnline ? '● Connesso' : '○ Disconnesso'}
-            </span>
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={serverUrl}
-              onChange={e => setServerUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8000"
-              className="flex-1 bg-white border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
-            />
-            <button
-              type="button"
-              onClick={() => onAutoDetectServer(serverUrl)}
-              className="px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs text-white font-semibold cursor-pointer shrink-0"
-            >
-              Testa
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {status?.tailscale_ip && (
-              <button
-                type="button"
-                onClick={() => onAutoDetectServer(`http://${status.tailscale_ip}:8000`)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50/80 hover:bg-blue-50/80 border border-blue-600/30 text-blue-700 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <Globe className="h-3.5 w-3.5 text-blue-700" />
-                <span>🌐 Usa Tailscale ({status.tailscale_ip})</span>
-              </button>
-            )}
-            {status?.lan_ip && (
-              <button
-                type="button"
-                onClick={() => onAutoDetectServer(`http://${status.lan_ip}:8000`)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <Server className="h-3.5 w-3.5 text-zinc-600" />
-                <span>🏠 Usa LAN ({status.lan_ip})</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onAutoDetectServer()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5 text-amber-700" />
-              <span>⚡ Auto-Detect</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowPairingQr(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
-              title="Mostra un QR con indirizzo e token da scansionare con il telefono"
-            >
-              <QrCode className="h-3.5 w-3.5 text-blue-700" />
-              <span>QR pairing</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowPairingScan(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
-              title="Scansiona il QR mostrato sul PC per configurare questo dispositivo"
-            >
-              <Camera className="h-3.5 w-3.5 text-emerald-700" />
-              <span>Scansiona QR</span>
-            </button>
-            {pairingMsg && (
-              <span className="text-[11px] text-emerald-700 font-semibold">{pairingMsg}</span>
-            )}
-          </div>
-
-          <div className="pt-3 border-t border-[#ECE9E2] space-y-1.5">
-            <label className="text-[11px] font-semibold text-zinc-700 flex items-center gap-1.5">
-              <KeyRound className="h-3.5 w-3.5 text-amber-700" />
-              Token API (opzionale — richiesto se il server ha un token configurato)
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="password"
-                value={apiTokenDraft}
-                onChange={e => { setApiTokenDraft(e.target.value); setApiTokenSaved(false); }}
-                placeholder="Incolla qui il token del server PC"
-                autoComplete="off"
-                className="flex-1 min-w-[150px] bg-white border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 font-mono outline-none focus:border-blue-600"
-              />
-              <button
-                type="button"
-                onClick={() => { setApiToken(apiTokenDraft); setApiTokenSaved(true); }}
-                className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-xs text-white font-semibold cursor-pointer shrink-0"
-              >
-                Salva
-              </button>
-              <button
-                type="button"
-                onClick={runConnectionTest}
-                disabled={connTest.state === 'testing'}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-xs text-zinc-700 font-semibold cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
-                title="Verifica che il server risponda e che il token (quello sopra, o quello salvato) sia accettato"
-              >
-                <Zap className="h-3.5 w-3.5 text-amber-700" />
-                {connTest.state === 'testing' ? 'Test in corso...' : 'Test connessione'}
-              </button>
-            </div>
-            {connTest.state !== 'idle' && connTest.state !== 'testing' && (
-              <div
-                className={`text-[11px] px-3 py-2 rounded-lg border ${
-                  connTest.state === 'ok'
-                    ? 'bg-emerald-50 border-emerald-500/30 text-emerald-800'
-                    : connTest.state === 'bad-token'
-                      ? 'bg-red-50 border-red-500/30 text-red-800'
-                      : 'bg-amber-50 border-amber-500/30 text-amber-800'
-                }`}
-              >
-                {connTest.msg}
-              </div>
-            )}
-            <p className="text-[10px] text-zinc-500">
-              {apiTokenSaved
-                ? '✓ Token salvato su questo dispositivo: verrà inviato come header X-OmniLocal-Token alle API.'
-                : 'Il token resta solo su questo dispositivo. Senza token il server deve essere esposto in locale (127.0.0.1) o su LAN fidata.'}
-            </p>
-          </div>
-        </div>
-
-        {/* CARD MOTORE LLAMA.CPP BOOTSTRAPPER */}
-        <div id="sec-llama" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
-            <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-emerald-700" />
-              <span className="text-xs font-semibold text-zinc-800">Motore Inferenza Locale (llama.cpp)</span>
-            </div>
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                status?.llama_engine?.installed ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
-              }`}
-            >
-              {status?.llama_engine?.installed ? 'Installato' : 'Da scaricare'}
-            </span>
-          </div>
-          <p className="text-[11px] text-zinc-600">
-            {status?.llama_engine?.message || 'Al primo avvio di un modello LLM, OmniLocal AI scarica automaticamente i binari ufficiali llama-server nella cartella ./bin/.'}
-          </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={installingLlama || status?.llama_engine?.status === 'downloading' || status?.llama_engine?.status === 'extracting'}
-              onClick={async () => {
-                setInstallingLlama(true);
-                try {
-                  await fetch(getApi(`/api/engines/llama/install?force=${status?.llama_engine?.installed ? 'true' : 'false'}`), { method: 'POST' });
-                  setTimeout(onFetchStatus, 1200);
-                } catch (e) {
-                  console.error(e);
-                } finally {
-                  setInstallingLlama(false);
-                }
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{status?.llama_engine?.installed ? 'Aggiorna llama.cpp' : 'Scarica llama.cpp ora'}</span>
-            </button>
-            {status?.llama_engine?.status === 'downloading' && (
-              <span className="text-[11px] text-amber-700 font-mono">{status.llama_engine.progress_pct}%</span>
-            )}
-          </div>
-
-          {(gpuTelemetry?.vram_warning || status?.gpu?.vram_warning) && (
-            <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-amber-50/90 border border-amber-500/40 text-[11px] text-amber-900">
-              <div className="flex items-start gap-1.5 min-w-0">
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
-                <span>{gpuTelemetry?.vram_warning || status?.gpu?.vram_warning}</span>
-              </div>
-              <button
-                type="button"
-                onClick={onUnloadGpuAll}
-                className="px-2 py-0.5 rounded bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 text-amber-900 text-[10px] font-semibold shrink-0 cursor-pointer"
-              >
-                Libera VRAM
-              </button>
-            </div>
-          )}
-
-          {/* PROFILO HARDWARE & OTTIMIZZAZIONI QWEN4 / LLAMA.CPP */}
-          <div className="pt-2 border-t border-[#ECE9E2] space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-semibold text-zinc-800">
-                Profilo Hardware &amp; Flag Avvio (universale V100 / RTX / Apple / CPU)
-              </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700 border border-[#ECE9E2]">
-                {gpuTelemetry?.compute_cap || status?.gpu?.compute_cap
-                  ? `CUDA sm_${(gpuTelemetry?.compute_cap || status?.gpu?.compute_cap || '').replace('.', '')}`
-                  : (gpuTelemetry?.gpu_name || status?.gpu?.name || 'Auto')}
-                {activeModelInfo?.runtime_profile ? ` • ${activeModelInfo.runtime_profile}` : ''}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <label className="block space-y-1">
-                <span className="text-[10px] font-medium text-zinc-600">Flash Attention (-fa)</span>
-                <select
-                  value={settings.llama_flash_attn || 'auto'}
-                  onChange={e => setSettings(prev => ({ ...prev, llama_flash_attn: e.target.value as 'auto' | 'on' | 'off' }))}
-                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
-                >
-                  <option value="auto">Auto (on su GPU sm_70+ / Metal)</option>
-                  <option value="on">Sempre Attivo (-fa on)</option>
-                  <option value="off">Disattivo (-fa off)</option>
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="text-[10px] font-medium text-zinc-600">KV Cache Quant (-ctk / -ctv)</span>
-                <select
-                  value={settings.llama_kv_cache || 'auto'}
-                  onChange={e => setSettings(prev => ({ ...prev, llama_kv_cache: e.target.value as 'auto' | 'f16' | 'q8_0' | 'q4_0' }))}
-                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
-                >
-                  <option value="auto">Auto (q8_0 su ctx ≥ 16K)</option>
-                  <option value="q8_0">Q8_0 (risparmia VRAM)</option>
-                  <option value="f16">FP16 (massima precisione)</option>
-                  <option value="q4_0">Q4_0 (ultra compatto)</option>
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="text-[10px] font-medium text-zinc-600">Qwen4 PLE &amp; Draft-MTP</span>
-                <select
-                  value={settings.llama_ple_mtp || 'auto'}
-                  onChange={e => setSettings(prev => ({ ...prev, llama_ple_mtp: e.target.value as 'auto' | 'on' | 'off' }))}
-                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
-                >
-                  <option value="auto">Auto (PLE mmap + Draft-MTP)</option>
-                  <option value="on">Forza PLE / MTP Attivi</option>
-                  <option value="off">Disattiva PLE / MTP</option>
-                </select>
-              </label>
-            </div>
-            <div className="flex items-end gap-2 flex-wrap sm:flex-nowrap">
-              <label className="block flex-1 min-w-0 space-y-1">
-                <span className="text-[10px] font-medium text-zinc-600">Argomenti Extra CLI (opzionale)</span>
-                <input
-                  type="text"
-                  value={settings.llama_extra_args || ''}
-                  onChange={e => setSettings(prev => ({ ...prev, llama_extra_args: e.target.value }))}
-                  placeholder="es. --batch-size 2048 --ubatch-size 512"
-                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-800"
-                />
-              </label>
-              <button
-                type="button"
-                disabled={savingSettings}
-                onClick={() => onSaveGlobalSettings(settings)}
-                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
-              >
-                {savingSettings ? 'Salvo...' : 'Applica Profilo'}
-              </button>
-            </div>
-          </div>
-
-          {ggufCatalog.length > 0 && (
-            <div className="pt-2 border-t border-[#ECE9E2] space-y-2">
-              <div className="flex items-center justify-between text-[11px] text-zinc-700 font-medium">
-                <span>Modelli Chat GGUF (Download automatico):</span>
-                <button type="button" onClick={onFetchGgufCatalog} className="text-[10px] text-emerald-700 hover:underline">
-                  Aggiorna
-                </button>
-              </div>
-              {ggufDownload?.status === 'downloading' && (
-                <div className="p-2 rounded-lg bg-emerald-50/80 border border-emerald-500/30 text-[11px] text-emerald-700 font-mono">
-                  {ggufDownload.message || `Download in corso: ${ggufDownload.progress_pct}%`}
-                </div>
-              )}
-              <div className="space-y-1.5">
-                {ggufCatalog.map(item => (
-                  <div key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-[#ECE9E2] text-[11px]">
-                    <div className="min-w-0">
-                      <div className="font-medium text-zinc-800 truncate">{item.name}</div>
-                      <div className="text-[10px] text-zinc-500">{item.badge} • {item.size_gb} GB</div>
-                    </div>
-                    {item.is_downloaded ? (
-                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-[10px] shrink-0">
-                        ✓ Pronto
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={ggufDownload?.status === 'downloading'}
-                        onClick={async () => {
-                          try {
-                            await fetch(getApi('/api/models/download'), {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ model_id: item.id }),
-                            });
-                            const poll = setInterval(async () => {
-                              const r = await fetch(getApi('/api/models/download/status'));
-                              if (r.ok) {
-                                const st = await r.json();
-                                setGgufDownload(st);
-                                if (st.status !== 'downloading') {
-                                  clearInterval(poll);
-                                  onFetchGgufCatalog();
-                                  onFetchModels();
-                                }
-                              }
-                            }, 1500);
-                          } catch (e) {
-                            console.error(e);
-                          }
-                        }}
-                        className="px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-700 text-[10px] shrink-0 disabled:opacity-40"
-                      >
-                        Scarica
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="pt-2 border-t border-[#ECE9E2]">
-            <ModelDiscoverBar
-              kind="llm"
-              getApi={getApi}
-              hwLabel={serverGpuName}
-              onLlmDownloaded={() => {
-                onFetchGgufCatalog();
-                onFetchModels();
-                onScanSystemModels();
-              }}
-            />
-          </div>
-
-          <div className="pt-2 border-t border-[#ECE9E2] space-y-1 text-[11px] text-zinc-600">
-            <div>
-              📱 Dispositivo rilevato: <strong className="text-zinc-800">{clientDevice.name}</strong> ({clientDevice.ramGb} GB RAM •{' '}
-              {clientDevice.webgpuSupported ? 'WebGPU attivo' : 'WebGPU richiede HTTPS'})
-            </div>
-            {status?.tailscale_dns && !status?.https_configured && (
-              <div className="text-[10px] text-amber-700">
-                🔒 Per sbloccare WebGPU + modello esatto su smartphone via Tailscale: avvia con HTTPS (`python backend/run_server.py --https`).
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
-        <div id="sec-media" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
-            <div className="flex items-center gap-2">
-              <ImageIcon className="h-4 w-4 text-blue-700" />
-              <span className="text-xs font-semibold text-zinc-800">Motore Immagini Standalone (PyTorch CUDA + Diffusers)</span>
-            </div>
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                status?.media_engine?.installed ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
-              }`}
-            >
-              {status?.media_engine?.installed ? 'Installato' : 'Da installare'}
-            </span>
-          </div>
-          <p className="text-[11px] text-zinc-600">
-            {status?.media_engine?.message || 'Al primo avvio di Media Studio, OmniLocal AI scarica automaticamente PyTorch CUDA e Hugging Face Diffusers in ./engines/media_venv/ (zero ComfyUI).'}
-          </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={installingMedia || ['checking', 'creating_env', 'installing_torch', 'installing_diffusers', 'verifying'].includes(status?.media_engine?.status || '')}
-              onClick={async () => {
-                setInstallingMedia(true);
-                try {
-                  await fetch(getApi(`/api/engines/media/install?force=${status?.media_engine?.installed ? 'true' : 'false'}`), { method: 'POST' });
-                  setTimeout(onFetchStatus, 1500);
-                } catch (e) {
-                  console.error(e);
-                } finally {
-                  setInstallingMedia(false);
-                }
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/10 hover:bg-[#2563EB]/30 border border-blue-600/40 text-blue-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{status?.media_engine?.installed ? 'Reinstalla PyTorch CUDA' : 'Scarica PyTorch CUDA + Diffusers'}</span>
-            </button>
-            {['checking', 'creating_env', 'installing_torch', 'installing_diffusers', 'verifying'].includes(status?.media_engine?.status || '') && (
-              <span className="text-[11px] text-blue-700 font-mono">{status?.media_engine?.progress_pct || 0}%</span>
-            )}
-          </div>
-        </div>
-
-        {/* CARD COMMUNITY GPU MESH */}
-        <div id="sec-mesh" className="scroll-mt-6">
-          <MeshPanel getApi={getApi} />
-        </div>
-
-        {/* CARD 5: PARAMETRI DI INFERENZA, PROVIDER, VOCE & MEMORIA */}
-        <div id="sec-inferenza" className="space-y-4 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex justify-between items-center text-xs font-semibold text-zinc-800 border-b border-[#ECE9E2] pb-2">
-            <span>Parametri di Inferenza & Creatività</span>
-            <span className="text-blue-700 font-mono">T° {settings.temperature}</span>
-          </div>
-
-          <div className="space-y-2">
-            <input
-              type="range"
-              min="0.0"
-              max="1.5"
-              step="0.05"
-              value={settings.temperature}
-              onChange={e => setSettings({ ...settings, temperature: parseFloat(e.target.value) })}
-              className="w-full accent-purple-500 cursor-pointer"
-            />
-            <div className="flex justify-between text-[10px] text-zinc-500">
-              <span>0.0 (Deterministico / Codice)</span>
-              <span>0.7 (Bilanciato)</span>
-              <span>1.5 (Creativo)</span>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
-            <label className="text-xs font-medium text-zinc-700 flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-blue-700" />
-              Processo di Pensiero (Thinking Effort)
-            </label>
-            <div className="grid grid-cols-4 gap-2">
-              {(['off', 'low', 'medium', 'high'] as const).map(effort => (
-                <button
-                  key={effort}
-                  type="button"
-                  onClick={() => setSettings({ ...settings, reasoning_effort: effort })}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                    settings.reasoning_effort === effort
-                      ? 'bg-blue-600/10 text-blue-700 border-blue-600'
-                      : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-                  }`}
-                >
-                  {effort === 'off' && 'Spento'}
-                  {effort === 'low' && 'Basso'}
-                  {effort === 'medium' && 'Medio'}
-                  {effort === 'high' && 'Profondo'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
-            <label className="text-xs font-semibold text-zinc-800 flex items-center justify-between">
-              <span>Finestra di Contesto (Context Window)</span>
-              <span className="font-mono text-blue-700">{Math.round((settings.context_window || 51200) / 1024)}K token</span>
-            </label>
-            <select
-              value={settings.context_window || 51200}
-              onChange={e => setSettings({ ...settings, context_window: parseInt(e.target.value) })}
-              className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-blue-400"
-            >
-              <option value={16384}>16.384 token (~16K)</option>
-              <option value={32768}>32.768 token (~32K)</option>
-              <option value={51200}>51.200 token (~50K • Consigliato)</option>
-              <option value={65536}>65.536 token (~64K)</option>
-              <option value={98304}>98.304 token (~96K)</option>
-              <option value={131072}>131.072 token (~128K)</option>
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between pt-2 border-t border-[#ECE9E2]">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-                <Globe className="h-4 w-4 text-blue-700" />
-                Ricerca Web in tempo reale
-              </div>
-              <p className="text-[11px] text-zinc-600">Cerca informazioni web recenti prima di rispondere.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
-              className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer ${
-                settings.web_search === 'on' ? 'bg-blue-600' : 'bg-[#F3F1EA]'
-              }`}
-            >
-              <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
-            </button>
-          </div>
-
-          <AgentPermissionControls
-            settings={settings}
-            setSettings={setSettings}
-            hostCaps={hostCaps}
-            phoneFullAccess={phoneFullAccess}
-            setPhoneFullAccess={setPhoneFullAccess}
-          />
-
           {/* MOTORE LLM, GPU A RIPOSO & PROVIDER API */}
-          <div id="sec-provider" className="pt-4 border-t border-[#ECE9E2] space-y-3 scroll-mt-6">
+          <div id="sec-provider" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Server className="h-4 w-4 text-sky-700" />
@@ -2057,125 +1343,531 @@ export function SettingsView(props: SettingsViewProps) {
               <div className="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#ECE9E2] text-zinc-800">{providerTestMsg}</div>
             )}
           </div>
+        {/* CARD 5: PARAMETRI DI INFERENZA, PROVIDER, VOCE & MEMORIA */}
+        <div id="sec-inferenza" className="space-y-4 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex justify-between items-center text-xs font-semibold text-zinc-800 border-b border-[#ECE9E2] pb-2">
+            <span>Parametri di Inferenza & Creatività</span>
+            <span className="text-blue-700 font-mono">T° {settings.temperature}</span>
+          </div>
 
-          {/* AGENT LOOP SUPERVISIONATO (CORD.MD: WORKER + SUPERVISORE) */}
-          <div id="sec-agent" className="pt-4 border-t border-[#ECE9E2] space-y-2.5 scroll-mt-6">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="space-y-2">
+            <input
+              type="range"
+              min="0.0"
+              max="1.5"
+              step="0.05"
+              value={settings.temperature}
+              onChange={e => setSettings({ ...settings, temperature: parseFloat(e.target.value) })}
+              className="w-full accent-purple-500 cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] text-zinc-500">
+              <span>0.0 (Deterministico / Codice)</span>
+              <span>0.7 (Bilanciato)</span>
+              <span>1.5 (Creativo)</span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
+            <label className="text-xs font-medium text-zinc-700 flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-blue-700" />
+              Processo di Pensiero (Thinking Effort)
+            </label>
+            <div className="grid grid-cols-4 gap-2">
+              {(['off', 'low', 'medium', 'high'] as const).map(effort => (
+                <button
+                  key={effort}
+                  type="button"
+                  onClick={() => setSettings({ ...settings, reasoning_effort: effort })}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    settings.reasoning_effort === effort
+                      ? 'bg-blue-600/10 text-blue-700 border-blue-600'
+                      : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+                  }`}
+                >
+                  {effort === 'off' && 'Spento'}
+                  {effort === 'low' && 'Basso'}
+                  {effort === 'medium' && 'Medio'}
+                  {effort === 'high' && 'Profondo'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-[#ECE9E2]">
+            <label className="text-xs font-semibold text-zinc-800 flex items-center justify-between">
+              <span>Finestra di Contesto (Context Window)</span>
+              <span className="font-mono text-blue-700">{Math.round((settings.context_window || 51200) / 1024)}K token</span>
+            </label>
+            <select
+              value={settings.context_window || 51200}
+              onChange={e => setSettings({ ...settings, context_window: parseInt(e.target.value) })}
+              className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl px-3 py-2 text-xs text-zinc-800 focus:outline-none focus:border-blue-400"
+            >
+              <option value={16384}>16.384 token (~16K)</option>
+              <option value={32768}>32.768 token (~32K)</option>
+              <option value={51200}>51.200 token (~50K • Consigliato)</option>
+              <option value={65536}>65.536 token (~64K)</option>
+              <option value={98304}>98.304 token (~96K)</option>
+              <option value={131072}>131.072 token (~128K)</option>
+            </select>
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-[#ECE9E2]">
+            <div className="space-y-0.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-                <RefreshCw className="h-4 w-4 text-blue-700" />
-                Agent Loop Supervisionato (<code className="font-mono text-blue-700">/loop</code> · Cord.md)
+                <Globe className="h-4 w-4 text-blue-700" />
+                Ricerca Web in tempo reale
               </div>
-              <span className="text-[10px] font-mono text-zinc-500">
-                Worker locale + Supervisore selettivo
-              </span>
+              <p className="text-[11px] text-zinc-600">Cerca informazioni web recenti prima di rispondere.</p>
             </div>
-            <p className="text-[11px] text-zinc-600">
-              Il worker locale (Qwen4 Strata o GGUF) esegue i passaggi su file e shell a costo zero; il Supervisore interviene solo su blocchi e verifica finale.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onQuickToggleSetting({ loop_supervisor_mode: 'openrouter' })}
-                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                  (settings.loop_supervisor_mode || 'openrouter') === 'openrouter'
-                    ? 'bg-blue-600/10 border-blue-600/40 text-blue-900'
-                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                <div className="text-xs font-semibold">Opzione 1 · Supervisore OpenRouter / API</div>
-                <div className="text-[10px] opacity-80 mt-0.5">
-                  Chiama {settings.api_model || 'il modello API configurato sopra'} solo in caso di stallo o review finale.
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => onQuickToggleSetting({ loop_supervisor_mode: 'inbox' })}
-                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                  settings.loop_supervisor_mode === 'inbox'
-                    ? 'bg-emerald-600/10 border-emerald-600/40 text-emerald-900'
-                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                <div className="text-xs font-semibold">Opzione 2 · Supervisore Antigravity / Codex (Cord.md)</div>
-                <div className="text-[10px] opacity-80 mt-0.5">
-                  Scrive richieste H1.md/R1.md nell&apos;inbox condivisa per Antigravity, Codex CLI, Pi o Claude.
-                </div>
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <select
-                value={settings.loop_worker_provider || 'auto'}
-                onChange={e => onQuickToggleSetting({ loop_worker_provider: e.target.value as any })}
-                className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
-              >
-                <option value="auto">Worker: Auto (Strata Qwen4 → GPU Locale)</option>
-                <option value="strata">Worker: Solo Strata (127.0.0.1:18500)</option>
-                <option value="local">Worker: Solo GPU Locale (llama.cpp)</option>
-                <option value="api">Worker: Solo API Esterna</option>
-              </select>
-              <select
-                value={settings.loop_max_corrections || 2}
-                onChange={e => onQuickToggleSetting({ loop_max_corrections: parseInt(e.target.value) })}
-                className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
-              >
-                <option value={1}>Escalation Cord.md: max 1 correzione</option>
-                <option value={2}>Escalation Cord.md: max 2 correzioni (Standard)</option>
-                <option value={3}>Escalation Cord.md: max 3 correzioni</option>
-              </select>
-            </div>
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] px-3 py-2.5">
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, web_search: settings.web_search === 'on' ? 'off' : 'on' })}
+              className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer ${
+                settings.web_search === 'on' ? 'bg-blue-600' : 'bg-[#F3F1EA]'
+              }`}
+            >
+              <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.web_search === 'on' ? 'translate-x-6' : 'translate-x-0'}`} />
+            </button>
+          </div>
+        </div>
+        {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE */}
+        <div id="sec-ondevice" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
+                <Smartphone className="h-5 w-5" />
+              </div>
               <div>
-                <div className="text-xs font-semibold text-zinc-800">Consulente per agente computer-use</div>
-                <div className="text-[10px] text-zinc-500 mt-0.5">
-                  In caso di loop chiede diagnosi e piano al provider scelto qui sotto. Può usare API, Strata o Locale in parallelo al provider della chat.
-                </div>
+                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+                  Modelli sul {clientDevice.name} ({clientDevice.type})
+                </h3>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Esecuzione 100% offline in memoria locale per Gemma 4B e modelli GGUF memorizzati sul dispositivo.
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onQuickToggleSetting({ computer_advisor_enabled: (settings.computer_advisor_enabled || 'on') === 'on' ? 'off' : 'on' })}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                  (settings.computer_advisor_enabled || 'on') === 'on'
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                    : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
-                }`}
-              >
-                {(settings.computer_advisor_enabled || 'on') === 'on' ? 'Attivo' : 'Spento'}
-              </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">Provider agente computer-use</span>
-                <select
-                  value={settings.computer_agent_provider || 'auto'}
-                  onChange={e => onQuickToggleSetting({ computer_agent_provider: e.target.value as any })}
-                  className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
-                >
-                  <option value="auto">Auto (segue il provider attivo)</option>
-                  <option value="local">Locale GPU (llama.cpp)</option>
-                  <option value="strata">Strata locale</option>
-                  <option value="api">API Esterna</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">Provider consulente</span>
-                <select
-                  value={settings.computer_advisor_provider || 'api'}
-                  onChange={e => onQuickToggleSetting({ computer_advisor_provider: e.target.value as any })}
-                  className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
-                >
-                  <option value="api">API Esterna (chiave cifrata)</option>
-                  <option value="strata">Strata locale</option>
-                  <option value="local">Locale GPU (llama.cpp)</option>
-                </select>
-              </label>
+            <span className="text-xs text-emerald-700 font-medium bg-emerald-50/80 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+              {deviceModels.length} Modelli sul Dispositivo
+            </span>
+          </div>
+
+          <input
+            type="file"
+            ref={localModelFileInputRef}
+            onChange={onSelectLocalModelFile}
+            accept=".gguf,.bin,.task,.litertlm,.tflite,.safetensors,*"
+            className="hidden"
+          />
+          <div
+            onClick={() => localModelFileInputRef.current?.click()}
+            className="p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-50/80 hover:bg-emerald-50/80 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left"
+          >
+            <div className="flex w-full sm:w-auto items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700 shrink-0">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <span className="text-xs font-bold text-emerald-700 block">
+                  📂 Seleziona file Modello (.gguf / .bin) dal Dispositivo
+                </span>
+                <span className="text-[11px] text-zinc-600 block mt-0.5">
+                  Tocca per sfogliare la cartella Download o l&apos;archivio interno del tuo dispositivo.
+                </span>
+              </div>
+            </div>
+            <span className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">
+              Sfoglia File
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] text-xs space-y-2">
+            <div className="flex items-center gap-2 text-zinc-700 font-semibold">
+              <span className="text-amber-700">💡</span>
+              <span>Perché Edge Gallery non mostra il file nelle altre app?</span>
+            </div>
+            <p className="text-[11px] text-zinc-600 leading-relaxed">
+              L&apos;app <strong>AI Edge Gallery</strong> salva i modelli nella sua sandbox privata protetta (<code className="text-zinc-700">/data/data/com.google.ai.edge.gallery/files/</code>) in formato proprietario LiteRT (<code className="text-zinc-700">.litertlm</code>). Per motivi di sicurezza, Android impedisce alle altre app di leggere direttamente quella cartella privata.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <a
+                href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
+              >
+                <Download className="h-3.5 w-3.5 text-emerald-700" />
+                <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
+              </a>
+              <a
+                href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
+              >
+                <Download className="h-3.5 w-3.5 text-blue-700" />
+                <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
+              </a>
             </div>
             <p className="text-[10px] text-zinc-500">
-              Ogni agente può usare un provider diverso: la chat e gli altri agenti continuano col provider attivo senza spegnere Locale o Strata.
+              I file scaricati tramite browser finiscono nella cartella <strong>Download</strong> del dispositivo e possono essere selezionati all&apos;istante con il tasto &quot;Sfoglia File&quot;!
             </p>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {deviceModels.map(dm => {
+              const isSelected = selectedModel === dm.id && deviceTarget === 'device';
+              return (
+                <div
+                  key={dm.id}
+                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
+                    isSelected ? 'bg-emerald-50/80 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30' : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-zinc-900 truncate">{dm.name}</span>
+                      {isSelected && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 font-semibold border border-emerald-500/30 shrink-0">
+                          ATTIVO
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-zinc-600 block mt-1">
+                      {dm.type} • RAM: ~{Math.round(dm.vram_mb / 1024)} GB
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1 border-t border-[#ECE9E2]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModel(dm.id);
+                        setDeviceTarget('device');
+                      }}
+                      className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        isSelected ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/40' : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800'
+                      }`}
+                    >
+                      {isSelected ? '✓ Modello Attivo' : `Attiva su ${clientDevice.short}`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {/* CARD MOTORE LLAMA.CPP BOOTSTRAPPER */}
+        <div id="sec-llama" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
+            <div className="flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-emerald-700" />
+              <span className="text-xs font-semibold text-zinc-800">Motore Inferenza Locale (llama.cpp)</span>
+            </div>
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                status?.llama_engine?.installed ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
+              }`}
+            >
+              {status?.llama_engine?.installed ? 'Installato' : 'Da scaricare'}
+            </span>
+          </div>
+          <p className="text-[11px] text-zinc-600">
+            {status?.llama_engine?.message || 'Al primo avvio di un modello LLM, OmniLocal AI scarica automaticamente i binari ufficiali llama-server nella cartella ./bin/.'}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={installingLlama || status?.llama_engine?.status === 'downloading' || status?.llama_engine?.status === 'extracting'}
+              onClick={async () => {
+                setInstallingLlama(true);
+                try {
+                  await fetch(getApi(`/api/engines/llama/install?force=${status?.llama_engine?.installed ? 'true' : 'false'}`), { method: 'POST' });
+                  setTimeout(onFetchStatus, 1200);
+                } catch (e) {
+                  console.error(e);
+                } finally {
+                  setInstallingLlama(false);
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{status?.llama_engine?.installed ? 'Aggiorna llama.cpp' : 'Scarica llama.cpp ora'}</span>
+            </button>
+            {status?.llama_engine?.status === 'downloading' && (
+              <span className="text-[11px] text-amber-700 font-mono">{status.llama_engine.progress_pct}%</span>
+            )}
+          </div>
+
+          {(gpuTelemetry?.vram_warning || status?.gpu?.vram_warning) && (
+            <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-amber-50/90 border border-amber-500/40 text-[11px] text-amber-900">
+              <div className="flex items-start gap-1.5 min-w-0">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <span>{gpuTelemetry?.vram_warning || status?.gpu?.vram_warning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onUnloadGpuAll}
+                className="px-2 py-0.5 rounded bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 text-amber-900 text-[10px] font-semibold shrink-0 cursor-pointer"
+              >
+                Libera VRAM
+              </button>
+            </div>
+          )}
+
+          {/* PROFILO HARDWARE & OTTIMIZZAZIONI QWEN4 / LLAMA.CPP */}
+          <div className="pt-2 border-t border-[#ECE9E2] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold text-zinc-800">
+                Profilo Hardware &amp; Flag Avvio (universale V100 / RTX / Apple / CPU)
+              </span>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700 border border-[#ECE9E2]">
+                {gpuTelemetry?.compute_cap || status?.gpu?.compute_cap
+                  ? `CUDA sm_${(gpuTelemetry?.compute_cap || status?.gpu?.compute_cap || '').replace('.', '')}`
+                  : (gpuTelemetry?.gpu_name || status?.gpu?.name || 'Auto')}
+                {activeModelInfo?.runtime_profile ? ` • ${activeModelInfo.runtime_profile}` : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="block space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">Flash Attention (-fa)</span>
+                <select
+                  value={settings.llama_flash_attn || 'auto'}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_flash_attn: e.target.value as 'auto' | 'on' | 'off' }))}
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
+                >
+                  <option value="auto">Auto (on su GPU sm_70+ / Metal)</option>
+                  <option value="on">Sempre Attivo (-fa on)</option>
+                  <option value="off">Disattivo (-fa off)</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">KV Cache Quant (-ctk / -ctv)</span>
+                <select
+                  value={settings.llama_kv_cache || 'auto'}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_kv_cache: e.target.value as 'auto' | 'f16' | 'q8_0' | 'q4_0' }))}
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
+                >
+                  <option value="auto">Auto (q8_0 su ctx ≥ 16K)</option>
+                  <option value="q8_0">Q8_0 (risparmia VRAM)</option>
+                  <option value="f16">FP16 (massima precisione)</option>
+                  <option value="q4_0">Q4_0 (ultra compatto)</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">Qwen4 PLE &amp; Draft-MTP</span>
+                <select
+                  value={settings.llama_ple_mtp || 'auto'}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_ple_mtp: e.target.value as 'auto' | 'on' | 'off' }))}
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2 py-1.5 text-[11px] text-zinc-800"
+                >
+                  <option value="auto">Auto (PLE mmap + Draft-MTP)</option>
+                  <option value="on">Forza PLE / MTP Attivi</option>
+                  <option value="off">Disattiva PLE / MTP</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex items-end gap-2 flex-wrap sm:flex-nowrap">
+              <label className="block flex-1 min-w-0 space-y-1">
+                <span className="text-[10px] font-medium text-zinc-600">Argomenti Extra CLI (opzionale)</span>
+                <input
+                  type="text"
+                  value={settings.llama_extra_args || ''}
+                  onChange={e => setSettings(prev => ({ ...prev, llama_extra_args: e.target.value }))}
+                  placeholder="es. --batch-size 2048 --ubatch-size 512"
+                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-800"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={() => onSaveGlobalSettings(settings)}
+                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {savingSettings ? 'Salvo...' : 'Applica Profilo'}
+              </button>
+            </div>
+          </div>
+
+          {ggufCatalog.length > 0 && (
+            <div className="pt-2 border-t border-[#ECE9E2] space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-zinc-700 font-medium">
+                <span>Modelli Chat GGUF (Download automatico):</span>
+                <button type="button" onClick={onFetchGgufCatalog} className="text-[10px] text-emerald-700 hover:underline">
+                  Aggiorna
+                </button>
+              </div>
+              {ggufDownload?.status === 'downloading' && (
+                <div className="p-2 rounded-lg bg-emerald-50/80 border border-emerald-500/30 text-[11px] text-emerald-700 font-mono">
+                  {ggufDownload.message || `Download in corso: ${ggufDownload.progress_pct}%`}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                {ggufCatalog.map(item => (
+                  <div key={item.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-[#ECE9E2] text-[11px]">
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-800 truncate">{item.name}</div>
+                      <div className="text-[10px] text-zinc-500">{item.badge} • {item.size_gb} GB</div>
+                    </div>
+                    {item.is_downloaded ? (
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 border border-emerald-500/30 text-[10px] shrink-0">
+                        ✓ Pronto
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ggufDownload?.status === 'downloading'}
+                        onClick={async () => {
+                          try {
+                            await fetch(getApi('/api/models/download'), {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ model_id: item.id }),
+                            });
+                            const poll = setInterval(async () => {
+                              const r = await fetch(getApi('/api/models/download/status'));
+                              if (r.ok) {
+                                const st = await r.json();
+                                setGgufDownload(st);
+                                if (st.status !== 'downloading') {
+                                  clearInterval(poll);
+                                  onFetchGgufCatalog();
+                                  onFetchModels();
+                                }
+                              }
+                            }, 1500);
+                          } catch (e) {
+                            console.error(e);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-700 text-[10px] shrink-0 disabled:opacity-40"
+                      >
+                        Scarica
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-[#ECE9E2]">
+            <ModelDiscoverBar
+              kind="llm"
+              getApi={getApi}
+              hwLabel={serverGpuName}
+              onLlmDownloaded={() => {
+                onFetchGgufCatalog();
+                onFetchModels();
+                onScanSystemModels();
+              }}
+            />
+          </div>
+
+          <div className="pt-2 border-t border-[#ECE9E2] space-y-1 text-[11px] text-zinc-600">
+            <div>
+              📱 Dispositivo rilevato: <strong className="text-zinc-800">{clientDevice.name}</strong> ({clientDevice.ramGb} GB RAM •{' '}
+              {clientDevice.webgpuSupported ? 'WebGPU attivo' : 'WebGPU richiede HTTPS'})
+            </div>
+            {status?.tailscale_dns && !status?.https_configured && (
+              <div className="text-[10px] text-amber-700">
+                🔒 Per sbloccare WebGPU + modello esatto su smartphone via Tailscale: avvia con HTTPS (`python backend/run_server.py --https`).
+              </div>
+            )}
+          </div>
+        </div>
+        {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
+        <div id="sec-media" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
+            <div className="flex items-center gap-2">
+              <ImageIcon className="h-4 w-4 text-blue-700" />
+              <span className="text-xs font-semibold text-zinc-800">Motore Immagini Standalone (PyTorch CUDA + Diffusers)</span>
+            </div>
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                status?.media_engine?.installed ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
+              }`}
+            >
+              {status?.media_engine?.installed ? 'Installato' : 'Da installare'}
+            </span>
+          </div>
+          <p className="text-[11px] text-zinc-600">
+            {status?.media_engine?.message || 'Al primo avvio di Media Studio, OmniLocal AI scarica automaticamente PyTorch CUDA e Hugging Face Diffusers in ./engines/media_venv/ (zero ComfyUI).'}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={installingMedia || ['checking', 'creating_env', 'installing_torch', 'installing_diffusers', 'verifying'].includes(status?.media_engine?.status || '')}
+              onClick={async () => {
+                setInstallingMedia(true);
+                try {
+                  await fetch(getApi(`/api/engines/media/install?force=${status?.media_engine?.installed ? 'true' : 'false'}`), { method: 'POST' });
+                  setTimeout(onFetchStatus, 1500);
+                } catch (e) {
+                  console.error(e);
+                } finally {
+                  setInstallingMedia(false);
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/10 hover:bg-[#2563EB]/30 border border-blue-600/40 text-blue-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{status?.media_engine?.installed ? 'Reinstalla PyTorch CUDA' : 'Scarica PyTorch CUDA + Diffusers'}</span>
+            </button>
+            {['checking', 'creating_env', 'installing_torch', 'installing_diffusers', 'verifying'].includes(status?.media_engine?.status || '') && (
+              <span className="text-[11px] text-blue-700 font-mono">{status?.media_engine?.progress_pct || 0}%</span>
+            )}
+          </div>
+        </div>
+        {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
+        <div id="sec-discovery" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
+              <HardDrive className="h-4 w-4 text-indigo-700" />
+              Auto-Discovery & Cartelle Modelli Rilevate
+            </label>
+            <button
+              type="button"
+              onClick={onScanSystemModels}
+              disabled={scanningModels}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${scanningModels ? 'animate-spin text-blue-700' : ''}`} />
+              <span>{scanningModels ? 'Scansione in corso...' : 'Scansiona Dischi'}</span>
+            </button>
+          </div>
+
+          <p className="text-xs text-zinc-600">
+            Il sistema individua automaticamente i modelli presenti su Hugging Face Hub, <code className="text-blue-700">MODELS_DIR</code> e nella cartella locale <code className="text-blue-700">./models</code>.
+          </p>
+
+          {scannedModels && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
+                <div className="text-[11px] text-zinc-600">Modelli Diffusione:</div>
+                <div className="text-sm font-bold text-blue-700 mt-0.5">{scannedModels.diffusion_models?.length || 0} trovati</div>
+              </div>
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
+                <div className="text-[11px] text-zinc-600">Modelli LLM GGUF:</div>
+                <div className="text-sm font-bold text-indigo-700 mt-0.5">{scannedModels.llm_models?.length || 0} trovati</div>
+              </div>
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
+                <div className="text-[11px] text-zinc-600">VAE & Text Encoders:</div>
+                <div className="text-sm font-bold text-zinc-800 mt-0.5">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</div>
+              </div>
+            </div>
+          )}
+        </div>
+        </SettingsModelsGroup>
+        )}
+
+        {/* GRUPPO 3: VOCE */}
+        {showGroup('voce') && (
+        <section aria-label="Impostazioni Voce" className="space-y-4">
+          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Voce e sintesi</span></div>
           {/* LINGUA & VOCE AI MULTILINGUA */}
-          <div id="sec-voce" className="pt-4 border-t border-[#ECE9E2] space-y-2.5 scroll-mt-6">
+          <div id="sec-voce" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                 <Volume2 className="h-4 w-4 text-blue-700" />
@@ -2318,9 +2010,15 @@ export function SettingsView(props: SettingsViewProps) {
               )}
             </div>
           </div>
+        </section>
+        )}
 
+        {/* GRUPPO 4: DATI E PERMESSI */}
+        {showGroup('dati_permessi') && (
+        <section aria-label="Impostazioni Dati e permessi" className="space-y-4">
+          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Dati, memoria e permessi</span></div>
           {/* MEMORIA PERSISTENTE GLOBALE */}
-          <div id="sec-memoria" className="pt-4 border-t border-[#ECE9E2] space-y-3 scroll-mt-6">
+          <div id="sec-memoria" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
@@ -2446,13 +2144,132 @@ export function SettingsView(props: SettingsViewProps) {
               </div>
             </div>
           </div>
-        </div>
-
-        {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
-        <ConnectionsSection getApi={getApi} />
-
+          {/* AGENT LOOP SUPERVISIONATO (CORD.MD: WORKER + SUPERVISORE) */}
+          <div id="sec-agent" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                <RefreshCw className="h-4 w-4 text-blue-700" />
+                Agent Loop Supervisionato (<code className="font-mono text-blue-700">/loop</code> · Cord.md)
+              </div>
+              <span className="text-[10px] font-mono text-zinc-500">
+                Worker locale + Supervisore selettivo
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-600">
+              Il worker locale (Qwen4 Strata o GGUF) esegue i passaggi su file e shell a costo zero; il Supervisore interviene solo su blocchi e verifica finale.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onQuickToggleSetting({ loop_supervisor_mode: 'openrouter' })}
+                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  (settings.loop_supervisor_mode || 'openrouter') === 'openrouter'
+                    ? 'bg-blue-600/10 border-blue-600/40 text-blue-900'
+                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                <div className="text-xs font-semibold">Opzione 1 · Supervisore OpenRouter / API</div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Chiama {settings.api_model || 'il modello API configurato sopra'} solo in caso di stallo o review finale.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onQuickToggleSetting({ loop_supervisor_mode: 'inbox' })}
+                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  settings.loop_supervisor_mode === 'inbox'
+                    ? 'bg-emerald-600/10 border-emerald-600/40 text-emerald-900'
+                    : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                <div className="text-xs font-semibold">Opzione 2 · Supervisore Antigravity / Codex (Cord.md)</div>
+                <div className="text-[10px] opacity-80 mt-0.5">
+                  Scrive richieste H1.md/R1.md nell&apos;inbox condivisa per Antigravity, Codex CLI, Pi o Claude.
+                </div>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <select
+                value={settings.loop_worker_provider || 'auto'}
+                onChange={e => onQuickToggleSetting({ loop_worker_provider: e.target.value as any })}
+                className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+              >
+                <option value="auto">Worker: Auto (Strata Qwen4 → GPU Locale)</option>
+                <option value="strata">Worker: Solo Strata (127.0.0.1:18500)</option>
+                <option value="local">Worker: Solo GPU Locale (llama.cpp)</option>
+                <option value="api">Worker: Solo API Esterna</option>
+              </select>
+              <select
+                value={settings.loop_max_corrections || 2}
+                onChange={e => onQuickToggleSetting({ loop_max_corrections: parseInt(e.target.value) })}
+                className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+              >
+                <option value={1}>Escalation Cord.md: max 1 correzione</option>
+                <option value={2}>Escalation Cord.md: max 2 correzioni (Standard)</option>
+                <option value={3}>Escalation Cord.md: max 3 correzioni</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] px-3 py-2.5">
+              <div>
+                <div className="text-xs font-semibold text-zinc-800">Consulente per agente computer-use</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">
+                  In caso di loop chiede diagnosi e piano al provider scelto qui sotto. Può usare API, Strata o Locale in parallelo al provider della chat.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onQuickToggleSetting({ computer_advisor_enabled: (settings.computer_advisor_enabled || 'on') === 'on' ? 'off' : 'on' })}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                  (settings.computer_advisor_enabled || 'on') === 'on'
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
+                }`}
+              >
+                {(settings.computer_advisor_enabled || 'on') === 'on' ? 'Attivo' : 'Spento'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">Provider agente computer-use</span>
+                <select
+                  value={settings.computer_agent_provider || 'auto'}
+                  onChange={e => onQuickToggleSetting({ computer_agent_provider: e.target.value as any })}
+                  className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                >
+                  <option value="auto">Auto (segue il provider attivo)</option>
+                  <option value="local">Locale GPU (llama.cpp)</option>
+                  <option value="strata">Strata locale</option>
+                  <option value="api">API Esterna</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">Provider consulente</span>
+                <select
+                  value={settings.computer_advisor_provider || 'api'}
+                  onChange={e => onQuickToggleSetting({ computer_advisor_provider: e.target.value as any })}
+                  className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                >
+                  <option value="api">API Esterna (chiave cifrata)</option>
+                  <option value="strata">Strata locale</option>
+                  <option value="local">Locale GPU (llama.cpp)</option>
+                </select>
+              </label>
+            </div>
+            <p className="text-[10px] text-zinc-500">
+              Ogni agente può usare un provider diverso: la chat e gli altri agenti continuano col provider attivo senza spegnere Locale o Strata.
+            </p>
+            <div className="pt-2 border-t border-[#ECE9E2]">
+          <AgentPermissionControls
+            settings={settings}
+            setSettings={setSettings}
+            hostCaps={hostCaps}
+            phoneFullAccess={phoneFullAccess}
+            setPhoneFullAccess={setPhoneFullAccess}
+          />
+          </div>
+          </div>
         {/* BACKUP E RIPRISTINO DATI */}
-        <div id="sec-backup" className="pt-4 border-t border-[#ECE9E2] space-y-3 scroll-mt-6">
+        <div id="sec-backup" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
               <DatabaseBackup className="h-4 w-4 text-blue-700" />
@@ -2500,6 +2317,250 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
         </div>
+        </section>
+        )}
+
+        {/* GRUPPO 5: ASPETTO */}
+        {showGroup('aspetto') && (
+        <section aria-label="Impostazioni Aspetto" className="space-y-4">
+          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Aspetto e lingua UI</span></div>
+          <SettingsAppearanceCard />
+        </section>
+        )}
+
+        {/* GRUPPO 6: AVANZATE */}
+        {showGroup('avanzate') && (
+        <section aria-label="Impostazioni Avanzate" className="space-y-4">
+          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Avanzate &amp; Hardware</span></div>
+        {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
+        <div id="sec-hardware" className="rounded-3xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ECE9E2] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-blue-700 border border-blue-600/20 shadow-inner">
+                {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-700" /> : <Cpu className="h-5 w-5" />}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    {deviceTarget === 'device' ? `Acceleratore On-Device • ${clientDevice.name}` : 'Acceleratore Neurale & Compute Engine'}
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border flex items-center gap-1 ${
+                      deviceTarget === 'device'
+                        ? 'bg-blue-500/10 text-blue-700 border-blue-500/20'
+                        : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${deviceTarget === 'device' ? 'bg-blue-600' : 'bg-emerald-600'} animate-pulse`} />
+                    {deviceTarget === 'device' ? clientDevice.tag : 'Accelerazione Server'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-600">
+                  {deviceTarget === 'device'
+                    ? `${clientDevice.name} • ${clientDevice.npu} • ~${phoneRam.totalRamGb} GB RAM Totale`
+                    : `${serverGpuName} • ${serverGpuVram}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 bg-[#FBFAF7] p-1 rounded-xl border border-[#ECE9E2]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('device');
+                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    deviceTarget === 'device' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
+                  }`}
+                >
+                  📱 {clientDevice.short}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('server');
+                    const best = pickBestServerModelId(models);
+                    if (best) setSelectedModel(best);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    deviceTarget === 'server' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
+                  }`}
+                >
+                  🖥️ {serverGpuName}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={onFetchModels}
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                title="Aggiorna telemetria hardware"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Aggiorna</span>
+              </button>
+              {deviceTarget !== 'device' && activeModelInfo?.status === 'ready' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(getApi('/api/models/unload'), { method: 'POST' });
+                    onFetchModels();
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-red-50/80 hover:bg-red-50/80 border border-red-500/30 text-red-700 text-xs font-medium transition-colors"
+                  title="Scarica il modello dalla VRAM per liberare tutta la memoria"
+                >
+                  Libera VRAM
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                <span>{deviceTarget === 'device' ? 'RAM Dispositivo' : 'VRAM Allocata'}</span>
+                <span className={`font-mono font-semibold ${deviceTarget === 'device' ? 'text-blue-700' : 'text-blue-700'}`}>
+                  {deviceTarget === 'device'
+                    ? `${phoneRam.totalUsedGb} / ${phoneRam.totalRamGb} GB`
+                    : `${gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'} / ${status?.gpu?.memory_total_mb ? (status.gpu.memory_total_mb / 1024).toFixed(0) : '32'} GB`}
+                </span>
+              </div>
+              <div className="h-2 w-full bg-[#F3F1EA] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    deviceTarget === 'device'
+                      ? 'bg-gradient-to-r from-blue-500 to-cyan-400'
+                      : 'bg-gradient-to-r from-purple-500 to-indigo-400'
+                  }`}
+                  style={{
+                    width: `${deviceTarget === 'device' ? phoneRam.pct : Math.min(100, Math.max(5, ((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <span className="text-[10px] text-zinc-600 block text-right font-mono">
+                {deviceTarget === 'device'
+                  ? `Modello: ~${phoneRam.modelGb} GB (${phoneRam.pct}%)`
+                  : `${Math.round(((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100)}% Utilizzato`}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+              <span className="text-[11px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Temperatura Dispositivo' : 'Temperatura GPU'}
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-bold text-zinc-900 font-mono">
+                  {deviceTarget === 'device' ? '33°C' : `${gpuTelemetry?.temperature_c || 29}°C`}
+                </span>
+                <span className="text-[10px] text-emerald-700 font-medium">Ottimale</span>
+              </div>
+              <span className="text-[10px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Operativo' : 'Raffreddamento attivo'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+              <span className="text-[11px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Assorbimento Batteria' : 'Assorbimento TDP'}
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-bold text-zinc-900 font-mono">
+                  {deviceTarget === 'device' ? '~3.5W' : `${gpuTelemetry?.power_w || 25}W`}
+                </span>
+                <span className="text-[10px] text-zinc-600 font-mono">
+                  {deviceTarget === 'device' ? '/ Batteria' : '/ 250W'}
+                </span>
+              </div>
+              <span className="text-[10px] text-emerald-700 block">
+                {deviceTarget === 'device' ? 'Basso consumo' : 'Efficienza massima'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+              <span className="text-[11px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Modello in RAM' : 'Modello in VRAM'}
+              </span>
+              <span
+                className="text-xs font-semibold text-zinc-800 block truncate"
+                title={deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
+              >
+                {deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
+              </span>
+              <span
+                className={`text-[10px] font-medium flex items-center gap-1 ${
+                  deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-600' : 'bg-amber-600 animate-pulse'
+                  }`}
+                />
+                {deviceTarget === 'device' ? '100% In-Memory' : activeModelInfo?.status_message || 'Pronto su GPU'}
+              </span>
+            </div>
+          </div>
+        </div>
+        {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
+        <div id="sec-ibrido" className="space-y-2 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
+            <Smartphone className="h-4 w-4 text-blue-700" />
+            Target Architettura Ibrida (Edge vs Server):
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div
+              onClick={() => {
+                setDeviceTarget('server');
+                setSettings({ ...settings, default_device_target: 'server' });
+              }}
+              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                deviceTarget === 'server' ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <Server className="h-4 w-4 text-blue-700" />
+                <span className="text-xs font-semibold">🖥️ Server GPU</span>
+              </div>
+              <span className="text-[11px] text-zinc-600">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
+            </div>
+
+            <div
+              onClick={() => {
+                setDeviceTarget('device');
+                setSettings({ ...settings, default_device_target: 'device' });
+              }}
+              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                deviceTarget === 'device' ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <Smartphone className="h-4 w-4 text-emerald-700" />
+                <span className="text-xs font-semibold">📱 {clientDevice.short} Locale</span>
+              </div>
+              <span className="text-[11px] text-zinc-600">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS compatti)</span>
+            </div>
+
+            <div
+              onClick={() => {
+                setDeviceTarget('hybrid');
+                setSettings({ ...settings, default_device_target: 'hybrid' });
+              }}
+              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                deviceTarget === 'hybrid' ? 'bg-sky-600/10 border-sky-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <Sparkles className="h-4 w-4 text-sky-700" />
+                <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
+              </div>
+              <span className="text-[11px] text-zinc-600">Prompt sul dispositivo, elaborazione pesante su server</span>
+            </div>
+          </div>
+        </div>
+        </section>
+        )}
 
         {/* PULSANTE GRANDE SALVA IN BASSO */}
         <div className="pt-2">
@@ -2507,11 +2568,13 @@ export function SettingsView(props: SettingsViewProps) {
             type="button"
             onClick={() => onSaveGlobalSettings(settings)}
             disabled={savingSettings}
-            className="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 active:scale-98 text-white font-semibold text-sm shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="w-full py-3 rounded-xl ol-btn-primary active:scale-98 font-semibold text-sm shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Check className="h-4 w-4" />
             <span>{savingSettings ? 'Salvataggio in corso...' : 'Salva Tutte le Impostazioni'}</span>
           </button>
+        </div>
+          </div>
         </div>
       </div>
 

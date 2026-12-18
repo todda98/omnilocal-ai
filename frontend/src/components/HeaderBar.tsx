@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Bot, ChevronDown, Menu, Moon, Settings, Sun } from 'lucide-react';
-import type { AppTab, GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Bot, Boxes, Cpu, Menu, Moon, Search, Settings, Sun, X } from 'lucide-react';
+import type { AppTab, GlobalSettings, ModelItem, ServerStatus } from '../types';
 import { useI18n } from '../lib/i18n';
+import { getNavBackTarget, getNavRoute, hasNavAction } from '../lib/navigation';
 import { getTheme, toggleTheme } from '../lib/theme';
 import { OmniLogo } from './OmniLogo';
-import { ModelPickerSheet } from './ModelPickerSheet';
 
 interface HeaderBarProps {
   activeTab: AppTab;
@@ -14,27 +14,23 @@ interface HeaderBarProps {
   settings: GlobalSettings;
   status: ServerStatus | null;
   strataInstances: NonNullable<ServerStatus['strata_instances']>;
-  selectedImageModel: string;
-  setSelectedImageModel: (id: string) => void;
-  imageModels: ImageModel[];
-  setMediaSteps: (n: number) => void;
-  setMediaGuidance: (n: number) => void;
   selectedModel: string;
-  setSelectedModel: (id: string) => void;
   models: ModelItem[];
-  deviceModels: ModelItem[];
   deviceTarget: 'server' | 'device' | 'hybrid';
   isLoadingModel: boolean;
   modelLoadingMessage: string;
   activeModelInfo: any;
   gpuTelemetry: any;
-  onActivateProvider: (prov: 'local' | 'strata' | 'api', opts?: { model_id?: string; unload_gpu?: boolean }) => Promise<void>;
-  onLoadModelToGpu: (modelId: string, modelPath?: string) => Promise<void>;
   onUnloadGpuAll: () => Promise<void>;
   getApi: (path: string) => string;
   onOpenConversation?: (id: string) => void | Promise<void>;
+  onOpenSearch?: () => void;
 }
 
+/**
+ * Header compatto (OL-15): titolo di rotta, back sulle viste figlie,
+ * stato sintetico cliccabile (dettagli GPU su richiesta) e utilità rapide.
+ */
 export function HeaderBar({
   activeTab,
   setActiveTab,
@@ -43,30 +39,50 @@ export function HeaderBar({
   settings,
   status,
   strataInstances,
-  selectedImageModel,
-  setSelectedImageModel,
-  imageModels,
-  setMediaSteps,
-  setMediaGuidance,
   selectedModel,
-  setSelectedModel,
   models,
-  deviceModels,
   deviceTarget,
   isLoadingModel,
   modelLoadingMessage,
   activeModelInfo,
   gpuTelemetry,
-  onActivateProvider,
-  onLoadModelToGpu,
   onUnloadGpuAll,
   getApi,
   onOpenConversation,
+  onOpenSearch,
 }: HeaderBarProps) {
   const { t } = useI18n();
   const [dark, setDark] = useState(() => getTheme() === 'dark');
-  const [modelSheetOpen, setModelSheetOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+
+  useEffect(() => {
+    const syncTheme = () => setDark(getTheme() === 'dark');
+    window.addEventListener('omnilocal-theme-change', syncTheme);
+    window.addEventListener('omnilocal-appearance-change', syncTheme);
+    return () => {
+      window.removeEventListener('omnilocal-theme-change', syncTheme);
+      window.removeEventListener('omnilocal-appearance-change', syncTheme);
+    };
+  }, []);
   const [widgetState, setWidgetState] = useState<'idle' | 'busy' | 'ok' | 'chat' | 'err'>('idle');
+  const routeMeta = getNavRoute(activeTab);
+  const backTarget = getNavBackTarget(activeTab);
+  const showBackButton = Boolean(
+    backTarget && (activeTab === 'pantry' || activeTab === 'dashboard' || activeTab === 'programs' || activeTab === 'hub'),
+  );
+
+  useEffect(() => {
+    setDetailOpen(false);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!detailOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDetailOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailOpen]);
 
   const handleLaunchWidget = async () => {
     if (widgetState === 'busy') return;
@@ -78,8 +94,6 @@ export function HeaderBar({
       } else {
         const data = await res.json();
         if (data?.visible === false && data?.conv_id && onOpenConversation) {
-          // Il widget desktop non e' visibile in questa sessione: apro la chat
-          // dedicata all'Agente PC, cosi' cliccare il pulsante fa sempre qualcosa.
           await onOpenConversation(String(data.conv_id));
           setWidgetState('chat');
         } else {
@@ -92,314 +106,253 @@ export function HeaderBar({
     window.setTimeout(() => setWidgetState('idle'), 3500);
   };
 
-  // Etichetta compatta del pill modello mobile
-  const activeBaseLabel =
-    activeTab === 'media'
-      ? (imageModels.find(m => m.id === selectedImageModel)?.name.split('(')[0].trim() || 'Immagine')
-      : settings.llm_provider === 'strata'
-        ? 'Strata'
-        : settings.llm_provider === 'api'
-          ? ((settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase()))
-          : ((deviceTarget === 'device' ? deviceModels : models).find(m => m.id === selectedModel)
-              ?.name.split('(')[0].trim() ||
-            (status?.active_model ? status.active_model.split(/[/\\]/).pop()?.replace(/\.gguf$/i, '') : '') ||
-            'Modello');
-  const mobileModelLabel = activeBaseLabel.replace(/-00001-of-\d+$/i, '');
+  const provider = settings.llm_provider || 'local';
+  const serverConnected = Boolean(status?.engine_online || provider === 'strata' && strataInstances.length > 0 || provider === 'api' && settings.api_model);
+  const syntheticStatus = isLoadingModel
+    ? 'Caricamento…'
+    : deviceTarget === 'device'
+      ? 'Telefono'
+      : provider === 'strata'
+        ? (strataInstances.length > 0 ? 'Strata' : 'Strata offline')
+        : provider === 'api'
+          ? (settings.api_provider_preset || 'API')
+          : status?.engine_online
+            ? 'PC online'
+            : status
+              ? 'PC a riposo'
+              : 'Offline';
+
+  const statusDotCls = isLoadingModel
+    ? 'bg-amber-500 animate-ping'
+    : serverConnected || deviceTarget === 'device'
+      ? 'bg-emerald-500'
+      : 'bg-zinc-400';
+
+  const activeModelTitle =
+    (status?.active_model && !status.active_model.startsWith('Nessuno')
+      ? status.active_model.split(/[/\\]/).pop()?.replace(/\.gguf$/i, '')
+      : '') ||
+    models.find(m => m.id === selectedModel)?.name?.split('(')[0].trim() ||
+    (provider === 'strata' ? strataInstances[0]?.model_id || 'Strata' : settings.api_model || 'Nessun modello attivo');
+
+  const ctxK = status?.context_size
+    ? `${Math.round(status.context_size / 1024)}K`
+    : `${Math.round((settings.context_window || 51200) / 1024)}K`;
 
   return (
     <>
-    <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#ECE9E2]">
-      <div className="flex items-center justify-between w-full h-11 gap-1.5 sm:gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all md:hidden shrink-0"
-            title={t('openMenu')}
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-          <div className="flex items-center gap-2 min-w-0">
-            <OmniLogo size={22} />
-            <span
-              className={`text-base font-semibold text-[#18181B] tracking-tight truncate ${
-                activeTab === 'chat' ? 'hidden sm:inline' : ''
-              }`}
-            >
-              {activeTab === 'chat' && 'OmniLocal'}
-              {activeTab === 'hub' && <><span className="sm:hidden">Hub</span><span className="hidden sm:inline">Hub dei modelli</span></>}
-              {activeTab === 'media' && 'Media Studio'}
-              {activeTab === 'projects' && 'Workspace'}
-              {activeTab === 'agents' && t('navAgents')}
-              {activeTab === 'settings' && t('navSettings')}
-            </span>
-          </div>
-
-          {/* MODEL & PROVIDER SWITCHER PILL ACCANTO AL TITOLO */}
-          <div className="hidden sm:flex items-center gap-1.5 ml-1">
-            {activeTab === 'media' ? (
-              <div className="relative">
-                <select
-                  value={selectedImageModel}
-                  onChange={e => {
-                    const newId = e.target.value;
-                    setSelectedImageModel(newId);
-                    const found = imageModels.find(m => m.id === newId);
-                    if (found) {
-                      setMediaSteps(found.default_steps);
-                      setMediaGuidance(found.default_guidance);
-                    }
-                  }}
-                  className="appearance-none bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer max-w-[190px] truncate"
-                >
-                  {imageModels.map(m => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} {m.is_cached ? '⚡' : ''}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-zinc-500" />
-              </div>
-            ) : (
-              <>
-                <div className="inline-flex rounded-full bg-[#F3F1EA] border border-[#ECE9E2] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => onActivateProvider('local', { unload_gpu: false })}
-                    className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                      (settings.llm_provider || 'local') === 'local'
-                        ? 'bg-white text-violet-700 font-semibold shadow-2xs'
-                        : 'text-zinc-600 hover:text-zinc-900'
-                    }`}
-                    title="Modelli GGUF locali su GPU (caricati solo su richiesta)"
-                  >
-                    GPU
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onActivateProvider('strata', { unload_gpu: true })}
-                    className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                      settings.llm_provider === 'strata'
-                        ? 'bg-emerald-600/15 text-emerald-800 font-semibold'
-                        : 'text-zinc-600 hover:text-zinc-900'
-                    }`}
-                    title={strataInstances.length ? `Strata rilevato (${strataInstances[0].model_id})${strataInstances[0].supports_vision ? ' · Vision nativa attiva' : ''}` : 'Usa server API Strata locale'}
-                  >
-                    Strata{strataInstances.length ? ' ●' : ''}{strataInstances[0]?.supports_vision ? ' 👁️' : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (settings.api_model) {
-                        onActivateProvider('api', { unload_gpu: true });
-                      } else {
-                        setActiveTab('settings');
-                      }
-                    }}
-                    className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
-                      settings.llm_provider === 'api'
-                        ? 'bg-blue-600/15 text-blue-700 font-semibold'
-                        : 'text-zinc-600 hover:text-zinc-900'
-                    }`}
-                    title="Usa OpenRouter / OpenAI / Groq / API Custom"
-                  >
-                    API
-                  </button>
-                </div>
-
-                {(settings.llm_provider || 'local') === 'local' ? (
-                  <div className="flex items-center gap-1">
-                    <div className="relative">
-                      <select
-                        value={selectedModel}
-                        onChange={e => {
-                          const val = e.target.value;
-                          setSelectedModel(val);
-                          if (deviceTarget === 'server') {
-                            onLoadModelToGpu(val);
-                          }
-                        }}
-                        disabled={isLoadingModel}
-                        className="appearance-none bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] rounded-full px-3 py-1 pr-7 text-xs font-medium text-zinc-800 focus:outline-none transition-colors cursor-pointer disabled:opacity-50 max-w-[180px] truncate"
-                      >
-                        {(deviceTarget === 'device'
-                          ? deviceModels
-                          : models.length > 0
-                            ? models
-                            : [
-                                {
-                                  id: 'LFM2.5-24B-A2B-UD-Q4_K_XL.gguf',
-                                  name: 'LFM2.5 24B',
-                                  active: false,
-                                  vram_mb: 17000,
-                                  context_tokens: 51200,
-                                  type: 'GPU',
-                                },
-                              ]
-                        ).map(m => (
-                          <option key={m.id} value={m.id}>
-                            {m.name.split('(')[0].trim()} {m.active ? '●' : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="absolute right-2.5 top-2 h-3.5 w-3.5 pointer-events-none text-zinc-500" />
-                    </div>
-                    {status?.engine_online && (
-                      <button
-                        type="button"
-                        onClick={onUnloadGpuAll}
-                        className="px-2 py-1 rounded-full bg-[#F3F1EA] hover:bg-red-50 border border-red-300 text-[10px] font-medium text-red-700 cursor-pointer"
-                        title="Scarica subito tutti i modelli dalla VRAM della GPU"
-                      >
-                        {t('unloadGpu')}
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('settings')}
-                    className="px-2.5 py-1 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#E3E0D6] text-xs font-medium text-zinc-800 cursor-pointer max-w-[200px] truncate"
-                    title="Configura provider e modello nelle Impostazioni"
-                  >
-                    {status?.active_model ||
-                      (settings.llm_provider === 'strata' ? 'Strata · Qwen4' : settings.api_model || 'Configura API')}
-                  </button>
-                )}
-              </>
+      <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#ECE9E2]">
+        <div className="flex items-center justify-between w-full min-h-[44px] gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+            {showBackButton && backTarget && (
+              <button
+                type="button"
+                onClick={() => setActiveTab(backTarget)}
+                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all shrink-0 cursor-pointer"
+                title={`${t('backTo')} ${t(getNavRoute(backTarget).titleKey)}`}
+                aria-label={`${t('backTo')} ${t(getNavRoute(backTarget).titleKey)}`}
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
             )}
-          </div>
-        </div>
-
-        {/* CONTROLLI DESTRA HEADER */}
-        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 sm:flex-initial justify-end">
-          {/* Mobile model & provider picker (Fase 4: pill + bottom sheet) */}
-          <div className="relative sm:hidden min-w-0 flex-1 max-w-[195px]">
             <button
               type="button"
-              onClick={() => setModelSheetOpen(true)}
-              disabled={activeTab === 'projects' || activeTab === 'agents' || activeTab === 'settings'}
-              className={`w-full flex items-center justify-between gap-1 border rounded-full px-2.5 py-1 text-[11px] font-semibold focus:outline-none cursor-pointer disabled:opacity-50 ${
-                settings.llm_provider === 'strata'
-                  ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800'
-                  : settings.llm_provider === 'api'
-                    ? 'bg-blue-600/10 border-blue-600/30 text-blue-800'
-                    : 'bg-[#F3F1EA] border-[#E3E0D6] text-zinc-900'
-              }`}
-              title="Scegli modello o provider"
+              onClick={() => setSidebarOpen(true)}
+              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all md:hidden shrink-0 cursor-pointer"
+              title={t('openMenu')}
+              aria-label={t('openMenu')}
             >
-              <span className="truncate">{mobileModelLabel}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+              <Menu className="h-5 w-5" />
             </button>
+            <div className="flex items-center gap-2 min-w-0">
+              <OmniLogo size={22} />
+              <span className="text-base font-semibold text-[#18181B] tracking-tight truncate">
+                {activeTab === 'chat' ? (
+                  'OmniLocal'
+                ) : routeMeta.shortTitleKey ? (
+                  <>
+                    <span className="sm:hidden">{t(routeMeta.shortTitleKey)}</span>
+                    <span className="hidden sm:inline">{t(routeMeta.titleKey)}</span>
+                  </>
+                ) : (
+                  t(routeMeta.titleKey)
+                )}
+              </span>
+            </div>
           </div>
 
-          {/* PILL STATO CONTESTO & HARDWARE */}
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-[10px] sm:text-[11px] text-zinc-700 transition-colors cursor-pointer shrink-0"
-            title="Configura finestra di contesto, temperatura e modello"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isLoadingModel
-                  ? 'bg-amber-600 animate-ping'
-                  : activeModelInfo?.status === 'ready' || deviceTarget === 'device'
-                    ? 'bg-emerald-600'
-                    : 'bg-blue-600'
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 justify-end shrink-0">
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:px-2.5 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium text-zinc-700 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
+                title="Ricerca rapida (Ctrl+K)"
+                aria-label="Ricerca rapida"
+              >
+                <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden lg:inline">Cerca</span>
+                <kbd className="hidden lg:inline-flex items-center rounded border border-[#E3E0D6] bg-white px-1 py-0.5 text-[10px] font-mono text-zinc-500">
+                  Ctrl+K
+                </kbd>
+              </button>
+            )}
+
+            {/* STATO SINTETICO IN ALTO · DETTAGLIO GPU SU RICHIESTA */}
+            <button
+              type="button"
+              onClick={() => setDetailOpen(v => !v)}
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium text-zinc-800 transition-colors cursor-pointer shrink-0 max-w-[165px] sm:max-w-none"
+              title="Mostra dettagli GPU, modello e connessione"
+              aria-label={`Stato: ${syntheticStatus}`}
+              aria-expanded={detailOpen}
+            >
+              <span className={`h-2 w-2 rounded-full shrink-0 ${statusDotCls}`} aria-hidden="true" />
+              <span className="truncate">{syntheticStatus}</span>
+              <span className="hidden md:inline font-mono tabular-nums text-[11px] text-zinc-500">· {ctxK}</span>
+            </button>
+
+            {hasNavAction(activeTab, 'pc_widget') && (
+              <button
+                type="button"
+                onClick={handleLaunchWidget}
+                disabled={widgetState === 'busy'}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-[11px] font-medium text-zinc-700 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                title="Apre il widget desktop dell'Agente PC oppure la chat dedicata Agente PC"
+              >
+                <Bot className="h-4 w-4" />
+                <span>
+                  {widgetState === 'busy'
+                    ? 'Apro...'
+                    : widgetState === 'ok'
+                      ? 'Widget attivo'
+                      : widgetState === 'chat'
+                        ? 'Chat Agente PC'
+                        : widgetState === 'err'
+                          ? 'Errore widget'
+                          : 'Agente PC'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setDark(toggleTheme() === 'dark')}
+              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
+              title={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+              aria-label={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+            >
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab(activeTab === 'settings' ? 'chat' : 'settings')}
+              className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-full transition-colors cursor-pointer shrink-0 ${
+                activeTab === 'settings'
+                  ? 'bg-emerald-600/15 text-emerald-800'
+                  : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
               }`}
-            />
-            <span className="font-mono font-semibold">
-              {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
-            </span>
-            {isLoadingModel ? (
-              <span className="hidden sm:inline text-amber-700 font-mono truncate max-w-[120px]">
-                • {modelLoadingMessage || 'Caricamento...'}
-              </span>
-            ) : gpuTelemetry?.vram_used_mb && deviceTarget !== 'device' ? (
-              <span className="hidden sm:inline text-zinc-500 font-mono">
-                • {(gpuTelemetry.vram_used_mb / 1024).toFixed(1)}G
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleLaunchWidget}
-            disabled={widgetState === 'busy'}
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-[11px] font-medium text-zinc-700 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-            title="Apre il widget desktop dell'Agente PC oppure, se non disponibile, la chat dedicata Agente PC"
-          >
-            <Bot className="h-4 w-4" />
-            <span className="hidden sm:inline">
-              {widgetState === 'busy'
-                ? 'Apro...'
-                : widgetState === 'ok'
-                  ? 'Widget attivo'
-                  : widgetState === 'chat'
-                    ? 'Chat Agente PC'
-                    : widgetState === 'err'
-                      ? 'Errore widget'
-                      : 'Agente PC'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDark(toggleTheme() === 'dark')}
-            className="p-2 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
-            title={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
-            aria-label={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
-          >
-            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab(activeTab === 'settings' ? 'chat' : 'settings')}
-            className={`p-2 rounded-full transition-colors cursor-pointer ${
-              activeTab === 'settings'
-                ? 'bg-blue-600/15 text-blue-700'
-                : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-            }`}
-            title="Impostazioni"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
+              title={t('navSettings')}
+              aria-label={t('navSettings')}
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
 
-    <ModelPickerSheet
-      open={modelSheetOpen && (activeTab === 'chat' || activeTab === 'media' || activeTab === 'hub')}
-      onClose={() => setModelSheetOpen(false)}
-      activeTab={activeTab}
-      settings={settings}
-      strataInstances={strataInstances}
-      isLoadingModel={isLoadingModel}
-      selectedModel={selectedModel}
-      models={models}
-      deviceModels={deviceModels}
-      deviceTarget={deviceTarget}
-      selectedImageModel={selectedImageModel}
-      imageModels={imageModels}
-      onSelectModel={async val => {
-        if ((settings.llm_provider || 'local') !== 'local') {
-          await onActivateProvider('local', { unload_gpu: false });
-        }
-        setSelectedModel(val);
-        if (deviceTarget === 'server') onLoadModelToGpu(val);
-      }}
-      onActivateProvider={onActivateProvider}
-      onSelectImageModel={id => {
-        setSelectedImageModel(id);
-        const found = imageModels.find(m => m.id === id);
-        if (found) {
-          setMediaSteps(found.default_steps);
-          setMediaGuidance(found.default_guidance);
-        }
-      }}
-      onOpenSettings={() => setActiveTab('settings')}
-    />
+      {detailOpen && (
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Dettagli sistema e GPU">
+          <div className="absolute inset-0 bg-black/30" onClick={() => setDetailOpen(false)} aria-hidden="true" />
+          <div className="relative mx-auto mt-16 w-[min(420px,calc(100%-24px))] sm:mr-5 sm:ml-auto rounded-2xl border border-[#ECE9E2] bg-white p-4 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-sm text-zinc-900">
+                <Cpu className="h-4 w-4 text-emerald-700" />
+                <span>Sistema &amp; GPU</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailOpen(false)}
+                className="p-2 rounded-full text-zinc-500 hover:bg-[#F3F1EA] cursor-pointer"
+                aria-label="Chiudi dettagli GPU"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3 space-y-1.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-500">Stato</span>
+                <span className="font-semibold text-zinc-900">{syntheticStatus}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-500">Modello attivo</span>
+                <span className="font-mono text-zinc-900 truncate max-w-[230px]" title={activeModelTitle}>
+                  {activeModelTitle}
+                </span>
+              </div>
+              {isLoadingModel && modelLoadingMessage && (
+                <div className="text-amber-700 text-[11px]">{modelLoadingMessage}</div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-500">Contesto</span>
+                <span className="font-mono text-zinc-800">{ctxK}</span>
+              </div>
+              {gpuTelemetry?.vram_used_mb ? (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-500">VRAM GPU</span>
+                  <span className="font-mono text-zinc-800">
+                    {(gpuTelemetry.vram_used_mb / 1024).toFixed(1)} GB
+                    {gpuTelemetry.vram_total_mb ? ` / ${(gpuTelemetry.vram_total_mb / 1024).toFixed(1)} GB` : ''}
+                  </span>
+                </div>
+              ) : null}
+              {activeModelInfo?.status && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-500">Motore locale</span>
+                  <span className="font-mono text-zinc-700">{activeModelInfo.status}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDetailOpen(false);
+                  setSettingsOpen(true);
+                }}
+                className="flex-1 min-h-[44px] rounded-xl border border-[#ECE9E2] bg-[#F3F1EA] hover:bg-[#ECE9E2] px-3 text-xs font-semibold text-zinc-800 cursor-pointer"
+              >
+                Regola parametri chat
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDetailOpen(false);
+                  setActiveTab('hub');
+                }}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl border border-[#ECE9E2] bg-white hover:bg-[#F3F1EA] px-3 text-xs font-semibold text-zinc-800 cursor-pointer"
+              >
+                <Boxes className="h-3.5 w-3.5" /> {t('navModels')}
+              </button>
+              {status?.engine_online && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onUnloadGpuAll();
+                    setDetailOpen(false);
+                  }}
+                  className="w-full min-h-[44px] rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 px-3 text-xs font-semibold text-red-700 cursor-pointer"
+                >
+                  {t('unloadGpu')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

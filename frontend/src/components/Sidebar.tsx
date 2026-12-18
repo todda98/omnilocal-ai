@@ -10,14 +10,14 @@ import {
   Edit2,
   FolderGit2,
   Image as ImageIcon,
-  Home,
   LayoutDashboard,
+  LayoutGrid,
   Lightbulb,
   Bell,
   MessageSquare,
-  MoreHorizontal,
   Package,
   QrCode,
+  Receipt,
   Search,
   Server,
   Settings,
@@ -27,6 +27,7 @@ import {
 import type { AppTab, Conversation, GlobalSettings, ModelItem, ServerStatus } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { useI18n } from '../lib/i18n';
+import { NAV_ROUTES, resolveProgramNavigation } from '../lib/navigation';
 import { GeminiSparkle } from './GeminiSparkle';
 
 type HouseProgram = { id: string; name: string; kind?: string; target_tab?: string; target_url?: string };
@@ -66,6 +67,9 @@ interface SidebarProps {
   onOpenPersonaInChat?: (personaId: string) => void;
   onOpenSettingsModal?: () => void;
   onManagePersona?: (personaId: string) => void;
+  onOpenExpenseTracker?: () => void;
+  onNavigationWarning?: (message: string) => void;
+  onOpenSearch?: () => void;
 }
 
 export function Sidebar({
@@ -93,6 +97,9 @@ export function Sidebar({
   onOpenPersonaInChat,
   onOpenSettingsModal,
   onManagePersona,
+  onOpenExpenseTracker,
+  onNavigationWarning,
+  onOpenSearch,
 }: SidebarProps) {
   const { t, lang, setLang } = useI18n();
   // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
@@ -124,8 +131,15 @@ export function Sidebar({
   }, [homeMenuOpen, getApi]);
 
   const openHouseProgram = (p: HouseProgram) => {
-    if (p.kind === 'internal' && p.target_tab) setActiveTab(p.target_tab as AppTab);
-    else setActiveTab('programs');
+    const resolved = resolveProgramNavigation(p);
+    if (resolved.type === 'internal') {
+      setActiveTab(resolved.tab);
+    } else if (resolved.type === 'webapp' || resolved.type === 'action') {
+      setActiveTab('programs');
+    } else {
+      onNavigationWarning?.(resolved.message);
+      setActiveTab(resolved.fallbackTab);
+    }
     setSidebarOpen(false);
   };
   const goToSettingsSection = (sectionId: string) => {
@@ -137,9 +151,9 @@ export function Sidebar({
     );
   };
   const navItemCls = (active: boolean) =>
-    `w-full flex items-center gap-3 px-3.5 py-2 rounded-full text-sm transition-colors cursor-pointer ${
+    `w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm transition-colors cursor-pointer ${
       active
-        ? 'bg-[#F1EFE9] text-zinc-900 font-medium'
+        ? 'ol-nav-active'
         : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
     }`;
   const subItemCls =
@@ -154,9 +168,9 @@ export function Sidebar({
         />
       )}
 
-      {/* SIDEBAR (ALABASTER CERAMIC SURFACE) */}
+      {/* SIDEBAR (SUPERFICIE SALVIA / OBSIDIAN STILE OMNILOCAL) */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 flex w-[86vw] max-w-[22rem] md:w-80 lg:w-96 md:max-w-none flex-col border-r border-[#ECE9E2] bg-white transition-transform duration-300 ease-in-out md:translate-x-0 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 flex w-[86vw] max-w-[21rem] md:w-[260px] lg:w-[272px] md:max-w-none flex-col border-r border-[#ECE9E2] bg-[#F3F1EA] transition-transform duration-300 ease-in-out md:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -177,100 +191,83 @@ export function Sidebar({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
+                onClick={() => {
+                  if (onOpenSearch) {
+                    onOpenSearch();
+                  } else {
+                    setActiveTab('settings');
+                  }
+                  setSidebarOpen(false);
+                }}
                 className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer"
-                title="Cerca nelle impostazioni"
+                title="Ricerca rapida (Ctrl+K)"
+                aria-label="Ricerca rapida"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
+                type="button"
                 onClick={() => setSidebarOpen(false)}
+                aria-label="Chiudi barra laterale"
                 className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] md:hidden"
               >
-                <X className="h-5 w-5" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
           </div>
 
         </div>
 
-        {/* NAV PRINCIPALE — ordine: Dashboard, Nuova chat, Progetti, poi le altre sezioni */}
+        {/* AZIONE PRIMARIA + NAV PRINCIPALE — stesso ordine del mobile (OL-15): Chat, Studio, Progetti, Agenti, App */}
         <div className="p-2.5 space-y-0.5">
           <button
             type="button"
-            onClick={() => { setActiveTab('dashboard'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'dashboard')}
-          >
-            <LayoutDashboard className="h-4 w-4 shrink-0" />
-            Dashboard
-          </button>
-          <button
-            type="button"
             onClick={() => { onNewChat(); setActiveTab('chat'); setSidebarOpen(false); }}
-            className={navItemCls(false)}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 mb-1 rounded-xl text-sm font-semibold ol-btn-primary transition-colors cursor-pointer"
           >
             <Edit2 className="h-4 w-4 shrink-0" />
             {t('newChat')}
           </button>
+          {onOpenSearch && (
+            <button
+              type="button"
+              onClick={() => { onOpenSearch(); setSidebarOpen(false); }}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 mb-1.5 rounded-xl text-sm text-zinc-600 hover:text-zinc-900 hover:bg-[#ECE9E2] transition-colors cursor-pointer"
+            >
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="flex-1 text-left">Cerca</span>
+              <kbd className="rounded border border-[#E3E0D6] bg-white px-1.5 py-0.5 text-[10px] font-mono text-zinc-500">
+                Ctrl K
+              </kbd>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'projects')}
+            onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'chat')}
+            aria-current={activeTab === 'chat' ? 'page' : undefined}
           >
-            <FolderGit2 className="h-4 w-4 shrink-0" />
-            {t('navProjects')}
-          </button>
-          <button
-            type="button"
-            onClick={() => { setActiveTab('hub'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'hub')}
-          >
-            <Boxes className="h-4 w-4 shrink-0" />
-            Hub dei modelli
+            <MessageSquare className="h-4 w-4 shrink-0" />
+            {t('navChat')}
           </button>
           <button
             type="button"
             onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
             className={navItemCls(activeTab === 'media')}
+            aria-current={activeTab === 'media' ? 'page' : undefined}
           >
             <ImageIcon className="h-4 w-4 shrink-0" />
-            {t('navMedia')}
+            {t('navStudio')}
           </button>
-
-          {/* Casa: sottomenu con i programmi di casa (Dispensa, luci, allarmi, ...) */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setHomeMenuOpen(v => !v)}
-              className={navItemCls(activeTab === 'pantry' || activeTab === 'programs')}
-            >
-              <Home className="h-4 w-4 shrink-0" />
-              <span className="flex-1 text-left">{t('navHome')}</span>
-              <ChevronDown className={`h-4 w-4 text-zinc-400 transition-transform ${homeMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-            {homeMenuOpen && (
-              <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
-                {housePrograms.map(p => {
-                  const Icon = p.target_tab === 'pantry' ? Package : /luci|light/i.test(p.name) ? Lightbulb : /allarm|alarm/i.test(p.name) ? Bell : AppWindow;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      title={p.name}
-                      className={subItemCls}
-                      onClick={() => openHouseProgram(p)}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span className="truncate">{p.name}</span>
-                    </button>
-                  );
-                })}
-                <button type="button" className={subItemCls} onClick={() => { setActiveTab('programs'); setSidebarOpen(false); }}>
-                  <AppWindow className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Tutti i programmi
-                </button>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'projects')}
+            aria-current={activeTab === 'projects' ? 'page' : undefined}
+          >
+            <FolderGit2 className="h-4 w-4 shrink-0" />
+            {t('navProjects')}
+          </button>
 
           {/* Agenti: voce principale + sottomenu con i profili (@tag) */}
           <div>
@@ -279,6 +276,7 @@ export function Sidebar({
                 type="button"
                 className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
                 onClick={() => { setActiveTab('agents'); setSidebarOpen(false); }}
+                aria-current={activeTab === 'agents' ? 'page' : undefined}
               >
                 <Bot className="h-4 w-4 shrink-0" />
                 <span className="truncate">{t('navAgents')}</span>
@@ -328,36 +326,60 @@ export function Sidebar({
             )}
           </div>
 
-          {/* Altro: sottomenu rapido alle sezioni chiave (come "Altro → Audio" in Unsloth) */}
+          {/* App: voce principale + sottomenu (Dashboard, Spese, Dispensa, Programmi) */}
           <div>
-            <button
-              type="button"
-              onClick={() => setMoreMenuOpen(v => !v)}
-              className={navItemCls(activeTab === 'settings')}
-            >
-              <MoreHorizontal className="h-4 w-4 shrink-0" />
-              <span className="flex-1 text-left">Altro</span>
-              <ChevronDown className={`h-4 w-4 text-zinc-400 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-            {moreMenuOpen && (
+            <div className={navItemCls(activeTab === 'apps' || activeTab === 'dashboard' || activeTab === 'pantry' || activeTab === 'programs')}>
+              <button
+                type="button"
+                className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
+                onClick={() => { setActiveTab('apps'); setSidebarOpen(false); }}
+                aria-current={activeTab === 'apps' ? 'page' : undefined}
+              >
+                <LayoutGrid className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t('navApps')}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Sottomenu App"
+                onClick={() => setHomeMenuOpen(v => !v)}
+                className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${homeMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+            {homeMenuOpen && (
               <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
-                <button type="button" className={subItemCls} onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}>
-                  <Settings className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Impostazioni
+                <button type="button" className={subItemCls} onClick={() => { setActiveTab('dashboard'); setSidebarOpen(false); }}>
+                  <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t('navDashboard')}
                 </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-apk')}>
-                  <Download className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Aggiorna app
+                <button
+                  type="button"
+                  className={subItemCls}
+                  onClick={() => {
+                    if (onOpenExpenseTracker) onOpenExpenseTracker();
+                    else setActiveTab('apps');
+                    setSidebarOpen(false);
+                  }}
+                >
+                  <Receipt className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t('navExpenses')}
                 </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-memoria')}>
-                  <Database className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Memoria
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-connessioni')}>
-                  <Server className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Connessioni esterne
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-server')}>
-                  <QrCode className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Pairing telefono
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-backup')}>
-                  <DatabaseBackup className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Backup
+                {housePrograms.map(p => {
+                  const Icon = p.target_tab === 'pantry' ? Package : /luci|light/i.test(p.name) ? Lightbulb : /allarm|alarm/i.test(p.name) ? Bell : AppWindow;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.name}
+                      className={subItemCls}
+                      onClick={() => openHouseProgram(p)}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <span className="truncate">{p.name}</span>
+                    </button>
+                  );
+                })}
+                <button type="button" className={subItemCls} onClick={() => { setActiveTab('programs'); setSidebarOpen(false); }}>
+                  <AppWindow className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t(NAV_ROUTES.programs.titleKey)}
                 </button>
               </div>
             )}
@@ -478,19 +500,75 @@ export function Sidebar({
           })()}
         </div>
 
+        {/* ACCESSI DIRETTI DESKTOP: Modelli e Impostazioni (OL-15) */}
+        <div className="px-2.5 pt-2 pb-1 border-t border-[#ECE9E2] space-y-0.5">
+          <button
+            type="button"
+            onClick={() => { setActiveTab('hub'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'hub')}
+            aria-current={activeTab === 'hub' ? 'page' : undefined}
+          >
+            <Boxes className="h-4 w-4 shrink-0" />
+            {t('navModels')}
+          </button>
+          <div>
+            <div className={navItemCls(activeTab === 'settings')}>
+              <button
+                type="button"
+                className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
+                onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
+                aria-current={activeTab === 'settings' ? 'page' : undefined}
+              >
+                <Settings className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t('navSettings')}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Sezioni impostazioni"
+                onClick={() => setMoreMenuOpen(v => !v)}
+                className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+            {moreMenuOpen && (
+              <div className="mt-0.5 space-y-0.5 max-h-48 overflow-y-auto pr-0.5 pb-0.5">
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-memoria')}>
+                  <Database className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Memoria
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-connessioni')}>
+                  <Server className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Connessioni esterne
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-server')}>
+                  <QrCode className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Pairing telefono
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-backup')}>
+                  <DatabaseBackup className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Backup
+                </button>
+                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-apk')}>
+                  <Download className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Aggiorna app
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* FOOTER UTENTE — stile Unsloth: avatar + nome/stato, lingua, ingranaggio */}
         <div className="safe-bottom-padding px-3 py-2.5 border-t border-[#ECE9E2] flex items-center gap-2.5">
           <div className="relative shrink-0">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 text-white text-xs font-semibold">
               O
             </div>
-            <span className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white ${serverOnline ? 'bg-emerald-500' : 'bg-zinc-300'}`} />
+            <span
+              aria-hidden="true"
+              className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white ${serverOnline ? 'bg-emerald-500' : 'bg-zinc-300'}`}
+            />
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium text-zinc-900 truncate">
               {deviceTarget === 'device' ? clientDevice.short : serverGpuName}
             </div>
-            <div className="text-[11px] text-zinc-400 truncate">
+            <div className="text-[11px] tabular-nums text-zinc-500 truncate">
               OmniLocal · {serverOnline ? t('online') : 'Offline'} · v2.7.10
             </div>
           </div>

@@ -134,8 +134,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "python_executable": _detect_default_python(),
     "primary_models_dir": str(_detect_default_models_dirs()[0]) if _detect_default_models_dirs() else str(PROJECT_ROOT / "models"),
     "extra_models_dirs": [str(p) for p in _detect_default_models_dirs()[1:]],
-    "media_dir": str(BASE_DIR / "media"),
-    "database_path": str(BASE_DIR / "app_data.db"),
+    "media_dir": str(DATA_DIR / "media"),
+    "database_path": str(DATA_DIR / "app_data.db"),
     "device": "cuda",
     "enable_web_search": True,
     "allow_on_device_offload": True

@@ -1,29 +1,18 @@
-﻿# ðŸ“ Changelog
+# Changelog
 
-Tutte le modifiche degne di nota a questo progetto saranno documentate in questo file.
-Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/), e questo progetto aderisce al [Semantic Versioning](https://semver.org/).
+Tutte le modifiche degne di nota a questo progetto sono documentate in questo file.
+Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/) e il progetto segue [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
+## [2.7.10] - 2026-12-18
+### Hardening, Architettura UI, Packaging e Contratti
+- **Sicurezza, Sandbox & Packaging (`OL-01`–`OL-13`):** hardening path sandbox e limiti UTF-8 su state sync (`413 state_too_large`), packaging Docker multi-stage (`OMNILOCAL_PROFILE=full|slim`, `OMNILOCAL_DATA_DIR=/data`), guardia bundle `dist/` per `/apps/<slug>/`.
+- **Navigazione unificata & Selettore contestuale (`OL-14`–`OL-15`):** gerarchia identica desktop/mobile (`Chat`, `Studio`, `Progetti`, `Agenti`, `App`), selettore modelli contestuale nel composer, stato sintetico in alto con dettaglio GPU su richiesta e supporto tasto Indietro Android.
+- **Impostazioni globali vs per-chat (`OL-16`):** 6 categorie canoniche (`Connessione`, `Modelli`, `Voce`, `Dati e permessi`, `Aspetto`, `Avanzate`), ricerca con sinonimi, indicatore modifiche non salvate con `Annulla`, override isolati per conversazione senza sporcare il globale.
+- **Accessibilità & Ricerca rapida `Ctrl/Cmd+K` (`OL-17`):** contrasto WCAG e supporto `prefers-reduced-motion`, cifre tabulari (`tabular-nums`) per telemetria, modale ricerca rapida unificata per destinazioni/chat/progetti (esclusi dati finanziari) con ripristino del focus.
+- **Disaccoppiamento streaming SSE chat (`OL-18`):** estratti helper puri backend (`backend/services/chat_helpers.py`) e reducer puro frontend (`frontend/src/lib/chatStreamReducer.ts`) con suite di contratto SSE end-to-end.
+- **Documentazione verificabile (`OL-19`):** matrice reale privacy/traffico in uscita, 3 percorsi di installazione verificati e pulizia cronologia.
 
 ## [2.6.12] - 2026-12-13
 ### ðŸ§  Memoria v2 attiva in produzione (Fasi Bâ€“G)
@@ -39,52 +28,12 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - Rendering matematico KaTeX (`$$...$$`; la matematica inline con `$` e' disattivata per non confondersi con le valute) in messaggi e streaming.
 - Pulsante Ascolta: timeout/retry TTS con fallback Edge, playback HTMLAudio-first, formule lette in parole italiane (convertitore LaTeXâ†’voce) ed emoji rimosse dal testo parlato.
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.6.11] - 2026-12-11
 ### ðŸ—£ï¸ Barge-in automatico (Fase 3): interrompi OmniLocal parlando
 
 #### Aggiunto
 - **Interruzione vocale** (`frontend/src/hooks/useVoiceLiveSession.ts`): mentre l'assistente parla, un monitor con eco-cancellazione resta in ascolto; se rileva una voce umana per ~0,5 s continui (VAD a soglia RMS), ferma la voce, annulla il turno WebSocket e rientra subito in ascolto.
 - **Pulsante di attivazione/disattivazione** nella schermata Live (icona onda sonora): se preferisci toccare solo "Interrompi", puoi spegnere l'interruzione automatica.
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.6.10] - 2026-12-11
 ### ðŸ§  Scelta automatica del modello Qwen-Omni in base alla VRAM
@@ -93,26 +42,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - **Scelta automatica del modello** (`backend/qwen_omni_engine.py`): prima di caricare, il sistema misura la memoria video libera con `nvidia-smi` e sceglie da solo il piÃ¹ grande Qwen-Omni che ci sta (7B â†’ 3B â†’ nessuno). Warmup, chat HTTP e turno WebSocket usano tutti lo stesso selettore.
 - **Messaggio italiano chiaro al posto del muro CUDA**: se nessun modello ci sta (es. Strata occupa ~24 GB della V100), il server risponde con una spiegazione ("liberi X GB, il 3B ne richiede ~12, chiudi Strata o usa le voci Neurali") invece dell'errore tecnico `CUDA out of memory`.
 - **Fallback automatico alle voci Neurali** (`frontend/src/hooks/useVoiceLiveSession.ts`): se Qwen-Omni non sta nella GPU, l'app voce passa da sola alla pipeline senza GPU (Whisper + TTS nel cloud) e lo spiega con una nota sullo schermo.
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.6.9] - 2026-12-11
 ### âš¡ Voce: token in streaming + interruzione (Fase 2)
@@ -125,26 +54,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 #### Nota
 - Il barge-in automatico (microfono sempre attivo mentre l'assistente parla) resta Fase 3: su Android tenere il microfono aperto durante la riproduzione aumenta eco e consumo.
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.6.8] - 2026-12-11
 ### ðŸŽ™ï¸ Voce live su WebSocket (Fase 1)
 
@@ -156,51 +65,11 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 #### Nota
 - La latenza percepita resta dominata dall'engine Qwen-Omni (generazione batch, non streaming): la Fase 1 porta la base WebSocket (connessione unica, uplink in streaming, niente base64). Lo streaming di testo/audio progressivo dall'engine Ã¨ il passo successivo (Fase 2: barge-in + token in streaming).
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.6.7] - 2026-12-10
 ### ðŸ“Ž Tasto allegato funzionante su Android
 
 #### Corretto
 - **File chooser nativo nel WebView** (`MainActivity.java`): mancava `onShowFileChooser`, quindi il tap sul tasto allegato (e su qualsiasi `<input type="file">`) non apriva nulla. Ora apre il selettore file di Android (foto, documenti, file) con supporto a piÃ¹ file contemporaneamente.
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.6.6] - 2026-12-10
 ### ðŸŽ¤ Microfono e modalitÃ  voce su Android ora chiedono il permesso
@@ -212,26 +81,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 #### Corretto
 - **Guardia anti-loop lato server** (`backend/routers/chat.py`, giÃ  attiva senza nuovo APK): se il modello entra in loop di ripetizione o riverbera testo interno, la risposta viene troncata con un avviso leggibile.
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.6.5] - 2026-12-10
 ### ðŸ”” Banner aggiornamento app piÃ¹ reattivo
 
@@ -239,26 +88,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - **Soglia skew 10â†’3 minuti** (`frontend/src/lib/apkUpdate.ts`): con build ravvicinate l'mtime dell'APK sul server superava a malapena i 10 minuti e il banner "Nuova versione disponibile" non compariva quasi mai. Con 3 minuti compare al primo rilascio successivo.
 - **Ricontrollo al ritorno in primo piano** (`frontend/src/components/ApkUpdateBanner.tsx`): l'app ricontrolla la versione appena riaperta/riportata in foreground, oltre all'intervallo di 30 minuti.
 - Nota: Android non consente l'installazione silenziosa di APK (requisito di sicurezza di sistema); l'app rileva e propone, il tap finale "Installa" resta utente.
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.6.4] - 2026-12-10
 ### ðŸ”— Chat â†” Progetto (stile Strata) + sidebar raggruppata
@@ -268,52 +97,12 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - **Sidebar raggruppata per progetto** (`frontend/src/components/Sidebar.tsx`): le chat collegate a un progetto stanno sotto l'intestazione del progetto (icona cartella ambra), come i workspace di Strata; il resto sotto "Cronologia".
 - `list_conversations`/`get_conversation` (`backend/database.py`) fanno LEFT JOIN su `projects` e restituiscono `project_name`.
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.6.3] - 2026-12-10
 ### ðŸ“± Fix rete nativa: fetch via WebView, niente piÃ¹ "server non raggiungibile" intermittente
 
 #### Corretto
 - **CapacitorHttp disabilitato (`frontend/capacitor.config.ts`):** il plugin intercettava tutte le fetch/XHR dell'app e le instradava sullo stack HTTP nativo Android, che su alcuni dispositivi falliva in modo intermittente (richieste che non arrivavano mai al server, card rossa "Server non raggiungibile" anche con Tailscale e browser funzionanti). Con `enabled: false` le richieste passano dal network dello WebView â€” lo stesso stack del browser, che funziona. Nessun codice usa l'API del plugin.
 - **Feedback quando una chat non si apre (`frontend/src/hooks/useChat.ts`):** il fallimento di `loadConversation` ora mostra un avviso a schermo invece di fallire in silenzio nel console.
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.6.2] - 2026-12-10
 ### ðŸ’¬ Chat sul progetto con un click + CORS per l'app nativa
@@ -326,26 +115,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - **CORS wildcard di default (`backend/main.py`):** il WebView Capacitor carica la bundle da `http://localhost` e le sue fetch verso il server fallivano il preflight ("server non raggiungibile" a dispetto di Test connessione riuscito). Default `Access-Control-Allow-Origin: *` â€” le rotte restano protette dal token; override con `OMNILOCAL_CORS_ORIGINS`.
 - **Diagnostica richieste (`backend/main.py`):** ring buffer degli ultimi 100 hit (metodo, path, stato, origin, referer, UA, client) esposto su `GET /api/diag/requests` (protetto da token) per debugging da remoto.
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.6.1] - 2026-12-10
 ### ðŸ“ Progetti: scan affidabile e clone Git reale
 
@@ -353,26 +122,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - **Scan Progetti senza loop / spinner infinito (`frontend/src/hooks/useProjects.ts`, `ProjectsView.tsx`):** ogni richiesta `/api/projects` ha timeout di 10 s con `AbortController` e annulla la richiesta precedente; nuovo stato `projectsError` con card d'errore e pulsante "Riprova" quando il server non risponde, risponde 401 o restituisce un errore â€” niente piÃ¹ spinner che gira all'infinito.
 - **Repo Git realmente funzionanti (`backend/projects_manager.py`):** i URL Git collegati da "Collega Progetto" non sono piÃ¹ solo metadati (prima l'explorer falliva perchÃ© il percorso non era una cartella): ora vengono clonati in `~/OmniLocalProjects` (override `OMNILOCAL_GIT_DIR`) e ai reconnect successivi viene eseguito `git pull --ff-only`; il progetto punta al clone locale, cosÃ¬ explorer, lettura file, chat e branch Git funzionano.
 - **Token GitHub opzionale (`backend/routers/projects.py`, modal di connessione):** campo token (PAT) per repository privati, usato solo per clone/pull tramite URL effimero `https://x-access-token:<token>@â€¦` e mai persistito; gli errori di git oscurano il token.
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.6.0] - 2026-12-10
 ### ðŸ”Œ Gateway OpenAI-compatibile, Backup Portatile, Pairing QR & Chat Avanzata
@@ -407,26 +156,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 
 ---
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.5.0] - 2026-12-01
 ### ðŸ” Ricerca Live Hugging Face Hub, Fit Hardware Reale, WebGPU On-Device & LoRA
 
@@ -445,26 +174,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 
 ---
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.4.0] - 2026-11-30
 ### âš¡ Motore Immagini 100% Standalone (Zero ComfyUI) & Supporto Universale `.safetensors`
 
@@ -474,26 +183,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 - Rilevamento automatico architettura dai header `.safetensors` (`detect_checkpoint_architecture`), supporto `SDXL` / `SDXL-Turbo` / `SD 1.5` (DPM++ 2M Karras + VAE FP32) e fallback 4-bit `bitsandbytes` + CPU offload sotto i `18 GB` VRAM.
 
 ---
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.3.0] - 2026-10-16
 ### ðŸ“± Telemetria RAM Galaxy S25 Ultra & Indicatori Chat On-Device Dinamici
@@ -519,26 +208,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
   - Compilato nuovo file APK v2.3.0 (4.46 MB) pronto per l'installazione su Galaxy S25 Ultra.
 
 ---
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.2.0] - 2026-10-16
 ### ðŸ“± Mobile Excellence: Connessione Tailscale 4G/5G, UI Galaxy S25 Ultra & Modelli Locali (Gemma 4B)
@@ -569,26 +238,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 
 ---
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [2.1.0] - 2026-10-16
 ### ðŸ›¡ï¸ Risoluzione Critica: Schermata Nera & Resilienza Mobile 100% Offline
 
@@ -608,26 +257,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
   - Compilato nuovo file APK (4.45 MB) pronto all'uso con bundle locale e testato per azzerare qualsiasi schermata nera.
 
 ---
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [2.0.0] - 2026-10-15
 ### ðŸŽ‰ Modifiche Principali: Indipendenza da Unsloth & Architettura Ibrida OmniLocal AI
@@ -695,26 +324,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
 
 ---
 
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
-
 ## [1.1.0] - 2026-10-15
 ### Aggiunto
 - **Motore di Diffusione Diretto INT8 (`backend/direct_engine.py`):**
@@ -725,26 +334,6 @@ Il formato Ã¨ basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0
   - Modulo per espansione automatica dei prompt in stile fotografico professionale.
 
 ---
-
-## [Unreleased]
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 35 insertions(+), 15 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 46 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 163 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 14 insertions(+), 6 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (7 file: 7 files changed, 256 insertions(+), 11 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 12 insertions(+), 41 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 7 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 66 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 100 insertions(+), 13 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 22 insertions(+), 4 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (1 file: 1 file changed, 4 insertions(+), 1 deletion(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (2 file: 2 files changed, 9 insertions(+), 3 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (6 file: 6 files changed, 59 insertions(+), 7 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (3 file: 3 files changed, 49 insertions(+), 2 deletions(-)).
-- 2026-12-14 - aggiornamento giornaliero automatico (4 file: 4 files changed, 41 insertions(+), 8 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (1 file: 1 file changed, 31 insertions(+)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 231 insertions(+), 6 deletions(-)).
-- 2026-12-13 - aggiornamento giornaliero automatico (4 file: 4 files changed, 104 insertions(+), 11 deletions(-)).
 
 ## [1.0.0] - 2026-10-14
 ### Aggiunto

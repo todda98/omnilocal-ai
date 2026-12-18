@@ -7,25 +7,25 @@ __pycache__
 *.pyc
 .pytest_cache
 
-# Worker ML pesanti (restano sull'host GPU, non nell'immagine API)
+# Worker ML pesanti e modelli locali (restano sull'host / volume dedicato)
 engines
+models
 
 # Dati locali e segreti — mai nell'immagine
 backend/config.json
 backend/*.db
 backend/*.db-wal
 backend/*.db-shm
+backend/media
+backend/custom_voices
 *.apk
 
-# Frontend sorgenti (serve solo la dist compilata)
+# Dipendenze e artefatti locali non necessari (compilati nel multi-stage Docker)
 frontend/node_modules
-frontend/src
+frontend/dist
 frontend/android
-frontend/package*.json
-frontend/tsconfig*.json
-frontend/vite.config.*
-frontend/index.html
-frontend/public
+programs/*/node_modules
+programs/*/dist
 
 # Docs / asset non necessari a runtime
 docs

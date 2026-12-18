@@ -396,7 +396,7 @@ export const MessageBubble = React.memo(function MessageBubble({
               </div>
 
               {msg.telemetry && (
-                <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white border border-[#ECE9E2] shadow-2xs font-mono text-[10px] text-zinc-600">
+                <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white border border-[#ECE9E2] shadow-2xs font-mono tabular-nums text-[10px] text-zinc-600">
                   <span className="text-blue-600 font-semibold">
                     ⚡ {msg.telemetry.tokens_per_sec} tok/s
                   </span>

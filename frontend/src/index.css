@@ -2,48 +2,236 @@
 @plugin "@tailwindcss/typography";
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
+/* === Design token tema chiaro (default "Foresta" ispirato a OmniLocal.html) === */
+:root,
+[data-accent="forest"] {
   color-scheme: light;
-  /* === Design token tema chiaro ("paper neutro", stile Unsloth) === */
-  --ol-bg: #FBFAF7;
-  --ol-surface: #F3F1EA;
-  --ol-surface-2: #ECE9E2;
-  --ol-surface-3: #FFFFFF;
-  --ol-border: #ECE9E2;
-  --ol-border-soft: #E3E0D6;
-  --ol-text: #18181B;
-  --ol-text-muted: #52525B;
-  --ol-text-faint: #71717A;
+  --ol-bg: #fbfbf8;
+  --ol-surface: #f1f3ee;
+  --ol-surface-2: #e5ebe4;
+  --ol-surface-3: #ffffff;
+  --ol-border: #dce3dc;
+  --ol-border-soft: #cfd8cf;
+  --ol-text: #172f2d;
+  --ol-text-muted: #4a615c;
+  --ol-text-faint: #556b66;
+  --ol-mint: #dcece3;
+  --ol-accent: #146553;
+  --ol-primary: #145e50;
+  --ol-primary-hover: #104d41;
+  --ol-primary-fg: #ffffff;
+  --ol-focus: #ce8740;
 }
 
-/* === Tema scuro "Obsidian Studio": stessi token, palette notturna === */
-.dark {
+.dark,
+.dark[data-accent="forest"] {
   color-scheme: dark;
-  --ol-bg: #0E1013;
-  --ol-surface: #16191D;
-  --ol-surface-2: #1D2126;
-  --ol-surface-3: #121519;
-  --ol-border: #272C32;
-  --ol-border-soft: #363D45;
-  --ol-text: #E8E6E1;
-  --ol-text-muted: #A3A19B;
-  --ol-text-faint: #7D7B76;
+  --ol-bg: #111d1c;
+  --ol-surface: #162422;
+  --ol-surface-2: #1d302d;
+  --ol-surface-3: #1a2a27;
+  --ol-border: #344842;
+  --ol-border-soft: #415952;
+  --ol-text: #eff7f1;
+  --ol-text-muted: #bed2cb;
+  --ol-text-faint: #aec4bd;
+  --ol-mint: #28463d;
+  --ol-accent: #87dfc4;
+  --ol-primary: #197865;
+  --ol-primary-hover: #1f8f79;
+  --ol-primary-fg: #ffffff;
+  --ol-focus: #e29d57;
+}
+
+/* === Palette Oceano === */
+[data-accent="ocean"] {
+  --ol-bg: #f8fafc;
+  --ol-surface: #eef2f7;
+  --ol-surface-2: #e2e8f2;
+  --ol-surface-3: #ffffff;
+  --ol-border: #d6e0ec;
+  --ol-border-soft: #c5d3e3;
+  --ol-text: #132539;
+  --ol-text-muted: #415870;
+  --ol-text-faint: #4f6780;
+  --ol-mint: #dbeafe;
+  --ol-accent: #1d4ed8;
+  --ol-primary: #1e40af;
+  --ol-primary-hover: #1e3a8a;
+  --ol-primary-fg: #ffffff;
+  --ol-focus: #d97706;
+}
+.dark[data-accent="ocean"] {
+  --ol-bg: #0d1624;
+  --ol-surface: #131f31;
+  --ol-surface-2: #19283e;
+  --ol-surface-3: #162336;
+  --ol-border: #2d3f59;
+  --ol-border-soft: #3a506f;
+  --ol-text: #eef4fc;
+  --ol-text-muted: #b7c8de;
+  --ol-text-faint: #a6bad3;
+  --ol-mint: #1e3a5f;
+  --ol-accent: #7fb5ff;
+  --ol-primary: #2563eb;
+  --ol-primary-hover: #3b82f6;
+  --ol-primary-fg: #ffffff;
+}
+
+/* === Palette Ambra / Terracotta === */
+[data-accent="amber"] {
+  --ol-bg: #fbfaf6;
+  --ol-surface: #f4efe6;
+  --ol-surface-2: #eae2d5;
+  --ol-surface-3: #ffffff;
+  --ol-border: #e5dccf;
+  --ol-border-soft: #d7cbb8;
+  --ol-text: #2e2116;
+  --ol-text-muted: #5c4b3c;
+  --ol-text-faint: #6b5848;
+  --ol-mint: #f6e6cf;
+  --ol-accent: #9a4a12;
+  --ol-primary: #8a3f0e;
+  --ol-primary-hover: #73340b;
+  --ol-primary-fg: #ffffff;
+  --ol-focus: #146553;
+}
+.dark[data-accent="amber"] {
+  --ol-bg: #191410;
+  --ol-surface: #221b16;
+  --ol-surface-2: #2b231d;
+  --ol-surface-3: #261f19;
+  --ol-border: #45382e;
+  --ol-border-soft: #57473a;
+  --ol-text: #f7f1ea;
+  --ol-text-muted: #d2c2b2;
+  --ol-text-faint: #c4b3a3;
+  --ol-mint: #4a3320;
+  --ol-accent: #f2b579;
+  --ol-primary: #b45309;
+  --ol-primary-hover: #d97706;
+  --ol-primary-fg: #ffffff;
+}
+
+/* === Palette Grafite / Neutro === */
+[data-accent="graphite"] {
+  --ol-bg: #fbfaf7;
+  --ol-surface: #f2f1ed;
+  --ol-surface-2: #e7e5df;
+  --ol-surface-3: #ffffff;
+  --ol-border: #e4e2dc;
+  --ol-border-soft: #d5d2c9;
+  --ol-text: #18181b;
+  --ol-text-muted: #52525b;
+  --ol-text-faint: #5e5e66;
+  --ol-mint: #e8e6df;
+  --ol-accent: #27272a;
+  --ol-primary: #18181b;
+  --ol-primary-hover: #27272a;
+  --ol-primary-fg: #ffffff;
+  --ol-focus: #d97706;
+}
+.dark[data-accent="graphite"] {
+  --ol-bg: #0f1114;
+  --ol-surface: #16191e;
+  --ol-surface-2: #1e2228;
+  --ol-surface-3: #191d23;
+  --ol-border: #2d323b;
+  --ol-border-soft: #3c434f;
+  --ol-text: #f0f0ee;
+  --ol-text-muted: #b4b5ba;
+  --ol-text-faint: #a1a2a8;
+  --ol-mint: #2b3038;
+  --ol-accent: #e4e4e7;
+  --ol-primary: #3f3f46;
+  --ol-primary-hover: #52525b;
+  --ol-primary-fg: #ffffff;
+}
+
+/* === Palette Lavanda === */
+[data-accent="lavender"] {
+  --ol-bg: #faf9fc;
+  --ol-surface: #f1eef7;
+  --ol-surface-2: #e6e0f1;
+  --ol-surface-3: #ffffff;
+  --ol-border: #dfd8ec;
+  --ol-border-soft: #cfc4e3;
+  --ol-text: #221a35;
+  --ol-text-muted: #4f4469;
+  --ol-text-faint: #5b5073;
+  --ol-mint: #ebe3fb;
+  --ol-accent: #6d28d9;
+  --ol-primary: #5b21b6;
+  --ol-primary-hover: #4c1d95;
+  --ol-primary-fg: #ffffff;
+  --ol-focus: #d97706;
+}
+.dark[data-accent="lavender"] {
+  --ol-bg: #14111d;
+  --ol-surface: #1b1727;
+  --ol-surface-2: #241e33;
+  --ol-surface-3: #1f1a2c;
+  --ol-border: #3a324e;
+  --ol-border-soft: #4a4063;
+  --ol-text: #f3effb;
+  --ol-text-muted: #c5badb;
+  --ol-text-faint: #b6aacd;
+  --ol-mint: #342654;
+  --ol-accent: #c4b5fd;
+  --ol-primary: #7c3aed;
+  --ol-primary-hover: #8b5cf6;
+  --ol-primary-fg: #ffffff;
 }
 
 html, body, #root {
   height: 100%;
   height: 100dvh;
   width: 100%;
+  max-width: 100vw;
   margin: 0;
   padding: 0;
   background-color: var(--ol-bg);
   color: var(--ol-text);
-  font-family: "Google Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   overflow: hidden;
+  overflow-x: clip;
   touch-action: manipulation;
   overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ol-focus);
+  outline-offset: 2px;
+}
+
+/* Titolo display editoriale stile OmniLocal.html */
+.ol-display-serif {
+  font-family: Georgia, "Times New Roman", Cambria, serif;
+  letter-spacing: -0.04em;
+}
+
+/* Maschera morbida su illustrazione o foto hero in Home */
+.ol-hero-mask {
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 24%), linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to top, transparent, #000 24%), linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+  mask-composite: intersect;
+}
+
+/* Pulsanti primari e stati attivi legati ai token di palette */
+.ol-btn-primary {
+  background-color: var(--ol-primary);
+  color: var(--ol-primary-fg);
+}
+.ol-btn-primary:hover {
+  background-color: var(--ol-primary-hover);
+}
+.ol-nav-active {
+  background-color: var(--ol-mint) !important;
+  color: var(--ol-accent) !important;
+  font-weight: 600;
 }
 
 /* body ha select-none: i campi di testo restano sempre selezionabili/copiabili */
@@ -63,16 +251,13 @@ input, textarea, [contenteditable="true"] {
 }
 
 .gemini-gradient-text {
-  background: linear-gradient(74deg, #2563EB 0%, #059669 52%, #D97706 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--ol-text);
 }
 
 /* Custom sleek scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -80,12 +265,12 @@ input, textarea, [contenteditable="true"] {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #E3E0D6;
+  background: var(--ol-border-soft);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #B8B0A0;
+  background: var(--ol-text-faint);
 }
 
 /* Safe area padding classes */
@@ -97,8 +282,7 @@ input, textarea, [contenteditable="true"] {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
 }
 
-/* Tabelle Markdown: su mobile scroll orizzontale invece di colonne schiacciate
-   che spezzano le parole a metà; celle con bordo, padding e larghezza minima. */
+/* Tabelle Markdown */
 .prose table {
   display: block;
   width: max-content;
@@ -113,7 +297,7 @@ input, textarea, [contenteditable="true"] {
 
 .prose th,
 .prose td {
-  border: 1px solid #E3E0D6;
+  border: 1px solid var(--ol-border);
   padding: 0.4rem 0.65rem;
   text-align: left;
   vertical-align: top;
@@ -122,15 +306,14 @@ input, textarea, [contenteditable="true"] {
 }
 
 .prose th {
-  background: #EFECE6;
+  background: var(--ol-surface);
   font-weight: 600;
 }
 
 .prose tbody tr:nth-child(even) {
-  background: rgba(239, 236, 230, 0.45);
+  background: color-mix(in srgb, var(--ol-surface) 45%, transparent);
 }
 
-/* Bubble scuri (testo invertito): bordi e header chiari adattati */
 .prose-invert th,
 .prose-invert td {
   border-color: rgba(255, 255, 255, 0.22);
@@ -144,58 +327,58 @@ input, textarea, [contenteditable="true"] {
   background: rgba(255, 255, 255, 0.04);
 }
 
-/* === Fase 4: remap della palette "paper" verso i token Obsidian ============
-   Le utility con valore letterale (bg-[#EFECE6], text-zinc-600, ...) vengono
-   riorientate quando <html> ha la classe .dark — cosi' tutto il tema scuro
-   funziona senza toccare i singoli componenti. */
-.dark .bg-\[\#F7F5F0\] { background-color: var(--ol-bg); }
-.dark .bg-\[\#FBF9F5\] { background-color: var(--ol-surface-3); }
-.dark .bg-\[\#EFECE6\] { background-color: var(--ol-surface); }
-.dark .bg-\[\#EFECE6\]\/70 { background-color: color-mix(in srgb, var(--ol-surface) 70%, transparent); }
-.dark .bg-\[\#E5E0D6\] { background-color: var(--ol-surface-2); }
-.dark .bg-\[\#E2DDD4\] { background-color: var(--ol-surface-2); }
-.dark .bg-\[\#D6D0C4\] { background-color: var(--ol-border-soft); }
-.dark .border-\[\#E2DDD4\] { border-color: var(--ol-border); }
-.dark .border-\[\#EFECE6\] { border-color: var(--ol-border); }
-.dark .border-\[\#D6D0C4\] { border-color: var(--ol-border-soft); }
-.dark .divide-\[\#EFECE6\] > * { border-color: var(--ol-border); }
-.dark .divide-\[\#E2DDD4\] > * { border-color: var(--ol-border); }
-.dark .text-\[\#18181B\] { color: var(--ol-text); }
+/* === Remap universale dei token superficie/bordo/testo su TUTTE le palette (chiaro + scuro) === */
+[class~="bg-[#FBFAF7]"],
+.bg-\[\#F7F5F0\] { background-color: var(--ol-bg); }
+[class~="bg-[#F3F1EA]"],
+[class~="bg-[#F1EFE9]"],
+.bg-\[\#EFECE6\] { background-color: var(--ol-surface); }
+.bg-\[\#EFECE6\]\/70 { background-color: color-mix(in srgb, var(--ol-surface) 70%, transparent); }
+[class~="bg-[#ECE9E2]"],
+.bg-\[\#E5E0D6\],
+.bg-\[\#E2DDD4\] { background-color: var(--ol-surface-2); }
+.bg-\[\#FBF9F5\] { background-color: var(--ol-surface-3); }
+[class~="border-[#ECE9E2]"],
+.border-\[\#EFECE6\],
+.border-\[\#E2DDD4\] { border-color: var(--ol-border); }
+[class~="border-[#E3E0D6]"],
+.border-\[\#D6D0C4\] { border-color: var(--ol-border-soft); }
+[class~="divide-[#F3F1EA]"] > *,
+[class~="divide-[#ECE9E2]"] > *,
+.divide-\[\#EFECE6\] > *,
+.divide-\[\#E2DDD4\] > * { border-color: var(--ol-border); }
+[class~="hover:bg-[#F3F1EA]"]:hover { background-color: var(--ol-mint); }
+[class~="hover:bg-[#ECE9E2]"]:hover { background-color: var(--ol-mint); }
+[class~="hover:bg-[#FBFAF7]"]:hover { background-color: var(--ol-surface); }
 
-/* Remap palette neutra aggiornata (classi #FBFAF7/#F3F1EA/#ECE9E2/#E3E0D6) */
-.dark [class~="bg-[#FBFAF7]"] { background-color: var(--ol-bg); }
-.dark [class~="bg-[#F3F1EA]"] { background-color: var(--ol-surface); }
-.dark [class~="bg-[#ECE9E2]"] { background-color: var(--ol-surface-2); }
-.dark [class~="border-[#ECE9E2]"] { border-color: var(--ol-border); }
-.dark [class~="border-[#E3E0D6]"] { border-color: var(--ol-border-soft); }
-.dark [class~="divide-[#F3F1EA]"] > * { border-color: var(--ol-border); }
-.dark [class~="divide-[#ECE9E2]"] > * { border-color: var(--ol-border); }
-.dark [class~="hover:bg-[#F3F1EA]"]:hover { background-color: var(--ol-surface); }
-.dark [class~="hover:bg-[#ECE9E2]"]:hover { background-color: var(--ol-surface-2); }
+.text-\[\#18181B\],
+.text-zinc-900,
+.text-zinc-800 { color: var(--ol-text); }
+.text-zinc-700,
+.text-zinc-600 { color: var(--ol-text-muted); }
+.text-zinc-500,
+.text-zinc-400 { color: var(--ol-text-faint); }
 
-.dark .text-zinc-900,
-.dark .text-zinc-800,
-.dark .text-zinc-300,
-.dark .text-zinc-100 { color: var(--ol-text); }
-.dark .text-zinc-700,
-.dark .text-zinc-600 { color: var(--ol-text-muted); }
-.dark .text-zinc-500,
-.dark .text-zinc-400 { color: var(--ol-text-faint); }
-
-.dark .bg-white { background-color: var(--ol-surface-2); }
+/* Card & modal background: usa --ol-surface-3 (#fff in chiaro, scuro coerente in .dark) */
+.dark .bg-white,
+.dark [class~="bg-[#FFFFFF]"] { background-color: var(--ol-surface-2); }
 .dark .bg-white\/95 { background-color: color-mix(in srgb, var(--ol-surface) 95%, transparent); }
 .dark .hover\:bg-white:hover { background-color: var(--ol-surface); }
 .dark .bg-zinc-100 { background-color: var(--ol-surface-2); }
 .dark .border-zinc-300 { border-color: var(--ol-border); }
+.dark .text-zinc-300,
+.dark .text-zinc-100 { color: var(--ol-text); }
 
-/* Testo markdown nel tema scuro: la typography usa variabili colore tema chiaro
-   (titoli/grassetto/code quasi invisibili su sfondo scuro). Le rioriento ai
-   token Obsidian, con override espliciti sugli elementi come rete di sicurezza. */
-.dark .prose {
+/* Pulsanti primari neri (`bg-zinc-900 text-white`) armonizzati col colore primario della palette */
+.bg-zinc-900 { background-color: var(--ol-primary); }
+.hover\:bg-zinc-800:hover { background-color: var(--ol-primary-hover); }
+.border-zinc-900 { border-color: var(--ol-primary); }
+
+/* Testo markdown adattato ai token correnti */
+.prose {
   --tw-prose-body: var(--ol-text);
   --tw-prose-headings: var(--ol-text);
   --tw-prose-lead: var(--ol-text-muted);
-  --tw-prose-links: #7FB0FF;
   --tw-prose-bold: var(--ol-text);
   --tw-prose-counters: var(--ol-text-faint);
   --tw-prose-bullets: var(--ol-text-faint);
@@ -203,11 +386,14 @@ input, textarea, [contenteditable="true"] {
   --tw-prose-quotes: var(--ol-text);
   --tw-prose-quote-borders: var(--ol-border-soft);
   --tw-prose-captions: var(--ol-text-faint);
-  --tw-prose-code: #F2C07A;
-  --tw-prose-pre-code: #E8E6E1;
-  --tw-prose-pre-bg: #14181F;
   --tw-prose-th-borders: var(--ol-border);
   --tw-prose-td-borders: var(--ol-border-soft);
+}
+.dark .prose {
+  --tw-prose-links: var(--ol-accent);
+  --tw-prose-code: #F2C07A;
+  --tw-prose-pre-code: #E8E6E1;
+  --tw-prose-pre-bg: #0c1414;
 }
 .dark .prose h1,
 .dark .prose h2,
@@ -215,30 +401,43 @@ input, textarea, [contenteditable="true"] {
 .dark .prose h4,
 .dark .prose strong,
 .dark .prose b { color: var(--ol-text); }
-.dark .prose a { color: #7FB0FF; }
+.dark .prose a { color: var(--ol-accent); }
 .dark .prose code { color: #F2C07A; }
 .dark .prose blockquote { color: var(--ol-text-muted); }
 
-/* Tabelle markdown + scrollbar nel tema scuro */
-.dark .prose th,
-.dark .prose td { border-color: var(--ol-border); }
-.dark .prose th { background: var(--ol-surface); }
-.dark .prose tbody tr:nth-child(even) { background: color-mix(in srgb, var(--ol-surface) 45%, transparent); }
-.dark ::-webkit-scrollbar-thumb { background: var(--ol-border-soft); }
-.dark ::-webkit-scrollbar-thumb:hover { background: #4A525C; }
-
-/* === Bottom sheet mobile (Fase 4) ========================================== */
+/* Bottom sheet mobile */
 @keyframes ol-sheet-up {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
 .ol-sheet { animation: ol-sheet-up 0.22s ease-out; }
 
-/* === Code highlighting (blocchi di codice nelle bolle) =====================
-   I blocchi di codice restano scuri in entrambi i temi (chrome dedicato),
-   quindi i token hanno direttamente la palette scura. */
+/* Code highlighting */
 .tok-kw { color: #A78BFA; font-weight: 600; }
 .tok-str { color: #34D399; }
 .tok-num { color: #FBBF24; }
-.tok-com { color: #6B7280; font-style: italic; }
+.tok-com { color: #9CA3AF; font-style: italic; }
 .tok-fn { color: #60A5FA; }
+
+@media (max-height: 680px) {
+  .ol-empty-hero {
+    padding-top: 0.75rem !important;
+    padding-bottom: 0.75rem !important;
+    gap: 0.75rem !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html, body, * {
+    scroll-behavior: auto !important;
+  }
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  .ol-sheet {
+    animation: none !important;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
