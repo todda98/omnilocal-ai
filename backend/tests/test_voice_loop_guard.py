@@ -10,7 +10,7 @@ def test_loop_tagliato_alla_seconda_repetizione():
 
 
 def test_testo_normale_invariato():
-    text = "Ciao Matteo. Oggi il mercato e' laterale. Vuoi che analizzi i portafogli?"
+    text = "Hello Alex. Today the market is sideways. Would you like me to analyze the portfolios?"
     assert truncate_repeated_sentences(text) == text
 
 

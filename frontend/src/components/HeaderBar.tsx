@@ -51,7 +51,7 @@ export function HeaderBar({
   onOpenConversation,
   onOpenSearch,
 }: HeaderBarProps) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const [dark, setDark] = useState(() => getTheme() === 'dark');
   const [detailOpen, setDetailOpen] = useState(false);
 
@@ -111,21 +111,21 @@ export function HeaderBar({
   const isAuthErr = /401|403|api key/i.test(engineErr);
   const serverConnected = Boolean(status?.engine_online);
   const syntheticStatus = isLoadingModel
-    ? 'Caricamento…'
+    ? L('Caricamento…', 'Loading…')
     : deviceTarget === 'device'
-      ? 'Telefono'
+      ? L('Telefono', 'Device')
       : provider === 'strata'
         ? (status?.engine_online
-            ? 'Server Locale'
+            ? L('Server Locale', 'Local Server')
             : isAuthErr
-              ? 'API key richiesta'
-              : 'Server API offline')
+              ? L('API key richiesta', 'API key required')
+              : L('Server API offline', 'API Server offline'))
         : provider === 'api'
-          ? (status?.engine_online ? (settings.api_provider_preset || 'API') : 'API non configurata')
+          ? (status?.engine_online ? (settings.api_provider_preset || 'API') : L('API non configurata', 'API not configured'))
           : status?.engine_online
-            ? 'PC online'
+            ? L('PC online', 'PC online')
             : status
-              ? 'PC a riposo'
+              ? L('PC a riposo', 'PC idle')
               : 'Offline';
 
   const statusDotCls = isLoadingModel
@@ -199,7 +199,7 @@ export function HeaderBar({
                 aria-label="Ricerca rapida"
               >
                 <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden lg:inline">Cerca</span>
+                <span className="hidden lg:inline">{L('Cerca', 'Search')}</span>
                 <kbd className="hidden lg:inline-flex items-center rounded border border-[#E3E0D6] bg-white px-1 py-0.5 text-[10px] font-mono text-zinc-500">
                   Ctrl+K
                 </kbd>
@@ -231,14 +231,14 @@ export function HeaderBar({
                 <Bot className="h-4 w-4 shrink-0" />
                 <span>
                   {widgetState === 'busy'
-                    ? 'Apro...'
+                    ? L('Apro...', 'Opening...')
                     : widgetState === 'ok'
-                      ? 'Widget attivo'
+                      ? L('Widget attivo', 'Widget active')
                       : widgetState === 'chat'
-                        ? 'Chat Agente PC'
+                        ? L('Chat Agente PC', 'PC Agent Chat')
                         : widgetState === 'err'
-                          ? 'Errore widget'
-                          : 'Agente PC'}
+                          ? L('Errore widget', 'Widget error')
+                          : L('Agente PC', 'PC Agent')}
                 </span>
               </button>
             )}

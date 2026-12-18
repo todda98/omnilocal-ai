@@ -101,7 +101,7 @@ class TtsRequest(BaseModel):
 
 class VoiceDesignRequest(BaseModel):
     instruct: str
-    text: str = "Ciao Matteo! Sono la tua nuova voce personalizzata, pronta ad allenarci e lavorare insieme."
+    text: str = "Hello! I am your custom voice, ready to work together."
     language: Optional[str] = "it"
     save_name: Optional[str] = None
 

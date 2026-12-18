@@ -102,3 +102,12 @@ desktop/.venv-desktop/
 desktop/build/
 desktop/dist/
 desktop/*.spec
+
+# Local reports & audio test samples
+REPORT_*.md
+voice_samples/
+*.wav
+desktop/.venv-desktop/
+desktop/build/
+desktop/dist/
+desktop/*.spec

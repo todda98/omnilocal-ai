@@ -185,7 +185,7 @@ export function VoiceManagerModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: `Ciao Matteo, questa è la voce di ${v.name}.`,
+          text: `Hello, this is ${v.name}'s voice.`,
           voice: v.id,
           speed: 1.05,
         }),

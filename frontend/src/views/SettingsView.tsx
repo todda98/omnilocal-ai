@@ -54,6 +54,7 @@ import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { ConnectionsSection } from '../components/ConnectionsSection';
 import { ExtensionsPanel } from '../components/ExtensionsPanel';
 import { HelpPopover } from '../components/HelpPopover';
+import { useI18n } from '../lib/i18n';
 import { SettingsAppearanceCard } from '../components/settings/SettingsAppearanceCard';
 import { SettingsConnectionGroup } from '../components/settings/SettingsConnectionGroup';
 import { SettingsModelsGroup } from '../components/settings/SettingsModelsGroup';
@@ -281,6 +282,7 @@ export function SettingsView(props: SettingsViewProps) {
   }, [settings.llm_provider]);
 
   // --- Sottomenu Impostazioni stile Unsloth (raggruppati per ambito, vista singola pulita) ---
+  const { L } = useI18n();
   type SettingsSubmenuId =
     | 'aspetto'
     | 'sistema'
@@ -307,20 +309,20 @@ export function SettingsView(props: SettingsViewProps) {
   }
 
   const SUBMENUS: SettingsSubmenuSpec[] = [
-    { id: 'aspetto', group: 'Generali', label: 'Aspetto', subtitle: 'Tema chiaro/scuro, palette colori, sfondo Home e lingua.', icon: Palette, sections: ['sec-aspetto'] },
-    { id: 'sistema', group: 'Generali', label: 'Sistema', subtitle: 'Hardware GPU/CPU, architettura ibrida e aggiornamenti APK Android.', icon: Cpu, sections: ['sec-hardware', 'sec-ibrido', 'sec-apk'] },
-    { id: 'chat', group: 'Generali', label: 'Chat', subtitle: 'Temperatura, lunghezza risposte, finestra di contesto e ricerca web.', icon: MessageSquare, sections: ['sec-inferenza'] },
-    { id: 'voce', group: 'Generali', label: 'Voce', subtitle: 'Microfono, dettatura, sintesi vocale TTS e gestione voci.', icon: Volume2, sections: ['sec-voce'] },
-    { id: 'api', group: 'Connessioni', label: 'API e Provider', subtitle: 'Motore locale llama.cpp, Strata e provider cloud OpenAI-compatibili.', icon: Cloud, sections: ['sec-provider'] },
-    { id: 'remoto', group: 'Connessioni', label: 'Remoto e LAN', subtitle: 'Endpoint PC, Tailscale, LAN, Token API e QR pairing.', icon: Globe, sections: ['sec-server'] },
-    { id: 'integrazioni', group: 'Connessioni', label: 'Connessioni', subtitle: 'Account e calendario, Email, Salute & Fitness, Server MCP e GPU Mesh.', icon: Layers, sections: ['sec-connessioni', 'sec-mesh'] },
-    { id: 'agenti', group: 'Connessioni', label: 'Agenti', subtitle: 'Permessi agente PC, supervisione task autonomi e computer-use.', icon: Bot, sections: ['sec-agent'] },
-    { id: 'estensioni', group: 'Connessioni', label: 'Plugin & Skills', subtitle: 'Plugin bundle, skill SKILL.md progressive, regole AGENTS.md e hooks.', icon: Puzzle, sections: ['sec-extensions'] },
-    { id: 'modelli', group: 'Modelli e motori', label: 'Modelli locali', subtitle: 'Modelli chat e immagini predefiniti, WebGPU on-device e scansione dischi.', icon: HardDrive, sections: ['sec-modelli', 'sec-ondevice', 'sec-discovery'] },
-    { id: 'llama', group: 'Modelli e motori', label: 'Motore llama.cpp', subtitle: 'Bootstrapper binario, Flash Attention, KV cache e PLE/MTP.', icon: Zap, sections: ['sec-llama'] },
-    { id: 'media', group: 'Modelli e motori', label: 'Motore Media', subtitle: 'Runtime Diffusers e PyTorch CUDA per Studio Immagini.', icon: ImageIcon, sections: ['sec-media'] },
-    { id: 'memoria', group: 'Dati e accesso', label: 'Memoria', subtitle: 'Memoria persistente globale, embeddings locali e indicizzazione progetti.', icon: Sparkles, sections: ['sec-memoria'] },
-    { id: 'backup', group: 'Dati e accesso', label: 'Backup e archivio', subtitle: 'Esportazione e ripristino archivio .zip di database e configurazione.', icon: DatabaseBackup, sections: ['sec-backup'] },
+    { id: 'aspetto', group: 'Generali', label: L('Aspetto', 'Appearance'), subtitle: L('Tema chiaro/scuro, palette colori, sfondo Home e lingua.', 'Light/dark theme, color palettes, Home banner and language.'), icon: Palette, sections: ['sec-aspetto'] },
+    { id: 'sistema', group: 'Generali', label: L('Sistema', 'System'), subtitle: L('Hardware GPU/CPU, architettura ibrida e aggiornamenti APK Android.', 'GPU/CPU hardware, hybrid architecture and Android APK updates.'), icon: Cpu, sections: ['sec-hardware', 'sec-ibrido', 'sec-apk'] },
+    { id: 'chat', group: 'Generali', label: 'Chat', subtitle: L('Temperatura, lunghezza risposte, finestra di contesto e ricerca web.', 'Temperature, response length, context window and web search.'), icon: MessageSquare, sections: ['sec-inferenza'] },
+    { id: 'voce', group: 'Generali', label: L('Voce', 'Voice'), subtitle: L('Microfono, dettatura, sintesi vocale TTS e gestione voci.', 'Microphone, dictation, local TTS synthesis and voice manager.'), icon: Volume2, sections: ['sec-voce'] },
+    { id: 'api', group: 'Connessioni', label: L('API e Provider', 'API & Providers'), subtitle: L('Motore locale llama.cpp, server locali OpenAI-compatibili e API cloud.', 'Built-in llama.cpp engine, local OpenAI-compatible servers and cloud APIs.'), icon: Cloud, sections: ['sec-provider'] },
+    { id: 'remoto', group: 'Connessioni', label: L('Remoto e LAN', 'Remote & LAN'), subtitle: L('Endpoint PC, Tailscale, LAN, Token API e QR pairing.', 'PC endpoint, Tailscale, LAN, API Token and QR pairing.'), icon: Globe, sections: ['sec-server'] },
+    { id: 'integrazioni', group: 'Connessioni', label: L('Connessioni', 'Connections'), subtitle: L('Account e calendario, Email, Salute & Fitness, Server MCP e GPU Mesh.', 'Accounts & calendar, Email, Health & Fitness, MCP Servers and GPU Mesh.'), icon: Layers, sections: ['sec-connessioni', 'sec-mesh'] },
+    { id: 'agenti', group: 'Connessioni', label: L('Agenti', 'Agents'), subtitle: L('Permessi agente PC, supervisione task autonomi e computer-use.', 'PC agent permissions, autonomous task supervision and computer-use.'), icon: Bot, sections: ['sec-agent'] },
+    { id: 'estensioni', group: 'Connessioni', label: L('Plugin & Skills', 'Plugins & Skills'), subtitle: L('Plugin bundle, skill SKILL.md progressive, regole AGENTS.md e hooks.', 'Modular plugin bundles, progressive SKILL.md skills, AGENTS.md rules and hooks.'), icon: Puzzle, sections: ['sec-extensions'] },
+    { id: 'modelli', group: 'Modelli e motori', label: L('Modelli locali', 'Local Models'), subtitle: L('Modelli chat e immagini predefiniti, WebGPU on-device e scansione dischi.', 'Default chat & image models, on-device WebGPU and disk scan.'), icon: HardDrive, sections: ['sec-modelli', 'sec-ondevice', 'sec-discovery'] },
+    { id: 'llama', group: 'Modelli e motori', label: L('Motore llama.cpp', 'llama.cpp Engine'), subtitle: L('Bootstrapper binario, Flash Attention, KV cache e PLE/MTP.', 'Binary bootstrapper, Flash Attention, KV cache and PLE/MTP.'), icon: Zap, sections: ['sec-llama'] },
+    { id: 'media', group: 'Modelli e motori', label: L('Motore Media', 'Media Engine'), subtitle: L('Runtime Diffusers e PyTorch CUDA per Studio Immagini.', 'Diffusers & PyTorch CUDA runtime for Image Studio.'), icon: ImageIcon, sections: ['sec-media'] },
+    { id: 'memoria', group: 'Dati e accesso', label: L('Memoria', 'Memory'), subtitle: L('Memoria persistente globale, embeddings locali e indicizzazione progetti.', 'Persistent global memory, local embeddings and project indexing.'), icon: Sparkles, sections: ['sec-memoria'] },
+    { id: 'backup', group: 'Dati e accesso', label: L('Backup e archivio', 'Backup & Archive'), subtitle: L('Esportazione e ripristino archivio .zip di database e configurazione.', 'Export and restore .zip archive of database and configuration.'), icon: DatabaseBackup, sections: ['sec-backup'] },
   ];
 
   const mapInitialToSubmenu = (cat?: string): SettingsSubmenuId => {
@@ -492,15 +494,15 @@ export function SettingsView(props: SettingsViewProps) {
       {/* SIDEBAR SOTTOMENU IMPOSTAZIONI (STILE UNSLOTH) */}
       <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-[#ECE9E2] bg-[#F3F1EA] overflow-y-auto p-4 space-y-4">
         <div className="space-y-3">
-          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 px-1">Impostazioni</h2>
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 px-1">{L('Impostazioni', 'Settings')}</h2>
           <div className="relative">
             <div className="flex items-center gap-2 rounded-full border border-[#ECE9E2] bg-white px-3 py-2">
               <Search className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
               <input
                 value={settingsQuery}
                 onChange={e => setSettingsQuery(e.target.value)}
-                placeholder="Cerca"
-                aria-label="Cerca nelle impostazioni"
+                placeholder={L('Cerca', 'Search')}
+                aria-label={L('Cerca nelle impostazioni', 'Search settings')}
                 className="w-full bg-transparent border-0 text-xs text-zinc-900 placeholder-zinc-400 outline-none"
               />
               {settingsQuery && (
@@ -539,7 +541,13 @@ export function SettingsView(props: SettingsViewProps) {
           {groupedSubmenus.map(grp => (
             <div key={grp.group} className="space-y-0.5">
               <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-zinc-500">
-                {grp.group}
+                {grp.group === 'Generali'
+                  ? L('Generali', 'General')
+                  : grp.group === 'Connessioni'
+                    ? L('Connessioni', 'Connections')
+                    : grp.group === 'Modelli e motori'
+                      ? L('Modelli e motori', 'Models & Engines')
+                      : L('Dati e accesso', 'Data & Access')}
               </div>
               {grp.items.map(item => {
                 const Icon = item.icon;
@@ -630,7 +638,7 @@ export function SettingsView(props: SettingsViewProps) {
                 </h3>
                 {hasUnsavedChanges && (
                   <span className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-600/50 px-2.5 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-100">
-                    Modifiche non salvate
+                    {L('Modifiche non salvate', 'Unsaved changes')}
                   </span>
                 )}
               </div>
@@ -644,7 +652,7 @@ export function SettingsView(props: SettingsViewProps) {
                   disabled={savingSettings}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-amber-950/60 border border-amber-300 dark:border-amber-500/50 hover:bg-amber-50 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
-                  <X className="h-3.5 w-3.5" /> Annulla
+                  <X className="h-3.5 w-3.5" /> {L('Annulla', 'Discard')}
                 </button>
               )}
               <button
@@ -654,7 +662,7 @@ export function SettingsView(props: SettingsViewProps) {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl ol-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                <span>{savingSettings ? 'Salvataggio...' : 'Salva modifiche'}</span>
+                <span>{savingSettings ? L('Salvataggio...', 'Saving...') : L('Salva modifiche', 'Save changes')}</span>
               </button>
             </div>
           </div>
@@ -1550,11 +1558,15 @@ export function SettingsView(props: SettingsViewProps) {
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800 flex-wrap">
                 <Server className="h-4 w-4 text-[var(--ol-accent)]" />
-                Motore Chat &amp; Fornitori API (GPU Locale / Server Locale / Cloud)
+                {L('Motore Chat & Fornitori API (GPU Locale / Server Locale / Cloud)', 'Chat Engine & API Providers (Local GPU / Local Server / Cloud)')}
                 <HelpPopover
-                  title="Come scegliere il motore LLM"
-                  summary="OmniLocal supporta 3 modalità intercambiabili in qualsiasi momento: GPU integrata, un server locale OpenAI-compatibile esterno, oppure API cloud."
-                  steps={[
+                  title={L('Come scegliere il motore LLM', 'Choosing your LLM engine')}
+                  summary={L('OmniLocal supporta 3 modalità intercambiabili in qualsiasi momento: GPU integrata, un server locale OpenAI-compatibile esterno, oppure API cloud.', 'OmniLocal supports 3 interchangeable modes at any time: built-in GPU, an external local OpenAI-compatible server, or cloud APIs.')}
+                  steps={L('it', 'en') === 'en' ? [
+                    'Local (GPU): OmniLocal loads GGUF files directly using llama.cpp.',
+                    'Local Server (API): connects over local HTTP (/v1/chat/completions) to already-running engines (Ollama, LM Studio, Strata, vLLM, ninfer) while freeing OmniLocal VRAM.',
+                    'Cloud API: uses external providers (OpenRouter, OpenAI, Groq, DeepSeek) with encrypted keys in the local vault.',
+                  ] : [
                     'Locale (GPU): OmniLocal carica direttamente i file GGUF con llama.cpp.',
                     'Server Locale (API): si collega via API HTTP locale (/v1/chat/completions) a motori già accesi sul PC (Ollama, LM Studio, Strata, vLLM, ninfer) liberando la VRAM di OmniLocal.',
                     'API Cloud: usa provider esterni (OpenRouter, OpenAI, Groq, DeepSeek) con chiave cifrata nel vault locale.',
@@ -1566,15 +1578,15 @@ export function SettingsView(props: SettingsViewProps) {
                 onClick={onUnloadGpuAll}
                 className="text-[11px] px-2.5 py-1 rounded-lg bg-red-50/80 dark:bg-red-950/60 hover:bg-red-100/80 dark:hover:bg-red-900/60 text-red-700 dark:text-red-200 border border-red-500/20 dark:border-red-500/40 cursor-pointer"
               >
-                Scarica tutta la VRAM ora
+                {L('Scarica tutta la VRAM ora', 'Unload all VRAM now')}
               </button>
             </div>
 
             <div className="flex items-center justify-between gap-3 bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3">
               <div className="space-y-0.5">
-                <div className="text-xs font-medium text-zinc-800">Pre-carica modello in GPU all&apos;avvio</div>
+                <div className="text-xs font-medium text-zinc-800">{L("Pre-carica modello in GPU all'avvio", 'Pre-load GPU model on startup')}</div>
                 <p className="text-[11px] text-zinc-600">
-                  Consigliato <strong>Spento</strong>: all&apos;avvio OmniLocal lascia la GPU a riposo (<code className="font-mono">0 MB</code>) e carichi/usi solo ciò che decidi tu.
+                  {L('Consigliato', 'Recommended')} <strong>{L('Spento', 'Off')}</strong>: {L("all'avvio OmniLocal lascia la GPU a riposo", 'on startup OmniLocal keeps GPU idle')} (<code className="font-mono">0 MB</code>) {L('e carichi/usi solo ciò che decidi tu.', 'so you only load models when needed.')}
                 </p>
               </div>
               <button
@@ -1592,9 +1604,9 @@ export function SettingsView(props: SettingsViewProps) {
             <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-xs font-semibold text-zinc-800">Motori Locali Rilevati (Auto-Discovery)</span>
+                  <span className="text-xs font-semibold text-zinc-800">{L('Motori Locali Rilevati (Auto-Discovery)', 'Detected Local Engines (Auto-Discovery)')}</span>
                   <p className="text-[10px] text-zinc-500">
-                    Scansiona Strata (:18500), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) e vLLM (:8001).
+                    {L('Scansiona Strata (:18500), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) e vLLM (:8001).', 'Scans Strata (:18500), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) and vLLM (:8001).')}
                   </p>
                 </div>
                 <button
@@ -1602,7 +1614,7 @@ export function SettingsView(props: SettingsViewProps) {
                   onClick={onFetchProvidersStatus}
                   className="text-[11px] px-2.5 py-1 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 cursor-pointer flex items-center gap-1 shrink-0"
                 >
-                  <RefreshCw className="h-3 w-3" /> Rileva
+                  <RefreshCw className="h-3 w-3" /> {L('Rileva', 'Detect')}
                 </button>
               </div>
               {localEngines.length > 0 ? (
@@ -1639,23 +1651,23 @@ export function SettingsView(props: SettingsViewProps) {
                         }}
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
                       >
-                        Attiva
+                        {L('Attiva', 'Activate')}
                       </button>
                     </div>
                   ))}
                 </div>
               ) : (
                 <p className="text-[11px] text-zinc-500">
-                  Nessun motore esterno rilevato sulle porte standard. Avvia Strata, Ollama, LM Studio o ninfer-v100 e premi Rileva.
+                  {L('Nessun motore esterno rilevato sulle porte standard. Avvia Strata, Ollama, LM Studio o ninfer-v100 e premi Rileva.', 'No external local engines detected on standard ports. Start Ollama, LM Studio, Strata or vLLM and click Detect.')}
                 </p>
               )}
             </div>
 
             <div className="grid grid-cols-3 gap-2">
               {[
-                { id: 'local' as const, label: 'Locale (GPU)', sub: 'GGUF gestiti da OmniLocal' },
-                { id: 'strata' as const, label: 'Server Locale (API)', sub: (localEngines.length || strataInstances.length) ? `${Math.max(localEngines.length, strataInstances.length)} rilevati` : 'Ollama / LM Studio / Strata' },
-                { id: 'api' as const, label: 'API Cloud', sub: 'OpenRouter / OpenAI / Custom' },
+                { id: 'local' as const, label: L('Locale (GPU)', 'Local (GPU)'), sub: L('GGUF gestiti da OmniLocal', 'GGUF managed by OmniLocal') },
+                { id: 'strata' as const, label: L('Server Locale (API)', 'Local Server (API)'), sub: (localEngines.length || strataInstances.length) ? `${Math.max(localEngines.length, strataInstances.length)} ${L('rilevati', 'detected')}` : 'Ollama / LM Studio / Strata' },
+                { id: 'api' as const, label: L('API Cloud', 'Cloud API'), sub: 'OpenRouter / OpenAI / Custom' },
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -1677,14 +1689,14 @@ export function SettingsView(props: SettingsViewProps) {
             {(providerPanel || 'local') === 'local' && (
               <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-xs text-zinc-700">
-                  Stato GPU attuale: <strong className="text-zinc-900">{status?.active_model || 'Nessun modello carico'}</strong>
+                  {L('Stato GPU attuale:', 'Current GPU status:')} <strong className="text-zinc-900">{status?.active_model && !status.active_model.startsWith('Nessuno') ? status.active_model : L('Nessuno carico (GPU a riposo)', 'None loaded (GPU idle)')}</strong>
                 </div>
                 <button
                   type="button"
                   onClick={() => onActivateProvider('local', { unload_gpu: false })}
                   className="px-3 py-1.5 rounded-lg ol-btn-primary text-xs font-semibold cursor-pointer"
                 >
-                  Usa Locale GPU (su richiesta)
+                  {L('Usa Locale GPU (su richiesta)', 'Use Local GPU (on demand)')}
                 </button>
               </div>
             )}

@@ -21,8 +21,8 @@ function makeSseResponse(chunks: string[]): Response {
 test('OL-18: flusso SSE normale gestisce chunk spezzati, reasoning e telemetria done', async () => {
   const resp = makeSseResponse([
     'data: {"type":"status","message":"Connessione..."}\n\ndata: {"type":"reasoning","del',
-    'ta":"Ragiono... "}\n\ndata: {"type":"content","delta":"Ciao "}\n\ndata: {"type":"content","delta":"Matteo!"}\n\n',
-    'data: {"type":"done","content":"Ciao Matteo!","reasoning":"Ragiono...","telemetry":{"duration_s":0.8,"ttft_s":0.12,"completion_tokens":12,"tokens_per_sec":42.5},"model":"qwen4"}\n\ndata: [DONE]\n\n',
+    'ta":"Reasoning... "}\n\ndata: {"type":"content","delta":"Hello "}\n\ndata: {"type":"content","delta":"Alex!"}\n\n',
+    'data: {"type":"done","content":"Hello Alex!","reasoning":"Reasoning...","telemetry":{"duration_s":0.8,"ttft_s":0.12,"completion_tokens":12,"tokens_per_sec":42.5},"model":"qwen4"}\n\ndata: [DONE]\n\n',
   ]);
 
   let st = createInitialStreamState(1000);
@@ -38,8 +38,8 @@ test('OL-18: flusso SSE normale gestisce chunk spezzati, reasoning e telemetria 
     allowReasoning: true,
     nowMs: 1800,
   });
-  assert.equal(message.content, 'Ciao Matteo!');
-  assert.equal(message.reasoning_content, 'Ragiono...');
+  assert.equal(message.content, 'Hello Alex!');
+  assert.equal(message.reasoning_content, 'Reasoning...');
   assert.equal(message.telemetry?.ttft_s, 0.12);
   assert.equal(message.telemetry?.tokens_per_sec, 42.5);
   assert.equal(message.model, 'qwen4');

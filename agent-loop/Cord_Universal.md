@@ -25,7 +25,7 @@ Current step:
 Specific question:
 Tried / relevant evidence:
 Blocked: yes or no
-'@ | Set-Content -Encoding UTF8 'C:\Users\Matteo\Documents\Unsloth Studio\Projects\Revers Engineer app\omnilocal.ai\agent-loop\inbox\H1.tmp'
+'@ | Set-Content -Encoding UTF8 '<OMNILOCAL_ROOT>\agent-loop\inbox\H1.tmp'
 Move-Item -Force '...\H1.tmp' '...\H1.md'
 ```
 Supervisor (Antigravity, Codex CLI, Claude Code, or automated OpenRouter API) writes the reply atomically into `R1.md`:

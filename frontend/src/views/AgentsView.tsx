@@ -32,6 +32,7 @@ import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
 import { registerPreviewAudio, stopPreviewAudio, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { HelpPopover } from '../components/HelpPopover';
+import { useI18n } from '../lib/i18n';
 import type { CustomAgent, PersonaSpec, VoiceStyleConfig } from '../types';
 
 const DEFAULT_VOICE_STYLE: VoiceStyleConfig = {
@@ -176,6 +177,7 @@ export function AgentsView({
   editorRequestId?: string | null;
   onEditorRequestHandled?: () => void;
 }) {
+  const { L, lang } = useI18n();
   const {
     agents,
     runs,
@@ -793,10 +795,10 @@ export function AgentsView({
           <div>
             <h1 className="text-xl font-semibold text-zinc-900 flex items-center gap-2">
               <Bot className="h-5 w-5 text-emerald-600" />
-              Agenti
+              {L('Agenti', 'Agents')}
             </h1>
             <p className="text-sm text-zinc-500 mt-1">
-              Assistenti personali per dominio, profili con prompt e memorie dedicate, e task schedulati.
+              {L('Assistenti personali per dominio, profili con prompt e memorie dedicate, e task schedulati.', 'Domain-isolated personal assistants with dedicated prompts, memories, voices, and scheduled tasks.')}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -807,7 +809,7 @@ export function AgentsView({
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-zinc-200 bg-white text-zinc-700 text-sm font-medium hover:bg-zinc-50 transition-colors cursor-pointer shrink-0"
               >
                 <Plug className="h-4 w-4 text-emerald-600" />
-                Connessioni &amp; MCP
+                {L('Connessioni & MCP', 'Connections & MCP')}
               </button>
             )}
             <button
@@ -816,14 +818,14 @@ export function AgentsView({
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-zinc-200 bg-white text-zinc-700 text-sm font-medium hover:bg-zinc-50 transition-colors cursor-pointer shrink-0"
             >
               <Volume2 className="h-4 w-4 text-purple-600" />
-              Gestisci voci
+              {L('Gestisci voci', 'Manage Voices')}
             </button>
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors cursor-pointer shrink-0"
             >
               <Plus className="h-4 w-4" />
-              Nuovo agente
+              {L('Nuovo agente', 'New Agent')}
             </button>
           </div>
         </div>
@@ -835,10 +837,11 @@ export function AgentsView({
               <div>
                 <h2 className="text-sm font-semibold text-zinc-800 flex items-center gap-1.5">
                   <Sparkles className="h-4 w-4 text-purple-600" />
-                  Agenti Personali (Domini)
+                  {L('Agenti Personali (Domini)', 'Personal Domain Agents')}
                 </h2>
                 <p className="text-[11px] text-zinc-500">
-                  Puoi modificare cosa fa ciascun agente, migliorare il prompt e gestirne le memorie. In chat puoi taggarli con <code className="font-mono bg-zinc-100 px-1 rounded">@salute</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@coach</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@casa</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@mail</code> o chiedere liberamente.
+                  {L('Puoi modificare cosa fa ciascun agente, migliorare il prompt e gestirne le memorie. In chat puoi taggarli con', 'Customize each agent’s role, prompt, voice, runtime (Local / API / CLI) and memories. Tag them in chat with')}{' '}
+                  <code className="font-mono bg-zinc-100 px-1 rounded">@salute</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@coach</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@casa</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@mail</code> {L('o chiedere liberamente.', 'or ask naturally.')}
                 </p>
               </div>
               <button
@@ -846,44 +849,53 @@ export function AgentsView({
                 onClick={() => setShowAllPersonas(v => !v)}
                 className="text-xs px-3 py-1 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 shrink-0 cursor-pointer"
               >
-                {showAllPersonas ? 'Solo principali' : 'Mostra tutti'}
+                {showAllPersonas ? L('Solo principali', 'Primary only') : L('Mostra tutti', 'Show all')}
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {domainPersonas.map(p => {
                 const theme = getPersonaColorTheme(p.color);
+                const enPersona: Record<string, { label: string; desc: string }> = {
+                  salute: { label: '🩺 Health', desc: 'Lab results, medical reports, Health Connect / fitness metrics and symptoms (100% local)' },
+                  coach: { label: '🏋️ Personal Trainer', desc: 'Workouts, training loads, fitness metrics, recovery and physical goals' },
+                  casa: { label: '🏠 Home', desc: 'Smart home automation, devices, rooms and home routines' },
+                  mail: { label: '✉️ Mail & Calendar', desc: 'Gmail/IMAP, Google Calendar, deadlines and email drafts (with send approval)' },
+                  programmatore: { label: '💻 Coder', desc: 'Software engineering, debugging, refactoring and automated tests' },
+                  ricercatore: { label: '🔬 Researcher', desc: 'Deep synthesis, fact-checking and structured reports' },
+                };
+                const locP = lang === 'en' && !p.customized ? enPersona[p.id] : undefined;
                 return (
                   <div
                     key={p.id}
                     onClick={() => onOpenPersonaInChat?.(p.id)}
-                    title="Apri la chat con questo agente"
+                    title={L('Apri la chat con questo agente', 'Open chat with this agent')}
                     className={`rounded-3xl border bg-white p-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] transition-all hover:border-zinc-300 flex flex-col justify-between gap-3 cursor-pointer ${theme.cardAccent}`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${theme.badge}`}>
                           {p.avatar_url ? (
-                            <img src={p.avatar_url} alt={p.label} className="h-5 w-5 rounded-full object-cover shrink-0" />
+                            <img src={p.avatar_url} alt={locP?.label || p.label} className="h-5 w-5 rounded-full object-cover shrink-0" />
                           ) : (
                             <span className={`h-2 w-2 rounded-full ${theme.swatch}`} />
                           )}
-                          {p.label}
+                          {locP?.label || p.label}
                         </span>
                         <div className="flex items-center gap-1">
                           {p.local_only && (
                             <span
                               className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium"
-                              title="100% Locale — bloccato su cloud esterni"
+                              title={L('100% Locale — bloccato su cloud esterni', '100% Local — external cloud calls blocked')}
                             >
                               <Lock className="h-2.5 w-2.5" />
-                              Locale
+                              {L('Locale', 'Local')}
                             </span>
                           )}
                           {p.auto_approve_tools && (
                             <span
                               className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium"
-                              title="Auto-approva i tool — niente conferme in chat"
+                              title={L('Auto-approva i tool — niente conferme in chat', 'Auto-approve tools without chat confirmation')}
                             >
                               <ShieldCheck className="h-2.5 w-2.5" />
                               Auto
@@ -892,29 +904,29 @@ export function AgentsView({
                           {p.runtime?.execution_mode && p.runtime.execution_mode !== 'auto' && (
                             <span
                               className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-semibold"
-                              title={`Motore dedicato: ${p.runtime.execution_mode}`}
+                              title={`${L('Motore dedicato:', 'Dedicated runtime:')} ${p.runtime.execution_mode}`}
                             >
                               {p.runtime.execution_mode === 'cli'
                                 ? `CLI · ${p.runtime.cli_preset || 'custom'}`
                                 : p.runtime.execution_mode === 'api'
                                   ? 'API'
-                                  : 'Locale GPU'}
+                                  : L('Locale GPU', 'Local GPU')}
                             </span>
                           )}
                           {p.customized && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
-                              Modificato
+                              {L('Modificato', 'Customized')}
                             </span>
                           )}
                         </div>
                       </div>
                       <p className="text-xs text-zinc-700 mt-2">
-                        {p.description || 'Assistente specializzato di dominio'}
+                        {locP?.desc || p.description || L('Assistente specializzato di dominio', 'Specialized domain assistant')}
                       </p>
                       <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-zinc-400 font-mono flex-wrap">
                         <span>@{p.id}</span>
                         <span>•</span>
-                        <span>dominio: {p.domain}</span>
+                        <span>{L('dominio:', 'domain:')} {p.domain}</span>
                         {p.voice && (
                           <>
                             <span>•</span>
@@ -935,7 +947,7 @@ export function AgentsView({
                           className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
                         >
                           <MessageCircle className="h-3.5 w-3.5" />
-                          Apri in Chat
+                          {L('Apri in Chat', 'Open in Chat')}
                         </button>
                       )}
                       <button
@@ -955,12 +967,12 @@ export function AgentsView({
           </div>
         )}
 
-        <h2 className="text-sm font-semibold text-zinc-800 mb-3">Agenti Schedulati &amp; Custom</h2>
+        <h2 className="text-sm font-semibold text-zinc-800 mb-3">{L('Agenti Schedulati & Custom', 'Scheduled & Custom Agents')}</h2>
 
         {error && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between">
             <span>{error}</span>
-            <button onClick={() => setError('')} className="cursor-pointer" aria-label="Chiudi errore">
+            <button onClick={() => setError('')} className="cursor-pointer" aria-label={L('Chiudi errore', 'Dismiss error')}>
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -968,13 +980,13 @@ export function AgentsView({
 
         {/* Lista agenti */}
         {loading && agents.length === 0 ? (
-          <div className="text-sm text-zinc-500 py-8 text-center">Carico agenti…</div>
+          <div className="text-sm text-zinc-500 py-8 text-center">{L('Carico agenti…', 'Loading agents…')}</div>
         ) : agents.length === 0 ? (
           <div className="text-center py-12 px-6 rounded-2xl border border-dashed border-zinc-300">
             <Bot className="h-8 w-8 mx-auto text-zinc-400 mb-3" />
-            <p className="text-sm text-zinc-600 font-medium">Nessun agente creato</p>
+            <p className="text-sm text-zinc-600 font-medium">{L('Nessun agente creato', 'No custom agents yet')}</p>
             <p className="text-xs text-zinc-500 mt-1">
-              Crea il tuo primo agente: dargli un nome, uno scopo e dei task da eseguire a mano o a orario fisso.
+              {L('Crea il tuo primo agente: dargli un nome, uno scopo e dei task da eseguire a mano o a orario fisso.', 'Create your first agent: give it a name, goal, and tasks to run manually or on a schedule.')}
             </p>
           </div>
         ) : (

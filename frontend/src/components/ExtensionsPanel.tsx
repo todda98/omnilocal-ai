@@ -15,6 +15,7 @@ import {
   Webhook,
 } from 'lucide-react';
 import { HelpPopover } from './HelpPopover';
+import { useI18n } from '../lib/i18n';
 
 interface Props {
   getApi: (path: string) => string;
@@ -23,6 +24,7 @@ interface Props {
 type ExtTab = 'plugins' | 'skills' | 'rules' | 'hooks';
 
 export function ExtensionsPanel({ getApi }: Props) {
+  const { L } = useI18n();
   const [tab, setTab] = useState<ExtTab>('plugins');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -301,11 +303,16 @@ export function ExtensionsPanel({ getApi }: Props) {
           <div>
             <h4 className="text-sm font-semibold text-zinc-900 flex items-center gap-2 flex-wrap">
               <Puzzle className="h-4 w-4 text-[var(--ol-accent)]" />
-              Ecosistema Plugin, Skills (SKILL.md), Regole e Hooks
+              {L('Ecosistema Plugin, Skills (SKILL.md), Regole e Hooks', 'Plugins, Skills (SKILL.md), Rules & Hooks Ecosystem')}
               <HelpPopover
-                title="Plugin, Skills, Regole e Hooks"
-                summary="Estendi OmniLocal con pacchetti modulari attivabili in 1 click, senza appesantire il contesto dei modelli locali."
-                steps={[
+                title={L('Plugin, Skills, Regole e Hooks', 'Plugins, Skills, Rules & Hooks')}
+                summary={L('Estendi OmniLocal con pacchetti modulari attivabili in 1 click, senza appesantire il contesto dei modelli locali.', 'Extend OmniLocal with 1-click modular bundles without bloating local model context windows.')}
+                steps={L('it', 'en') === 'en' ? [
+                  'Plugins: toggleable bundles grouping skills, rules, hooks, and optional MCP servers.',
+                  'Skills (SKILL.md): only name + short description (~40 tokens) enter the prompt; full instructions load on demand via read_skill.',
+                  'Rules (AGENTS.md): hierarchical workspace and safety guidelines applied automatically.',
+                  'Hooks: pre/post-tool guardrails (e.g., blocking destructive shell commands).',
+                ] : [
                   'Plugin: un pacchetto unico che raggruppa skill, regole, hooks e server MCP. Attivalo o disattivalo quando vuoi.',
                   'Skills (SKILL.md): nel prompt entra solo nome + descrizione (~40 token); il modello legge la guida completa solo quando serve.',
                   'Regole (AGENTS.md): linee guida di stile e sicurezza applicate automaticamente al workspace.',
@@ -314,7 +321,7 @@ export function ExtensionsPanel({ getApi }: Props) {
               />
             </h4>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Caricamento progressivo delle skill (zero spreco di contesto), regole gerarchiche AGENTS.md e guardrails pre/post tool.
+              {L('Caricamento progressivo delle skill (zero spreco di contesto), regole gerarchiche AGENTS.md e guardrails pre/post tool.', 'Progressive skill loading (zero context bloat), hierarchical AGENTS.md rules, and pre/post-tool guardrails.')}
             </p>
           </div>
           <button
@@ -323,16 +330,16 @@ export function ExtensionsPanel({ getApi }: Props) {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-xs font-medium text-zinc-700 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Aggiorna
+            {L('Aggiorna', 'Refresh')}
           </button>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              { id: 'plugins', label: `Plugin (${data.plugins.length})`, Icon: Puzzle },
+              { id: 'plugins', label: `${L('Plugin', 'Plugins')} (${data.plugins.length})`, Icon: Puzzle },
               { id: 'skills', label: `Skills (${data.skills.length})`, Icon: Sparkles },
-              { id: 'rules', label: `Regole (${data.rules.length})`, Icon: BookOpen },
+              { id: 'rules', label: `${L('Regole', 'Rules')} (${data.rules.length})`, Icon: BookOpen },
               { id: 'hooks', label: `Hooks (${data.hooks.length})`, Icon: Webhook },
             ] as const
           ).map(({ id, label, Icon }) => (
@@ -370,28 +377,36 @@ export function ExtensionsPanel({ getApi }: Props) {
             {data.plugins.length > 0 && (
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                  Plugin installati
+                  {L('Plugin installati', 'Installed Plugins')}
                 </div>
                 <div className="grid grid-cols-1 gap-2.5">
-                  {data.plugins.map(p => (
+                  {data.plugins.map(p => {
+                    const enP: Record<string, { name: string; cat: string; desc: string }> = {
+                      'safe-shell-guard': { name: 'Safe Shell Guard', cat: 'Security', desc: 'Blocks destructive shell commands via pre-tool hook and adds a safety checklist.' },
+                      'personal-productivity': { name: 'Productivity & Briefing', cat: 'Productivity', desc: 'Adds morning briefing, meeting notes, and structured action-plan skills.' },
+                      'dev-code-reviewer': { name: 'Dev Code Reviewer', cat: 'Development', desc: 'Code review skill, workspace clean-code rules, and file edit audit hooks.' },
+                      'smart-home-kit': { name: 'Smart Home & Routine Kit', cat: 'Smart Home', desc: 'Home automation planner skill with Home Assistant MCP preset.' },
+                    };
+                    const locP = L('it', 'en') === 'en' ? enP[p.dir] : undefined;
+                    return (
                     <div
                       key={p.dir}
                       className="rounded-2xl border border-[#ECE9E2] bg-[#FBFAF7] p-3.5 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-semibold text-zinc-900">{p.name}</span>
+                          <span className="text-sm font-semibold text-zinc-900">{locP?.name || p.name}</span>
                           <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2] text-zinc-600">
                             v{p.version}
                           </span>
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2] text-zinc-600">
-                            {p.category}
+                            {locP?.cat || p.category}
                           </span>
                         </div>
-                        <p className="text-xs text-zinc-600 mt-1">{p.description || p.dir}</p>
+                        <p className="text-xs text-zinc-600 mt-1">{locP?.desc || p.description || p.dir}</p>
                         <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] text-zinc-600">
-                          {p.skills?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2]">{p.skills.length} skill</span>}
-                          {p.rules?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2]">{p.rules.length} regole</span>}
+                          {p.skills?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2]">{p.skills.length} {L('skill', 'skills')}</span>}
+                          {p.rules?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2]">{p.rules.length} {L('regole', 'rules')}</span>}
                           {p.hooks_count > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2]">{p.hooks_count} hooks</span>}
                           {p.mcp_servers?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-white border border-[#ECE9E2]">{p.mcp_servers.length} MCP</span>}
                         </div>
@@ -407,46 +422,54 @@ export function ExtensionsPanel({ getApi }: Props) {
                               : 'bg-white border border-[#ECE9E2] text-zinc-600 hover:bg-[#F3F1EA]'
                           }`}
                         >
-                          {p.enabled ? 'Attivo' : 'Disattivato'}
+                          {p.enabled ? L('Attivo', 'Enabled') : L('Disattivato', 'Disabled')}
                         </button>
                         <button
                           type="button"
                           disabled={busyId === `del:${p.dir}`}
                           onClick={() => void handleDeletePlugin(p.dir)}
                           className="p-2 rounded-full text-zinc-500 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                          title="Rimuovi plugin"
+                          title={L('Rimuovi plugin', 'Remove plugin')}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
-                  ))}
+                  ); })}
                 </div>
               </div>
             )}
 
             <div className="space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                Catalogo Plugin Starter (installazione locale 1-click)
+                {L('Catalogo Plugin Starter (installazione locale 1-click)', 'Starter Plugin Catalog (1-click local install)')}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {data.starters.map(s => (
+                {data.starters.map(s => {
+                  const enMeta: Record<string, { name: string; cat: string; desc: string }> = {
+                    'safe-shell-guard': { name: 'Safe Shell Guard', cat: 'Security', desc: 'Automatically blocks destructive shell commands (rm -rf /, format, system wipes) via pre-tool hook and adds a safety checklist.' },
+                    'personal-productivity': { name: 'Productivity & Briefing', cat: 'Productivity', desc: 'Adds morning briefing, meeting notes, and structured action-plan skills.' },
+                    'dev-code-reviewer': { name: 'Dev Code Reviewer', cat: 'Development', desc: 'Rigorous code review skill, workspace clean-code rules, and file edit audit hooks.' },
+                    'smart-home-kit': { name: 'Smart Home & Routine Kit', cat: 'Smart Home', desc: 'Home automation planning skill with ready-to-connect Home Assistant MCP preset.' },
+                  };
+                  const loc = L('it', 'en') === 'en' ? enMeta[s.dir] : undefined;
+                  return (
                   <div
                     key={s.dir}
                     className="rounded-2xl border border-[#ECE9E2] bg-white p-3.5 flex flex-col justify-between gap-2.5"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-zinc-900">{s.name}</span>
+                        <span className="text-xs font-semibold text-zinc-900">{loc?.name || s.name}</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-600">
-                          {s.category}
+                          {loc?.cat || s.category}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-600 mt-1 leading-relaxed">{s.description}</p>
+                      <p className="text-[11px] text-zinc-600 mt-1 leading-relaxed">{loc?.desc || s.description}</p>
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F3F1EA]">
                       <span className="text-[10px] text-zinc-500">
-                        {s.skills_count} skill · {s.rules_count} regole · {s.hooks_count} hooks{s.has_mcp ? ' · MCP' : ''}
+                        {s.skills_count} {L('skill', 'skills')} · {s.rules_count} {L('regole', 'rules')} · {s.hooks_count} hooks{s.has_mcp ? ' · MCP' : ''}
                       </span>
                       <button
                         type="button"
@@ -465,11 +488,11 @@ export function ExtensionsPanel({ getApi }: Props) {
                         ) : (
                           <Download className="h-3 w-3" />
                         )}
-                        {s.installed ? 'Reinstalla' : 'Installa'}
+                        {s.installed ? L('Reinstalla', 'Reinstall') : L('Installa', 'Install')}
                       </button>
                     </div>
                   </div>
-                ))}
+                ); })}
               </div>
             </div>
 
@@ -487,7 +510,7 @@ export function ExtensionsPanel({ getApi }: Props) {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-zinc-600">
-                Nel prompt entra solo nome + descrizione; il modello usa <code className="font-mono">read_skill</code> on-demand.
+                {L('Nel prompt entra solo nome + descrizione; il modello usa', 'Only name + short description enter the prompt; the model calls')} <code className="font-mono">read_skill</code> {L('on-demand.', 'on demand.')}
               </p>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -496,7 +519,7 @@ export function ExtensionsPanel({ getApi }: Props) {
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-zinc-800 text-xs font-semibold cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Importa (Cartella / GitHub)
+                  {L('Importa (Cartella / GitHub)', 'Import (Folder / GitHub)')}
                 </button>
                 <button
                   type="button"
@@ -504,7 +527,7 @@ export function ExtensionsPanel({ getApi }: Props) {
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full ol-btn-primary text-xs font-semibold cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Nuova Skill
+                  {L('Nuova Skill', 'New Skill')}
                 </button>
               </div>
             </div>

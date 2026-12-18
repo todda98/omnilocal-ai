@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HelpCircle, X } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 interface HelpPopoverProps {
   title: string;
@@ -16,7 +17,9 @@ interface HelpPopoverProps {
  * su qualsiasi funzione avanzata (Agente CLI, MCP, Plugin/Skills, Memoria v2,
  * Server Locale API, Supervisione /loop, Salute & Fitness).
  */
-export function HelpPopover({ title, summary, steps = [], example, note, label = 'Come funziona' }: HelpPopoverProps) {
+export function HelpPopover({ title, summary, steps = [], example, note, label }: HelpPopoverProps) {
+  const { L } = useI18n();
+  const btnLabel = label ?? L('Come funziona', 'How it works');
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -40,7 +43,7 @@ export function HelpPopover({ title, summary, steps = [], example, note, label =
         title={`Guida: ${title}`}
       >
         <HelpCircle className="h-3 w-3 text-[var(--ol-accent)] shrink-0" />
-        <span>{label}</span>
+        <span>{btnLabel}</span>
       </button>
 
       {open &&
@@ -69,7 +72,7 @@ export function HelpPopover({ title, summary, steps = [], example, note, label =
 
               {steps.length > 0 && (
                 <div className="rounded-2xl bg-[#FBFAF7] border border-[#ECE9E2] p-3.5 space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Come impostarlo</div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{L('Come impostarlo', 'How to set it up')}</div>
                   <ol className="space-y-1.5 list-decimal list-inside text-xs text-zinc-700 leading-relaxed">
                     {steps.map((s, idx) => (
                       <li key={idx}>{s}</li>

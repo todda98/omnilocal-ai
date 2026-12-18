@@ -94,3 +94,8 @@ Example: `feat: add model download progress bar`
 **Never commit `backend/config.json`, API tokens, or any other secrets.**
 `config.json` may contain your local API token and machine-specific paths.
 If you suspect a token was committed, revoke it immediately.
+
+## Licensing & Contributor Agreement
+
+OmniLocal AI is dual-licensed under **GNU AGPL-3.0** and an optional **Commercial License** (see [LICENSE](LICENSE)).
+By submitting a Pull Request or patch to this repository, you agree that your contribution may be distributed under both the GNU AGPL-3.0 license and the project's commercial dual-licensing terms.

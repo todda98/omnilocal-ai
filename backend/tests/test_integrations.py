@@ -58,7 +58,7 @@ def test_email_account_crud_and_imap_smtp_mock(client, auth, monkeypatch):
         raw_msg["To"] = "tester@example.com"
         raw_msg["Subject"] = "Referto analisi del sangue"
         raw_msg["Date"] = "Mon, 15 Dec 2026 09:00:00 +0100"
-        raw_msg.set_content("Ciao Matteo, ecco i valori della ferritina: 85 ng/mL.")
+        raw_msg.set_content("Hello Alex, here are the ferritin lab results: 85 ng/mL.")
         raw_bytes = raw_msg.as_bytes()
 
         class FakeImap:
@@ -108,7 +108,7 @@ def test_email_account_crud_and_imap_smtp_mock(client, auth, monkeypatch):
 
         full_mail = email_connector.read_email_message("42", owner_id=owner)
         assert full_mail["ok"] is True
-        assert "ferritina: 85" in full_mail["body"]
+        assert "ferritin lab results: 85" in full_mail["body"]
 
         # Invio sempre soggetto ad approvazione umana
         assert pc_agent._requires_human_approval("email_send_message", {"to": "a@b.it"}) is True
@@ -255,8 +255,8 @@ def test_real_stdio_mcp_server_discovery_and_execution(client, auth, tmp_path):
         write_name = next(t["function"]["name"] for t in home_tools if t["function"]["name"].endswith("__write_note"))
 
         # Esecuzione reale stdio del tool read-only
-        res_ping = asyncio.run(pc_agent.execute_tool(ping_name, {"name": "Matteo"}, owner_id=owner, domain="home"))
-        assert "pong:Matteo" in res_ping
+        res_ping = asyncio.run(pc_agent.execute_tool(ping_name, {"name": "Alex"}, owner_id=owner, domain="home"))
+        assert "pong:Alex" in res_ping
 
         # In modalita read_only=True il tool mutativo deve essere bloccato
         res_write_blocked = asyncio.run(pc_agent.execute_tool(write_name, {"text": "x"}, owner_id=owner, domain="home"))
@@ -307,7 +307,7 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
         json={
             "owner_id": owner,
             "raw_json": installed_json,
-            "redirect_uri": "https://desktop-en8ab2s.tailf337ec.ts.net:8443/api/integrations/google/callback",
+            "redirect_uri": "https://demo-node.example.ts.net:8443/api/integrations/google/callback",
         },
     )
     assert r_inst.status_code == 200
@@ -334,7 +334,7 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
                 "expires_in": 3600,
                 "scope": "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
             },
-            "userinfo": {"email": "Matteo.Test@gmail.com", "name": "Matteo Test", "picture": ""},
+            "userinfo": {"email": "alex.test@example.com", "name": "Alex Test", "picture": ""},
         },
     )
 
@@ -344,7 +344,7 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
         r_cb = client.get(f"/api/integrations/google/callback?code=auth-code-1&state={state}")
         assert r_cb.status_code == 200
         assert "omnilocal-google-linked" in r_cb.text
-        assert "matteo.test@gmail.com" in r_cb.text
+        assert "alex.test@example.com" in r_cb.text
 
         # Il riuso dello stesso state viene rifiutato
         r_cb_reuse = client.get(f"/api/integrations/google/callback?code=auth-code-1&state={state}")
@@ -355,7 +355,7 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
         acc_id = accs[0]["id"]
 
         # Mock HTTP verso Gmail + Calendar REST APIs
-        body_b64 = base64.urlsafe_b64encode(b"Ciao Matteo, appuntamento alle 16:00.").decode("ascii")
+        body_b64 = base64.urlsafe_b64encode(b"Hello Alex, meeting at 16:00.").decode("ascii")
 
         class FakeResp:
             def __init__(self, status_code, data):
@@ -384,7 +384,7 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
                         return FakeResp(200, {
                             "id": "gm_101",
                             "labelIds": ["UNREAD"],
-                            "snippet": "Ciao Matteo...",
+                            "snippet": "Hello Alex...",
                             "payload": {"headers": [
                                 {"name": "Subject", "value": "Conferma visita"},
                                 {"name": "From", "value": "studio@med.it"},
@@ -422,7 +422,7 @@ def test_google_oauth_flow_gmail_and_calendar(client, auth, monkeypatch):
 
         read_g = email_connector.read_email_message(f"gmail:{acc_id}:gm_101", owner_id=owner)
         assert read_g["ok"] is True
-        assert "appuntamento alle 16:00" in read_g["body"]
+        assert "meeting at 16:00" in read_g["body"]
 
         cal_ev = google_connector.list_calendar_events(owner_id=owner, days_ahead=7)
         assert cal_ev["ok"] is True

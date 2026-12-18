@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppWindow, Brain, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
 import { resolveProgramNavigation } from '../lib/navigation';
+import { useI18n } from '../lib/i18n';
 import type { AppTab } from '../types';
 
 interface Props {
@@ -15,6 +16,7 @@ const BTN_DARK = `${BTN} bg-zinc-900 text-white hover:bg-zinc-700 disabled:opaci
 const BTN_SOFT = `${BTN} bg-[#F3F1EA] text-zinc-700 hover:bg-[#E7E3DA] disabled:opacity-50`;
 
 export function ProgramsView({ getApi, onOpenTab }: Props) {
+  const { L, lang } = useI18n();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -180,12 +182,12 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
       <div className="max-w-6xl mx-auto space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">Programmi</h2>
-            <p className="text-sm text-zinc-500">App interne, comandi locali e connettori MCP. Nulla parte senza approvazione e allowlist.</p>
+            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">{L('Programmi', 'Programs')}</h2>
+            <p className="text-sm text-zinc-500">{L('App interne, comandi locali e connettori MCP. Nulla parte senza approvazione e allowlist.', 'Internal web apps, local CLI commands, and MCP connectors. Nothing runs without approval and allowlist.')}</p>
           </div>
           <div className="flex gap-2">
-            <button type="button" className={BTN_SOFT} onClick={() => void load()} disabled={loading}><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Aggiorna</button>
-            <button type="button" className={BTN_DARK} onClick={() => setShowForm(v => !v)}><Plus className="h-3.5 w-3.5" /> Nuovo programma</button>
+            <button type="button" className={BTN_SOFT} onClick={() => void load()} disabled={loading}><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> {L('Aggiorna', 'Refresh')}</button>
+            <button type="button" className={BTN_DARK} onClick={() => setShowForm(v => !v)}><Plus className="h-3.5 w-3.5" /> {L('Nuovo programma', 'New Program')}</button>
           </div>
         </div>
 
@@ -198,50 +200,50 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
 
         {showForm && (
           <div className={`${CARD} p-4 space-y-3`}>
-            <div className="font-semibold text-zinc-900">Nuovo programma</div>
+            <div className="font-semibold text-zinc-900">{L('Nuovo programma', 'New Program')}</div>
             <div className="grid md:grid-cols-3 gap-2">
-              <input className={INPUT} placeholder="Nome (es. Bloc Note)" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-              <input className={`${INPUT} md:col-span-2`} placeholder="Descrizione (opzionale)" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+              <input className={INPUT} placeholder={L('Nome (es. Bloc Note)', 'Name (e.g. Scratchpad)')} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+              <input className={`${INPUT} md:col-span-2`} placeholder={L('Descrizione (opzionale)', 'Description (optional)')} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
               <select className={INPUT} value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })}>
-                <option value="webapp">App Web Interna (App Factory)</option>
-                <option value="cli">Comando CLI</option>
-                <option value="mcp">Connettore MCP</option>
+                <option value="webapp">{L('App Web Interna (App Factory)', 'Internal Web App (App Factory)')}</option>
+                <option value="cli">{L('Comando CLI', 'CLI Command')}</option>
+                <option value="mcp">{L('Connettore MCP', 'MCP Connector')}</option>
               </select>
               {form.kind === 'webapp' ? (
                 <select className={`${INPUT} md:col-span-2`} value={form.template} onChange={e => setForm({ ...form, template: e.target.value })}>
-                  <option value="static">Template Note & Appunti (salvataggio locale in SQLite)</option>
-                  <option value="checklist">Template Checklist / Lista attività</option>
+                  <option value="static">{L('Template Note & Appunti (salvataggio locale in SQLite)', 'Notes & Scratchpad Template (local SQLite sync)')}</option>
+                  <option value="checklist">{L('Template Checklist / Lista attività', 'Checklist / Task List Template')}</option>
                 </select>
               ) : form.kind === 'cli' ? (
                 <>
-                  <input className={`${INPUT} md:col-span-2`} placeholder='Comando eseguibile (es. "python" o "C:\\...\\script.exe")' value={form.command} onChange={e => setForm({ ...form, command: e.target.value })} />
-                  <input className={INPUT} placeholder="Argomenti separati da spazio" value={form.args} onChange={e => setForm({ ...form, args: e.target.value })} />
-                  <input className={`${INPUT} md:col-span-2`} placeholder="Allowlist (separata da virgole)" value={form.allowlist} onChange={e => setForm({ ...form, allowlist: e.target.value })} />
-                  <input className={INPUT} placeholder="Timeout secondi" inputMode="numeric" value={form.timeout_sec} onChange={e => setForm({ ...form, timeout_sec: e.target.value })} />
+                  <input className={`${INPUT} md:col-span-2`} placeholder={L('Comando eseguibile (es. "python" o "C:\\...\\script.exe")', 'Executable command (e.g. "python" or "/usr/bin/...")')} value={form.command} onChange={e => setForm({ ...form, command: e.target.value })} />
+                  <input className={INPUT} placeholder={L('Argomenti separati da spazio', 'Space-separated arguments')} value={form.args} onChange={e => setForm({ ...form, args: e.target.value })} />
+                  <input className={`${INPUT} md:col-span-2`} placeholder={L('Allowlist (separata da virgole)', 'Allowlist (comma-separated)')} value={form.allowlist} onChange={e => setForm({ ...form, allowlist: e.target.value })} />
+                  <input className={INPUT} placeholder={L('Timeout secondi', 'Timeout (seconds)')} inputMode="numeric" value={form.timeout_sec} onChange={e => setForm({ ...form, timeout_sec: e.target.value })} />
                 </>
               ) : (
                 <select className={`${INPUT} md:col-span-2`} value={form.mcp_server_id} onChange={e => setForm({ ...form, mcp_server_id: e.target.value })}>
-                  <option value="">Scegli server MCP…</option>
+                  <option value="">{L('Scegli server MCP…', 'Choose MCP server…')}</option>
                   {servers.map(s => <option key={s.id} value={s.id}>{s.name} ({s.transport})</option>)}
                 </select>
               )}
             </div>
             {form.kind === 'webapp' ? (
               <div className="text-xs text-zinc-500">
-                Crea una mini-app locale in <code className="font-mono">programs/&lt;slug&gt;/</code> servita subito dentro OmniLocal con stato condiviso con gli agenti AI (puoi anche chiedere in chat di personalizzarla).
+                {L('Crea una mini-app locale in', 'Creates a local micro-app under')} <code className="font-mono">programs/&lt;slug&gt;/</code> {L('servita subito dentro OmniLocal con stato condiviso con gli agenti AI (puoi anche chiedere in chat di personalizzarla).', 'served live inside OmniLocal with shared SQLite state accessible to your AI agents (you can also ask agents in chat to customize it).')}
               </div>
             ) : (
               <>
                 <label className="flex items-center gap-2 text-sm text-zinc-700">
                   <input type="checkbox" checked={form.requires_approval} onChange={e => setForm({ ...form, requires_approval: e.target.checked })} />
-                  Chiedi conferma prima di ogni esecuzione
+                  {L('Chiedi conferma prima di ogni esecuzione', 'Ask for approval before every run')}
                 </label>
-                <div className="text-xs text-zinc-500">Allowlist di default: {(data?.default_allowlist || []).join(', ')}</div>
+                <div className="text-xs text-zinc-500">{L('Allowlist di default:', 'Default allowlist:')} {(data?.default_allowlist || []).join(', ')}</div>
               </>
             )}
             <div className="flex gap-2">
-              <button type="button" className={BTN_DARK} onClick={() => void create()}><Plus className="h-3.5 w-3.5" /> Crea</button>
-              <button type="button" className={BTN_SOFT} onClick={() => setShowForm(false)}>Annulla</button>
+              <button type="button" className={BTN_DARK} onClick={() => void create()}><Plus className="h-3.5 w-3.5" /> {L('Crea', 'Create')}</button>
+              <button type="button" className={BTN_SOFT} onClick={() => setShowForm(false)}>{L('Annulla', 'Cancel')}</button>
             </div>
           </div>
         )}
@@ -278,22 +280,28 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
           <div className={`${CARD} p-8 text-sm text-zinc-500`}>Caricamento programmi…</div>
         ) : (
           <div className="grid md:grid-cols-2 gap-4">
-            {programs.map((p: any) => (
+            {programs.map((p: any) => {
+              const enBuiltins: Record<string, { name: string; desc: string }> = {
+                'builtin-pantry': { name: 'Pantry', desc: 'Home inventory, expiration alerts, low-stock thresholds, and shared shopping list with your agents.' },
+                'builtin-expense-tracker': { name: 'Expenses — Expense Tracker', desc: 'Full local Expense Tracker app: CSV/Excel import, dashboard, transactions, budgets, net worth, and investments.' },
+              };
+              const locProg = lang === 'en' ? enBuiltins[p.id] : undefined;
+              return (
               <div key={p.id} className={`${CARD} p-4 flex flex-col gap-3`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="font-semibold text-zinc-900 flex items-center gap-2">
                       {p.kind === 'cli' ? <Terminal className="h-4 w-4 text-zinc-500" /> : p.kind === 'mcp' ? <ShieldCheck className="h-4 w-4 text-zinc-500" /> : <AppWindow className="h-4 w-4 text-zinc-500" />}
-                      <span className="truncate">{p.name}</span>
-                      {p.builtin && <span className="rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5 text-[10px] font-medium">Interna</span>}
+                      <span className="truncate">{locProg?.name || p.name}</span>
+                      {p.builtin && <span className="rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5 text-[10px] font-medium">{L('Interna', 'Built-in')}</span>}
                     </div>
-                    <div className="text-xs text-zinc-500 mt-1 line-clamp-2">{p.description || 'Nessuna descrizione'}</div>
+                    <div className="text-xs text-zinc-500 mt-1 line-clamp-2">{locProg?.desc || p.description || L('Nessuna descrizione', 'No description')}</div>
                   </div>
-                  <span className="text-[10px] uppercase tracking-wide text-zinc-400 shrink-0">{p.kind === 'webapp' ? 'app web' : p.kind}</span>
+                  <span className="text-[10px] uppercase tracking-wide text-zinc-400 shrink-0">{p.kind === 'webapp' ? L('app web', 'web app') : p.kind}</span>
                 </div>
                 {p.available === false && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    {p.unavailable_reason || 'App non disponibile in questo profilo.'}
+                    {p.unavailable_reason || L('App non disponibile in questo profilo.', 'App unavailable in this profile.')}
                   </div>
                 )}
                 {p.kind === 'cli' && (
@@ -304,21 +312,21 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
                   {p.kind === 'cli' && <span>allowlist: {(p.allowlist || []).join(', ') || '—'}</span>}
                   {p.kind === 'cli' && <span>· timeout {p.timeout_sec}s</span>}
-                  {p.kind !== 'internal' && <span>· {p.requires_approval ? 'con approvazione' : 'senza approvazione'}</span>}
+                  {p.kind !== 'internal' && <span>· {p.requires_approval ? L('con approvazione', 'approval required') : L('senza approvazione', 'no approval needed')}</span>}
                   {p.kind === 'mcp' && <span>· server: {servers.find(s => s.id === p.mcp_server_id)?.name || p.mcp_server_id || '—'}</span>}
                 </div>
                 <div className="flex items-center gap-2 mt-auto">
                   <button type="button" className={BTN_DARK} disabled={busyId === p.id || p.available === false} onClick={() => void run(p)}>
                     {p.kind === 'internal' || p.kind === 'webapp' ? <ExternalLink className="h-3.5 w-3.5" /> : p.kind === 'mcp' ? <RefreshCw className={`h-3.5 w-3.5 ${busyId === p.id ? 'animate-spin' : ''}`} /> : <Play className="h-3.5 w-3.5" />}
-                    {p.kind === 'internal' || p.kind === 'webapp' ? 'Apri' : p.kind === 'mcp' ? 'Scopri strumenti' : 'Esegui'}
+                    {p.kind === 'internal' || p.kind === 'webapp' ? L('Apri', 'Open') : p.kind === 'mcp' ? L('Scopri strumenti', 'Discover tools') : L('Esegui', 'Run')}
                   </button>
                   {!p.builtin && (
-                    <button type="button" className={`${BTN_SOFT} text-red-600`} onClick={() => void remove(p)} title="Elimina"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button type="button" className={`${BTN_SOFT} text-red-600`} onClick={() => void remove(p)} title={L('Elimina', 'Delete')}><Trash2 className="h-3.5 w-3.5" /></button>
                   )}
                   <span className="ml-auto text-[11px] text-zinc-400">{(p.last_run_at || '').slice(0, 16).replace('T', ' ')}</span>
                 </div>
               </div>
-            ))}
+            ); })}
           </div>
         )}
 
@@ -326,60 +334,60 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
           <div className={`${CARD} p-4 md:p-5 space-y-4`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="font-semibold text-zinc-900 flex items-center gap-2"><Brain className="h-4 w-4 text-zinc-500" /> Training personale</h3>
-                <div className="text-xs text-zinc-500 mt-1">Raccolta mensile dei tuoi dati per un piccolo adapter LoRA. La conoscenza resta nelle memorie: l'adapter imita stile e preferenze.</div>
+                <h3 className="font-semibold text-zinc-900 flex items-center gap-2"><Brain className="h-4 w-4 text-zinc-500" /> {L('Training personale', 'Personal LoRA Training')}</h3>
+                <div className="text-xs text-zinc-500 mt-1">{L("Raccolta mensile dei tuoi dati per un piccolo adapter LoRA. La conoscenza resta nelle memorie: l'adapter imita stile e preferenze.", 'Monthly collection of your local interactions for a lightweight personal LoRA adapter. Facts stay in Memory v2; the adapter mirrors your style and preferences.')}</div>
               </div>
               <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${training.active_adapter ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F3F1EA] text-zinc-600'}`}>
-                {training.active_adapter ? `Adapter attivo${training.active_scale && training.active_scale !== 1 ? ` ×${training.active_scale}` : ''}` : 'Modello base'}
+                {training.active_adapter ? `${L('Adapter attivo', 'Active adapter')}${training.active_scale && training.active_scale !== 1 ? ` ×${training.active_scale}` : ''}` : L('Modello base', 'Base model')}
               </span>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
-                <div className="text-[11px] text-zinc-500">Esempi totali</div>
+                <div className="text-[11px] text-zinc-500">{L('Esempi totali', 'Total samples')}</div>
                 <div className="text-lg font-semibold text-zinc-900">{(training.stats?.messages ?? 0) + (training.stats?.memories ?? 0) + (training.stats?.curated ?? 0)}</div>
-                <div className="text-[10px] text-zinc-400">curati {training.stats?.curated ?? 0} · messaggi {training.stats?.messages ?? 0} · memorie {training.stats?.memories ?? 0}</div>
+                <div className="text-[10px] text-zinc-400">{L('curati', 'curated')} {training.stats?.curated ?? 0} · {L('messaggi', 'messages')} {training.stats?.messages ?? 0} · {L('memorie', 'memories')} {training.stats?.memories ?? 0}</div>
               </div>
               <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
-                <div className="text-[11px] text-zinc-500">Nuovi dall'ultimo export</div>
+                <div className="text-[11px] text-zinc-500">{L("Nuovi dall'ultimo export", 'New since last export')}</div>
                 <div className="text-lg font-semibold text-zinc-900">{training.new_data?.total ?? 0}</div>
-                <div className="text-[10px] text-zinc-400">{training.due ? 'pronto per un nuovo dataset' : 'in raccolta'}</div>
+                <div className="text-[10px] text-zinc-400">{training.due ? L('pronto per un nuovo dataset', 'ready for new dataset') : L('in raccolta', 'collecting')}</div>
               </div>
               <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
-                <div className="text-[11px] text-zinc-500">Ultimo dataset</div>
+                <div className="text-[11px] text-zinc-500">{L('Ultimo dataset', 'Latest dataset')}</div>
                 <div className="text-sm font-semibold text-zinc-900 truncate" title={training.latest_dataset?.dataset_path || ''}>
                   {training.latest_dataset?.created_at ? training.latest_dataset.created_at.slice(0, 16).replace('T', ' ') : '—'}
                 </div>
-                <div className="text-[10px] text-zinc-400">{training.latest_dataset?.examples_count ?? 0} esempi</div>
+                <div className="text-[10px] text-zinc-400">{training.latest_dataset?.examples_count ?? 0} {L('esempi', 'samples')}</div>
               </div>
               <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
-                <div className="text-[11px] text-zinc-500">Cadenza</div>
-                <div className="text-lg font-semibold text-zinc-900">{training.settings?.cadence_days ?? 30} giorni</div>
-                <div className="text-[10px] text-zinc-400">soglia {training.settings?.min_new_items ?? 20} nuovi · auto-train {training.settings?.auto_train ? 'on' : 'off'}</div>
+                <div className="text-[11px] text-zinc-500">{L('Cadenza', 'Cadence')}</div>
+                <div className="text-lg font-semibold text-zinc-900">{training.settings?.cadence_days ?? 30} {L('giorni', 'days')}</div>
+                <div className="text-[10px] text-zinc-400">{L('soglia', 'threshold')} {training.settings?.min_new_items ?? 20} {L('nuovi', 'new')} · auto-train {training.settings?.auto_train ? 'on' : 'off'}</div>
               </div>
             </div>
 
             {(training.due_reason || training.latest_dataset?.message) && (
               <div className="text-xs text-zinc-600 space-y-1">
-                {training.due_reason && <div>Stato raccolta: {training.due_reason}</div>}
-                {training.latest_dataset?.message && <div>Ultimo export: {training.latest_dataset.message}</div>}
+                {training.due_reason && <div>{L('Stato raccolta:', 'Collection status:')} {training.due_reason}</div>}
+                {training.latest_dataset?.message && <div>{L('Ultimo export:', 'Last export:')} {training.latest_dataset.message}</div>}
                 {training.latest_dataset?.dataset_path && <div className="font-mono text-[11px] text-zinc-400 truncate">{training.latest_dataset.dataset_path}</div>}
               </div>
             )}
 
             {training.dependencies_missing?.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                Per addestrare in locale mancano: <span className="font-mono">{training.dependencies_missing.join(', ')}</span>.
-                Installa con <span className="font-mono">pip install -r .\tools\personal_training\requirements-train.txt</span> (o imposta OMNILOCAL_TRAINING_PYTHON). Puoi comunque generare ed esportare il dataset.
+              <div className="rounded-xl border border-amber-200 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-800 dark:text-amber-200">
+                {L('Per addestrare in locale mancano:', 'Optional local training packages not installed:')} <span className="font-mono">{training.dependencies_missing.join(', ')}</span>.{' '}
+                {L('Installa con', 'Install with')} <span className="font-mono">pip install -r tools/personal_training/requirements-train.txt</span>. {L('Puoi comunque generare ed esportare il dataset.', 'You can still build and export datasets.')}
               </div>
             )}
 
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className={BTN_SOFT} disabled={!!trainingBusy} onClick={() => void trainingAction('dataset/build', {})}>
-                <Sparkles className="h-3.5 w-3.5" /> {trainingBusy === 'dataset/build' ? 'Genero…' : 'Genera dataset ora'}
+                <Sparkles className="h-3.5 w-3.5" /> {trainingBusy === 'dataset/build' ? L('Genero…', 'Building…') : L('Genera dataset ora', 'Build dataset now')}
               </button>
-              <button type="button" className={BTN_DARK} disabled={!!trainingBusy || !training.can_train} title={!training.can_train ? 'Installa le dipendenze di training' : ''} onClick={() => void trainingAction('train', {})}>
-                <Brain className="h-3.5 w-3.5" /> {trainingBusy === 'train' ? 'Avvio…' : 'Addestra adapter'}
+              <button type="button" className={BTN_DARK} disabled={!!trainingBusy || !training.can_train} title={!training.can_train ? L('Installa le dipendenze di training', 'Install optional training dependencies') : ''} onClick={() => void trainingAction('train', {})}>
+                <Brain className="h-3.5 w-3.5" /> {trainingBusy === 'train' ? L('Avvio…', 'Starting…') : L('Addestra adapter', 'Train LoRA adapter')}
               </button>
               {training.latest_adapter_available && !training.active_adapter && (
                 <button type="button" className={BTN_SOFT} disabled={!!trainingBusy} onClick={() => { if (window.confirm('Attivare l\'ultimo adapter trovato? Verrà caricato al prossimo avvio del modello.')) void trainingAction('activate', { adapter_path: training.latest_adapter_available, scale: 1 }); }}>

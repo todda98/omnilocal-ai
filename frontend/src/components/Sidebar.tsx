@@ -101,7 +101,7 @@ export function Sidebar({
   onNavigationWarning,
   onOpenSearch,
 }: SidebarProps) {
-  const { t, lang, setLang } = useI18n();
+  const { t, lang, setLang, L } = useI18n();
   // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
   const [agentsMenuOpen, setAgentsMenuOpen] = React.useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
@@ -233,7 +233,7 @@ export function Sidebar({
               className="w-full flex items-center gap-2.5 px-3.5 py-2 mb-1.5 rounded-xl text-sm text-zinc-600 hover:text-zinc-900 hover:bg-[#ECE9E2] transition-colors cursor-pointer"
             >
               <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="flex-1 text-left">Cerca</span>
+              <span className="flex-1 text-left">{L('Cerca', 'Search')}</span>
               <kbd className="rounded border border-[#E3E0D6] bg-white px-1.5 py-0.5 text-[10px] font-mono text-zinc-500">
                 Ctrl K
               </kbd>
@@ -532,19 +532,19 @@ export function Sidebar({
             {moreMenuOpen && (
               <div className="mt-0.5 space-y-0.5 max-h-48 overflow-y-auto pr-0.5 pb-0.5">
                 <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-memoria')}>
-                  <Database className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Memoria
+                  <Database className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Memoria', 'Memory')}
                 </button>
                 <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-connessioni')}>
-                  <Server className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Connessioni esterne
+                  <Server className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Connessioni esterne', 'External connections')}
                 </button>
                 <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-server')}>
-                  <QrCode className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Pairing telefono
+                  <QrCode className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Pairing telefono', 'Phone pairing')}
                 </button>
                 <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-backup')}>
                   <DatabaseBackup className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Backup
                 </button>
                 <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-apk')}>
-                  <Download className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Aggiorna app
+                  <Download className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Aggiorna app', 'Update app')}
                 </button>
               </div>
             )}

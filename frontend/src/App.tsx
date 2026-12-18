@@ -32,10 +32,12 @@ import { SettingsView } from './views/SettingsView';
 import { PantryView } from './views/PantryView';
 import { DashboardView } from './views/DashboardView';
 import { ProgramsView } from './views/ProgramsView';
+import { useI18n } from './lib/i18n';
 
 export { DEFAULT_SLASH_COMMANDS };
 
 export default function App() {
+  const { lang } = useI18n();
   const [activeTab, setActiveTab] = useState<AppTab>('chat');
   const [navNotice, setNavNotice] = useState('');
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
@@ -850,7 +852,7 @@ export default function App() {
               if (prov === 'api') return (settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase());
               const raw = (deviceTarget === 'device' ? deviceModels : models).find(m => m.id === selectedModel)?.name.split('(')[0].trim()
                 || (status?.active_model && !status.active_model.startsWith('Nessuno') ? status.active_model.split(/[/\\]/).pop()?.replace(/\.gguf$/i, '') : '')
-                || 'Modello';
+                || (lang === 'en' ? 'Model' : 'Modello');
               return raw.replace(/-00001-of-\d+$/i, '');
             })()}
             onOpenModelPicker={() => {

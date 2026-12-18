@@ -30,11 +30,11 @@ test('normalizeHomeAppearance gestisce preset validi, foto data:image sicure e f
   const valid = normalizeHomeAppearance({
     heroMode: 'custom_image',
     customImageDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
-    greetingTitle: 'Buongiorno, Matteo.',
+    greetingTitle: 'Good morning, Alex.',
     greetingSubtitle: 'Pronto?',
     showSuggestions: false,
   });
   assert.equal(valid.heroMode, 'custom_image');
-  assert.equal(valid.greetingTitle, 'Buongiorno, Matteo.');
+  assert.equal(valid.greetingTitle, 'Good morning, Alex.');
   assert.equal(valid.showSuggestions, false);
 });

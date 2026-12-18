@@ -135,6 +135,7 @@ interface I18nContextValue {
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (key: I18nKey) => string;
+  L: (it: string, en: string) => string;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -146,9 +147,9 @@ function initialLang(): Lang {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'it' || saved === 'en') return saved;
   } catch {
-    /* localStorage non disponibile */
+    /* localStorage unavailable */
   }
-  return (navigator.language || 'it').toLowerCase().startsWith('en') ? 'en' : 'it';
+  return (navigator.language || 'en').toLowerCase().startsWith('it') ? 'it' : 'en';
 }
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
@@ -167,9 +168,10 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.lang = lang;
   }, [lang]);
 
-  const t = (key: I18nKey) => STRINGS[lang][key] ?? STRINGS.it[key] ?? key;
+  const t = (key: I18nKey) => STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
+  const L = (it: string, en: string) => (lang === 'en' ? en : it);
 
-  return <I18nContext.Provider value={{ lang, setLang, t }}>{children}</I18nContext.Provider>;
+  return <I18nContext.Provider value={{ lang, setLang, t, L }}>{children}</I18nContext.Provider>;
 }
 
 export function useI18n(): I18nContextValue {

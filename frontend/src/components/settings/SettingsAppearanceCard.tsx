@@ -252,7 +252,7 @@ export function SettingsAppearanceCard() {
               type="text"
               value={home.greetingTitle}
               onChange={e => setHome(setHomeAppearance({ greetingTitle: e.target.value }))}
-              placeholder="Es. Buongiorno, Matteo."
+              placeholder="e.g. Good morning."
               className="w-full rounded-xl bg-white border border-[#ECE9E2] px-3 py-2 text-xs text-zinc-900 outline-none focus:border-[var(--ol-accent)]"
             />
           </label>

@@ -16,7 +16,7 @@ interface Props {
  * Dispensa, Programmi e gli accessi rapidi a Modelli e Impostazioni.
  */
 export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsumed }: Props) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const [programs, setPrograms] = useState<any[]>([]);
   const [mcpApps, setMcpApps] = useState<McpAppMeta[]>([]);
   const [activeMcpApp, setActiveMcpApp] = useState<McpAppMeta | null>(null);
@@ -81,28 +81,28 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
     {
       id: 'dashboard',
       title: t('navDashboard'),
-      desc: 'Stato sistema, GPU, VRAM e attività recenti',
+      desc: L('Stato sistema, GPU, VRAM e attività recenti', 'System status, GPU, VRAM and recent activity'),
       Icon: LayoutDashboard,
       onClick: () => onOpenTab('dashboard'),
     },
     {
       id: 'expense-tracker',
       title: t('navExpenses'),
-      desc: 'Movimenti, budget, conti e investimenti sincronizzati',
+      desc: L('Movimenti, budget, conti e investimenti sincronizzati', 'Synced transactions, budgets, accounts and investments'),
       Icon: Receipt,
       onClick: openExpenseTracker,
     },
     {
       id: 'pantry',
       title: t('navPantry'),
-      desc: 'Scorte di casa, scadenze e lista spesa condivisa',
+      desc: L('Scorte di casa, scadenze e lista spesa condivisa', 'Home pantry, expirations and shared shopping list'),
       Icon: Package,
       onClick: () => onOpenTab('pantry'),
     },
     {
       id: 'programs',
       title: t('navPrograms'),
-      desc: `${programs.length > 0 ? `${programs.length} registrati · ` : ''}App web, CLI allowlist e connettori MCP`,
+      desc: `${programs.length > 0 ? `${programs.length} ${L('registrati', 'registered')} · ` : ''}${L('App web, CLI allowlist e connettori MCP', 'Web apps, allowlisted CLI and MCP connectors')}`,
       Icon: AppWindow,
       onClick: () => onOpenTab('programs'),
     },
@@ -113,7 +113,7 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
       <div className="max-w-3xl mx-auto space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{t('navApps')}</h1>
-          <p className="text-sm text-zinc-500 mt-1">Strumenti personali, dati locali e utilità di sistema.</p>
+          <p className="text-sm text-zinc-500 mt-1">{L('Strumenti personali, dati locali e utilità di sistema.', 'Personal tools, local data, and system utilities.')}</p>
         </div>
 
         {notice && (
@@ -153,12 +153,12 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
             <div className="flex items-center gap-2">
               <Puzzle className="h-4 w-4 text-[var(--ol-accent)]" />
               <div>
-                <h2 className="text-sm font-semibold text-zinc-900">MCP Apps interattive (SEP-1865)</h2>
-                <p className="text-xs text-zinc-500">App sandboxate esposte da server MCP con risorse <code className="font-mono">ui://</code>.</p>
+                <h2 className="text-sm font-semibold text-zinc-900">{L('MCP Apps interattive (SEP-1865)', 'Interactive MCP Apps (SEP-1865)')}</h2>
+                <p className="text-xs text-zinc-500">{L('App sandboxate esposte da server MCP con risorse', 'Sandboxed apps served by MCP servers via')} <code className="font-mono">ui://</code>.</p>
               </div>
             </div>
             <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700">
-              {mcpApps.length} disponibili
+              {mcpApps.length} {L('disponibili', 'available')}
             </span>
           </div>
           {mcpApps.length === 0 ? (

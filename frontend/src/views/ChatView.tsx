@@ -17,6 +17,7 @@ import { HomeHero } from '../components/HomeHero';
 import { WorkspacePreviewDrawer } from '../components/WorkspacePreviewDrawer';
 import { TaskPlanCard } from '../components/TaskPlanCard';
 import { getHomeAppearance, type HomeAppearanceConfig } from '../lib/theme';
+import { useI18n } from '../lib/i18n';
 
 interface ChatViewProps {
   getApi?: (path: string) => string;
@@ -177,6 +178,7 @@ export function ChatView(props: ChatViewProps) {
     onOpenAppearanceSettings,
   } = props;
 
+  const { L } = useI18n();
   const [homeCfg, setHomeCfg] = useState<HomeAppearanceConfig>(() => getHomeAppearance());
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -335,10 +337,10 @@ export function ChatView(props: ChatViewProps) {
             {homeCfg.showSuggestions && (
               <div className="flex flex-wrap items-center justify-center gap-2 w-full">
                 {[
-                  { label: 'Audit Rete', sub: '/audit', cmd: '/audit' },
-                  { label: 'Stato PC', sub: '/sys', cmd: '/sys' },
-                  { label: 'Codice progetto', sub: '/coder', cmd: '/coder Verifica lo stato del progetto' },
-                  { label: 'Multi-Agente', sub: '/team', cmd: '/team Analizza sistema e sicurezza della rete' },
+                  { label: L('Audit Rete', 'Network Audit'), sub: '/audit', cmd: '/audit' },
+                  { label: L('Stato PC', 'PC Status'), sub: '/sys', cmd: '/sys' },
+                  { label: L('Codice progetto', 'Project Code'), sub: '/coder', cmd: L('/coder Verifica lo stato del progetto', '/coder Check the project status') },
+                  { label: L('Multi-Agente', 'Multi-Agent'), sub: '/team', cmd: L('/team Analizza sistema e sicurezza della rete', '/team Analyze system and network security') },
                 ].map(card => (
                   <button
                     key={card.label}

@@ -5,7 +5,7 @@
 <h1 align="center">OmniLocal AI</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT">
+  <img src="https://img.shields.io/badge/License-AGPL%20v3%20%2B%20Commercial-blue.svg" alt="License AGPL-3.0 + Commercial">
   <img src="https://img.shields.io/badge/Windows-Desktop%20.exe-0078D4.svg" alt="Windows Desktop App">
   <img src="https://img.shields.io/badge/Android-Capacitor%208%20APK-3DDC84.svg" alt="Capacitor Android">
   <img src="https://img.shields.io/badge/MCP%202.0-Lazy%20Schemas%20%26%20ui%3A%2F%2F-7C3AED.svg" alt="MCP 2.0">
@@ -227,4 +227,6 @@ Because remote repository settings are not modified automatically, here is the p
 
 ## 🤝 Contributing & License
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Distributed under the **MIT License** — see [LICENSE](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
+
+OmniLocal AI is dual-licensed under **GNU AGPL-3.0** (free and open source for self-hosting, inspection, modification, and community use) and an optional **Commercial License** for proprietary/hosted/white-label distributions — see [LICENSE](LICENSE).
