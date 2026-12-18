@@ -146,6 +146,7 @@ async def get_status():
     target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
     engine_online = False
     engine_loading = False
+    engine_error = ""
     active_model = "Nessuno carico (GPU a riposo)"
     context_size = 0
 
@@ -180,7 +181,11 @@ async def get_status():
                 active_model = f"Strata · {chosen_id}"
                 context_size = (m_list[0].get("context_length") if m_list else 0) or 262144
             else:
-                active_model = f"Strata Offline ({target['v1_url']})"
+                engine_error = str(probe.get("error") or "").strip()
+                if "401" in engine_error or "403" in engine_error or "api key" in engine_error.lower():
+                    active_model = f"API key non valida ({target['v1_url']})"
+                else:
+                    active_model = f"Server API offline ({target['v1_url']})"
     else:
         engine_online = bool(target.get("online_hint"))
         active_model = target["label"] if target["configured"] else "API non configurata"
@@ -195,6 +200,7 @@ async def get_status():
         "status": "online",
         "engine_online": engine_online,
         "engine_loading": engine_loading,
+        "engine_error": engine_error,
         "active_model": active_model,
         "context_size": context_size,
         "llm_provider": target["provider"],

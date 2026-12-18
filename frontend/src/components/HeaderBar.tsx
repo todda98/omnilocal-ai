@@ -107,15 +107,21 @@ export function HeaderBar({
   };
 
   const provider = settings.llm_provider || 'local';
-  const serverConnected = Boolean(status?.engine_online || provider === 'strata' && strataInstances.length > 0 || provider === 'api' && settings.api_model);
+  const engineErr = status?.engine_error || '';
+  const isAuthErr = /401|403|api key/i.test(engineErr);
+  const serverConnected = Boolean(status?.engine_online);
   const syntheticStatus = isLoadingModel
     ? 'Caricamento…'
     : deviceTarget === 'device'
       ? 'Telefono'
       : provider === 'strata'
-        ? (strataInstances.length > 0 ? 'Strata' : 'Strata offline')
+        ? (status?.engine_online
+            ? 'Server Locale'
+            : isAuthErr
+              ? 'API key richiesta'
+              : 'Server API offline')
         : provider === 'api'
-          ? (settings.api_provider_preset || 'API')
+          ? (status?.engine_online ? (settings.api_provider_preset || 'API') : 'API non configurata')
           : status?.engine_online
             ? 'PC online'
             : status
@@ -126,7 +132,9 @@ export function HeaderBar({
     ? 'bg-amber-500 animate-ping'
     : serverConnected || deviceTarget === 'device'
       ? 'bg-emerald-500'
-      : 'bg-zinc-400';
+      : isAuthErr
+        ? 'bg-amber-500'
+        : 'bg-zinc-400';
 
   const activeModelTitle =
     (status?.active_model && !status.active_model.startsWith('Nessuno')

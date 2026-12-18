@@ -485,23 +485,23 @@ export function ChatComposer({
         )}
 
         {pendingRouteConfirm && (
-          <div className="mb-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="mb-2 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/50 px-3 py-2 text-xs text-amber-950 dark:text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="font-semibold">{pendingRouteConfirm.decision.badgeLabel}</div>
-              <div className="text-amber-900 mt-0.5">{pendingRouteConfirm.decision.reason}</div>
+              <div className="text-amber-900 dark:text-amber-200/90 mt-0.5">{pendingRouteConfirm.decision.reason}</div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onCancelPendingRoute}
-                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-950 font-medium hover:bg-amber-100 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-amber-300 dark:border-amber-600/70 text-amber-950 dark:text-amber-100 font-medium hover:bg-amber-100 dark:hover:bg-zinc-700 cursor-pointer"
               >
                 Annulla
               </button>
               <button
                 type="button"
                 onClick={onConfirmPendingRoute}
-                className="px-2.5 py-1 rounded-lg bg-amber-700 text-white font-semibold hover:bg-amber-800 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-amber-700 dark:bg-amber-600 text-white font-semibold hover:bg-amber-800 dark:hover:bg-amber-500 cursor-pointer"
               >
                 Conferma e invia
               </button>
@@ -510,13 +510,13 @@ export function ChatComposer({
         )}
 
         {routeBlockedNotice && (
-          <div className="mb-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900 flex items-center justify-between gap-2">
+          <div className="mb-2 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs text-rose-900 dark:text-rose-100 flex items-center justify-between gap-2">
             <span>{routeBlockedNotice}</span>
             {onDismissRouteBlockedNotice && (
               <button
                 type="button"
                 onClick={onDismissRouteBlockedNotice}
-                className="text-rose-500 hover:text-rose-900 cursor-pointer shrink-0"
+                className="text-rose-500 dark:text-rose-300 hover:text-rose-900 dark:hover:text-white cursor-pointer shrink-0"
                 aria-label="Chiudi avviso"
               >
                 <X className="h-3.5 w-3.5" />

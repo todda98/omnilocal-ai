@@ -218,6 +218,7 @@ export interface ServerStatus {
   status: string;
   engine_online: boolean;
   engine_loading?: boolean;
+  engine_error?: string;
   active_model: string;
   context_size: number;
   gpu: GpuStatus;

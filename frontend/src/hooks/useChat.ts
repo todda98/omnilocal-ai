@@ -489,6 +489,13 @@ export function useChat(deps: {
     [getChatSettings, activeConvId, settings],
   );
 
+  const activeServerLabel = useMemo(() => {
+    const prov = status?.llm_provider || settings.llm_provider || 'local';
+    if (prov === 'strata') return 'Server Locale (API)';
+    if (prov === 'api') return status?.provider_label || 'Provider API';
+    return serverGpuName && serverGpuName !== 'PC Server' ? 'Server GPU Locale' : 'Server Locale';
+  }, [status?.llm_provider, status?.provider_label, settings.llm_provider, serverGpuName]);
+
   const routePreview = useMemo<ChatRouteDecision>(
     () =>
       decideChatRoute({
@@ -503,7 +510,7 @@ export function useChat(deps: {
         serverOnline: Boolean(status),
         engineOnline: Boolean(status?.engine_online),
         deviceName: clientDevice.name,
-        serverName: serverGpuName,
+        serverName: activeServerLabel,
       }),
     [
       deviceTarget,
@@ -515,7 +522,7 @@ export function useChat(deps: {
       clientDevice.webgpuSupported,
       clientDevice.name,
       status,
-      serverGpuName,
+      activeServerLabel,
     ],
   );
 
@@ -556,14 +563,22 @@ export function useChat(deps: {
       serverOnline: Boolean(status),
       engineOnline: Boolean(status?.engine_online),
       deviceName: clientDevice.name,
-      serverName: serverGpuName,
+      serverName: activeServerLabel,
       confirmedDestinationChange: Boolean(opts?.confirmedDestinationChange),
     });
 
     if (routeDecision.target === 'blocked') {
-      if (routeDecision.requiresConfirmation) {
+      const diag = status?.engine_error?.trim();
+      const enrichedDecision: ChatRouteDecision =
+        diag && (routeDecision.code === 'server_unreachable_confirm_device' || routeDecision.code === 'server_unreachable_blocked')
+          ? {
+              ...routeDecision,
+              reason: `${routeDecision.reason} Dettaglio motore: ${diag} (verifica URL o API Key in Impostazioni → API e Provider).`,
+            }
+          : routeDecision;
+      if (enrichedDecision.requiresConfirmation) {
         setPendingRouteConfirm({
-          decision: routeDecision,
+          decision: enrichedDecision,
           text: rawTyped,
           attachments: currentAttachments,
           fromOverride: Boolean(textToSend),
@@ -571,7 +586,7 @@ export function useChat(deps: {
         setRouteBlockedNotice(null);
       } else {
         setPendingRouteConfirm(null);
-        setRouteBlockedNotice(routeDecision.reason);
+        setRouteBlockedNotice(enrichedDecision.reason);
       }
       // Il rifiuto o blocco conserva sempre la bozza e gli allegati.
       return;
