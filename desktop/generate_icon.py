@@ -8,7 +8,39 @@ from PIL import Image, ImageDraw
 OUT_DIR = Path(__file__).parent / "assets"
 
 
+MASTER_LOGO_PATH = OUT_DIR / "omnilocal_master.png"
+
+
+def _build_from_master(master_path: Path, size: int = 256) -> Image.Image:
+    """Estrae lo stemma circolare stretto ad alta nitidezza da `omnilocal_master.png`."""
+    im = Image.open(master_path).convert("RGBA")
+    w, h = im.size
+    # Lo stemma master 1024x1024 ha il toro centrato a (w/2, h/2) con raggio ~30.2% del lato
+    cx, cy = w / 2.0, h / 2.0
+    crop_r = min(w, h) * 0.313
+    box = (
+        max(0, int(round(cx - crop_r))),
+        max(0, int(round(cy - crop_r))),
+        min(w, int(round(cx + crop_r))),
+        min(h, int(round(cy + crop_r))),
+    )
+    cropped = im.crop(box).resize((size, size), Image.Resampling.LANCZOS)
+
+    ss = size * 4
+    mask_hi = Image.new("L", (ss, ss), 0)
+    mdraw = ImageDraw.Draw(mask_hi)
+    pad = max(4, int(ss * 0.006))
+    mdraw.ellipse([pad, pad, ss - pad, ss - pad], fill=255)
+    mask = mask_hi.resize((size, size), Image.Resampling.LANCZOS)
+
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(cropped, (0, 0), mask)
+    return out
+
+
 def build_logo_image(size: int = 256) -> Image.Image:
+    if MASTER_LOGO_PATH.is_file():
+        return _build_from_master(MASTER_LOGO_PATH, size=size)
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 

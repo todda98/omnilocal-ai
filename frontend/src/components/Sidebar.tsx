@@ -28,7 +28,7 @@ import type { AppTab, Conversation, GlobalSettings, ModelItem, ServerStatus } fr
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { useI18n } from '../lib/i18n';
 import { NAV_ROUTES, resolveProgramNavigation } from '../lib/navigation';
-import { GeminiSparkle } from './GeminiSparkle';
+import { OmniLogo } from './OmniLogo';
 
 type HouseProgram = { id: string; name: string; kind?: string; target_tab?: string; target_url?: string };
 const DEFAULT_HOUSE_PROGRAMS: HouseProgram[] = [
@@ -178,9 +178,7 @@ export function Sidebar({
         <div className="safe-top-padding px-4 py-3 border-b border-[#ECE9E2]">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F3F1EA] border border-[#ECE9E2]">
-                <GeminiSparkle size="sm" />
-              </div>
+              <OmniLogo size={32} className="shrink-0" />
               <div>
                 <h1 className="font-semibold text-sm tracking-tight text-zinc-900">OmniLocal</h1>
                 <p className="text-[11px] text-zinc-500">

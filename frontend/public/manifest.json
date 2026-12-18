@@ -6,9 +6,9 @@
   "lang": "it",
   "icons": [
     {
-      "src": "/favicon.svg",
-      "type": "image/svg+xml",
-      "sizes": "any"
+      "src": "/favicon.png",
+      "type": "image/png",
+      "sizes": "64x64"
     },
     {
       "src": "/icons/icon-192.png",
