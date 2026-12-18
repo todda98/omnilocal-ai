@@ -66,9 +66,31 @@ export function getTheme(): Theme {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+export function syncDesktopTitlebar(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const api = (window as any).pywebview?.api;
+  if (!api?.set_titlebar_theme) return;
+  try {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = (cs.getPropertyValue('--ol-bg') || '').trim() || (document.documentElement.classList.contains('dark') ? '#111d1c' : '#fbfbf8');
+    const fg = (cs.getPropertyValue('--ol-text') || '').trim() || (document.documentElement.classList.contains('dark') ? '#eff7f1' : '#172f2d');
+    const isDark = document.documentElement.classList.contains('dark');
+    void api.set_titlebar_theme(bg, fg, isDark);
+  } catch {
+    /* ignore outside desktop wrapper */
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pywebviewready', () => {
+    window.setTimeout(syncDesktopTitlebar, 60);
+  });
+}
+
 export function applyTheme(theme: Theme): void {
   if (typeof document === 'undefined') return;
   document.documentElement.classList.toggle('dark', theme === 'dark');
+  syncDesktopTitlebar();
 }
 
 export function setTheme(theme: Theme): void {
@@ -108,6 +130,7 @@ export function getThemeAccent(): ThemeAccentId {
 export function applyThemeAccent(accent: ThemeAccentId): void {
   if (typeof document === 'undefined') return;
   document.documentElement.setAttribute('data-accent', accent);
+  syncDesktopTitlebar();
 }
 
 export function setThemeAccent(accent: ThemeAccentId): void {

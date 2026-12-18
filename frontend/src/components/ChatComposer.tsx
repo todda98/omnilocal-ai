@@ -616,12 +616,7 @@ export function ChatComposer({
           className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
 
-        {routePreview?.target === 'blocked' && (
-          <div className="mb-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-100 max-w-full truncate">
-            <span className="truncate">{routePreview.badgeLabel}</span>
-          </div>
-        )}
-
+        {void routePreview}
         {/* BARRA COMPOSER PULITA STILE ANTIGRAVITY: [+] [Modello ⌄] ... [Scudo Permessi] [Mic] [Live] [Invia] */}
         <div ref={composerToolbarRef} className="relative flex items-center justify-between gap-2 pt-2">
           {/* LATO SINISTRO: + (allega/comandi) + selettore Modello (locale o API) */}

@@ -350,7 +350,61 @@ class BackendManager:
         self.owned_by_desktop = False
 
 
-# --- 6. Win32 Single-Instance & Global Hotkey (Alt+Spazio) -------------------
+# --- 6. Win32 Single-Instance, DWM Titlebar Theme & Global Hotkey -----------
+
+def _hex_to_colorref(hex_color: str) -> Optional[int]:
+    """Converte `#RRGGBB` in Win32 COLORREF (`0x00BBGGRR`)."""
+    s = (hex_color or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        return None
+    try:
+        r = int(s[0:2], 16)
+        g = int(s[2:4], 16)
+        b = int(s[4:6], 16)
+        return (b << 16) | (g << 8) | r
+    except ValueError:
+        return None
+
+
+def apply_windows_titlebar_theme(bg_hex: str, text_hex: str = "", is_dark: bool = False) -> bool:
+    """Sincronizza il colore della titlebar Windows 11 (DWM) col tema attivo di OmniLocal."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
+        hwnd = user32.FindWindowW(None, APP_NAME)
+        if not hwnd:
+            return False
+        DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+        DWMWA_CAPTION_COLOR = 35
+        DWMWA_TEXT_COLOR = 36
+
+        dark_val = ctypes.c_int(1 if is_dark else 0)
+        dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
+
+        bg_ref = _hex_to_colorref(bg_hex)
+        if bg_ref is not None:
+            c_bg = ctypes.c_uint(bg_ref)
+            dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(c_bg), ctypes.sizeof(c_bg))
+
+        fg_ref = _hex_to_colorref(text_hex)
+        if fg_ref is not None:
+            c_fg = ctypes.c_uint(fg_ref)
+            dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ctypes.byref(c_fg), ctypes.sizeof(c_fg))
+        return True
+    except Exception:
+        return False
+
+
+class DesktopJsApi:
+    """Bridge JS esposto come `window.pywebview.api` per sincronizzare la titlebar nativa."""
+
+    def set_titlebar_theme(self, bg_hex: str, text_hex: str = "", is_dark: bool = False) -> bool:
+        return apply_windows_titlebar_theme(bg_hex, text_hex, bool(is_dark))
+
 
 def _acquire_single_instance_mutex() -> Optional[int]:
     if sys.platform != "win32":
@@ -501,6 +555,7 @@ def run_desktop_app() -> int:
         hide_window()
         return False
 
+    js_api = DesktopJsApi()
     win = webview.create_window(
         APP_NAME,
         html=build_splash_html("Connessione al motore locale OmniLocal AI..."),
@@ -509,6 +564,7 @@ def run_desktop_app() -> int:
         min_size=(820, 580),
         resizable=True,
         hidden=start_minimized,
+        js_api=js_api,
     )
     window_holder["win"] = win
     win.events.closing += on_closing
@@ -523,9 +579,21 @@ def run_desktop_app() -> int:
             return
         try:
             win.load_url(backend.base_url)
-            if backend.api_token:
-                # Inietta il token locale in localStorage dopo il primo load così l'utente desktop non ha 401
-                def _on_loaded():
+            def _on_loaded():
+                try:
+                    # Sincronizza subito la titlebar di Windows 11 con il tema attivo dell'app
+                    win.evaluate_js(
+                        "(function(){"
+                        "  var cs = getComputedStyle(document.documentElement);"
+                        "  var bg = (cs.getPropertyValue('--ol-bg')||'').trim();"
+                        "  var fg = (cs.getPropertyValue('--ol-text')||'').trim();"
+                        "  var dk = document.documentElement.classList.contains('dark');"
+                        "  if (window.pywebview && window.pywebview.api && bg) window.pywebview.api.set_titlebar_theme(bg, fg, dk);"
+                        "})();"
+                    )
+                except Exception:
+                    pass
+                if backend.api_token:
                     try:
                         tok_js = json.dumps(backend.api_token)
                         win.evaluate_js(
@@ -536,7 +604,7 @@ def run_desktop_app() -> int:
                         )
                     except Exception:
                         pass
-                win.events.loaded += _on_loaded
+            win.events.loaded += _on_loaded
         except Exception as exc:
             logger.error("Errore caricamento URL in WebView2: %s", exc)
 
