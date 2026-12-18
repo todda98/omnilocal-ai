@@ -581,9 +581,26 @@ def run_desktop_app() -> int:
             win.load_url(backend.base_url)
             def _on_loaded():
                 try:
-                    # Sincronizza subito la titlebar di Windows 11 con il tema attivo dell'app
+                    # Rimuove eventuali vecchi Service Worker PWA in cache WebView2 (che bloccherebbero gli aggiornamenti UI)
                     win.evaluate_js(
-                        "(function(){"
+                        "(async function(){"
+                        "  try {"
+                        "    var hadSw = false;"
+                        "    if ('serviceWorker' in navigator) {"
+                        "      var regs = await navigator.serviceWorker.getRegistrations();"
+                        "      if (regs && regs.length) { hadSw = true; await Promise.all(regs.map(function(r){ return r.unregister(); })); }"
+                        "    }"
+                        "    if ('caches' in window) {"
+                        "      var keys = await caches.keys();"
+                        "      var mine = keys.filter(function(k){ return k.indexOf('omnilocal') === 0; });"
+                        "      if (mine.length) { hadSw = true; await Promise.all(mine.map(function(k){ return caches.delete(k); })); }"
+                        "    }"
+                        "    if (hadSw && !sessionStorage.getItem('ol_sw_purged')) {"
+                        "      sessionStorage.setItem('ol_sw_purged', '1');"
+                        "      location.reload();"
+                        "      return;"
+                        "    }"
+                        "  } catch(e) {}"
                         "  var cs = getComputedStyle(document.documentElement);"
                         "  var bg = (cs.getPropertyValue('--ol-bg')||'').trim();"
                         "  var fg = (cs.getPropertyValue('--ol-text')||'').trim();"
@@ -643,9 +660,33 @@ def run_desktop_app() -> int:
     def _on_stop_agent(_icon, _item):
         threading.Thread(target=stop_pc_agent_remote, args=(backend.base_url, backend.api_token), daemon=True).start()
 
+    def _on_reload_ui(_icon, _item):
+        try:
+            win.evaluate_js(
+                "(async function(){"
+                "  try {"
+                "    if ('serviceWorker' in navigator) {"
+                "      var regs = await navigator.serviceWorker.getRegistrations();"
+                "      await Promise.all(regs.map(function(r){ return r.unregister(); }));"
+                "    }"
+                "    if ('caches' in window) {"
+                "      var keys = await caches.keys();"
+                "      await Promise.all(keys.map(function(k){ return caches.delete(k); }));"
+                "    }"
+                "  } catch(e) {}"
+                "  location.reload();"
+                "})();"
+            )
+        except Exception:
+            try:
+                win.load_url(backend.base_url)
+            except Exception:
+                pass
+
     menu = pystray.Menu(
         pystray.MenuItem("Apri OmniLocal AI", lambda i, it: show_window(), default=True),
         pystray.MenuItem("Mostra / Nascondi (Alt+Spazio)", lambda i, it: toggle_window()),
+        pystray.MenuItem("Ricarica interfaccia", _on_reload_ui),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Apri nel Browser", lambda i, it: webbrowser.open(backend.base_url)),
         pystray.MenuItem("STOP Agente PC (emergenza)", _on_stop_agent),

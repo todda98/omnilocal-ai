@@ -296,7 +296,12 @@ if FRONTEND_DIST.exists():
         try:
             file_path.relative_to(dist_root)
             if file_path.is_file():
-                return FileResponse(str(file_path))
+                headers = (
+                    {"Cache-Control": "no-store, no-cache, must-revalidate"}
+                    if file_path.name in ("sw.js", "index.html", "manifest.json")
+                    else None
+                )
+                return FileResponse(str(file_path), headers=headers)
         except ValueError:
             pass
         return FileResponse(
