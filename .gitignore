@@ -95,3 +95,10 @@ backend/custom_voices/
 backend/tools/
 qwen3_serena_sample.wav
 *.tsbuildinfo
+
+# Desktop Windows (.exe) build artifacts
+OmniLocal.exe
+desktop/.venv-desktop/
+desktop/build/
+desktop/dist/
+desktop/*.spec
