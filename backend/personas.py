@@ -69,10 +69,10 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "local_only": True,
         "tier": "free",
         "color": "emerald",
-        "description": "Referti, esami medici, Samsung Health e sintomi (100% locale)",
+        "description": "Referti, esami medici, dati salute/fitness e sintomi (100% locale)",
         "prompt": (
             "[PROFILO DOMINIO: ASSISTENTE SALUTE PERSONALE - 100% LOCALE E PRIVATO]\n"
-            "Analizza referti medici, valori di laboratorio, dati Samsung Health / Health Connect (sonno, battito, SpO2, passi, peso), sintomi e abitudini con ordine e precisione.\n"
+            "Analizza referti medici, valori di laboratorio, dati biometrici importati (Health Connect, wearable, sonno, battito, SpO2, passi, peso), sintomi e abitudini con ordine e precisione.\n"
             "Quando l'utente chiede dati biometrici recenti o storici, chiama `health_get_summary` o `health_query_metrics`.\n"
             "Regole critiche:\n"
             "1. Distingui sempre i dati effettivamente presenti nei documenti/ricordi da ipotesi.\n"
@@ -102,7 +102,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "local_only": True,
         "tier": "free",
         "color": "amber",
-        "description": "Allenamenti, carichi, Samsung Health, recupero e obiettivi fisici",
+        "description": "Allenamenti, carichi, dati fitness, recupero e obiettivi fisici",
         "prompt": (
             "[PROFILO DOMINIO: PERSONAL TRAINER & COACH]\n"
             "Pianifica allenamenti, progressioni di carico, recupero, nutrizione pratica e obiettivi fisici "
@@ -239,6 +239,64 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
 }
 
 
+VALID_EXECUTION_MODES = ("auto", "local", "api", "cli")
+VALID_CLI_PRESETS = ("codex", "claude", "gemini", "aider", "custom")
+
+
+def normalize_runtime_config(raw: Any) -> Dict[str, Any]:
+    """Normalizza la configurazione runtime per-agente (Locale / API / CLI)."""
+    parsed: Dict[str, Any] = {}
+    if isinstance(raw, str) and raw.strip():
+        try:
+            import json as _json
+            d = _json.loads(raw)
+            if isinstance(d, dict):
+                parsed = d
+        except Exception:
+            parsed = {}
+    elif isinstance(raw, dict):
+        parsed = raw
+    mode = str(parsed.get("execution_mode") or "auto").strip().lower()
+    if mode not in VALID_EXECUTION_MODES:
+        mode = "auto"
+    cli_preset = str(parsed.get("cli_preset") or "codex").strip().lower()
+    if cli_preset not in VALID_CLI_PRESETS:
+        cli_preset = "codex"
+    return {
+        "execution_mode": mode,
+        "runtime_model": str(parsed.get("runtime_model") or "").strip()[:160],
+        "cli_preset": cli_preset,
+        "cli_command": str(parsed.get("cli_command") or "").strip()[:400],
+    }
+
+
+def build_cli_agent_argv(runtime: Dict[str, Any], prompt: str) -> Tuple[Optional[List[str]], Optional[str]]:
+    """Costruisce `(argv, shell_cmd)` per eseguire un agente CLI locale in sicurezza."""
+    rt = normalize_runtime_config(runtime)
+    preset = rt["cli_preset"]
+    custom = rt["cli_command"]
+    if preset == "codex":
+        return ["codex", "exec", prompt], None
+    if preset == "claude":
+        return ["claude", "-p", prompt], None
+    if preset == "gemini":
+        return ["gemini", "-p", prompt], None
+    if preset == "aider":
+        return ["aider", "--message", prompt, "--yes-always", "--no-git"], None
+    if custom:
+        import shlex
+        if "{prompt}" in custom:
+            # Sostituzione sicura via token: se l'utente usa {prompt}, passiamo shell_cmd solo con quote sicure
+            safe_p = prompt.replace('"', '\\"')
+            return None, custom.replace("{prompt}", f'"{safe_p}"')
+        try:
+            parts = shlex.split(custom)
+            return parts + [prompt], None
+        except Exception:
+            return None, f'{custom} "{prompt.replace(chr(34), chr(39))}"'
+    return None, None
+
+
 def _load_override(persona_id: str) -> Dict[str, Any]:
     try:
         import database
@@ -262,6 +320,9 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
     local_only = bool(ov["local_only"]) if ov.get("local_only") is not None else bool(data.get("local_only"))
     import voice_engine
     vstyle = voice_engine.normalize_voice_style(ov.get("voice_style") or data.get("voice_style"))
+    runtime_cfg = normalize_runtime_config(ov.get("runtime_config") or data.get("runtime"))
+    if local_only and runtime_cfg["execution_mode"] == "api":
+        runtime_cfg["execution_mode"] = "local"
     return {
         "id": pid,
         "label": str(ov.get("label") or data["label"]),
@@ -274,6 +335,7 @@ def get_persona_profile(persona_id: Optional[str]) -> Dict[str, Any]:
         "color": color,
         "voice": str(ov.get("voice") or data.get("voice") or ""),
         "voice_style": vstyle,
+        "runtime": runtime_cfg,
         "avatar_url": str(ov.get("avatar_url") or data.get("avatar_url") or ""),
         "unlocked": licensing.is_feature_unlocked(f"domain:{pid}", tier=tier),
         "description": str(ov["description"]) if ov.get("description") is not None else str(data.get("description") or ""),

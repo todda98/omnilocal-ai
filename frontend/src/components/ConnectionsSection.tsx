@@ -751,11 +751,11 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-            <Plug className="h-4 w-4 text-emerald-700" />
-            Connessioni: Email, Samsung Health &amp; Server MCP
+            <Plug className="h-4 w-4 text-[var(--ol-accent)]" />
+            Hub Connessioni &amp; Connettori Universali
           </div>
           <p className="text-[11px] text-zinc-600">
-            Collega le tue caselle IMAP/SMTP (<code className="font-mono">@mail</code>), i dati Samsung Health / Health Connect (<code className="font-mono">@salute</code>, <code className="font-mono">@coach</code>) e qualsiasi server MCP esterno.
+            Collega account esterni (<code className="font-mono">@mail</code>), dati Salute &amp; Fitness da qualsiasi ecosistema (<code className="font-mono">@salute</code>, <code className="font-mono">@coach</code>) e qualunque app o servizio via <strong>MCP</strong>.
           </p>
         </div>
         <button
@@ -775,17 +775,17 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => setSubTab('google')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'google' ? 'bg-sky-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+            subTab === 'google' ? 'ol-btn-primary' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Calendar className="h-3.5 w-3.5" />
-          Google Account ({googleAccounts.length})
+          Account &amp; Calendario ({googleAccounts.length})
         </button>
         <button
           type="button"
           onClick={() => setSubTab('email')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'email' ? 'bg-violet-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+            subTab === 'email' ? 'ol-btn-primary' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Mail className="h-3.5 w-3.5" />
@@ -795,21 +795,21 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
           type="button"
           onClick={() => setSubTab('health')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'health' ? 'bg-emerald-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+            subTab === 'health' ? 'ol-btn-primary' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Activity className="h-3.5 w-3.5" />
-          Samsung Health ({healthSummary.total_records})
+          Salute &amp; Fitness ({healthSummary.total_records})
         </button>
         <button
           type="button"
           onClick={() => setSubTab('mcp')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-            subTab === 'mcp' ? 'bg-blue-600 text-white' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+            subTab === 'mcp' ? 'ol-btn-primary' : 'bg-[#FBFAF7] border border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
           }`}
         >
           <Wrench className="h-3.5 w-3.5" />
-          Server MCP ({mcpServers.length})
+          Server MCP &amp; App ({mcpServers.length})
         </button>
       </div>
 
@@ -1226,25 +1226,25 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
         </div>
       )}
 
-      {/* TAB 2: SAMSUNG HEALTH & ANDROID HEALTH CONNECT */}
+      {/* TAB 2: SALUTE & FITNESS (HUB MULTI-SORGENTE GENERICO) */}
       {subTab === 'health' && (
         <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {/* Import Export Samsung Health */}
+            {/* Import universale export salute/fitness */}
             <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
-              <div className="text-xs font-semibold text-zinc-800">1. Importa Export Samsung Health (.zip / .csv / .json)</div>
+              <div className="text-xs font-semibold text-zinc-800">1. Importa Export Salute &amp; Fitness (.zip / .csv / .json)</div>
               <p className="text-[11px] text-zinc-600">
-                Su Samsung Health: <em>Impostazioni → Scarica i dati personali</em>, poi carica qui lo ZIP o i CSV (passi, sonno, battito, peso, allenamenti).
+                Compatibile con export da <strong>Health Connect</strong>, <strong>Samsung Health</strong>, <strong>Garmin</strong>, <strong>Fitbit</strong>, <strong>Apple Health</strong> (CSV/JSON) o archivi biometrici standard (passi, sonno, battito, peso, allenamenti).
               </p>
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   disabled={healthBusy}
                   onClick={() => healthFileRef.current?.click()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg ol-btn-primary disabled:opacity-40 text-xs font-medium cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  {healthBusy ? 'Elaborazione...' : 'Carica Export Samsung Health'}
+                  {healthBusy ? 'Elaborazione...' : 'Importa file salute/fitness'}
                 </button>
                 <input
                   ref={healthFileRef}
@@ -1270,26 +1270,26 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
               </div>
             </div>
 
-            {/* Bridge Android Health Connect */}
+            {/* Bridge Android Health Connect (universale per tutte le app Android) */}
             <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
-                  <Smartphone className="h-4 w-4 text-emerald-700" />
-                  2. Sync Diretto Android Health Connect
+                  <Smartphone className="h-4 w-4 text-[var(--ol-accent)]" />
+                  2. Sync Mobile (Android Health Connect)
                 </div>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-600 font-mono">
                   {hcAvailability === 'available' ? 'APK pronto' : hcAvailability === 'update_required' ? 'Aggiorna HC' : 'Solo da APK'}
                 </span>
               </div>
               <p className="text-[11px] text-zinc-600">
-                Collega Samsung Health a <strong>Health Connect</strong> nelle impostazioni del telefono, poi usa i pulsanti qui sotto dentro l&apos;APK OmniLocal.
+                Sincronizza automaticamente qualsiasi app collegata ad <strong>Android Health Connect</strong> (Google Fit, Samsung Health, Fitbit, Garmin, Strava, Zepp, Mi Fitness, ecc.) direttamente dall&apos;APK. Per altri ecosistemi puoi anche collegare un server nella tab <strong>Server MCP &amp; App</strong>.
               </p>
               {getDeviceBridge()?.syncHealthConnect ? (
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => getDeviceBridge()?.requestHealthConnectPermissions()}
-                    className="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] text-zinc-800 text-xs font-medium cursor-pointer"
                   >
                     {hcPermsGranted ? 'Permessi attivi ✓' : 'Concedi permessi'}
                   </button>
@@ -1301,7 +1301,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                       setStatusBanner(null);
                       getDeviceBridge()?.syncHealthConnect(30);
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg ol-btn-primary disabled:opacity-40 text-xs font-semibold cursor-pointer"
                   >
                     {healthBusy ? 'Lettura dal telefono...' : 'Sincronizza ultimi 30 giorni'}
                   </button>
@@ -1333,7 +1333,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             </div>
           ) : (
             <p className="text-[11px] text-zinc-500 italic">
-              Nessun dato biometrico salvato. Carica un export Samsung Health o sincronizza da Health Connect sull&apos;APK.
+              Nessun dato biometrico salvato. Carica un export (.zip/.csv/.json), sincronizza via Health Connect sull&apos;APK oppure collega un connettore nella tab Server MCP &amp; App.
             </p>
           )}
         </div>
@@ -1386,7 +1386,7 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
 
           {showMcpImport && (
             <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
-              <div className="text-xs font-semibold text-zinc-800">Importa file mcp_config.json standard (Claude / Cursor / Antigravity)</div>
+              <div className="text-xs font-semibold text-zinc-800">Importa file mcp_config.json standard (qualsiasi client MCP)</div>
               <textarea
                 rows={5}
                 value={mcpImportText}

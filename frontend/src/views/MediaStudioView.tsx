@@ -437,7 +437,7 @@ export function MediaStudioView(props: MediaStudioViewProps) {
                   onClick={onEnhancePrompt}
                   disabled={!imagePrompt.trim() || isEnhancingPrompt}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600/10 hover:bg-blue-600/20 border border-blue-600/30 text-blue-700 hover:text-blue-900 hover:border-blue-600/50 text-[11px] font-semibold transition-all shadow-sm active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                  title="Espandi e arricchisci questo prompt con Qwen 3.8 LLM locale"
+                  title="Espandi e arricchisci questo prompt con il modello LLM locale"
                 >
                   <Sparkles className={`h-3 w-3 text-blue-700 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
                   <span>{isEnhancingPrompt ? 'Miglioramento...' : '✨ Migliora con AI'}</span>

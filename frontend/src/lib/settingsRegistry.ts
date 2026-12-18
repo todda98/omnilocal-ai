@@ -62,8 +62,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
   {
     id: 'sec-connessioni',
     group: 'connessione',
-    label: 'Connessioni esterne: Email, Samsung Health e MCP',
-    synonyms: 'email mail imap smtp gmail google calendar oauth health samsung mcp domotica integrazioni lazy mcp_config',
+    label: 'Hub Connessioni: Account, Email, Salute & Fitness e MCP',
+    synonyms: 'email mail imap smtp gmail google calendar oauth salute health fitness garmin apple samsung mcp domotica integrazioni lazy mcp_config',
   },
   {
     id: 'sec-extensions',

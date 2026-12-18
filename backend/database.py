@@ -286,6 +286,7 @@ def _init_db_on_connection(
             "ALTER TABLE persona_profiles ADD COLUMN avatar_url TEXT DEFAULT ''",
             "ALTER TABLE persona_profiles ADD COLUMN voice_style TEXT DEFAULT ''",
             "ALTER TABLE persona_profiles ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE persona_profiles ADD COLUMN runtime_config TEXT DEFAULT ''",
         ):
             try:
                 cursor.execute(col_sql)
@@ -1797,7 +1798,7 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
     try:
         with get_connection() as conn:
             rows = conn.execute(
-                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, updated_at FROM persona_profiles"
+                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, runtime_config, updated_at FROM persona_profiles"
             ).fetchall()
             out: Dict[str, Dict[str, Any]] = {}
             for r in rows:
@@ -1808,6 +1809,7 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
                 d["voice"] = str(d.get("voice") or "")
                 d["avatar_url"] = str(d.get("avatar_url") or "")
                 d["voice_style"] = str(d.get("voice_style") or "")
+                d["runtime_config"] = str(d.get("runtime_config") or "")
                 out[str(d["id"])] = d
             return out
     except Exception:
@@ -1826,13 +1828,14 @@ def upsert_persona_override(
     avatar_url: Optional[str] = None,
     voice_style: Optional[str] = None,
     auto_approve: Optional[bool] = None,
+    runtime_config: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Salva o aggiorna la configurazione personalizzata di un profilo agente."""
     pid = (persona_id or "default").strip().lower()
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         existing_row = conn.execute(
-            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve FROM persona_profiles WHERE id = ?",
+            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, runtime_config FROM persona_profiles WHERE id = ?",
             (pid,),
         ).fetchone()
         cur = dict(existing_row) if existing_row else {}
@@ -1849,10 +1852,11 @@ def upsert_persona_override(
         next_avatar = avatar_url if avatar_url is not None else (cur.get("avatar_url") or "")
         next_vstyle = voice_style if voice_style is not None else (cur.get("voice_style") or "")
         next_auto = (1 if auto_approve else 0) if auto_approve is not None else int(cur.get("auto_approve") or 0)
+        next_runtime = runtime_config if runtime_config is not None else (cur.get("runtime_config") or "")
         conn.execute(
             """
-            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, runtime_config, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 label = excluded.label,
                 description = excluded.description,
@@ -1863,9 +1867,10 @@ def upsert_persona_override(
                 avatar_url = excluded.avatar_url,
                 voice_style = excluded.voice_style,
                 auto_approve = excluded.auto_approve,
+                runtime_config = excluded.runtime_config,
                 updated_at = excluded.updated_at
             """,
-            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, next_vstyle, next_auto, now),
+            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, next_vstyle, next_auto, next_runtime, now),
         )
         conn.commit()
     return {
@@ -1879,6 +1884,7 @@ def upsert_persona_override(
         "avatar_url": next_avatar,
         "voice_style": next_vstyle,
         "auto_approve": bool(next_auto),
+        "runtime_config": next_runtime,
         "updated_at": now,
     }
 

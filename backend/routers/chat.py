@@ -668,10 +668,26 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 )
         except Exception as e:
             logger.debug(f"Smart router: errore, uso il modello corrente: {e}")
-    raw_llm_target = llm_providers.resolve_active_llm_target(global_settings, llama_manager, requested_model=req_model_for_target)
+    # Override runtime per-agente (Locale / API / CLI configurato nel profilo dell'agente)
+    agent_runtime = personas_mod.normalize_runtime_config(active_profile.get("runtime"))
+    agent_exec_mode = agent_runtime["execution_mode"]
+    effective_settings_for_target = dict(global_settings)
+    if agent_exec_mode == "local":
+        # Se il server globale usa gia' Strata locale, manteniamolo; altrimenti forza llama.cpp locale
+        if active_provider_name not in ("local", "strata"):
+            effective_settings_for_target["llm_provider"] = "local"
+        if agent_runtime["runtime_model"]:
+            req_model_for_target = agent_runtime["runtime_model"]
+    elif agent_exec_mode == "api" and not active_profile.get("local_only"):
+        effective_settings_for_target["llm_provider"] = "api"
+        if agent_runtime["runtime_model"]:
+            effective_settings_for_target["api_model"] = agent_runtime["runtime_model"]
+            req_model_for_target = agent_runtime["runtime_model"]
+
+    raw_llm_target = llm_providers.resolve_active_llm_target(effective_settings_for_target, llama_manager, requested_model=req_model_for_target)
     privacy_check = llm_providers.enforce_local_only_target(
         raw_llm_target,
-        global_settings,
+        effective_settings_for_target,
         llama_manager,
         require_local_only=bool(active_profile.get("local_only")),
         requested_model=req_model_for_target,
@@ -1077,7 +1093,44 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             tts_tasks.append(asyncio.create_task(_run()))
 
         try:
-            if slash_meta and slash_meta.get("command") == "loop":
+            if agent_exec_mode == "cli" and not is_worker_role():
+                import subprocess as _sp
+                cli_label = agent_runtime.get("cli_preset") or "cli"
+                yield format_sse({"type": "status", "message": f"Esecuzione agente CLI ({cli_label})..."})
+                cli_prompt = (
+                    f"{active_profile.get('prompt', '').strip()}\n\n{enriched_user_message}".strip()
+                    if active_profile.get("prompt")
+                    else enriched_user_message
+                )
+                argv, shell_cmd = personas_mod.build_cli_agent_argv(agent_runtime, cli_prompt)
+                cli_cwd = str(pc_agent.WORKSPACE_ROOT)
+                if proj_id:
+                    _pm_cli = projects_manager.get_db_project(proj_id)
+                    if _pm_cli and _pm_cli.get("root_path"):
+                        cli_cwd = str(_pm_cli["root_path"])
+                if not argv and not shell_cmd:
+                    err_cli = "Comando CLI dell'agente non configurato. Impostalo nella sezione Agenti."
+                    collected_content.append(f"⚠️ {err_cli}")
+                    yield format_sse({"type": "content", "delta": f"⚠️ {err_cli}"})
+                else:
+                    def _run_cli_sync():
+                        if argv:
+                            return _sp.run(argv, cwd=cli_cwd, capture_output=True, text=True, timeout=180)
+                        return _sp.run(shell_cmd, cwd=cli_cwd, shell=True, capture_output=True, text=True, timeout=180)
+
+                    try:
+                        proc = await asyncio.to_thread(_run_cli_sync)
+                        out_text = (proc.stdout or "").strip()
+                        err_text = (proc.stderr or "").strip()
+                        final_cli = out_text or (f"⚠️ CLI terminato con codice {proc.returncode}:\n```\n{err_text[:2000]}\n```" if err_text else "(nessun output dal comando CLI)")
+                    except FileNotFoundError:
+                        bin_name = argv[0] if argv else (shell_cmd or "cli").split()[0]
+                        final_cli = f"⚠️ CLI `{bin_name}` non trovato nel PATH di sistema. Installalo o scegli un altro comando nella scheda Agenti."
+                    except Exception as cli_exc:
+                        final_cli = f"⚠️ Errore esecuzione agente CLI: {cli_exc}"
+                    collected_content.append(final_cli)
+                    yield format_sse({"type": "content", "delta": final_cli})
+            elif slash_meta and slash_meta.get("command") == "loop":
                 inline_sup_mode, loop_goal = supervisor_loop.parse_loop_prompt(effective_prompt)
                 async for ev in supervisor_loop.run_supervised_loop(
                     goal=loop_goal,

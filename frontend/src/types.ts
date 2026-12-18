@@ -187,6 +187,13 @@ export interface StrataInstance {
   alive: boolean;
 }
 
+export interface AgentRuntimeConfig {
+  execution_mode: 'auto' | 'local' | 'api' | 'cli';
+  runtime_model?: string;
+  cli_preset?: 'codex' | 'claude' | 'gemini' | 'aider' | 'custom';
+  cli_command?: string;
+}
+
 export interface PersonaSpec {
   id: string;
   label: string;
@@ -199,6 +206,7 @@ export interface PersonaSpec {
   color?: string;
   voice?: string;
   voice_style?: VoiceStyleConfig;
+  runtime?: AgentRuntimeConfig;
   avatar_url?: string;
   unlocked: boolean;
   description?: string;

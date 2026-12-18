@@ -192,3 +192,55 @@ def test_memory_v2_saved_items_and_history_compaction():
     assert compacted[0]["role"] == "system"
     assert "backend/main.py" in compacted[0]["content"]
     assert info["after_tokens"] < info["before_tokens"]
+
+
+def test_per_agent_runtime_local_api_cli_and_privacy_lock():
+    import personas as personas_mod
+
+    # Normalizzazione e costruzione argv CLI
+    argv_codex, shell_codex = personas_mod.build_cli_agent_argv(
+        {"execution_mode": "cli", "cli_preset": "codex"},
+        "Analizza main.py",
+    )
+    assert argv_codex == ["codex", "exec", "Analizza main.py"]
+    assert shell_codex is None
+
+    argv_custom, shell_custom = personas_mod.build_cli_agent_argv(
+        {"execution_mode": "cli", "cli_preset": "custom", "cli_command": "mycli --ask {prompt}"},
+        "ciao",
+    )
+    assert argv_custom is None
+    assert 'mycli --ask "ciao"' in (shell_custom or "")
+
+    # Persistenza runtime_config su persona non-local_only (programmatore -> cli)
+    prev_coder = database.list_persona_overrides().get("programmatore")
+    try:
+        database.upsert_persona_override(
+            "programmatore",
+            runtime_config=json.dumps({"execution_mode": "cli", "cli_preset": "claude"}),
+        )
+        prof = personas_mod.get_persona_profile("programmatore")
+        assert prof["runtime"]["execution_mode"] == "cli"
+        assert prof["runtime"]["cli_preset"] == "claude"
+    finally:
+        if prev_coder:
+            database.upsert_persona_override("programmatore", runtime_config=prev_coder.get("runtime_config") or "")
+        else:
+            database.delete_persona_override("programmatore")
+
+    # Privacy lock: un agente local_only (salute) forza execution_mode='local' anche se qualcuno salva 'api'
+    prev_salute = database.list_persona_overrides().get("salute")
+    try:
+        database.upsert_persona_override(
+            "salute",
+            runtime_config=json.dumps({"execution_mode": "api", "runtime_model": "gpt-4o"}),
+        )
+        s_prof = personas_mod.get_persona_profile("salute")
+        assert s_prof["local_only"] is True
+        assert s_prof["runtime"]["execution_mode"] == "local"
+    finally:
+        if prev_salute:
+            database.upsert_persona_override("salute", runtime_config=prev_salute.get("runtime_config") or "")
+        else:
+            database.delete_persona_override("salute")
+

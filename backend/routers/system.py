@@ -74,6 +74,7 @@ class PersonaUpdateRequest(BaseModel):
     avatar_url: Optional[str] = Field(None, max_length=350000)
     voice_style: Optional[Dict[str, Any]] = None
     auto_approve: Optional[bool] = None
+    runtime: Optional[Dict[str, Any]] = None
 
 
 class ImprovePromptRequest(BaseModel):
@@ -244,6 +245,10 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
         import json as _json
         import voice_engine
         vstyle_json = _json.dumps(voice_engine.normalize_voice_style(req.voice_style), ensure_ascii=False)
+    runtime_json: Optional[str] = None
+    if req.runtime is not None:
+        import json as _json
+        runtime_json = _json.dumps(personas_mod.normalize_runtime_config(req.runtime), ensure_ascii=False)
     database.upsert_persona_override(
         pid,
         label=req.label.strip() if req.label is not None else None,
@@ -255,6 +260,7 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
         avatar_url=avatar_clean,
         voice_style=vstyle_json,
         auto_approve=req.auto_approve,
+        runtime_config=runtime_json,
     )
     return {
         "persona": personas_mod.get_persona_profile(pid),

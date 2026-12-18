@@ -311,8 +311,8 @@ export function SettingsView(props: SettingsViewProps) {
     { id: 'voce', group: 'Generali', label: 'Voce', subtitle: 'Microfono, dettatura, sintesi vocale TTS e gestione voci.', icon: Volume2, sections: ['sec-voce'] },
     { id: 'api', group: 'Connessioni', label: 'API e Provider', subtitle: 'Motore locale llama.cpp, Strata e provider cloud OpenAI-compatibili.', icon: Cloud, sections: ['sec-provider'] },
     { id: 'remoto', group: 'Connessioni', label: 'Remoto e LAN', subtitle: 'Endpoint PC, Tailscale, LAN, Token API e QR pairing.', icon: Globe, sections: ['sec-server'] },
-    { id: 'integrazioni', group: 'Connessioni', label: 'Connessioni', subtitle: 'Google Account, Email IMAP/SMTP, Samsung Health, MCP e GPU Mesh.', icon: Layers, sections: ['sec-connessioni', 'sec-mesh'] },
-    { id: 'agenti', group: 'Connessioni', label: 'Agenti', subtitle: 'Permessi agente PC, controllo desktop e loop supervisionato.', icon: Bot, sections: ['sec-agent'] },
+    { id: 'integrazioni', group: 'Connessioni', label: 'Connessioni', subtitle: 'Account e calendario, Email, Salute & Fitness, Server MCP e GPU Mesh.', icon: Layers, sections: ['sec-connessioni', 'sec-mesh'] },
+    { id: 'agenti', group: 'Connessioni', label: 'Agenti', subtitle: 'Permessi agente PC, supervisione task autonomi e computer-use.', icon: Bot, sections: ['sec-agent'] },
     { id: 'estensioni', group: 'Connessioni', label: 'Plugin & Skills', subtitle: 'Plugin bundle, skill SKILL.md progressive, regole AGENTS.md e hooks.', icon: Puzzle, sections: ['sec-extensions'] },
     { id: 'modelli', group: 'Modelli e motori', label: 'Modelli locali', subtitle: 'Modelli chat e immagini predefiniti, WebGPU on-device e scansione dischi.', icon: HardDrive, sections: ['sec-modelli', 'sec-ondevice', 'sec-discovery'] },
     { id: 'llama', group: 'Modelli e motori', label: 'Motore llama.cpp', subtitle: 'Bootstrapper binario, Flash Attention, KV cache e PLE/MTP.', icon: Zap, sections: ['sec-llama'] },
@@ -486,7 +486,7 @@ export function SettingsView(props: SettingsViewProps) {
 
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-[#FBFAF7]">
+    <div className="ol-settings-root flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-[#FBFAF7]">
       {/* SIDEBAR SOTTOMENU IMPOSTAZIONI (STILE UNSLOTH) */}
       <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-[#ECE9E2] bg-[#F3F1EA] overflow-y-auto p-4 space-y-4">
         <div className="space-y-3">
@@ -997,9 +997,9 @@ export function SettingsView(props: SettingsViewProps) {
               </span>
               <span
                 className="text-xs font-semibold text-zinc-800 block truncate"
-                title={deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
+                title={deviceTarget === 'device' ? selectedModel || 'Modello On-Device' : activeModelInfo?.current_model || 'Nessun modello in VRAM'}
               >
-                {deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
+                {deviceTarget === 'device' ? selectedModel || 'Modello On-Device' : activeModelInfo?.current_model || 'Nessun modello in VRAM'}
               </span>
               <span
                 className={`text-[10px] font-medium flex items-center gap-1 ${
@@ -1008,10 +1008,10 @@ export function SettingsView(props: SettingsViewProps) {
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-600' : 'bg-amber-600 animate-pulse'
+                    deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-600' : 'bg-amber-600'
                   }`}
                 />
-                {deviceTarget === 'device' ? '100% In-Memory' : activeModelInfo?.status_message || 'Pronto su GPU'}
+                {deviceTarget === 'device' ? '100% In-Memory' : activeModelInfo?.status_message || 'Inattivo (GPU a riposo)'}
               </span>
             </div>
           </div>
@@ -2400,9 +2400,9 @@ export function SettingsView(props: SettingsViewProps) {
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#F3F1EA]">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-                  <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--ol-accent)]" />
                   Motore Memoria v2 Ibrido (FTS5 + E5 + Supersede)
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-500/20 font-medium">
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-medium">
                     Consigliato
                   </span>
                 </div>
@@ -2414,7 +2414,7 @@ export function SettingsView(props: SettingsViewProps) {
                 type="button"
                 onClick={() => setSettings({ ...settings, memory_v2_live: settings.memory_v2_live === 'off' ? 'on' : 'off' })}
                 className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
-                  settings.memory_v2_live !== 'off' ? 'bg-emerald-600' : 'bg-[#F3F1EA]'
+                  settings.memory_v2_live !== 'off' ? 'bg-[#2563EB]' : 'bg-[#F3F1EA]'
                 }`}
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.memory_v2_live !== 'off' ? 'translate-x-6' : 'translate-x-0'}`} />
@@ -2530,47 +2530,48 @@ export function SettingsView(props: SettingsViewProps) {
 
           {showSec('sec-agent') && (
             <div className="space-y-4">
-          {/* AGENT LOOP SUPERVISIONATO (CORD.MD: WORKER + SUPERVISORE) */}
+          {/* SUPERVISIONE TASK AUTONOMI (/loop) */}
           <div id="sec-agent" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-                <RefreshCw className="h-4 w-4 text-blue-700" />
-                Agent Loop Supervisionato (<code className="font-mono text-blue-700">/loop</code> · Cord.md)
+                <RefreshCw className="h-4 w-4 text-[var(--ol-accent)]" />
+                Supervisione Task Autonomi (<code className="font-mono text-[var(--ol-accent)]">/loop</code>)
               </div>
               <span className="text-[10px] font-mono text-zinc-500">
                 Worker locale + Supervisore selettivo
               </span>
             </div>
             <p className="text-[11px] text-zinc-600">
-              Il worker locale (Qwen4 Strata o GGUF) esegue i passaggi su file e shell a costo zero; il Supervisore interviene solo su blocchi e verifica finale.
+              Nei task lunghi eseguiti con <code className="font-mono">/loop</code>, il modello locale svolge il lavoro su file e comandi a costo zero; il supervisore interviene solo se il worker si blocca o per il controllo finale.
+              Per scegliere se un <strong>singolo agente</strong> (es. <code className="font-mono">@coder</code>, <code className="font-mono">@salute</code>, <code className="font-mono">@coach</code>) usa Modello Locale, API o CLI, configuralo direttamente nella sezione <strong>Agenti</strong>.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => onQuickToggleSetting({ loop_supervisor_mode: 'openrouter' })}
-                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   (settings.loop_supervisor_mode || 'openrouter') === 'openrouter'
-                    ? 'bg-blue-600/10 border-blue-600/40 text-blue-900'
+                    ? 'ol-nav-active border-[var(--ol-accent)]'
                     : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <div className="text-xs font-semibold">Opzione 1 · Supervisore OpenRouter / API</div>
+                <div className="text-xs font-semibold">Supervisore API automatico</div>
                 <div className="text-[10px] opacity-80 mt-0.5">
-                  Chiama {settings.api_model || 'il modello API configurato sopra'} solo in caso di stallo o review finale.
+                  Chiama automaticamente il provider API configurato ({settings.api_model || 'API esterna'}) solo in caso di stallo o revisione finale.
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => onQuickToggleSetting({ loop_supervisor_mode: 'inbox' })}
-                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   settings.loop_supervisor_mode === 'inbox'
-                    ? 'bg-emerald-600/10 border-emerald-600/40 text-emerald-900'
+                    ? 'ol-nav-active border-[var(--ol-accent)]'
                     : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <div className="text-xs font-semibold">Opzione 2 · Supervisore Antigravity / Codex (Cord.md)</div>
+                <div className="text-xs font-semibold">Supervisore CLI / Inbox esterna</div>
                 <div className="text-[10px] opacity-80 mt-0.5">
-                  Scrive richieste H1.md/R1.md nell&apos;inbox condivisa per Antigravity, Codex CLI, Pi o Claude.
+                  Scrive la richiesta su file condiviso (<code className="font-mono">H1.md / R1.md</code>) per farti revisionare il blocco da un agente CLI o editor esterno (Codex CLI, Claude Code, Gemini CLI, script).
                 </div>
               </button>
             </div>
@@ -2580,8 +2581,8 @@ export function SettingsView(props: SettingsViewProps) {
                 onChange={e => onQuickToggleSetting({ loop_worker_provider: e.target.value as any })}
                 className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
               >
-                <option value="auto">Worker: Auto (Strata Qwen4 → GPU Locale)</option>
-                <option value="strata">Worker: Solo Strata (127.0.0.1:18500)</option>
+                <option value="auto">Worker: Auto (Motore locale attivo → GPU)</option>
+                <option value="strata">Worker: Solo Strata locale</option>
                 <option value="local">Worker: Solo GPU Locale (llama.cpp)</option>
                 <option value="api">Worker: Solo API Esterna</option>
               </select>
@@ -2590,16 +2591,16 @@ export function SettingsView(props: SettingsViewProps) {
                 onChange={e => onQuickToggleSetting({ loop_max_corrections: parseInt(e.target.value) })}
                 className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
               >
-                <option value={1}>Escalation Cord.md: max 1 correzione</option>
-                <option value={2}>Escalation Cord.md: max 2 correzioni (Standard)</option>
-                <option value={3}>Escalation Cord.md: max 3 correzioni</option>
+                <option value={1}>Escalation supervisore: max 1 correzione</option>
+                <option value={2}>Escalation supervisore: max 2 correzioni (Standard)</option>
+                <option value={3}>Escalation supervisore: max 3 correzioni</option>
               </select>
             </div>
             <div className="flex items-center justify-between gap-3 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] px-3 py-2.5">
               <div>
                 <div className="text-xs font-semibold text-zinc-800">Consulente per agente computer-use</div>
                 <div className="text-[10px] text-zinc-500 mt-0.5">
-                  In caso di loop chiede diagnosi e piano al provider scelto qui sotto. Può usare API, Strata o Locale in parallelo al provider della chat.
+                  Se il controllo schermo entra in loop, chiede una diagnosi al provider secondario scelto qui sotto.
                 </div>
               </div>
               <button
@@ -2607,7 +2608,7 @@ export function SettingsView(props: SettingsViewProps) {
                 onClick={() => onQuickToggleSetting({ computer_advisor_enabled: (settings.computer_advisor_enabled || 'on') === 'on' ? 'off' : 'on' })}
                 className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors ${
                   (settings.computer_advisor_enabled || 'on') === 'on'
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    ? 'ol-btn-primary'
                     : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
                 }`}
               >

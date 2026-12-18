@@ -208,6 +208,20 @@ export function AgentsView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
 
+  const DEFAULT_AGENT_RUNTIME = {
+    execution_mode: 'auto' as 'auto' | 'local' | 'api' | 'cli',
+    runtime_model: '',
+    cli_preset: 'codex' as 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
+    cli_command: '',
+  };
+
+  const normalizeUiRuntime = (raw: any) => ({
+    execution_mode: (['auto', 'local', 'api', 'cli'].includes(raw?.execution_mode) ? raw.execution_mode : 'auto') as 'auto' | 'local' | 'api' | 'cli',
+    runtime_model: String(raw?.runtime_model || ''),
+    cli_preset: (['codex', 'claude', 'gemini', 'aider', 'custom'].includes(raw?.cli_preset) ? raw.cli_preset : 'codex') as 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
+    cli_command: String(raw?.cli_command || ''),
+  });
+
   // Profili personali (Salute, Personal Trainer, Casa, Mail, ecc.)
   const [localPersonas, setLocalPersonas] = useState<PersonaSpec[]>(personas);
   const [showAllPersonas, setShowAllPersonas] = useState(false);
@@ -221,6 +235,7 @@ export function AgentsView({
     color: 'zinc',
     voice: '',
     voice_style: { ...DEFAULT_VOICE_STYLE },
+    runtime: { ...DEFAULT_AGENT_RUNTIME },
     avatar_url: '',
   });
   const [personaSaving, setPersonaSaving] = useState(false);
@@ -324,6 +339,7 @@ export function AgentsView({
       color: p.color || 'zinc',
       voice: p.voice || '',
       voice_style: normalizeUiVoiceStyle(p.voice_style),
+      runtime: normalizeUiRuntime(p.runtime),
       avatar_url: p.avatar_url || '',
     });
     setImproveNotice('');
@@ -678,6 +694,7 @@ export function AgentsView({
             color: data.persona.color || 'zinc',
             voice: data.persona.voice || '',
             voice_style: normalizeUiVoiceStyle(data.persona.voice_style),
+            runtime: normalizeUiRuntime(data.persona.runtime),
             avatar_url: data.persona.avatar_url || '',
           });
           setEditingPersona(data.persona);
@@ -867,6 +884,18 @@ export function AgentsView({
                             >
                               <ShieldCheck className="h-2.5 w-2.5" />
                               Auto
+                            </span>
+                          )}
+                          {p.runtime?.execution_mode && p.runtime.execution_mode !== 'auto' && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-semibold"
+                              title={`Motore dedicato: ${p.runtime.execution_mode}`}
+                            >
+                              {p.runtime.execution_mode === 'cli'
+                                ? `CLI · ${p.runtime.cli_preset || 'custom'}`
+                                : p.runtime.execution_mode === 'api'
+                                  ? 'API'
+                                  : 'Locale GPU'}
                             </span>
                           )}
                           {p.customized && (
@@ -1501,6 +1530,119 @@ export function AgentsView({
                   className="w-full accent-zinc-900 cursor-pointer"
                 />
               </div>
+            </div>
+
+            {/* MOTORE & ESECUZIONE DEL SINGOLO AGENTE (AUTO / LOCALE / API / CLI) */}
+            <div className="p-3.5 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-800">Motore &amp; Esecuzione dell&apos;Agente</label>
+                  <p className="text-[11px] text-zinc-500">
+                    Scegli come vive questo agente: segue la chat, usa sempre un modello locale, chiama un&apos;API esterna o esegue un agente CLI locale.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'auto', title: 'Auto', sub: 'Segue la chat' },
+                    { id: 'local', title: 'Locale GPU', sub: 'Strata / GGUF' },
+                    { id: 'api', title: 'API Esterna', sub: personaForm.local_only ? 'Bloccato (Locale)' : 'Provider API' },
+                    { id: 'cli', title: 'Agente CLI', sub: 'Codex / Claude / Custom' },
+                  ] as const
+                ).map(opt => {
+                  const disabled = opt.id === 'api' && personaForm.local_only;
+                  const active = personaForm.runtime.execution_mode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        setPersonaForm(prev => ({
+                          ...prev,
+                          runtime: { ...prev.runtime, execution_mode: opt.id },
+                        }))
+                      }
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        active
+                          ? 'ol-nav-active border-[var(--ol-accent)]'
+                          : 'bg-white border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{opt.title}</div>
+                      <div className="text-[10px] opacity-75 mt-0.5 truncate">{opt.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(personaForm.runtime.execution_mode === 'local' || personaForm.runtime.execution_mode === 'api') && (
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                    Modello specifico per questo agente (opzionale)
+                  </label>
+                  <input
+                    type="text"
+                    value={personaForm.runtime.runtime_model}
+                    onChange={e =>
+                      setPersonaForm(prev => ({
+                        ...prev,
+                        runtime: { ...prev.runtime, runtime_model: e.target.value },
+                      }))
+                    }
+                    placeholder={
+                      personaForm.runtime.execution_mode === 'api'
+                        ? 'Lascia vuoto per il modello API predefinito (es. openai/gpt-4o-mini, deepseek/...)'
+                        : 'Lascia vuoto per il modello locale attivo in GPU/Strata'
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 font-mono outline-none"
+                  />
+                </div>
+              )}
+
+              {personaForm.runtime.execution_mode === 'cli' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-700 mb-1">Agente CLI</label>
+                    <select
+                      value={personaForm.runtime.cli_preset}
+                      onChange={e =>
+                        setPersonaForm(prev => ({
+                          ...prev,
+                          runtime: { ...prev.runtime, cli_preset: e.target.value as any },
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 cursor-pointer"
+                    >
+                      <option value="codex">Codex CLI (codex exec)</option>
+                      <option value="claude">Claude Code CLI (claude -p)</option>
+                      <option value="gemini">Gemini CLI (gemini -p)</option>
+                      <option value="aider">Aider CLI (aider --message)</option>
+                      <option value="custom">Comando personalizzato</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                      Comando custom (opzionale, usa {'{prompt}'})
+                    </label>
+                    <input
+                      type="text"
+                      disabled={personaForm.runtime.cli_preset !== 'custom'}
+                      value={personaForm.runtime.cli_command}
+                      onChange={e =>
+                        setPersonaForm(prev => ({
+                          ...prev,
+                          runtime: { ...prev.runtime, cli_command: e.target.value },
+                        }))
+                      }
+                      placeholder="es. my-agent --prompt {prompt}"
+                      className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 font-mono outline-none disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
