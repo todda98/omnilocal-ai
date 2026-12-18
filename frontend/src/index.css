@@ -20,7 +20,7 @@
   --ol-primary: #145e50;
   --ol-primary-hover: #104d41;
   --ol-primary-fg: #ffffff;
-  --ol-focus: #ce8740;
+  --ol-focus: #146553;
 }
 
 .dark,
@@ -40,7 +40,7 @@
   --ol-primary: #197865;
   --ol-primary-hover: #1f8f79;
   --ol-primary-fg: #ffffff;
-  --ol-focus: #e29d57;
+  --ol-focus: #87dfc4;
 }
 
 /* === Palette Oceano === */
@@ -59,7 +59,7 @@
   --ol-primary: #1e40af;
   --ol-primary-hover: #1e3a8a;
   --ol-primary-fg: #ffffff;
-  --ol-focus: #d97706;
+  --ol-focus: #2563eb;
 }
 .dark[data-accent="ocean"] {
   --ol-bg: #0d1624;
@@ -76,6 +76,7 @@
   --ol-primary: #2563eb;
   --ol-primary-hover: #3b82f6;
   --ol-primary-fg: #ffffff;
+  --ol-focus: #60a5fa;
 }
 
 /* === Palette Ambra / Terracotta === */
@@ -94,7 +95,7 @@
   --ol-primary: #8a3f0e;
   --ol-primary-hover: #73340b;
   --ol-primary-fg: #ffffff;
-  --ol-focus: #146553;
+  --ol-focus: #9a4a12;
 }
 .dark[data-accent="amber"] {
   --ol-bg: #191410;
@@ -111,6 +112,7 @@
   --ol-primary: #b45309;
   --ol-primary-hover: #d97706;
   --ol-primary-fg: #ffffff;
+  --ol-focus: #f2b579;
 }
 
 /* === Palette Grafite / Neutro === */
@@ -129,7 +131,7 @@
   --ol-primary: #18181b;
   --ol-primary-hover: #27272a;
   --ol-primary-fg: #ffffff;
-  --ol-focus: #d97706;
+  --ol-focus: #52525b;
 }
 .dark[data-accent="graphite"] {
   --ol-bg: #0f1114;
@@ -146,6 +148,7 @@
   --ol-primary: #3f3f46;
   --ol-primary-hover: #52525b;
   --ol-primary-fg: #ffffff;
+  --ol-focus: #a1a1aa;
 }
 
 /* === Palette Lavanda === */
@@ -164,7 +167,7 @@
   --ol-primary: #5b21b6;
   --ol-primary-hover: #4c1d95;
   --ol-primary-fg: #ffffff;
-  --ol-focus: #d97706;
+  --ol-focus: #6d28d9;
 }
 .dark[data-accent="lavender"] {
   --ol-bg: #14111d;
@@ -181,6 +184,7 @@
   --ol-primary: #7c3aed;
   --ol-primary-hover: #8b5cf6;
   --ol-primary-fg: #ffffff;
+  --ol-focus: #c4b5fd;
 }
 
 html, body, #root {
@@ -201,9 +205,11 @@ html, body, #root {
   -webkit-tap-highlight-color: transparent;
 }
 
-:focus-visible {
-  outline: 3px solid var(--ol-focus);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ol-focus);
+    outline-offset: 2px;
+  }
 }
 
 /* Titolo display editoriale stile OmniLocal.html */

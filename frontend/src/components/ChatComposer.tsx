@@ -613,7 +613,7 @@ export function ChatComposer({
           }}
           placeholder={t('composerPlaceholder')}
           rows={1}
-          className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
+          className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none focus-visible:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
 
         {void routePreview}
