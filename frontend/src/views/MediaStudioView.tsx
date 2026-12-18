@@ -22,6 +22,8 @@ import type { GalleryItem, GlobalSettings, ImageModel, MediaJobStatus } from '..
 import type { ApiUrlResolver } from '../lib/api';
 import { copyTextUniversal } from '../lib/clipboard';
 import { withApiToken } from '../lib/server';
+import type { MediaBusyNotice } from '../hooks/useMediaStudio';
+import { isMediaJobBusyUi, isMediaJobGpuActive } from '../lib/mediaStudioState';
 import { useI18n } from '../lib/i18n';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
 
@@ -81,6 +83,11 @@ interface MediaStudioViewProps {
   onEnhancePrompt: () => void;
   onGenerateImage: () => void;
   onCancelMedia: () => void;
+  onViewActiveJob?: () => void;
+  busyNotice?: MediaBusyNotice | null;
+  onDismissBusyNotice?: () => void;
+  requestError?: string | null;
+  onDismissRequestError?: () => void;
   onDeleteGalleryItem: (imgId: string, e: React.MouseEvent) => void;
 }
 
@@ -141,6 +148,11 @@ export function MediaStudioView(props: MediaStudioViewProps) {
     onEnhancePrompt,
     onGenerateImage,
     onCancelMedia,
+    onViewActiveJob,
+    busyNotice,
+    onDismissBusyNotice,
+    requestError,
+    onDismissRequestError,
     onDeleteGalleryItem,
   } = props;
 
@@ -606,28 +618,107 @@ export function MediaStudioView(props: MediaStudioViewProps) {
           <div className="pt-2">
             <button
               onClick={onGenerateImage}
-              disabled={!imagePrompt.trim() || ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)}
+              disabled={!imagePrompt.trim() || isMediaJobBusyUi(mediaJob.status)}
               className={`w-full py-3 px-4 rounded-xl font-medium text-sm flex items-center justify-center gap-2 shadow-lg transition-all ${
-                !imagePrompt.trim() || ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)
+                !imagePrompt.trim() || isMediaJobBusyUi(mediaJob.status)
                   ? 'bg-[#F3F1EA] text-zinc-500 cursor-not-allowed border border-[#ECE9E2]'
                   : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white active:scale-[0.99] border border-purple-400/30'
               }`}
             >
               <Wand2 className="h-4 w-4" />
               <span>
-                {['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)
-                  ? 'Generazione / Download in corso sulla GPU...'
-                  : inputImage
-                    ? `Modifica Foto con ${imageModels.find(m => m.id === selectedImageModel)?.name || 'Qwen-Image 2.1'}`
-                    : `Genera Immagine con ${imageModels.find(m => m.id === selectedImageModel)?.name || 'Modello'}`}
+                {mediaJob.status === 'submitting'
+                  ? t('mediaSubmitting')
+                  : mediaJob.status === 'cancelling'
+                    ? t('mediaCancelling')
+                    : isMediaJobGpuActive(mediaJob.status)
+                      ? 'Generazione / Download in corso sulla GPU...'
+                      : inputImage
+                        ? `Modifica Foto con ${imageModels.find(m => m.id === selectedImageModel)?.name || 'Qwen-Image 2.1'}`
+                        : `Genera Immagine con ${imageModels.find(m => m.id === selectedImageModel)?.name || 'Modello'}`}
               </span>
             </button>
           </div>
         </div>
       </div>
 
+      {/* BANNER MOTORE OCCUPATO (200 negativo / 409) CON "VEDI LAVORO ATTIVO" */}
+      {busyNotice && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-50/90 p-4 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="space-y-1">
+            <div className="font-semibold text-amber-800">{t('mediaBusyTitle')}</div>
+            <p className="text-amber-800/90">{busyNotice.message}</p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onViewActiveJob && (
+              <button
+                type="button"
+                onClick={onViewActiveJob}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+              >
+                {t('mediaViewActiveJob')}
+              </button>
+            )}
+            {onDismissBusyNotice && (
+              <button
+                type="button"
+                onClick={onDismissBusyNotice}
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-medium transition-colors cursor-pointer"
+              >
+                Chiudi
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* BANNER ERRORE RICHIESTA / RETE ASSENTE (prompt e parametri conservati) */}
+      {requestError && (
+        <div className="rounded-2xl border border-red-500/40 bg-red-50/85 p-4 text-xs text-red-800 flex items-start justify-between gap-3 shadow-sm">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-red-700">Richiesta non confermata</div>
+            <p>{requestError}</p>
+          </div>
+          {onDismissRequestError && (
+            <button
+              type="button"
+              onClick={onDismissRequestError}
+              className="px-2.5 py-1 rounded-lg bg-white hover:bg-red-100 border border-red-300 text-red-700 text-[11px] font-medium shrink-0 cursor-pointer"
+            >
+              Chiudi
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* BANNER STATI TRANSITORI NON ANCORA CONFERMATI: INVIO / ANNULLAMENTO RICHIESTO */}
+      {(mediaJob.status === 'submitting' || mediaJob.status === 'cancelling') && (
+        <div className="rounded-2xl border border-indigo-400/40 bg-indigo-50/80 p-4 flex items-center gap-3 text-xs text-indigo-800 shadow-sm">
+          <RefreshCw className="h-4 w-4 text-indigo-700 animate-spin shrink-0" />
+          <span className="font-semibold">
+            {mediaJob.message || (mediaJob.status === 'submitting' ? t('mediaSubmitting') : t('mediaCancelling'))}
+          </span>
+        </div>
+      )}
+
+      {/* BANNER ANNULLATO / SCADUTO */}
+      {(mediaJob.status === 'cancelled' || mediaJob.status === 'timed_out') && (
+        <div className="rounded-2xl border border-zinc-300 bg-[#F3F1EA] p-4 flex items-center justify-between gap-3 text-xs text-zinc-700 shadow-sm">
+          <span className="font-medium">
+            {mediaJob.message || (mediaJob.status === 'timed_out' ? t('mediaTimedOut') : t('mediaCancelled'))}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMediaJob({ status: 'idle', progress_pct: 0, message: '' })}
+            className="px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 text-[11px] font-medium cursor-pointer"
+          >
+            Chiudi
+          </button>
+        </div>
+      )}
+
       {/* CARD 3: BANNER STATO LIVE & PROGRESS BAR CON ANNULLA */}
-      {['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status) && (
+      {isMediaJobGpuActive(mediaJob.status) && (
         <div className="rounded-2xl border border-blue-600/40 bg-blue-50/80 p-5 space-y-3.5 shadow-md">
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">

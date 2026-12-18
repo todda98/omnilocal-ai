@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { AudioWaveform, Brain, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { AgentMeta, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, PersonaSpec, ServerStatus, SlashCommandSpec } from '../types';
+import type { ChatRouteDecision } from '../lib/chatRouting';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { useI18n } from '../lib/i18n';
 import { getPersonaColorTheme } from '../lib/personaColors';
@@ -45,6 +46,12 @@ interface ChatComposerProps {
   onDismissExtensionClip?: () => void;
   onExportChat?: () => void;
   canExportChat?: boolean;
+  routePreview?: ChatRouteDecision | null;
+  pendingRouteConfirm?: { decision: ChatRouteDecision } | null;
+  routeBlockedNotice?: string | null;
+  onConfirmPendingRoute?: () => void;
+  onCancelPendingRoute?: () => void;
+  onDismissRouteBlockedNotice?: () => void;
 }
 
 export function ChatComposer({
@@ -86,6 +93,12 @@ export function ChatComposer({
   onDismissExtensionClip,
   onExportChat,
   canExportChat = false,
+  routePreview = null,
+  pendingRouteConfirm = null,
+  routeBlockedNotice = null,
+  onConfirmPendingRoute,
+  onCancelPendingRoute,
+  onDismissRouteBlockedNotice,
 }: ChatComposerProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -442,6 +455,47 @@ export function ChatComposer({
           </div>
         )}
 
+        {pendingRouteConfirm && (
+          <div className="mb-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-semibold">{pendingRouteConfirm.decision.badgeLabel}</div>
+              <div className="text-amber-900 mt-0.5">{pendingRouteConfirm.decision.reason}</div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onCancelPendingRoute}
+                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-950 font-medium hover:bg-amber-100 cursor-pointer"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                onClick={onConfirmPendingRoute}
+                className="px-2.5 py-1 rounded-lg bg-amber-700 text-white font-semibold hover:bg-amber-800 cursor-pointer"
+              >
+                Conferma e invia
+              </button>
+            </div>
+          </div>
+        )}
+
+        {routeBlockedNotice && (
+          <div className="mb-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900 flex items-center justify-between gap-2">
+            <span>{routeBlockedNotice}</span>
+            {onDismissRouteBlockedNotice && (
+              <button
+                type="button"
+                onClick={onDismissRouteBlockedNotice}
+                className="text-rose-500 hover:text-rose-900 cursor-pointer shrink-0"
+                aria-label="Chiudi avviso"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
         <textarea
           ref={chatInputRef}
           value={inputText}
@@ -682,6 +736,21 @@ export function ChatComposer({
             <span className="hidden sm:inline text-[11px] font-mono text-zinc-500 px-1.5">
               {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
             </span>
+
+            {routePreview && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium max-w-[230px] truncate ${
+                  routePreview.target === 'blocked'
+                    ? 'bg-amber-100 text-amber-900'
+                    : routePreview.target === 'device'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-[#F3F1EA] text-zinc-600'
+                }`}
+                title={routePreview.reason}
+              >
+                <span className="truncate">{routePreview.badgeLabel}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">

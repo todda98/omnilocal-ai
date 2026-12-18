@@ -333,7 +333,19 @@ export interface GalleryItem {
 }
 
 export interface MediaJobStatus {
-  status: 'idle' | 'swapping_vram' | 'downloading' | 'loading_model' | 'generating' | 'done' | 'error';
+  job_id?: string | null;
+  status:
+    | 'idle'
+    | 'submitting'
+    | 'swapping_vram'
+    | 'downloading'
+    | 'loading_model'
+    | 'generating'
+    | 'cancelling'
+    | 'cancelled'
+    | 'timed_out'
+    | 'done'
+    | 'error';
   progress_pct: number;
   message: string;
   model_id?: string;

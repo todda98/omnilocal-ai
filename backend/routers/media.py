@@ -14,6 +14,7 @@ from media_engine import (
     MEDIA_DIR,
     cancel_media_job,
     get_gallery_list,
+    get_job_by_id,
     get_job_status,
     get_models_with_cache_status,
     list_available_loras,
@@ -73,6 +74,15 @@ def api_get_media_status():
     """Stato in tempo reale della generazione o swap VRAM."""
     return get_job_status()
 
+
+@router.get("/api/media/jobs/{job_id}")
+def api_get_media_job(job_id: str):
+    """Consulta lo stato isolato di una specifica generazione per job_id (con retention limitata)."""
+    job = get_job_by_id(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job media '{job_id}' non trovato o scaduto.")
+    return job
+
 class EnhancePromptRequest(BaseModel):
     prompt: str
     target_model: Optional[str] = "generic"
@@ -110,9 +120,9 @@ async def api_enhance_prompt(req: EnhancePromptRequest):
     }
 
 @router.post("/api/media/cancel")
-def api_cancel_media():
-    """Annulla la generazione o il download in corso e resetta lo stato."""
-    return cancel_media_job()
+def api_cancel_media(job_id: Optional[str] = None):
+    """Annulla la generazione o il download in corso (opzionalmente filtrato per job_id)."""
+    return cancel_media_job(job_id=job_id)
 
 @router.post("/api/media/generate")
 async def api_generate_image(req: ImageGenerateRequest):
@@ -123,7 +133,7 @@ async def api_generate_image(req: ImageGenerateRequest):
         raise HTTPException(status_code=400, detail="Per l'inpainting serve prima caricare l'immagine originale.")
     res = await start_image_generation(
         prompt=req.prompt.strip(),
-        model_id=req.model_id or "FLUX.2-klein-9B",
+        model_id=req.model_id,
         aspect_ratio=req.aspect_ratio or "1:1",
         steps=req.steps,
         guidance=req.guidance,
@@ -134,6 +144,8 @@ async def api_generate_image(req: ImageGenerateRequest):
         lora_scale=req.lora_scale,
         mask_image=req.mask_image,
     )
+    if not res.get("success") and res.get("error_code") == "unknown_model":
+        raise HTTPException(status_code=400, detail=res.get("error") or "Modello immagine non valido.")
     return res
 
 class MediaTicketRequest(BaseModel):

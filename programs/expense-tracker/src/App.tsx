@@ -7,6 +7,7 @@ import { Settings } from './components/Settings'
 import { Investments } from './components/Investments'
 import { NetWorth } from './components/NetWorth'
 import { AccountBar } from './components/AccountBar'
+import { OmniSyncBar } from './components/OmniSyncBar'
 import { useCloudSync } from './useCloudSync'
 import { useTheme } from './theme'
 
@@ -64,6 +65,7 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <OmniSyncBar />
             <button
               onClick={toggle}
               title={theme === 'dark' ? 'Tema chiaro' : 'Tema scuro'}

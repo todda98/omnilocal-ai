@@ -1,8 +1,10 @@
 import os
 import sqlite3
+import threading
 import uuid
 import shutil
 import json
+import weakref
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Dict, Any
@@ -30,8 +32,78 @@ MEMORY_CATEGORIES = (
 )
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
+class MaintenanceModeError(RuntimeError):
+    """Sollevata quando il database e' in modalita' manutenzione (es. ripristino in corso)."""
+
+
+_MAINTENANCE_LOCK = threading.RLock()
+_MAINTENANCE_MODE = False
+_MAINTENANCE_REASON = ""
+_ACTIVE_CONNECTIONS: "weakref.WeakSet[sqlite3.Connection]" = weakref.WeakSet()
+
+
+class _TrackedConnection(sqlite3.Connection):
+    """Connessione SQLite tracciata per consentire chiusura pulita in manutenzione."""
+
+    def close(self) -> None:
+        with _MAINTENANCE_LOCK:
+            _ACTIVE_CONNECTIONS.discard(self)
+        super().close()
+
+
+def is_maintenance_mode() -> bool:
+    with _MAINTENANCE_LOCK:
+        return _MAINTENANCE_MODE
+
+
+def get_maintenance_status() -> Dict[str, Any]:
+    with _MAINTENANCE_LOCK:
+        return {"active": _MAINTENANCE_MODE, "reason": _MAINTENANCE_REASON}
+
+
+def enter_maintenance(reason: str = "restore") -> None:
+    global _MAINTENANCE_MODE, _MAINTENANCE_REASON
+    with _MAINTENANCE_LOCK:
+        _MAINTENANCE_MODE = True
+        _MAINTENANCE_REASON = reason
+
+
+def exit_maintenance() -> None:
+    global _MAINTENANCE_MODE, _MAINTENANCE_REASON
+    with _MAINTENANCE_LOCK:
+        _MAINTENANCE_MODE = False
+        _MAINTENANCE_REASON = ""
+
+
+def close_tracked_connections() -> int:
+    """Chiude le connessioni SQLite aperte dal processo tramite get_connection()."""
+    with _MAINTENANCE_LOCK:
+        conns = list(_ACTIVE_CONNECTIONS)
+        _ACTIVE_CONNECTIONS.clear()
+    closed = 0
+    for c in conns:
+        try:
+            c.close()
+            closed += 1
+        except Exception:
+            pass
+    return closed
+
+
+def get_connection(*, _allow_during_maintenance: bool = False) -> sqlite3.Connection:
+    with _MAINTENANCE_LOCK:
+        if _MAINTENANCE_MODE and not _allow_during_maintenance:
+            raise MaintenanceModeError(
+                "Database in manutenzione (ripristino in corso). Riprova tra poco."
+            )
+    conn = sqlite3.connect(str(DB_PATH), factory=_TrackedConnection, check_same_thread=False)
+    with _MAINTENANCE_LOCK:
+        if _MAINTENANCE_MODE and not _allow_during_maintenance:
+            conn.close()
+            raise MaintenanceModeError(
+                "Database in manutenzione (ripristino in corso). Riprova tra poco."
+            )
+        _ACTIVE_CONNECTIONS.add(conn)
     conn.row_factory = sqlite3.Row
     # Spec Fase 2: WAL per letture/scritture concorrenti, enforcement chiavi
     # esterne (ON DELETE CASCADE reali), busy_timeout contro "database is locked".
@@ -41,8 +113,40 @@ def get_connection() -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
-def init_db():
-    with get_connection() as conn:
+
+def init_db(
+    db_path: Optional[Path] = None,
+    *,
+    record_migration_status: bool = True,
+    strict_migrations: bool = False,
+) -> List[str]:
+    if db_path is not None:
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=5000")
+    else:
+        conn = get_connection(_allow_during_maintenance=True)
+    try:
+        return _init_db_on_connection(
+            conn,
+            record_migration_status=record_migration_status,
+            strict_migrations=strict_migrations,
+        )
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _init_db_on_connection(
+    conn: sqlite3.Connection,
+    *,
+    record_migration_status: bool = True,
+    strict_migrations: bool = False,
+) -> List[str]:
+    with conn:
         cursor = conn.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS conversations (
@@ -453,10 +557,13 @@ def init_db():
         # Estensioni modulari versionate (Dispensa, Dashboard, Programmi, Finanze).
         try:
             from migrations import apply_migrations
-            apply_migrations(conn)
+            return apply_migrations(conn, record_status=record_migration_status)
         except Exception:
+            if strict_migrations:
+                raise
             import logging
             logging.getLogger("omnilocal").exception("Migrazioni modulari non applicate")
+            return []
 
 _SENSITIVE_SETTING_KEYS = {"api_key", "strata_api_key"}
 

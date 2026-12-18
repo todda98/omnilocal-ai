@@ -177,6 +177,19 @@ def test_status_exposes_engine_loading_and_message_during_load(client, monkeypat
             raise httpx.ConnectError("mock offline during load")
 
     monkeypatch.setattr(sys_router.httpx, "AsyncClient", _DownAsyncClient)
+    monkeypatch.setattr(
+        sys_router.llm_providers,
+        "resolve_active_llm_target",
+        lambda cfg, lm: {
+            "provider": "llama_local",
+            "label": "Motore Locale (llama.cpp)",
+            "is_local_llama": True,
+            "v1_url": f"{lm.server_url}/v1",
+            "headers": {},
+            "model_id": "",
+            "configured": True,
+        },
+    )
     monkeypatch.setattr(llama_manager, "check_health", lambda: False)
     monkeypatch.setattr(llama_manager, "status", "loading")
     monkeypatch.setattr(llama_manager, "status_message", "Caricamento LFM2.5 in VRAM (45s)...")

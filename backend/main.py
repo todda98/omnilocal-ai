@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import database
 from database import get_settings, init_db
 from llama_manager import llama_manager  # noqa: F401 (richiesto dal bootstrap/health)
 import memory_manager
@@ -170,6 +171,14 @@ async def api_token_auth_middleware(request: Request, call_next):
             provided = request.query_params.get("token", "").strip()
         if not provided or not hmac.compare_digest(provided, token):
             return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})
+    if database.is_maintenance_mode() and path.startswith("/api/") and path not in ("/api/status", "/api/backup/restore") and request.method != "OPTIONS":
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Servizio in manutenzione: ripristino database in corso. Riprova tra poco.",
+                "maintenance": database.get_maintenance_status(),
+            },
+        )
     return await call_next(request)
 
 

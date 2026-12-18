@@ -1,8 +1,21 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AppTab, GalleryItem, ImageModel, MediaJobStatus } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
 import { ensureNotificationPermission, notifyCompletion } from '../lib/notifications';
 import { rememberMediaTicket, withApiToken } from '../lib/server';
+import {
+  isMediaJobBusyUi,
+  isMediaJobGpuActive,
+  parseCancelResponse,
+  parseGenerateResponse,
+  shouldAcceptPollResponse,
+  shouldNotifyJobCompletion,
+} from '../lib/mediaStudioState';
+
+export interface MediaBusyNotice {
+  message: string;
+  activeJob: MediaJobStatus | null;
+}
 
 export function useMediaStudio(
   getApi: ApiUrlResolver,
@@ -38,7 +51,23 @@ export function useMediaStudio(
   const [selectedLora, setSelectedLora] = useState<string>('');
   const [loraScale, setLoraScale] = useState<number>(0.8);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaDoneNotifiedRef = useRef(false);
+  const [busyNotice, setBusyNotice] = useState<MediaBusyNotice | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+
+  // Identita' richieste / protezione polling e risposte fuori ordine (OL-07).
+  const notifiedJobIdsRef = useRef<Set<string>>(new Set());
+  const trackedJobIdRef = useRef<string | null>(null);
+  const pollInFlightRef = useRef(false);
+  const pollSeqRef = useRef(0);
+  const latestAppliedSeqRef = useRef(0);
+  const serverEpochRef = useRef(0);
+
+  // Se cambia server (nuovo getApi), invalida risposte tardive del server precedente.
+  useEffect(() => {
+    serverEpochRef.current += 1;
+    trackedJobIdRef.current = null;
+    pollInFlightRef.current = false;
+  }, [getApi]);
 
   const mergeScannedDiffusionModels = (diffusionModels: any[]) => {
     setImageModels(prev => {
@@ -107,24 +136,67 @@ export function useMediaStudio(
     }
   };
 
-  const pollMediaStatus = async () => {
+  const pollMediaStatus = async (options?: { force?: boolean; adoptActive?: boolean }) => {
+    if (pollInFlightRef.current && !options?.force) return;
+    const reqEpoch = serverEpochRef.current;
+    const reqSeq = ++pollSeqRef.current;
+    const trackedId = options?.adoptActive ? null : trackedJobIdRef.current;
+
+    pollInFlightRef.current = true;
     try {
-      const res = await fetch(getApi('/api/media/status'));
-      if (res.ok) {
-        const data: MediaJobStatus = await res.json();
-        setMediaJob(data);
-        if (data.status === 'done') {
-          fetchGallery();
-          if (!mediaDoneNotifiedRef.current) {
-            mediaDoneNotifiedRef.current = true;
-            void notifyCompletion('Immagine pronta', data.message || 'La generazione in Media Studio è completata.');
-          }
-        } else if (data.status !== 'idle') {
-          mediaDoneNotifiedRef.current = false;
+      let res: Response;
+      if (trackedId) {
+        res = await fetch(getApi(`/api/media/jobs/${encodeURIComponent(trackedId)}`));
+        if (res.status === 404) {
+          res = await fetch(getApi('/api/media/status'));
+        }
+      } else {
+        res = await fetch(getApi('/api/media/status'));
+      }
+      if (!res.ok) return;
+
+      const data: MediaJobStatus = await res.json();
+      if (
+        !shouldAcceptPollResponse({
+          reqSeq,
+          latestAppliedSeq: latestAppliedSeqRef.current,
+          reqEpoch,
+          currentEpoch: serverEpochRef.current,
+          trackedJobId: trackedJobIdRef.current,
+          incomingJob: data,
+          adoptActive: options?.adoptActive,
+        })
+      ) {
+        return;
+      }
+
+      latestAppliedSeqRef.current = reqSeq;
+      if (options?.adoptActive && data.job_id) {
+        trackedJobIdRef.current = data.job_id;
+      } else if (!trackedJobIdRef.current && isMediaJobGpuActive(data.status) && data.job_id) {
+        trackedJobIdRef.current = data.job_id;
+      }
+
+      setMediaJob(data);
+      if (isMediaJobGpuActive(data.status)) {
+        setBusyNotice(null);
+      }
+
+      if (data.status === 'done') {
+        fetchGallery();
+        if (shouldNotifyJobCompletion(data, notifiedJobIdsRef.current)) {
+          void notifyCompletion(
+            'Immagine pronta',
+            data.message || 'La generazione in Media Studio è completata.',
+          );
         }
       }
     } catch (e) {
       console.error('Errore polling media status:', e);
+    } finally {
+      if (reqEpoch === serverEpochRef.current) {
+        pollInFlightRef.current = false;
+      }
     }
   };
 
@@ -207,8 +279,25 @@ export function useMediaStudio(
   };
 
   const handleGenerateImage = async () => {
-    if (!imagePrompt.trim()) return;
+    if (!imagePrompt.trim() || isMediaJobBusyUi(mediaJob.status)) return;
     void ensureNotificationPermission();
+
+    const prevJob = mediaJob;
+    const reqEpoch = serverEpochRef.current;
+    const reqSeq = ++pollSeqRef.current;
+    setBusyNotice(null);
+    setRequestError(null);
+    setMediaJob({
+      job_id: null,
+      status: 'submitting',
+      progress_pct: 0,
+      message: maskImage && inputImage
+        ? `Invio richiesta inpainting su ${serverGpuName}...`
+        : inputImage
+        ? `Invio richiesta modifica immagine su ${serverGpuName}...`
+        : `Invio richiesta generazione su ${serverGpuName}...`,
+    });
+
     try {
       const payload = {
         prompt: imagePrompt.trim(),
@@ -216,42 +305,113 @@ export function useMediaStudio(
         aspect_ratio: aspectRatio,
         steps: mediaSteps,
         guidance: mediaGuidance,
-        seed: mediaSeed.trim() ? parseInt(mediaSeed.trim()) : null,
+        seed: mediaSeed.trim() ? parseInt(mediaSeed.trim(), 10) : null,
         input_image: inputImage,
         denoise: inputImage ? inputImageDenoise : 1.0,
         mask_image: inputImage && maskImage ? maskImage : null,
         lora: selectedLora || null,
         lora_scale: selectedLora ? loraScale : null,
       };
-      setMediaJob({
-        status: 'swapping_vram',
-        progress_pct: 10,
-        message: maskImage && inputImage
-          ? `Inizializzazione inpainting su ${serverGpuName}...`
-          : inputImage
-          ? `Inizializzazione modifica immagine su ${serverGpuName}...`
-          : `Inizializzazione VRAM ${serverGpuName}...`,
-      });
+
       const res = await fetch(getApi('/api/media/generate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        alert(err.detail || 'Errore durante la richiesta di generazione');
+
+      let body: any = null;
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+
+      if (reqEpoch !== serverEpochRef.current) return;
+
+      const outcome = parseGenerateResponse(res.ok, res.status, body);
+      latestAppliedSeqRef.current = Math.max(latestAppliedSeqRef.current, reqSeq);
+
+      if (outcome.kind === 'accepted') {
+        trackedJobIdRef.current = outcome.jobId;
+        setMediaJob(outcome.job);
+      } else if (outcome.kind === 'busy') {
+        // Mantieni intatti prompt e parametri; offri "Vedi lavoro attivo" senza falso successo.
+        setMediaJob(prevJob.status === 'submitting' ? { status: 'idle', progress_pct: 0, message: '' } : prevJob);
+        setBusyNotice({
+          message: outcome.message,
+          activeJob: outcome.activeJob,
+        });
+      } else {
+        setMediaJob(prevJob.status === 'submitting' ? { status: 'idle', progress_pct: 0, message: '' } : prevJob);
+        setRequestError(outcome.message);
       }
     } catch (e) {
       console.error('Errore generazione immagine:', e);
+      if (reqEpoch !== serverEpochRef.current) return;
+      setMediaJob(prevJob.status === 'submitting' ? { status: 'idle', progress_pct: 0, message: '' } : prevJob);
+      setRequestError('Connessione al server assente o interrotta. Prompt e parametri sono stati conservati.');
     }
   };
 
+  const handleViewActiveJob = async () => {
+    const knownActive = busyNotice?.activeJob || null;
+    setBusyNotice(null);
+    setRequestError(null);
+    if (knownActive) {
+      if (knownActive.job_id) {
+        trackedJobIdRef.current = knownActive.job_id;
+      }
+      setMediaJob(knownActive);
+    }
+    await pollMediaStatus({ force: true, adoptActive: true });
+  };
+
   const handleCancelMedia = async () => {
+    if (mediaJob.status === 'cancelling' || mediaJob.status === 'submitting') return;
+    const prevJob = mediaJob;
+    const targetJobId = mediaJob.job_id || trackedJobIdRef.current;
+    const reqEpoch = serverEpochRef.current;
+    const reqSeq = ++pollSeqRef.current;
+
+    setRequestError(null);
+    setMediaJob({
+      ...prevJob,
+      status: 'cancelling',
+      message: 'Annullamento richiesto...',
+    });
+
     try {
-      await fetch(getApi('/api/media/cancel'), { method: 'POST' });
-      setMediaJob({ status: 'idle', progress_pct: 0, message: 'Operazione annullata.' });
+      const cancelPath = targetJobId
+        ? `/api/media/cancel?job_id=${encodeURIComponent(targetJobId)}`
+        : '/api/media/cancel';
+      const res = await fetch(getApi(cancelPath), { method: 'POST' });
+
+      let body: any = null;
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+
+      if (reqEpoch !== serverEpochRef.current) return;
+
+      const outcome = parseCancelResponse(res.ok, res.status, body);
+      latestAppliedSeqRef.current = Math.max(latestAppliedSeqRef.current, reqSeq);
+
+      if (outcome.kind === 'cancelled') {
+        if (!targetJobId || trackedJobIdRef.current === targetJobId) {
+          trackedJobIdRef.current = null;
+        }
+        setMediaJob(outcome.job);
+      } else {
+        setMediaJob(prevJob);
+        setRequestError(outcome.message);
+      }
     } catch (e) {
       console.error('Errore annullamento operazione media:', e);
+      if (reqEpoch !== serverEpochRef.current) return;
+      setMediaJob(prevJob);
+      setRequestError('Impossibile contattare il server per annullare la generazione.');
     }
   };
 
@@ -326,6 +486,11 @@ export function useMediaStudio(
     handleEnhancePrompt,
     handleGenerateImage,
     handleCancelMedia,
+    handleViewActiveJob,
+    busyNotice,
+    setBusyNotice,
+    requestError,
+    setRequestError,
     handleDeleteGalleryItem,
   };
 }

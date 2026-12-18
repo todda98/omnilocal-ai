@@ -6,6 +6,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { AgentMeta, BackgroundTaskItem, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, ModelItem, PlanStepItem, ServerStatus, SlashCommandSpec, ToolEvent, VoiceStyleConfig } from '../types';
 import type { ClientHardwareInfo } from '../lib/webllm';
+import type { ChatRouteDecision } from '../lib/chatRouting';
 import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from '../components/GeminiSparkle';
 import { ToolTraceList } from '../components/ToolTraceList';
@@ -89,6 +90,12 @@ interface ChatViewProps {
   onEditMessage: (msg: Message) => void;
   onDeleteMessage: (msg: Message) => void;
   onExportChat: () => void;
+  routePreview?: ChatRouteDecision | null;
+  pendingRouteConfirm?: { decision: ChatRouteDecision } | null;
+  routeBlockedNotice?: string | null;
+  onConfirmPendingRoute?: () => void;
+  onCancelPendingRoute?: () => void;
+  onDismissRouteBlockedNotice?: () => void;
 }
 
 export function ChatView(props: ChatViewProps) {
@@ -154,6 +161,12 @@ export function ChatView(props: ChatViewProps) {
     onEditMessage,
     onDeleteMessage,
     onExportChat,
+    routePreview,
+    pendingRouteConfirm,
+    routeBlockedNotice,
+    onConfirmPendingRoute,
+    onCancelPendingRoute,
+    onDismissRouteBlockedNotice,
   } = props;
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -563,6 +576,12 @@ export function ChatView(props: ChatViewProps) {
         onDismissExtensionClip={onDismissExtensionClip}
         onExportChat={onExportChat}
         canExportChat={messages.length > 0}
+        routePreview={routePreview}
+        pendingRouteConfirm={pendingRouteConfirm}
+        routeBlockedNotice={routeBlockedNotice}
+        onConfirmPendingRoute={onConfirmPendingRoute}
+        onCancelPendingRoute={onCancelPendingRoute}
+        onDismissRouteBlockedNotice={onDismissRouteBlockedNotice}
       />
 
       <WorkspacePreviewDrawer

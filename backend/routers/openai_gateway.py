@@ -226,21 +226,51 @@ async def api_v1_images_generations(request: Request):
             seed=(req.seed + i) if req.seed is not None else None,
         )
         if not res.get("success"):
+            if res.get("error_code") == "unknown_model":
+                return _err(
+                    400,
+                    str(res.get("error") or f"Modello immagine sconosciuto: '{model_id}'."),
+                    "invalid_request_error",
+                    code="model_not_found",
+                )
             return _err(409, str(res.get("error") or "Motore media occupato: riprova tra poco."),
                         "server_error", code="media_busy")
-        deadline = time.time() + IMAGE_JOB_TIMEOUT_SEC
-        while True:
-            job = media_engine.current_job or {}
-            status = job.get("status")
-            if status == "done" and job.get("result"):
-                break
-            if status == "error":
-                return _err(502, f"Generazione immagine fallita: {job.get('error') or job.get('message') or 'errore sconosciuto'}",
-                            "upstream_error")
-            if time.time() > deadline:
-                return _err(504, "Timeout generazione immagine (600s): controlla lo stato in OmniLocal.",
-                            "upstream_error")
-            await asyncio.sleep(2)
+
+        job_id = res.get("job_id") or (res.get("job") or {}).get("job_id")
+        if job_id and media_engine.get_job_by_id(job_id) is not None:
+            job = await media_engine.wait_for_image_job(
+                job_id,
+                timeout=IMAGE_JOB_TIMEOUT_SEC,
+                on_disconnect=request.is_disconnected,
+            )
+        else:
+            # Fallback compatibile per mock legacy che restituiscono direttamente il dict job gia' completato.
+            job = dict(res.get("job") or {})
+
+        status = job.get("status")
+        if status == "cancelled":
+            if job.get("disconnected"):
+                return _err(499, "Richiesta annullata: client disconnesso.", "request_cancelled", code="client_disconnected")
+            return _err(409, str(job.get("message") or "Generazione immagine annullata."), "request_cancelled", code="media_cancelled")
+        if status == "timed_out":
+            return _err(
+                504,
+                str(job.get("error") or f"Timeout generazione immagine ({int(IMAGE_JOB_TIMEOUT_SEC)}s): controlla lo stato in OmniLocal."),
+                "upstream_error",
+                code="media_timeout",
+            )
+        if status == "error":
+            return _err(
+                502,
+                f"Generazione immagine fallita: {job.get('error') or job.get('message') or 'errore sconosciuto'}",
+                "upstream_error",
+            )
+        if status != "done" or not job.get("result"):
+            return _err(
+                502,
+                f"Stato finale generazione non valido: {status or 'sconosciuto'}",
+                "upstream_error",
+            )
 
         item = dict(job["result"])
         entry: Dict[str, Any] = {"revised_prompt": req.prompt.strip()}

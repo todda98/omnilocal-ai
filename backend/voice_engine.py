@@ -427,6 +427,10 @@ def _run_ffmpeg_wav24k(
     return None
 
 
+class AudioBackendUnavailableError(RuntimeError):
+    """Sollevata nel profilo minimo quando mancano sia ffmpeg sia PyAV."""
+
+
 def _decode_audio_to_wav24k(
     raw_bytes: bytes,
     input_format: Optional[str] = None,
@@ -434,7 +438,14 @@ def _decode_audio_to_wav24k(
     start_seconds: float = 0.0,
 ) -> bytes:
     """Decodifica MP3/WAV/OGG/WebM/M4A in WAV PCM mono 24kHz tramite PyAV (zero SoX)."""
-    import av
+    try:
+        import av
+    except ImportError as exc:
+        raise AudioBackendUnavailableError(
+            "Funzionalita' voce/audio non disponibile in questo profilo minimo "
+            "(mancano sia ffmpeg sia PyAV). Installa il profilo audio con "
+            "'pip install -r backend/requirements-audio.txt' oppure installa ffmpeg."
+        ) from exc
 
     in_buf = io.BytesIO(raw_bytes)
     container = av.open(in_buf, format=input_format) if input_format else av.open(in_buf)

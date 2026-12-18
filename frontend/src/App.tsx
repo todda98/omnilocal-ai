@@ -444,22 +444,35 @@ export default function App() {
   }, [getApi]);
 
   useEffect(() => {
-    let interval: any = null;
-    if (['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status)) {
-      interval = setInterval(pollMediaStatus, 1500);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
+    const active = ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status);
+    if (!active) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        await pollMediaStatus();
+        scheduleNext();
+      }, 1500);
     };
-  }, [mediaJob.status]);
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [mediaJob.status, mediaJob.job_id, getApi]);
 
   useEffect(() => {
     if (activeTab === 'media') {
       fetchImageModels();
       fetchGallery();
-      pollMediaStatus();
+      void pollMediaStatus();
     }
-  }, [activeTab]);
+  }, [activeTab, getApi]);
 
   return (
     <div className={`flex h-[100dvh] w-screen overflow-hidden bg-[#FBFAF7] text-[#18181B] font-sans select-none relative${isDetached ? ' detached-window' : ''}`}>
@@ -649,6 +662,12 @@ export default function App() {
             onEditMessage={handleEditMessage}
             onDeleteMessage={handleDeleteMessage}
             onExportChat={handleExportChat}
+            routePreview={chatState.routePreview}
+            pendingRouteConfirm={chatState.pendingRouteConfirm}
+            routeBlockedNotice={chatState.routeBlockedNotice}
+            onConfirmPendingRoute={chatState.confirmPendingRoute}
+            onCancelPendingRoute={chatState.cancelPendingRoute}
+            onDismissRouteBlockedNotice={chatState.dismissRouteBlockedNotice}
           />
         )}
 
@@ -709,6 +728,11 @@ export default function App() {
             onEnhancePrompt={mediaState.handleEnhancePrompt}
             onGenerateImage={mediaState.handleGenerateImage}
             onCancelMedia={mediaState.handleCancelMedia}
+            onViewActiveJob={mediaState.handleViewActiveJob}
+            busyNotice={mediaState.busyNotice}
+            onDismissBusyNotice={() => mediaState.setBusyNotice(null)}
+            requestError={mediaState.requestError}
+            onDismissRequestError={() => mediaState.setRequestError(null)}
             onDeleteGalleryItem={mediaState.handleDeleteGalleryItem}
           />
         )}

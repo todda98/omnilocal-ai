@@ -264,6 +264,7 @@ def test_streaming_confirm_approve_and_deny_no_real_input(monkeypatch, tmp_path)
                 self.log.append(action)
                 return f"SIMULATO: {action.get('action')}"
 
+        monkeypatch.setattr(pc_computer_agent, "IS_WINDOWS", True)
         monkeypatch.setattr(pc_agent_widget, "ensure_widget_running", lambda: False)
         monkeypatch.setattr(pc_computer_agent, "SCRATCH_DIR", case_dir)
         monkeypatch.setattr(pc_computer_agent, "STOP_FILE", case_dir / "STOP")
@@ -329,6 +330,8 @@ def test_streaming_confirm_approve_and_deny_no_real_input(monkeypatch, tmp_path)
                 for line in safety_files[-1].read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
+        assert not out.startswith("ERROR:"), f"run_computer_task fallito inattesamente: {out}"
+        assert len(created) == 1, f"ComputerController non creato (out={out!r})"
         return out, created[0], confirm_calls, progress, safety
 
     # Approvazione: scroll parte subito in streaming, alt+f4 chiede conferma
@@ -363,3 +366,26 @@ def test_streaming_confirm_approve_and_deny_no_real_input(monkeypatch, tmp_path)
     assert safety_no[0]["decision"] == "confirm"
     assert safety_no[0]["approved"] is False
     assert "NON ESEGUITO" in out_no
+
+
+def test_run_computer_task_rejects_non_windows_platform(monkeypatch):
+    """Comportamento reale su host non Windows: esce subito senza creare controller o usare periferiche."""
+    created = []
+
+    class _FailIfInstantiated:
+        def __init__(self, *args, **kwargs):
+            created.append(True)
+            raise AssertionError("ComputerController non deve essere creato su non-Windows")
+
+    monkeypatch.setattr(pc_computer_agent, "IS_WINDOWS", False)
+    monkeypatch.setattr(pc_computer_agent, "ComputerController", _FailIfInstantiated)
+    monkeypatch.setattr(
+        pc_computer_agent.ImageGrab,
+        "grab",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("ImageGrab non deve essere chiamato")),
+    )
+
+    out = pc_computer_agent.run_computer_task("apri calcolatrice", max_steps=1, max_seconds=10)
+    assert out.startswith("ERROR:")
+    assert "windows" in out.lower()
+    assert created == []

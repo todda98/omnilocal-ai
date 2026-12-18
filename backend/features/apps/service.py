@@ -7,28 +7,63 @@ movimenti, così l'agente può consigliare e produrre report sui dati reali.
 """
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import date
 from typing import Any, Dict, List, Optional
 
 from . import repository as repo
+from .repository import RevisionConflictError
 
 EXPENSE_TRACKER_ID = "expense-tracker"
-MAX_STATE_BYTES = 20 * 1024 * 1024  # 20 MB: abbondante per anni di movimenti
+# Limite applicato ai byte UTF-8 del documento JSON `state` persistito in
+# `app_states.state_json` (non al framing HTTP della richiesta).
+MAX_STATE_BYTES = 20 * 1024 * 1024  # 20 MiB: abbondante per anni di movimenti
 TRANSFER_ID = "transfer"
+
+
+class StateTooLargeError(ValueError):
+    """Sollevata quando lo stato serializzato supera MAX_STATE_BYTES in byte UTF-8."""
+
+    def __init__(self, size_bytes: int, max_bytes: int) -> None:
+        super().__init__(
+            f"Stato app troppo grande ({size_bytes} byte UTF-8, limite {max_bytes} byte)"
+        )
+        self.size_bytes = size_bytes
+        self.max_bytes = max_bytes
+
+
+def serialize_state(state: Any) -> str:
+    """Serializzazione unica usata sia per la misura in byte UTF-8 sia per SQLite."""
+    return json.dumps(state, ensure_ascii=False)
 
 
 def get_state(owner_id: str = "default", app_id: str = EXPENSE_TRACKER_ID) -> Optional[Dict[str, Any]]:
     return repo.get_app_state(owner_id, app_id)
 
 
-def save_state(owner_id: str, app_id: str, state: Any) -> Dict[str, Any]:
+def save_state(
+    owner_id: str,
+    app_id: str,
+    state: Any,
+    *,
+    expected_revision: Optional[int] = None,
+) -> Dict[str, Any]:
     if not isinstance(state, (dict, list)):
         raise ValueError("Lo stato dell'app deve essere un oggetto JSON")
-    import json
-    if len(json.dumps(state, ensure_ascii=False)) > MAX_STATE_BYTES:
-        raise ValueError("Stato app troppo grande")
-    return repo.save_app_state(owner_id, app_id, state)
+    if expected_revision is not None and (not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0):
+        raise ValueError("expected_revision deve essere un intero >= 0")
+    raw = serialize_state(state)
+    size_bytes = len(raw.encode("utf-8"))
+    if size_bytes > MAX_STATE_BYTES:
+        raise StateTooLargeError(size_bytes, MAX_STATE_BYTES)
+    return repo.save_app_state(
+        owner_id,
+        app_id,
+        state,
+        expected_revision=expected_revision,
+        raw_json=raw,
+    )
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:

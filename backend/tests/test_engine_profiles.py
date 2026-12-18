@@ -264,13 +264,44 @@ def test_describe_quant_and_hub_detail_endpoint(client, auth):
 
 
 def test_download_dirs_validation_and_cancel_endpoint(client, auth, tmp_path):
+    import os
     import config
     import pytest as _pt
 
+    # Percorsi non validi su qualunque host: Windows di sistema, POSIX di sistema, traversal.
     with _pt.raises(ValueError):
         config.validate_download_dir("C:\\Windows\\System32")
     with _pt.raises(ValueError):
+        config.validate_download_dir("/etc/models")
+    with _pt.raises(ValueError):
         config.validate_download_dir("../outside")
+    with _pt.raises(ValueError):
+        config.validate_download_dir("..\\outside")
+
+    # Percorsi nativi validi (assoluto in tmp_path e relativo sotto PROJECT_ROOT).
+    native_abs = tmp_path / "models_dest"
+    assert config.validate_download_dir(str(native_abs)) == native_abs.resolve()
+    assert config.validate_download_dir("models/custom_llm") == (
+        config.PROJECT_ROOT / "models" / "custom_llm"
+    ).resolve()
+
+    # Contratto cross-platform esplicito: sintassi di un altro SO rifiutata con errore chiaro.
+    with patch.object(config, "_get_host_os", return_value="posix"):
+        with _pt.raises(ValueError, match="Windows"):
+            config.validate_download_dir("C:\\Windows\\System32")
+        with _pt.raises(ValueError, match="Windows"):
+            config.validate_download_dir("D:\\Modelli\\LLM")
+        with _pt.raises(ValueError, match="Windows"):
+            config.validate_download_dir("\\\\server\\share\\models")
+
+    with patch.object(config, "_get_host_os", return_value="nt"):
+        with _pt.raises(ValueError, match="POSIX"):
+            config.validate_download_dir("/usr/local/models")
+
+    # Su Windows reale, un percorso di sistema Windows viene rifiutato esplicitamente come tale.
+    if os.name == "nt":
+        with _pt.raises(ValueError, match="sistema"):
+            config.validate_download_dir("C:\\Windows\\System32")
 
     r_dirs = client.get("/api/models/download/dirs", headers=auth)
     assert r_dirs.status_code == 200

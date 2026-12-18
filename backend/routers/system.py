@@ -23,6 +23,7 @@ from config import load_config, save_config, scan_discovered_models
 from database import get_settings, save_settings
 from llama_bootstrap import get_llama_engine_status
 from media_bootstrap import get_media_engine_status
+from migrations import get_migration_status
 from qwen_omni_engine import is_model_downloaded as is_omni_model_downloaded
 from qwen_omni_engine import qwen_omni_manager
 from search import (
@@ -127,6 +128,16 @@ class SettingsUpdateRequest(BaseModel):
 
 @router.get("/api/status")
 async def get_status():
+    migration_status = get_migration_status()
+    maintenance = database.get_maintenance_status()
+    if maintenance["active"]:
+        return {
+            "status": "maintenance",
+            "maintenance": maintenance,
+            "migrations": migration_status,
+            "unavailable_modules": migration_status["unavailable_modules"],
+            "auth_required": bool(get_configured_api_token()),
+        }
     gpu = get_gpu_status()
     cfg = get_settings()
     target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
@@ -199,6 +210,9 @@ async def get_status():
         "licensing": licensing.get_licensing_status(),
         "llama_engine": get_llama_engine_status(),
         "media_engine": get_media_engine_status(),
+        "migrations": migration_status,
+        "unavailable_modules": migration_status["unavailable_modules"],
+        "maintenance": maintenance,
     }
 
 

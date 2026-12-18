@@ -1,9 +1,10 @@
 """API REST per lo stato delle app web interne (montate su /api/apps)."""
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import factory, market, service
@@ -13,6 +14,7 @@ router = APIRouter(prefix="/api/apps", tags=["apps"])
 
 class StateIn(BaseModel):
     state: Any = Field(default_factory=dict)
+    expected_revision: Optional[int] = Field(default=None, ge=0)
 
 
 class FactoryCreateIn(BaseModel):
@@ -51,14 +53,41 @@ def factory_list(owner_id: str = Query("default")) -> Dict[str, Any]:
 def app_state_get(app_id: str, owner_id: str = Query("default")) -> Dict[str, Any]:
     row = service.get_state(owner_id, app_id)
     if not row:
-        return {"state": None, "updated_at": None}
+        return {"state": None, "updated_at": None, "revision": 0}
     return row
 
 
 @router.put("/{app_id}/state")
-def app_state_put(app_id: str, req: StateIn, owner_id: str = Query("default")) -> Dict[str, Any]:
+def app_state_put(app_id: str, req: StateIn, owner_id: str = Query("default")) -> Any:
     try:
-        return service.save_state(owner_id, app_id, req.state)
+        return service.save_state(
+            owner_id,
+            app_id,
+            req.state,
+            expected_revision=req.expected_revision,
+        )
+    except service.RevisionConflictError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": str(exc),
+                "code": "revision_conflict",
+                "expected_revision": exc.expected_revision,
+                "current_revision": exc.current_revision,
+                "updated_at": exc.updated_at,
+                "current_state": exc.current_state,
+            },
+        )
+    except service.StateTooLargeError as exc:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "detail": str(exc),
+                "code": "state_too_large",
+                "size_bytes": exc.size_bytes,
+                "max_bytes": exc.max_bytes,
+            },
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

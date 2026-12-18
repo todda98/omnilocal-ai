@@ -1,3 +1,11 @@
+import {
+  executeWebLlmStreamWithEngine,
+  type WebLlmEngineLike,
+  type WebLlmStreamOutcome,
+} from './webllmStream';
+
+export type { WebLlmStreamOutcome } from './webllmStream';
+
 export interface ClientHardwareInfo {
   name: string;
   short: string;
@@ -225,47 +233,33 @@ export async function runWebLlmStream(opts: {
   onProgress: (msg: string) => void;
   onDelta: (delta: string) => void;
   signal?: AbortSignal;
-}): Promise<string> {
+}): Promise<WebLlmStreamOutcome> {
   const spec = resolveWebLlmSpec(opts.selectedModelId);
-  if (typeof navigator === 'undefined' || !(navigator as any).gpu) {
-    throw new Error(
-      typeof window !== 'undefined' && !window.isSecureContext
-        ? 'WebGPU richiede HTTPS (apri OmniLocal via HTTPS Tailscale o dall’APK Android per eseguire il modello sul telefono).'
-        : 'WebGPU non supportato su questo browser.'
-    );
-  }
+  return executeWebLlmStreamWithEngine(opts, async onProgress => {
+    if (typeof navigator === 'undefined' || !(navigator as any).gpu) {
+      throw new Error(
+        typeof window !== 'undefined' && !window.isSecureContext
+          ? 'WebGPU richiede HTTPS (apri OmniLocal via HTTPS Tailscale o dall’APK Android per eseguire il modello sul telefono).'
+          : 'WebGPU non supportato su questo browser.'
+      );
+    }
 
-  if (!_cachedEngine || _cachedWebLlmId !== spec.webllmId) {
-    opts.onProgress(`Inizializzazione WebGPU on-device (${spec.name})...`);
-    const webllm = await import('@mlc-ai/web-llm');
-    _cachedEngine = await webllm.CreateMLCEngine(spec.webllmId, {
-      initProgressCallback: (report: any) => {
-        if (report?.text) {
-          opts.onProgress(`On-Device WebGPU: ${report.text}`);
-        }
-      },
-    });
-    _cachedWebLlmId = spec.webllmId;
-  }
+    if (!_cachedEngine || _cachedWebLlmId !== spec.webllmId) {
+      onProgress(`Inizializzazione WebGPU on-device (${spec.name})...`);
+      const webllm = await import('@mlc-ai/web-llm');
+      if (opts.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      _cachedEngine = await webllm.CreateMLCEngine(spec.webllmId, {
+        initProgressCallback: (report: any) => {
+          if (report?.text && !opts.signal?.aborted) {
+            onProgress(`On-Device WebGPU: ${report.text}`);
+          }
+        },
+      });
+      _cachedWebLlmId = spec.webllmId;
+    }
 
-  opts.onProgress('');
-  const chunks = await _cachedEngine.chat.completions.create({
-    messages: opts.messages,
-    temperature: opts.temperature ?? 0.7,
-    max_tokens: opts.maxTokens ?? 1024,
-    stream: true,
+    return _cachedEngine as WebLlmEngineLike;
   });
-
-  let full = '';
-  for await (const chunk of chunks) {
-    if (opts.signal?.aborted) {
-      break;
-    }
-    const delta = chunk?.choices?.[0]?.delta?.content || '';
-    if (delta) {
-      full += delta;
-      opts.onDelta(delta);
-    }
-  }
-  return full;
 }

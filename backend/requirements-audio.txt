@@ -1,0 +1,3 @@
+# Profilo audio opzionale (decodifica/normalizzazione clip vocali via PyAV, zero SoX).
+# Non richiesto dal profilo minimo (chat/API); installato in CI per provare i test voce.
+av>=12.0.0

@@ -97,3 +97,227 @@ def test_summary_empty_and_tools(client, auth):
     assert res["transactions"][0]["category"] == "Spesa / Alimentari"
 
     assert tools.handle_tool("unknown_tool", {}, owner) is None
+
+
+# --- OL-02: revisione monotona e prevenzione sovrascritture ---
+
+
+def test_revision_conflict_between_two_clients(client, auth):
+    owner = _owner("ol02-conflict")
+    # Stato iniziale assente -> revision 0
+    r0 = client.get(f"/api/apps/expense-tracker/state?owner_id={owner}", headers=auth)
+    assert r0.status_code == 200
+    assert r0.json()["state"] is None
+    assert r0.json()["revision"] == 0
+
+    # Creazione iniziale (revision 0 -> 1)
+    base = _sample_state()
+    r1 = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": base, "expected_revision": 0},
+    )
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["revision"] == 1
+
+    # Client A e Client B leggono entrambi revision 1
+    state_a = json.loads(json.dumps(base))
+    state_a["state"]["transactions"].append(
+        {"id": "a1", "date": "2026-12-10", "description": "Farmacia", "amount": -18.5, "currency": "EUR", "category": "groceries", "account": "Revolut"}
+    )
+    state_b = json.loads(json.dumps(base))
+    state_b["state"]["budgets"][0]["monthlyLimit"] = 250.0
+
+    # A salva per primo -> avanza a revision 2
+    ra = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": state_a, "expected_revision": 1},
+    )
+    assert ra.status_code == 200, ra.text
+    assert ra.json()["revision"] == 2
+
+    # B invia con revisione obsoleta 1 -> 409 con stato e revisione correnti
+    rb = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": state_b, "expected_revision": 1},
+    )
+    assert rb.status_code == 409, rb.text
+    body = rb.json()
+    assert body["code"] == "revision_conflict"
+    assert body["expected_revision"] == 1
+    assert body["current_revision"] == 2
+    assert any(t["id"] == "a1" for t in body["current_state"]["state"]["transactions"])
+
+    # Lo stato remoto resta quello di A, non sovrascritto da B
+    r_after = client.get(f"/api/apps/expense-tracker/state?owner_id={owner}", headers=auth).json()
+    assert r_after["revision"] == 2
+    assert any(t["id"] == "a1" for t in r_after["state"]["state"]["transactions"])
+    assert r_after["state"]["state"]["budgets"][0]["monthlyLimit"] == 100.0
+
+
+def test_concurrent_creation_and_profile_isolation(client, auth):
+    owner1 = _owner("ol02-create-1")
+    owner2 = _owner("ol02-create-2")
+
+    # Creazione contemporanea sullo stesso profilo: solo il primo riesce
+    r1 = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner1}",
+        headers=auth,
+        json={"state": {"v": "first"}, "expected_revision": 0},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["revision"] == 1
+
+    r2 = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner1}",
+        headers=auth,
+        json={"state": {"v": "second"}, "expected_revision": 0},
+    )
+    assert r2.status_code == 409
+    assert r2.json()["current_revision"] == 1
+    assert r2.json()["current_state"] == {"v": "first"}
+
+    # Profilo separato ha revisione indipendente
+    r_other = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner2}",
+        headers=auth,
+        json={"state": {"v": "other-profile"}, "expected_revision": 0},
+    )
+    assert r_other.status_code == 200
+    assert r_other.json()["revision"] == 1
+
+    # Compatibilità client legacy (senza expected_revision): incrementa comunque revision
+    r_legacy = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner1}",
+        headers=auth,
+        json={"state": {"v": "legacy"}},
+    )
+    assert r_legacy.status_code == 200
+    assert r_legacy.json()["revision"] == 2
+
+
+def test_migration_from_old_db_without_revision_column(tmp_path):
+    """Simula il ripristino di un vecchio DB senza colonna revision."""
+    import sqlite3
+    from migrations import apply_migrations
+
+    db_file = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+        CREATE TABLE app_states (
+            owner_id TEXT NOT NULL DEFAULT 'default',
+            app_id TEXT NOT NULL,
+            state_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (owner_id, app_id)
+        );
+        INSERT INTO schema_migrations (version, applied_at) VALUES
+            ('001_personal_os', '2026-01-01T00:00:00Z'),
+            ('002_finance_ai', '2026-01-01T00:00:00Z'),
+            ('003_program_webapp', '2026-01-01T00:00:00Z'),
+            ('004_app_states', '2026-01-01T00:00:00Z'),
+            ('005_personal_training', '2026-01-01T00:00:00Z');
+        INSERT INTO app_states (owner_id, app_id, state_json, updated_at)
+        VALUES ('default', 'expense-tracker', '{"legacy": true}', '2026-01-01T00:00:00Z');
+        """
+    )
+    conn.commit()
+
+    applied = apply_migrations(conn)
+    assert "006_app_state_revision" in applied
+    row = conn.execute(
+        "SELECT state_json, revision FROM app_states WHERE owner_id='default' AND app_id='expense-tracker'"
+    ).fetchone()
+    assert row["revision"] == 1
+    assert json.loads(row["state_json"]) == {"legacy": True}
+    conn.close()
+
+
+# --- OL-13: limite in byte UTF-8 reali ---
+
+
+def test_state_byte_limit_ascii_accents_and_emoji(client, auth, monkeypatch):
+    from features.apps import service as apps_service
+
+    owner = _owner("ol13-bytes")
+    # Stato iniziale valido
+    seed = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": {"k": "ok"}, "expected_revision": 0},
+    )
+    assert seed.status_code == 200
+    rev = seed.json()["revision"]
+
+    # Soglia ridotta a 40 byte UTF-8
+    monkeypatch.setattr(apps_service, "MAX_STATE_BYTES", 40)
+
+    # 1. ASCII esattamente a 40 byte: '{"t": "' (7) + 31*'a' + '"}' (2) = 40 byte
+    ascii_exact = {"t": "a" * 31}
+    assert len(apps_service.serialize_state(ascii_exact).encode("utf-8")) == 40
+    r = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": ascii_exact, "expected_revision": rev},
+    )
+    assert r.status_code == 200, r.text
+    rev = r.json()["revision"]
+
+    # ASCII a 41 byte -> 413, stato precedente invariato
+    ascii_over = {"t": "a" * 32}
+    assert len(apps_service.serialize_state(ascii_over).encode("utf-8")) == 41
+    r = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": ascii_over, "expected_revision": rev},
+    )
+    assert r.status_code == 413, r.text
+    assert r.json()["code"] == "state_too_large"
+    assert r.json()["size_bytes"] == 41
+    assert r.json()["max_bytes"] == 40
+
+    # 2. Accenti (2 byte ciascuno): 16*'à' = 32 byte + 9 overhead = 41 byte, ma solo 25 caratteri!
+    accent_over = {"t": "à" * 16}
+    assert len(apps_service.serialize_state(accent_over)) == 25
+    assert len(apps_service.serialize_state(accent_over).encode("utf-8")) == 41
+    r = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": accent_over, "expected_revision": rev},
+    )
+    assert r.status_code == 413, r.text
+    assert r.json()["size_bytes"] == 41
+
+    # 15*'à' = 30 byte + 9 overhead = 39 byte -> accettato
+    accent_ok = {"t": "à" * 15}
+    assert len(apps_service.serialize_state(accent_ok).encode("utf-8")) == 39
+    r = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": accent_ok, "expected_revision": rev},
+    )
+    assert r.status_code == 200, r.text
+    rev = r.json()["revision"]
+
+    # 3. Emoji (4 byte ciascuna): 8*'🍕' = 32 byte + 9 overhead = 41 byte, ma solo 17 caratteri!
+    emoji_over = {"t": "🍕" * 8}
+    assert len(apps_service.serialize_state(emoji_over)) == 17
+    assert len(apps_service.serialize_state(emoji_over).encode("utf-8")) == 41
+    r = client.put(
+        f"/api/apps/expense-tracker/state?owner_id={owner}",
+        headers=auth,
+        json={"state": emoji_over, "expected_revision": rev},
+    )
+    assert r.status_code == 413, r.text
+    assert r.json()["size_bytes"] == 41
+
+    # Stato remoto rimasto invariato (accent_ok, stessa revisione)
+    final_row = client.get(f"/api/apps/expense-tracker/state?owner_id={owner}", headers=auth).json()
+    assert final_row["revision"] == rev
+    assert final_row["state"] == accent_ok
+

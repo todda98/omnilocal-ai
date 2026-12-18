@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentMeta,
   ChatAttachmentItem,
@@ -13,11 +13,17 @@ import type {
 } from '../types';
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
+import { resolveWebLlmUiAction } from '../lib/webllmStream';
 import { createConversationApi, openChatStreamApi, apiJson, type ApiUrlResolver } from '../lib/api';
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
 import { notifyCompletion } from '../lib/notifications';
 import type { VoiceLiveTurnResult } from '../hooks/useVoiceLiveSession';
 import { imageFileToResizedDataUrl } from '../lib/imageResize';
+import {
+  buildLocalUserPrompt,
+  decideChatRoute,
+  type ChatRouteDecision,
+} from '../lib/chatRouting';
 
 export function useChat(deps: {
   getApi: ApiUrlResolver;
@@ -100,6 +106,23 @@ export function useChat(deps: {
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeConvIdRef = useRef<string | null>(activeConvId);
+  activeConvIdRef.current = activeConvId;
+
+  const abortActiveStreamForSwitch = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsStreaming(false);
+    setStreamingContent('');
+    setStreamingReasoning('');
+    setStreamingTools([]);
+    setStreamingPlanSteps([]);
+    setStreamingStats(null);
+    setStreamingAgentMeta(null);
+    setWebSearchProgress('');
+  };
 
   const pollExtensionClip = useCallback(async () => {
     try {
@@ -277,11 +300,13 @@ export function useChat(deps: {
   }, [getApi]);
 
   const loadConversation = async (id: string) => {
+    abortActiveStreamForSwitch();
     try {
       const res = await fetch(getApi(`/api/conversations/${id}`));
       if (res.ok) {
         const data = await res.json();
         const loadedMsgs: Message[] = data.messages || [];
+        activeConvIdRef.current = id;
         setActiveConvId(id);
         setMessages(loadedMsgs);
         const lastAsstWithMeta = [...loadedMsgs].reverse().find(m => m.role === 'assistant' && m.agent_meta);
@@ -299,9 +324,11 @@ export function useChat(deps: {
   };
 
   const handleNewChat = async () => {
+    abortActiveStreamForSwitch();
     try {
       const newConv = await createConversationApi(getApi, getEffectiveChatModel());
       setConversations(prev => [newConv, ...prev]);
+      activeConvIdRef.current = newConv.id;
       setActiveConvId(newConv.id);
       setMessages([]);
       setLastTurnAgentMeta(null);
@@ -314,6 +341,7 @@ export function useChat(deps: {
   // Apre una NUOVA chat vuota dedicata a un agente/persona (titolo = suo nome):
   // prima il click cambiava solo l'impostazione restando nella chat gia' aperta.
   const handleNewChatForPersona = async (_personaId: string, title?: string) => {
+    abortActiveStreamForSwitch();
     try {
       const newConv = await createConversationApi(
         getApi,
@@ -321,6 +349,7 @@ export function useChat(deps: {
         (title || '').trim() || 'Nuova chat',
       );
       setConversations(prev => [newConv, ...prev]);
+      activeConvIdRef.current = newConv.id;
       setActiveConvId(newConv.id);
       setMessages([]);
       setLastTurnAgentMeta(null);
@@ -436,8 +465,50 @@ export function useChat(deps: {
     fetchConversations();
   };
 
-  const handleSendMessage = async (textToSend?: string, attachmentsOverride?: ChatAttachmentItem[]) => {
-    const rawTyped = (textToSend || inputText).trim();
+  const [pendingRouteConfirm, setPendingRouteConfirm] = useState<{
+    decision: ChatRouteDecision;
+    text: string;
+    attachments: ChatAttachmentItem[];
+    fromOverride: boolean;
+  } | null>(null);
+  const [routeBlockedNotice, setRouteBlockedNotice] = useState<string | null>(null);
+
+  const routePreview = useMemo<ChatRouteDecision>(
+    () =>
+      decideChatRoute({
+        preference: deviceTarget,
+        text: inputText,
+        attachments,
+        webSearch: settings.web_search === 'on',
+        agentMode: settings.agent_mode !== 'off',
+        pcControl: settings.pc_control === 'on',
+        webgpuSupported: clientDevice.webgpuSupported,
+        deviceVisionSupported: false,
+        serverOnline: Boolean(status),
+        engineOnline: Boolean(status?.engine_online),
+        deviceName: clientDevice.name,
+        serverName: serverGpuName,
+      }),
+    [
+      deviceTarget,
+      inputText,
+      attachments,
+      settings.web_search,
+      settings.agent_mode,
+      settings.pc_control,
+      clientDevice.webgpuSupported,
+      clientDevice.name,
+      status,
+      serverGpuName,
+    ],
+  );
+
+  const handleSendMessage = async (
+    textToSend?: string,
+    attachmentsOverride?: ChatAttachmentItem[],
+    opts?: { confirmedDestinationChange?: boolean },
+  ) => {
+    const rawTyped = (textToSend ?? inputText).trim();
     const currentAttachments = attachmentsOverride ?? (textToSend ? [] : [...attachments]);
     if (!rawTyped && currentAttachments.length === 0) return;
     if (isStreaming) {
@@ -454,6 +525,44 @@ export function useChat(deps: {
       return;
     }
     const text = rawTyped || 'Analizza questi allegati.';
+
+    // OL-10: decisione pura PRIMA di svuotare la bozza o fare chiamate di rete (es. createConversation).
+    const routeDecision = decideChatRoute({
+      preference: deviceTarget,
+      text,
+      attachments: currentAttachments,
+      webSearch: settings.web_search === 'on',
+      agentMode: settings.agent_mode !== 'off',
+      pcControl: settings.pc_control === 'on',
+      webgpuSupported: clientDevice.webgpuSupported,
+      deviceVisionSupported: false,
+      serverOnline: Boolean(status),
+      engineOnline: Boolean(status?.engine_online),
+      deviceName: clientDevice.name,
+      serverName: serverGpuName,
+      confirmedDestinationChange: Boolean(opts?.confirmedDestinationChange),
+    });
+
+    if (routeDecision.target === 'blocked') {
+      if (routeDecision.requiresConfirmation) {
+        setPendingRouteConfirm({
+          decision: routeDecision,
+          text: rawTyped,
+          attachments: currentAttachments,
+          fromOverride: Boolean(textToSend),
+        });
+        setRouteBlockedNotice(null);
+      } else {
+        setPendingRouteConfirm(null);
+        setRouteBlockedNotice(routeDecision.reason);
+      }
+      // Il rifiuto o blocco conserva sempre la bozza e gli allegati.
+      return;
+    }
+
+    setPendingRouteConfirm(null);
+    setRouteBlockedNotice(null);
+
     const { autoVoiceReply: liveAutoVoice, chatTtsRef: liveChatTtsRef, setSpeakingMsgId: liveSetSpeakingMsgId } = voiceBridgeRef.current;
     if (liveAutoVoice) {
       unlockSharedAudioSync();
@@ -465,14 +574,23 @@ export function useChat(deps: {
 
     let targetConvId = activeConvId;
     if (!targetConvId) {
-      try {
-        const newConv = await createConversationApi(getApi, effectiveChatModel);
-        targetConvId = newConv.id;
-        setActiveConvId(newConv.id);
-        setConversations(prev => [newConv, ...prev]);
-      } catch (err) {
-        console.error(err);
-        return;
+      if (routeDecision.target === 'device') {
+        // Modalita' locale: non effettuare chiamate di rete inattese a /api/conversations.
+        targetConvId = `local-conv-${Date.now()}`;
+        activeConvIdRef.current = targetConvId;
+        setActiveConvId(targetConvId);
+      } else {
+        try {
+          const newConv = await createConversationApi(getApi, effectiveChatModel);
+          targetConvId = newConv.id;
+          activeConvIdRef.current = newConv.id;
+          setActiveConvId(newConv.id);
+          setConversations(prev => [newConv, ...prev]);
+        } catch (err) {
+          console.error(err);
+          setRouteBlockedNotice(`Impossibile creare la conversazione su ${serverGpuName}: server non raggiungibile.`);
+          return;
+        }
       }
     }
 
@@ -498,52 +616,78 @@ export function useChat(deps: {
     setStreamingReasoning('');
     setStreamingPlanSteps([]);
     setStreamingAgentMeta(null);
-    setWebSearchProgress('');
+    setWebSearchProgress(routeDecision.badgeLabel);
 
     let liveWebContext = '';
-    if (deviceTarget === 'device' && settings.web_search === 'on') {
+    if (routeDecision.target === 'device' && routeDecision.allowWebContextFetch) {
       liveWebContext = await fetchLiveWebContext(text);
     }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    const shouldTryLocalWebGpu =
-      deviceTarget === 'device' ||
-      (deviceTarget === 'hybrid' &&
-        (!status?.engine_online || (clientDevice.webgpuSupported && settings.web_search !== 'on' && text.length < 180)));
+    const shouldTryLocalWebGpu = routeDecision.target === 'device';
 
     if (shouldTryLocalWebGpu) {
-      try {
-        const localHistory = messages.slice(-8).map(m => ({
-          role: m.role,
-          content: m.content,
-        }));
-        const sysPrompt = liveWebContext
-          ? `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Usa questi dati web solo se pertinenti:\n${liveWebContext}`
-          : `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Rispondi in italiano con chiarezza.`;
-        let streamedLocal = '';
-        const finalLocal = await runWebLlmStream({
-          selectedModelId: selectedModel,
-          messages: [
-            { role: 'system', content: sysPrompt },
-            ...localHistory,
-            { role: 'user', content: text },
-          ],
-          temperature: settings.temperature,
-          maxTokens: Math.min(2048, settings.max_tokens || 1024),
-          signal: controller.signal,
-          onProgress: msg => setWebSearchProgress(msg),
-          onDelta: delta => {
+      const localHistory = messages.slice(-8).map(m => ({
+        role: m.role,
+        content: m.content,
+      }));
+      const sysPrompt = liveWebContext
+        ? `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Usa questi dati web solo se pertinenti:\n${liveWebContext}`
+        : `Sei un assistente AI locale veloce in esecuzione su ${clientDevice.name}. Rispondi in italiano con chiarezza.`;
+      const localUserPrompt = buildLocalUserPrompt(text, currentAttachments);
+      let streamedLocal = '';
+      const outcome = await runWebLlmStream({
+        selectedModelId: selectedModel,
+        messages: [
+          { role: 'system', content: sysPrompt },
+          ...localHistory,
+          { role: 'user', content: localUserPrompt },
+        ],
+        temperature: settings.temperature,
+        maxTokens: Math.min(2048, settings.max_tokens || 1024),
+        signal: controller.signal,
+        onProgress: msg => {
+          if (activeConvIdRef.current === targetConvId && !controller.signal.aborted) {
+            setWebSearchProgress(msg);
+          }
+        },
+        onDelta: delta => {
+          if (activeConvIdRef.current === targetConvId && !controller.signal.aborted) {
             streamedLocal += delta;
             setStreamingContent(streamedLocal);
-          },
-        });
+          }
+        },
+      });
+
+      const uiAction = resolveWebLlmUiAction({
+        outcome,
+        isSameConversation: activeConvIdRef.current === targetConvId,
+        isHybrid: deviceTarget === 'hybrid',
+        serverOnline: Boolean(status?.engine_online),
+      });
+
+      if (uiAction.action === 'discard_stale_chat') {
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+        return;
+      }
+
+      if (uiAction.action === 'clear_only') {
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setWebSearchProgress('');
+        setIsStreaming(false);
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+        return;
+      }
+
+      if (uiAction.action === 'append_interrupted' || uiAction.action === 'append_completed') {
         const localAssistantMsg: Message = {
           id: `asst-local-${Date.now()}`,
           conversation_id: targetConvId!,
           role: 'assistant',
-          content: finalLocal || streamedLocal || '⚠️ Nessun token generato on-device.',
+          content: uiAction.content,
           reasoning_content:
             settings.reasoning_effort !== 'off'
               ? `${clientDevice.name} • WebGPU Reale (${clientDevice.gpuRenderer || clientDevice.type})`
@@ -556,35 +700,36 @@ export function useChat(deps: {
         setStreamingReasoning('');
         setWebSearchProgress('');
         setIsStreaming(false);
-        abortControllerRef.current = null;
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
         return;
-      } catch (localErr: any) {
-        if (deviceTarget === 'device') {
-          const msg = localErr?.message || 'Errore esecuzione WebGPU locale.';
-          const httpsHint =
-            !window.isSecureContext && status?.tailscale_dns
-              ? `\n\n💡 Apri \`https://${status.tailscale_dns}\` (con certificato Tailscale) per abilitare WebGPU e il riconoscimento modello hardware sul telefono.`
-              : '';
-          setMessages(prev => [
-            ...prev,
-            {
-              id: `err-local-${Date.now()}`,
-              conversation_id: targetConvId!,
-              role: 'assistant',
-              content: `⚠️ **Impossibile eseguire il modello su ${clientDevice.name}:** ${msg}${httpsHint}`,
-              model: selectedModel,
-              created_at: new Date().toISOString(),
-            },
-          ]);
-          setStreamingContent('');
-          setStreamingReasoning('');
-          setWebSearchProgress('');
-          setIsStreaming(false);
-          abortControllerRef.current = null;
-          return;
-        }
-        setWebSearchProgress(`Fallback automatico su ${serverGpuName}...`);
       }
+
+      if (uiAction.action === 'append_error') {
+        const httpsHint =
+          !window.isSecureContext && status?.tailscale_dns
+            ? `\n\n💡 Apri \`https://${status.tailscale_dns}\` (con certificato Tailscale) per abilitare WebGPU e il riconoscimento modello hardware sul telefono.`
+            : '';
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `err-local-${Date.now()}`,
+            conversation_id: targetConvId!,
+            role: 'assistant',
+            content: `⚠️ **Impossibile eseguire il modello su ${clientDevice.name}:** ${uiAction.message}${httpsHint}`,
+            model: selectedModel,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setWebSearchProgress('');
+        setIsStreaming(false);
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+        return;
+      }
+
+      // Solo vero errore in modalita' Ibrido con server online -> fallback su PC.
+      setWebSearchProgress(`Fallback automatico su ${serverGpuName}...`);
     }
 
     const openChatStream = (cid: string) =>
@@ -1091,6 +1236,25 @@ export function useChat(deps: {
     [getApi],
   );
 
+  const confirmPendingRoute = () => {
+    const pending = pendingRouteConfirm;
+    if (!pending) return;
+    setPendingRouteConfirm(null);
+    void handleSendMessage(
+      pending.fromOverride ? pending.text : undefined,
+      pending.fromOverride ? pending.attachments : undefined,
+      { confirmedDestinationChange: true },
+    );
+  };
+
+  const cancelPendingRoute = () => {
+    setPendingRouteConfirm(null);
+  };
+
+  const dismissRouteBlockedNotice = () => {
+    setRouteBlockedNotice(null);
+  };
+
   return {
     conversations,
     activeConvId,
@@ -1153,5 +1317,11 @@ export function useChat(deps: {
     handleEditMessage,
     handleDeleteMessage,
     handleExportChat,
+    routePreview,
+    pendingRouteConfirm,
+    routeBlockedNotice,
+    confirmPendingRoute,
+    cancelPendingRoute,
+    dismissRouteBlockedNotice,
   };
 }

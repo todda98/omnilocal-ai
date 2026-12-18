@@ -385,3 +385,54 @@ def test_voice_style_presets_persistence_and_fx(client, auth):
 
     r_rst = client.delete("/api/personas/coach", headers=auth)
     assert r_rst.status_code == 200
+
+
+def test_voice_pyav_decode_without_ffmpeg_and_minimal_profile_fallback(client, auth, monkeypatch):
+    """Verifica il path audio reale via PyAV (eseguito, non saltato) e il fallback
+    del profilo minimo (senza ffmpeg ne' PyAV): voce 503 con istruzioni, chat/API attive."""
+    import builtins
+    import io
+    import sys
+    import wave
+    import voice_engine
+
+    raw_wav = _make_sine_wav_bytes(seconds=1.5)
+
+    # 1) Path audio reale tramite PyAV (forzando _find_ffmpeg -> None).
+    monkeypatch.setattr(voice_engine, "_find_ffmpeg", lambda: None)
+    pyav_wav = voice_engine.normalize_audio_to_wav24k(
+        raw_wav, max_seconds=0.6, start_seconds=0.2, clean_voice=False
+    )
+    with wave.open(io.BytesIO(pyav_wav), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getframerate() == 24000
+        dur = wf.getnframes() / wf.getframerate()
+        assert 0.4 <= dur <= 0.75
+
+    # 2) Profilo minimo simulato: mancano sia ffmpeg sia PyAV -> errore 503 con istruzioni,
+    #    ma chat/conversazioni e /api/status restano pienamente operativi.
+    real_import = builtins.__import__
+
+    def _import_without_av(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "av" or name.startswith("av."):
+            raise ModuleNotFoundError("No module named 'av'")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _import_without_av)
+    monkeypatch.delitem(sys.modules, "av", raising=False)
+
+    with pytest.raises(voice_engine.AudioBackendUnavailableError) as exc_info:
+        voice_engine.normalize_audio_to_wav24k(raw_wav, max_seconds=0.5)
+    assert "requirements-audio.txt" in str(exc_info.value)
+
+    r_unavail = client.post(
+        "/api/voice/custom-voices?name=NoAudioEnv&ref_text=test",
+        headers={**auth, "Content-Type": "audio/wav"},
+        content=raw_wav,
+    )
+    assert r_unavail.status_code == 503
+    assert "requirements-audio.txt" in r_unavail.json()["detail"]
+
+    # La chat e lo stato sistema non devono essere bloccati nel profilo minimo.
+    assert client.get("/api/status").status_code == 200
+    assert client.get("/api/conversations", headers=auth).status_code == 200

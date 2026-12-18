@@ -179,6 +179,8 @@ async def api_upload_custom_voice(
             start_seconds=start_s,
             clean_voice=bool(clean_audio),
         )
+    except voice_engine.AudioBackendUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Impossibile decodificare l'audio: {e}")
 
@@ -550,25 +552,95 @@ async def api_qwen_omni_chat(
     }
 
 
-# --- WebSocket voce live (Fase 1 + Fase 2 streaming) ---------------------------
+# --- WebSocket voce live (Fase 1 + Fase 2 streaming + OL-09 turni isolati) -----
 # Connessione persistente per la sessione live: il microfono invia chunk binari
 # in streaming, il server esegue Qwen-Omni e restituisce testo + wav a frammenti.
-# Fase 2: i token testuali vengono inoltrati in tempo reale (`{"type":"token"}`)
-# e il client può mandare `{"type":"cancel"}` per interrompere un turno in corso.
-# Se qualcosa fallisce il client ricade automaticamente sulle rotte HTTP classiche.
-async def _forward_ws_tokens(q: asyncio.Queue, websocket: WebSocket,
-                             turn_state: Dict[str, Any] | None = None) -> None:
-    """Inoltra i token al client con guardia anti-loop: se la stessa frase
-    compare gia' 2 volte, segnala discard (il turno finira' come cancelled)
-    e smette di inoltrare — il loop vocale non viene piu' parlato, anche se
-    la generazione nel worker continua fino a esaurimento token."""
+# OL-09: ogni turno ha un oggetto dedicato (_VoiceWsTurn) con turn_id, coda token
+# e stato di cancellazione indipendenti. Un nuovo `start` non riabilita mai un
+# turno scartato; politica coda max 1 turno in attesa, altrimenti `busy`.
+MAX_WS_AUDIO_BUF = 8 * 1024 * 1024
+
+
+class _VoiceWsTurn:
+    """Stato isolato di un singolo turno vocale WebSocket."""
+
+    __slots__ = (
+        "turn_id",
+        "audio",
+        "mime",
+        "ctrl",
+        "token_q",
+        "cancelled",
+        "disconnected",
+        "loop_cut",
+        "cancel_sent",
+    )
+
+    def __init__(self, turn_id: str, audio: bytes, mime: str, ctrl: Dict[str, Any]) -> None:
+        self.turn_id = turn_id
+        self.audio = audio
+        self.mime = mime
+        self.ctrl = dict(ctrl)
+        self.token_q: asyncio.Queue = asyncio.Queue()
+        self.cancelled: bool = False
+        self.disconnected: bool = False
+        self.loop_cut: bool = False
+        self.cancel_sent: bool = False
+
+    def is_aborted(self) -> bool:
+        return self.cancelled or self.disconnected
+
+    def mark_cancelled(self, *, disconnected: bool = False) -> None:
+        self.cancelled = True
+        if disconnected:
+            self.disconnected = True
+        try:
+            self.token_q.put_nowait(None)
+        except Exception:
+            pass
+
+
+async def _ws_send_json_safe(
+    websocket: WebSocket,
+    send_lock: asyncio.Lock,
+    payload: Dict[str, Any],
+) -> bool:
+    async with send_lock:
+        try:
+            await websocket.send_json(payload)
+            return True
+        except Exception:
+            return False
+
+
+async def _ws_send_bytes_safe(
+    websocket: WebSocket,
+    send_lock: asyncio.Lock,
+    data: bytes,
+) -> bool:
+    async with send_lock:
+        try:
+            await websocket.send_bytes(data)
+            return True
+        except Exception:
+            return False
+
+
+async def _forward_ws_tokens(
+    turn: _VoiceWsTurn,
+    websocket: WebSocket,
+    send_lock: asyncio.Lock,
+) -> None:
+    """Inoltra i token del singolo turno al client con guardia anti-loop: se la
+    stessa frase compare gia' 3 volte, annulla questo turno (e solo questo) e
+    smette di inoltrare."""
     buf = ""
     seen: Dict[str, int] = {}
     while True:
-        msg = await q.get()
+        msg = await turn.token_q.get()
         if msg is None:
             break
-        if turn_state is not None and turn_state.get("discard"):
+        if turn.is_aborted():
             continue
         text = str(msg.get("text") or "")
         buf += text
@@ -582,26 +654,38 @@ async def _forward_ws_tokens(q: asyncio.Queue, websocket: WebSocket,
                     looped = True
                     break
         if looped:
-            if turn_state is not None:
-                turn_state["discard"] = True
-                turn_state["loop_cut"] = True
-            logger.warning("[voice ws] loop di ripetizione tagliato: %s", parts[-2][:120] if len(parts) > 1 else buf[:120])
+            turn.loop_cut = True
+            turn.mark_cancelled()
+            logger.warning(
+                "[voice ws] loop di ripetizione tagliato (turn=%s): %s",
+                turn.turn_id,
+                parts[-2][:120] if len(parts) > 1 else buf[:120],
+            )
             continue
         buf = parts[-1] if parts else ""
-        try:
-            await websocket.send_json({"type": "token", "text": text})
-        except Exception:
+        if turn.is_aborted():
+            continue
+        ok = await _ws_send_json_safe(
+            websocket,
+            send_lock,
+            {"type": "token", "turn_id": turn.turn_id, "text": text},
+        )
+        if not ok:
+            turn.mark_cancelled(disconnected=True)
             break
 
 
 async def _run_omni_ws_turn(
     websocket: WebSocket,
-    audio: bytes,
-    mime: str,
-    ctrl: Dict[str, Any],
-    turn_state: Dict[str, Any],
-    token_q: asyncio.Queue,
+    turn: _VoiceWsTurn,
+    send_lock: asyncio.Lock,
 ) -> None:
+    if turn.is_aborted():
+        return
+
+    ctrl = turn.ctrl
+    audio = turn.audio
+    mime = turn.mime
     settings_dict = get_settings()
     chosen_lang = voice_engine.normalize_language_code(
         str(ctrl.get("language") or "") or settings_dict.get("voice_language", "it")
@@ -618,14 +702,22 @@ async def _run_omni_ws_turn(
         chosen_model = model_in or settings_dict.get("omni_model") or "Qwen/Qwen2.5-Omni-3B"
         pick = pick_omni_model(chosen_model)
         if not pick["model"]:
-            await websocket.send_json({"type": "error", "detail": pick["note"]})
+            await _ws_send_json_safe(
+                websocket,
+                send_lock,
+                {"type": "error", "turn_id": turn.turn_id, "detail": pick["note"]},
+            )
             return
         if st["state"] not in ("downloading", "loading"):
             await asyncio.to_thread(qwen_omni_manager.start_warmup, pick["model"], llama_manager, pick["quant"])
         detail = st.get("message") or "Caricamento Qwen-Omni sulla GPU in corso..."
         if pick["note"]:
             detail = f"{pick['note']} {detail}".strip()
-        await websocket.send_json({"type": "error", "detail": detail})
+        await _ws_send_json_safe(
+            websocket,
+            send_lock,
+            {"type": "error", "turn_id": turn.turn_id, "detail": detail},
+        )
         return
 
     history: List[Dict[str, Any]] = []
@@ -644,7 +736,7 @@ async def _run_omni_ws_turn(
     # al volo con Whisper e iniettiamo dati reali Open-Meteo nel system prompt.
     ws_system_prompt = ""
     web_on = str(settings_dict.get("web_search", "off")).strip().lower() == "on"
-    if web_on and audio and len(audio) >= 256:
+    if web_on and audio and len(audio) >= 256 and not turn.is_aborted():
         try:
             from ml_client import ml_client as _mlc
             if _mlc.stt_ready:
@@ -680,14 +772,23 @@ async def _run_omni_ws_turn(
         except Exception:
             ws_system_prompt = ""
 
+    if turn.is_aborted():
+        if not turn.disconnected and not turn.cancel_sent:
+            turn.cancel_sent = True
+            await _ws_send_json_safe(websocket, send_lock, {"type": "cancelled", "turn_id": turn.turn_id})
+        return
+
     def _on_token_event(msg: Dict[str, Any]) -> None:
-        if turn_state.get("discard"):
+        if turn.is_aborted():
             return
         try:
-            loop.call_soon_threadsafe(token_q.put_nowait, msg)
+            loop.call_soon_threadsafe(turn.token_q.put_nowait, msg)
         except Exception:
             pass
 
+    fwd_task = asyncio.create_task(_forward_ws_tokens(turn, websocket, send_lock))
+    res: Optional[Dict[str, Any]] = None
+    worker_err: Optional[Exception] = None
     try:
         res = await asyncio.to_thread(
             qwen_omni_manager.chat_audio_turn,
@@ -702,31 +803,58 @@ async def _run_omni_ws_turn(
             on_event=_on_token_event,
         )
     except Exception as e:
-        token_q.put_nowait(None)
-        if turn_state.get("discard"):
-            await websocket.send_json({"type": "cancelled"})
-            return
-        await websocket.send_json({"type": "error", "detail": f"Errore Qwen-Omni: {e}"})
+        worker_err = e
+    finally:
+        try:
+            turn.token_q.put_nowait(None)
+        except Exception:
+            pass
+        try:
+            await fwd_task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
+    if turn.is_aborted():
+        if not turn.disconnected and not turn.cancel_sent:
+            turn.cancel_sent = True
+            await _ws_send_json_safe(websocket, send_lock, {"type": "cancelled", "turn_id": turn.turn_id})
         return
 
-    token_q.put_nowait(None)
-    if turn_state.get("discard"):
-        await websocket.send_json({"type": "cancelled"})
+    if worker_err is not None:
+        await _ws_send_json_safe(
+            websocket,
+            send_lock,
+            {"type": "error", "turn_id": turn.turn_id, "detail": f"Errore Qwen-Omni: {worker_err}"},
+        )
         return
 
-    if res.get("empty_audio"):
-        await websocket.send_json({"type": "empty_audio"})
+    if not res or res.get("empty_audio"):
+        await _ws_send_json_safe(websocket, send_lock, {"type": "empty_audio", "turn_id": turn.turn_id})
         return
 
     reply_text = voice_engine.truncate_repeated_sentences((res.get("text") or "").strip())
     wav_bytes = base64.b64decode(res.get("wav_b64")) if res.get("wav_b64") else b""
     if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:", "tars:")):
+        if turn.is_aborted():
+            if not turn.disconnected and not turn.cancel_sent:
+                turn.cancel_sent = True
+                await _ws_send_json_safe(websocket, send_lock, {"type": "cancelled", "turn_id": turn.turn_id})
+            return
         try:
             syn = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
             if syn:
                 wav_bytes = syn
         except Exception as e:
             logger.warning(f"[voice ws] Errore sintesi vocale ({chosen_speaker}): {e}")
+
+    # Ricontrolla cancellazione/disconnessione prima della persistenza DB e dell'invio finale.
+    if turn.is_aborted():
+        if not turn.disconnected and not turn.cancel_sent:
+            turn.cancel_sent = True
+            await _ws_send_json_safe(websocket, send_lock, {"type": "cancelled", "turn_id": turn.turn_id})
+        return
 
     logged_user_text = "🎙️ Messaggio vocale (Qwen-Omni)"
     active_omni_model = res.get("model_id") or st.get("active_model") or "Qwen/Qwen2.5-Omni-3B"
@@ -746,39 +874,60 @@ async def _run_omni_ws_turn(
         )
         touch_conversation(cid)
 
-    await websocket.send_json({
-        "type": "result",
-        "conversation_id": cid or "",
-        "user_text": logged_user_text,
-        "assistant_text": reply_text,
-        "duration_ms": res.get("duration_ms") or 0,
-        "model_id": active_omni_model,
-        "speaker": chosen_speaker,
-        "wav_bytes": len(wav_bytes),
-    })
+    if turn.is_aborted():
+        return
+
+    sent_res = await _ws_send_json_safe(
+        websocket,
+        send_lock,
+        {
+            "type": "result",
+            "turn_id": turn.turn_id,
+            "conversation_id": cid or "",
+            "user_text": logged_user_text,
+            "assistant_text": reply_text,
+            "duration_ms": res.get("duration_ms") or 0,
+            "model_id": active_omni_model,
+            "speaker": chosen_speaker,
+            "wav_bytes": len(wav_bytes),
+        },
+    )
+    if not sent_res:
+        turn.mark_cancelled(disconnected=True)
+        return
+
     if wav_bytes:
         CHUNK = 64 * 1024
         for i in range(0, len(wav_bytes), CHUNK):
-            await websocket.send_bytes(wav_bytes[i:i + CHUNK])
-    await websocket.send_json({"type": "turn_done"})
+            if turn.is_aborted():
+                return
+            ok_chunk = await _ws_send_bytes_safe(websocket, send_lock, wav_bytes[i:i + CHUNK])
+            if not ok_chunk:
+                turn.mark_cancelled(disconnected=True)
+                return
+
+    if not turn.is_aborted():
+        await _ws_send_json_safe(websocket, send_lock, {"type": "turn_done", "turn_id": turn.turn_id})
 
 
 @router.websocket("/api/voice/ws")
 async def api_voice_ws(websocket: WebSocket):
-    """WebSocket voce live.
+    """WebSocket voce live con isolamento per turno (OL-09).
 
     Protocollo:
-      -> {"type":"auth","token":...}   primo messaggio (se il server ha un token)
+      -> {"type":"auth","token":...}             primo messaggio (se il server ha un token)
       <- {"type":"ready"}
-      -> {"type":"start","mime":...}   nuovo turno: il server svuota il buffer
-      -> <binari>                      chunk microfono (opus/webm) in streaming
-      -> {"type":"end", ...parametri} fine turno: il server esegue Qwen-Omni
-      <- {"type":"token","text":...}   token testuali in tempo reale (Fase 2)
-      <- {"type":"result", ...}        testo + metadati
-      <- <binari>*                     wav di risposta a frammenti
-      <- {"type":"turn_done"}
-      -> {"type":"cancel"}             interrompe il turno in corso (Fase 2)
-      <- {"type":"cancelled"}          conferma interruzione
+      -> {"type":"start","mime":...,"turn_id":?} nuovo turno: il server prepara un buffer pulito
+      -> <binari>                                chunk microfono (opus/webm) in streaming
+      -> {"type":"end","turn_id":?, ...}         fine turno: accoda (max 1) o esegue subito
+      <- {"type":"token","turn_id":...,"text":...}
+      <- {"type":"result","turn_id":..., ...}
+      <- <binari>*                               wav di risposta a frammenti
+      <- {"type":"turn_done","turn_id":...}
+      <- {"type":"busy","turn_id":...,"detail":...}  coda piena (1 in corso + 1 in attesa)
+      <- {"type":"error","code":"audio_too_large",...} buffer oltre MAX_WS_AUDIO_BUF
+      -> {"type":"cancel","turn_id":?}           annulla il turno in corso/in attesa
+      <- {"type":"cancelled","turn_id":...}      conferma interruzione
     """
     await websocket.accept()
     api_token = get_configured_api_token()
@@ -791,15 +940,55 @@ async def api_voice_ws(websocket: WebSocket):
     if api_token and not hmac.compare_digest(str(first.get("token") or "").strip(), api_token):
         await websocket.close(code=1008, reason="Token non valido")
         return
-    await websocket.send_json({"type": "ready"})
+
+    send_lock = asyncio.Lock()
+    await _ws_send_json_safe(websocket, send_lock, {"type": "ready"})
 
     buf = bytearray()
-    MAX_BUF = 8 * 1024 * 1024
+    buf_overflow = False
     mime = "audio/webm"
-    turn_state: Dict[str, Any] = {"discard": False}
-    token_q: asyncio.Queue = asyncio.Queue()
-    turn_task: Optional[asyncio.Task] = None
-    fwd_task: Optional[asyncio.Task] = None
+    turn_seq = 0
+    recording_turn_id: Optional[str] = None
+    active_turn: Optional[_VoiceWsTurn] = None
+    pending_turn: Optional[_VoiceWsTurn] = None
+    runner_task: Optional[asyncio.Task] = None
+    ws_closed = False
+
+    def _alloc_turn_id(raw_id: Any) -> str:
+        nonlocal turn_seq
+        cleaned = str(raw_id or "").strip()
+        if cleaned:
+            return cleaned
+        turn_seq += 1
+        return f"vt_{turn_seq}"
+
+    async def _turn_runner() -> None:
+        nonlocal active_turn, pending_turn
+        while not ws_closed:
+            if active_turn is None:
+                if pending_turn is None:
+                    break
+                active_turn = pending_turn
+                pending_turn = None
+            cur = active_turn
+            try:
+                if not cur.is_aborted():
+                    await _run_omni_ws_turn(websocket, cur, send_lock)
+            except asyncio.CancelledError:
+                cur.mark_cancelled(disconnected=ws_closed)
+                raise
+            except Exception as exc:
+                logger.warning(f"[voice ws] Errore imprevisto turno {cur.turn_id}: {exc}")
+                if not cur.is_aborted():
+                    await _ws_send_json_safe(
+                        websocket,
+                        send_lock,
+                        {"type": "error", "turn_id": cur.turn_id, "detail": f"Errore turno vocale: {exc}"},
+                    )
+            finally:
+                if active_turn is cur:
+                    active_turn = None
+
     try:
         while True:
             msg = await websocket.receive()
@@ -807,8 +996,23 @@ async def api_voice_ws(websocket: WebSocket):
                 break
             data = msg.get("bytes")
             if data:
-                if len(buf) + len(data) <= MAX_BUF:
-                    buf.extend(data)
+                if buf_overflow:
+                    continue
+                if len(buf) + len(data) > MAX_WS_AUDIO_BUF:
+                    buf_overflow = True
+                    buf = bytearray()
+                    await _ws_send_json_safe(
+                        websocket,
+                        send_lock,
+                        {
+                            "type": "error",
+                            "code": "audio_too_large",
+                            "turn_id": recording_turn_id or "",
+                            "detail": f"Audio oltre il limite massimo ({MAX_WS_AUDIO_BUF} byte).",
+                        },
+                    )
+                    continue
+                buf.extend(data)
                 continue
             text = msg.get("text")
             if not text:
@@ -819,36 +1023,81 @@ async def api_voice_ws(websocket: WebSocket):
                 continue
             ctype = str(ctrl.get("type") or "")
             if ctype == "start":
+                # Prepara un nuovo buffer isolato senza toccare eventuali turni attivi/annullati.
                 mime = str(ctrl.get("mime") or "audio/webm")
                 buf = bytearray()
-                turn_state["discard"] = False
+                buf_overflow = False
+                recording_turn_id = _alloc_turn_id(ctrl.get("turn_id"))
             elif ctype == "cancel":
-                # Fase 2: interruzione del turno in corso (barge-in manuale).
+                target_id = str(ctrl.get("turn_id") or "").strip()
                 buf = bytearray()
-                turn_state["discard"] = True
+                buf_overflow = False
+                if pending_turn is not None and (not target_id or pending_turn.turn_id == target_id):
+                    dropped = pending_turn
+                    pending_turn = None
+                    dropped.mark_cancelled()
+                    if not dropped.cancel_sent:
+                        dropped.cancel_sent = True
+                        await _ws_send_json_safe(
+                            websocket,
+                            send_lock,
+                            {"type": "cancelled", "turn_id": dropped.turn_id},
+                        )
+                if active_turn is not None and (not target_id or active_turn.turn_id == target_id):
+                    active_turn.mark_cancelled()
+                    if not active_turn.cancel_sent:
+                        active_turn.cancel_sent = True
+                        await _ws_send_json_safe(
+                            websocket,
+                            send_lock,
+                            {"type": "cancelled", "turn_id": active_turn.turn_id},
+                        )
             elif ctype == "end":
+                turn_id = str(ctrl.get("turn_id") or "").strip() or recording_turn_id or _alloc_turn_id(None)
+                recording_turn_id = None
+                if buf_overflow:
+                    buf_overflow = False
+                    buf = bytearray()
+                    continue
                 audio = bytes(buf)
                 buf = bytearray()
                 if not audio:
-                    await websocket.send_json({"type": "empty_audio"})
+                    await _ws_send_json_safe(
+                        websocket,
+                        send_lock,
+                        {"type": "empty_audio", "turn_id": turn_id},
+                    )
                     continue
-                if turn_task is not None and not turn_task.done():
-                    continue  # turno già in corso: ignora il nuovo "end"
-                turn_state["discard"] = False
-                turn_state["loop_cut"] = False
-                if fwd_task is None or fwd_task.done():
-                    fwd_task = asyncio.create_task(_forward_ws_tokens(token_q, websocket, turn_state))
-                # Il turno gira come task: il loop resta vivo per ricevere "cancel".
-                turn_task = asyncio.create_task(
-                    _run_omni_ws_turn(websocket, audio, mime, ctrl, turn_state, token_q)
-                )
+                new_turn = _VoiceWsTurn(turn_id=turn_id, audio=audio, mime=mime, ctrl=ctrl)
+                if runner_task is None or runner_task.done():
+                    active_turn = new_turn
+                    runner_task = asyncio.create_task(_turn_runner())
+                elif pending_turn is None:
+                    # Politica OL-09: accoda al massimo 1 turno in attesa mentre il worker libera quello precedente.
+                    pending_turn = new_turn
+                else:
+                    # Coda piena (1 in corso + 1 in attesa): rifiuta esplicitamente senza falsa acquisizione.
+                    await _ws_send_json_safe(
+                        websocket,
+                        send_lock,
+                        {
+                            "type": "busy",
+                            "turn_id": turn_id,
+                            "detail": "Occupato, riprova tra un attimo.",
+                        },
+                    )
     except WebSocketDisconnect:
         pass
     except Exception as e:
         logger.warning(f"[voice ws] Connessione chiusa: {e}")
     finally:
-        for t in (turn_task, fwd_task):
-            if t is not None and not t.done():
-                t.cancel()
+        ws_closed = True
+        if pending_turn is not None:
+            pending_turn.mark_cancelled(disconnected=True)
+            pending_turn = None
+        if active_turn is not None:
+            active_turn.mark_cancelled(disconnected=True)
+        if runner_task is not None and not runner_task.done():
+            runner_task.cancel()
 
 

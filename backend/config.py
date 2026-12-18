@@ -230,18 +230,59 @@ def _drive_free_gb(path: Path) -> Optional[float]:
         return None
 
 
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _get_host_os() -> str:
+    return os.name
+
+
+def _is_windows_style_path(raw: str) -> bool:
+    return bool(_WINDOWS_DRIVE_RE.match(raw)) or raw.startswith("\\\\") or ("\\" in raw)
+
+
+def _is_posix_absolute_path(raw: str) -> bool:
+    return raw.startswith("/")
+
+
 def validate_download_dir(raw_path: str) -> Path:
-    """Valida e normalizza una cartella di destinazione download evitando traversal e path di sistema."""
+    """Valida e normalizza una cartella di destinazione download.
+
+    Contratto client-host: il percorso deve usare la sintassi nativa del
+    sistema operativo su cui gira il backend (Windows su host nt, POSIX su
+    host posix). Rifiuta traversal ('..'), sintassi di un altro sistema
+    operativo e directory di sistema.
+    """
     cleaned = (raw_path or "").strip()
-    if not cleaned or ".." in Path(cleaned).parts:
+    if not cleaned:
         raise ValueError("Percorso cartella non valido")
+    raw_parts = [part for part in re.split(r"[\\/]+", cleaned) if part]
+    if ".." in raw_parts:
+        raise ValueError("Percorso cartella non valido: traversal '..' non consentito")
+
+    host_os = _get_host_os()
+    if host_os != "nt" and _is_windows_style_path(cleaned):
+        raise ValueError(
+            "Percorso in sintassi Windows non valido su questo host POSIX: "
+            "usa un percorso nativo (es. /home/user/models)."
+        )
+    if host_os == "nt" and _is_posix_absolute_path(cleaned):
+        raise ValueError(
+            "Percorso in sintassi POSIX non valido su questo host Windows: "
+            "usa un percorso nativo (es. C:\\Modelli\\LLM)."
+        )
+
     p = Path(cleaned).expanduser()
     if not p.is_absolute():
         p = (PROJECT_ROOT / p).resolve()
     else:
         p = p.resolve()
+
     low = str(p).lower().rstrip("\\/")
-    forbidden = ("c:\\windows", "c:\\program files", "c:\\program files (x86)", "/bin", "/sbin", "/usr", "/etc", "/system")
+    if host_os == "nt":
+        forbidden = ("c:\\windows", "c:\\program files", "c:\\program files (x86)")
+    else:
+        forbidden = ("/bin", "/sbin", "/usr", "/etc", "/system", "/proc", "/sys", "/dev")
     if any(low == f or low.startswith(f + "\\") or low.startswith(f + "/") for f in forbidden):
         raise ValueError("Percorso di sistema non consentito per il download dei modelli")
     return p

@@ -98,7 +98,7 @@ def handle_tool(name: str, args: Dict[str, Any], owner_id: str = "default") -> O
             raw = json.dumps(row.get("state"), ensure_ascii=False)
             max_chars = max(500, min(int(args.get("max_chars") or 12000), 60000))
             truncated = len(raw) > max_chars
-            out = {"ok": True, "app_id": args.get("app_id"), "updated_at": row.get("updated_at")}
+            out = {"ok": True, "app_id": args.get("app_id"), "updated_at": row.get("updated_at"), "revision": row.get("revision")}
             if truncated:
                 out["state_preview"] = raw[:max_chars]
                 out["truncated"] = True
