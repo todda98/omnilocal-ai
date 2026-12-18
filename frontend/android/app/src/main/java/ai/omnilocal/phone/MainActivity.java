@@ -26,6 +26,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
+import com.getcapacitor.BridgeWebViewClient;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -458,7 +460,9 @@ public class MainActivity extends BridgeActivity {
                 webView.addJavascriptInterface(new OmniLocalDeviceBridge(), "OmniLocalDevice");
 
                 // Link esterni (es. fonti web in chat) -> browser di sistema, mai dentro la WebView.
-                webView.setWebViewClient(new WebViewClient() {
+                // Estende BridgeWebViewClient (NON WebViewClient) per preservare shouldInterceptRequest()
+                // di Capacitor che serve assets/public/ su http://localhost/ (altrimenti schermata bianca!).
+                getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, String url) {
                         if (isLocalUrl(url)) return false;
@@ -473,11 +477,13 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                        return shouldOverrideUrlLoading(view, request.getUrl().toString());
+                        String url = request != null && request.getUrl() != null ? request.getUrl().toString() : null;
+                        if (isLocalUrl(url)) return false;
+                        return shouldOverrideUrlLoading(view, url);
                     }
                 });
 
-                webView.setWebChromeClient(new WebChromeClient() {
+                webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
                     @Override
                     public void onPermissionRequest(final PermissionRequest request) {
                         // Spec Fase 1.2: mai concedere alla WebView risorse da un'origine remota;
