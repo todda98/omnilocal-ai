@@ -1850,7 +1850,14 @@ export function SettingsView(props: SettingsViewProps) {
                     <input
                       type={apiShowKey ? 'text' : 'password'}
                       value={apiKeyDraft}
-                      onChange={e => setApiKeyDraft(e.target.value)}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setApiKeyDraft(val);
+                        setSettings({
+                          ...settings,
+                          api_key: val.trim() ? val.trim() : (settings.has_api_key === 'true' ? '__KEEP__' : ''),
+                        });
+                      }}
                       placeholder={settings.has_api_key === 'true' ? `Chiave salvata (${settings.api_key_masked || '••••'}) — digita per cambiare` : 'API Key (sk-or-v1-...)'}
                       className="flex-1 bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 font-mono"
                     />

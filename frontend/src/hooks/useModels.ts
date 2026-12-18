@@ -583,8 +583,8 @@ export function useModels(deps: {
           api_provider_preset: nextPreset,
           api_base_url: nextApiUrl,
           api_key: apiKeyDraft || settings.api_key || undefined,
-          strata_url: nextStrataUrl || undefined,
-          strata_api_key: settings.strata_api_key || undefined,
+          strata_url: nextStrataUrl ?? undefined,
+          strata_api_key: settings.strata_api_key ?? undefined,
           unload_gpu: Boolean(opts?.unload_gpu ?? prov !== 'local'),
         }),
       });

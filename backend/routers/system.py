@@ -189,6 +189,8 @@ async def get_status():
     else:
         engine_online = bool(target.get("online_hint"))
         active_model = target["label"] if target["configured"] else "API non configurata"
+        if not engine_online:
+            engine_error = "API Key cloud mancante — inseriscila in Impostazioni → API e Provider → API Cloud"
         context_size = int(cfg.get("context_window", 51200) or 51200)
 
     strata_summary = [

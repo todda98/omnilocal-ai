@@ -5,8 +5,8 @@
  *  - /api/*, /v1/*, WebSocket e richieste cross-origin: mai intercettate
  *    (il server LLM deve restare live e le risposte non vanno cacheate).
  */
-const CACHE = 'omnilocal-shell-v2';
-const SHELL = ['/', '/index.html', '/manifest.json', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'omnilocal-shell-v3';
+const SHELL = ['/manifest.json', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -37,9 +37,9 @@ self.addEventListener('fetch', (event) => {
   const path = url.pathname;
   if (path.startsWith('/api/') || path.startsWith('/v1/') || path.startsWith('/ws')) return;
 
-  if (req.mode === 'navigate') {
+  if (req.mode === 'navigate' || path === '/' || path === '/index.html') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put('/index.html', copy));

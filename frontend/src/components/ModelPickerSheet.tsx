@@ -142,7 +142,10 @@ export function ModelPickerSheet({
               <button
                 type="button"
                 onClick={async () => {
-                  await onActivateProvider('strata', { unload_gpu: true });
+                  await onActivateProvider('strata', {
+                    unload_gpu: true,
+                    ...(strataInstances.length > 0 ? { strata_url: '', model_id: strataInstances[0].model_id } : {}),
+                  });
                   close();
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm cursor-pointer transition-colors ${
@@ -167,7 +170,11 @@ export function ModelPickerSheet({
               <button
                 type="button"
                 onClick={() => {
-                  if (settings.api_model) {
+                  const isLocalApi = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(settings.api_base_url || '');
+                  const hasCloudKey =
+                    settings.has_api_key === 'true' ||
+                    Boolean(settings.api_key && settings.api_key !== '__KEEP__');
+                  if (settings.api_model && (hasCloudKey || isLocalApi)) {
                     void onActivateProvider('api', { unload_gpu: true }).then(close);
                   } else {
                     onOpenSettings();

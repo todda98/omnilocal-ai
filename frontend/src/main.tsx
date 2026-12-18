@@ -30,9 +30,26 @@ if (
     .catch(() => {})
 }
 
-// PWA: registra il service worker solo nelle build di produzione (dev usa il proxy Vite).
+// PWA: su loopback locale (127.0.0.1 / localhost / OmniLocal.exe WebView2)
+// disabilita e rimuove il Service Worker per evitare cache UI stantie dopo gli aggiornamenti.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const isLoopback =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
   window.addEventListener('load', () => {
+    if (isLoopback) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then(regs => Promise.all(regs.map(r => r.unregister())))
+        .catch(() => {})
+      if ('caches' in window) {
+        caches
+          .keys()
+          .then(keys => Promise.all(keys.filter(k => k.startsWith('omnilocal-')).map(k => caches.delete(k))))
+          .catch(() => {})
+      }
+      return
+    }
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`)
       .then(reg => { void reg.update().catch(() => {}) })
