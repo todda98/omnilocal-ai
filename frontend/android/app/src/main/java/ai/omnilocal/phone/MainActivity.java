@@ -57,7 +57,9 @@ public class MainActivity extends BridgeActivity {
     private static final int FILE_CHOOSER_REQUEST = 4103;
     // SAF: selettore documenti per il bridge JS (ACTION_OPEN_DOCUMENT).
     private static final int DOCUMENT_PICKER_REQUEST = 4104;
+    private static final int WEB_MEDIA_PERMISSION_REQUEST = 4105;
     private String mPendingDocumentMime = "*/*";
+    private PermissionRequest mPendingWebPermissionRequest = null;
     private ActivityResultLauncher<Set<String>> mHealthPermissionLauncher;
     private String mPendingSharedPayloadJson = null;
 
@@ -487,25 +489,42 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public void onPermissionRequest(final PermissionRequest request) {
                         // Spec Fase 1.2: mai concedere alla WebView risorse da un'origine remota;
-                        // solo audio/video e solo con permesso runtime già concesso.
+                        // solo audio/video, chiedendo il permesso runtime Android se manca.
                         if (!isTrustedOrigin()) {
                             request.deny();
                             return;
                         }
                         runOnUiThread(() -> {
                             List<String> allowed = new ArrayList<>();
+                            List<String> missingAndroidPerms = new ArrayList<>();
                             for (String resource : request.getResources()) {
                                 if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
                                     if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
                                         == PackageManager.PERMISSION_GRANTED) {
                                         allowed.add(resource);
+                                    } else {
+                                        missingAndroidPerms.add(Manifest.permission.RECORD_AUDIO);
                                     }
                                 } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
                                     if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
                                         == PackageManager.PERMISSION_GRANTED) {
                                         allowed.add(resource);
+                                    } else {
+                                        missingAndroidPerms.add(Manifest.permission.CAMERA);
                                     }
                                 }
+                            }
+                            if (!missingAndroidPerms.isEmpty()) {
+                                if (mPendingWebPermissionRequest != null) {
+                                    try { mPendingWebPermissionRequest.deny(); } catch (Exception ignored) {}
+                                }
+                                mPendingWebPermissionRequest = request;
+                                ActivityCompat.requestPermissions(
+                                    MainActivity.this,
+                                    missingAndroidPerms.toArray(new String[0]),
+                                    WEB_MEDIA_PERMISSION_REQUEST
+                                );
+                                return;
                             }
                             if (allowed.isEmpty()) {
                                 request.deny();
@@ -558,6 +577,31 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == WEB_MEDIA_PERMISSION_REQUEST && mPendingWebPermissionRequest != null) {
+            PermissionRequest pending = mPendingWebPermissionRequest;
+            mPendingWebPermissionRequest = null;
+            List<String> allowed = new ArrayList<>();
+            for (String resource : pending.getResources()) {
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                    && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    allowed.add(resource);
+                } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                    && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    allowed.add(resource);
+                }
+            }
+            if (allowed.isEmpty()) {
+                pending.deny();
+            } else {
+                pending.grant(allowed.toArray(new String[0]));
+            }
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     @Override
