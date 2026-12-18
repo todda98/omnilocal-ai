@@ -11,6 +11,7 @@ import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from './GeminiSparkle';
 import { ToolTraceList } from './ToolTraceList';
 import { TaskPlanCard } from './TaskPlanCard';
+import { McpAppFrame } from './McpAppFrame';
 
 const WORKSPACE_FILE_RE =
   /^(?:file:\/\/\/|[a-zA-Z]:[/\\]|scratch\/|backend\/|frontend\/|agent-loop\/|chrome-extension\/)?[^\s"'<>]+?\.(html?|png|jpe?g|webp|gif|svg|py|tsx?|jsx?|css|json|md|txt|csv|sql|yaml|yml|sh|ps1)$/i;
@@ -88,6 +89,10 @@ export const MessageBubble = React.memo(function MessageBubble({
     return p.startsWith('/api/media/') ? withApiToken(url) : url;
   };
   // Se il messaggio viene da un agente (persona diversa dalla default), il riquadro prende il suo colore.
+  const [editingMemId, setEditingMemId] = React.useState<string | null>(null);
+  const [editingMemText, setEditingMemText] = React.useState('');
+  const [memOverrides, setMemOverrides] = React.useState<Record<string, string | null>>({});
+
   const agentMeta = msg.role === 'assistant' && msg.agent_meta && msg.agent_meta.persona_id !== 'default' ? msg.agent_meta : null;
   const agentTheme = agentMeta ? getPersonaColorTheme(agentMeta.color) : null;
   return (
@@ -191,6 +196,9 @@ export const MessageBubble = React.memo(function MessageBubble({
               getApi={getApi}
               onPreviewPath={onPreviewPath}
             />
+            {getApi && (msg.tool_events || []).filter(e => e.mcp_app?.resource_uri).map(ev => (
+              <McpAppFrame key={`mcp-app-${ev.id}`} app={ev.mcp_app!} getApi={getApi} inline />
+            ))}
 
             {settings.reasoning_effort !== 'off' && msg.reasoning_content && (
               <div className="mb-3 rounded-2xl bg-white border border-[#ECE9E2] shadow-2xs overflow-hidden text-xs">
@@ -314,6 +322,101 @@ export const MessageBubble = React.memo(function MessageBubble({
                 {msg.content}
               </ReactMarkdown>
             </div>
+
+            {/* Pillole Memoria v2 (trasparenti: Modifica / Annulla in 1 click) + Badge auto-compattazione */}
+            {((msg.saved_memories && msg.saved_memories.length > 0) || msg.compaction_info) && (
+              <div className="mt-2.5 flex flex-col gap-1.5">
+                {msg.compaction_info && (
+                  <div className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-full bg-[#F3F1EA] border border-[#ECE9E2] text-[11px] text-zinc-600">
+                    <Sparkles className="h-3 w-3 text-amber-600 shrink-0" />
+                    <span>
+                      Contesto auto-compattato ({msg.compaction_info.compacted_messages} turni sintetizzati · {msg.compaction_info.before_tokens} → {msg.compaction_info.after_tokens} tok)
+                    </span>
+                  </div>
+                )}
+                {(msg.saved_memories || []).map((mem, idx) => {
+                  const key = mem.id || `mem-${idx}`;
+                  if (memOverrides[key] === null) return null;
+                  const shownText = memOverrides[key] ?? mem.content;
+                  const isEditing = editingMemId === key;
+                  const domainTag = mem.domain && mem.domain !== 'global' ? `@${mem.domain}` : (mem.scope === 'project' ? 'Progetto' : 'Globale');
+                  return (
+                    <div
+                      key={key}
+                      className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-500/25 text-[11px] text-emerald-900 dark:text-emerald-200"
+                    >
+                      <Sparkles className="h-3 w-3 text-emerald-600 shrink-0" />
+                      <span className="font-semibold shrink-0">Salvato in memoria ({domainTag}):</span>
+                      {isEditing ? (
+                        <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                          <input
+                            value={editingMemText}
+                            onChange={e => setEditingMemText(e.target.value)}
+                            className="flex-1 rounded-lg bg-white border border-emerald-400 px-2 py-0.5 text-[11px] text-zinc-900 outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextVal = editingMemText.trim();
+                              if (!nextVal || !mem.id || !getApi) { setEditingMemId(null); return; }
+                              try {
+                                const r = await fetch(getApi(`/api/memories/${encodeURIComponent(mem.id)}`), {
+                                  method: 'PUT',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ content: nextVal }),
+                                });
+                                if (r.ok) setMemOverrides(prev => ({ ...prev, [key]: nextVal }));
+                              } catch {}
+                              setEditingMemId(null);
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-semibold cursor-pointer"
+                          >
+                            Salva
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingMemId(null)}
+                            className="px-1.5 py-0.5 rounded-md text-zinc-600 hover:bg-white cursor-pointer"
+                          >
+                            Chiudi
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="truncate flex-1 min-w-[120px]">{shownText}</span>
+                          {mem.id && getApi && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMemId(key);
+                                  setEditingMemText(shownText);
+                                }}
+                                className="px-2 py-0.5 rounded-full bg-white/80 hover:bg-white border border-emerald-500/20 text-emerald-800 cursor-pointer"
+                              >
+                                Modifica
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const r = await fetch(getApi(`/api/memories/${encodeURIComponent(mem.id)}`), { method: 'DELETE' });
+                                    if (r.ok) setMemOverrides(prev => ({ ...prev, [key]: null }));
+                                  } catch {}
+                                }}
+                                className="px-2 py-0.5 rounded-full bg-white/80 hover:bg-red-50 border border-red-400/20 text-red-700 cursor-pointer"
+                              >
+                                Annulla
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap text-[11px] text-zinc-500">
               <div className="flex items-center gap-2">

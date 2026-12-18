@@ -20,6 +20,7 @@ import {
   MessageSquare,
   Palette,
   Plus,
+  Puzzle,
   QrCode,
   RefreshCw,
   Search,
@@ -51,6 +52,7 @@ import { PairingQr } from '../components/PairingQr';
 import { PairingScan, type PairingPayload } from '../components/PairingScan';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { ConnectionsSection } from '../components/ConnectionsSection';
+import { ExtensionsPanel } from '../components/ExtensionsPanel';
 import { SettingsAppearanceCard } from '../components/settings/SettingsAppearanceCard';
 import { SettingsConnectionGroup } from '../components/settings/SettingsConnectionGroup';
 import { SettingsModelsGroup } from '../components/settings/SettingsModelsGroup';
@@ -286,6 +288,7 @@ export function SettingsView(props: SettingsViewProps) {
     | 'remoto'
     | 'integrazioni'
     | 'agenti'
+    | 'estensioni'
     | 'modelli'
     | 'llama'
     | 'media'
@@ -310,6 +313,7 @@ export function SettingsView(props: SettingsViewProps) {
     { id: 'remoto', group: 'Connessioni', label: 'Remoto e LAN', subtitle: 'Endpoint PC, Tailscale, LAN, Token API e QR pairing.', icon: Globe, sections: ['sec-server'] },
     { id: 'integrazioni', group: 'Connessioni', label: 'Connessioni', subtitle: 'Google Account, Email IMAP/SMTP, Samsung Health, MCP e GPU Mesh.', icon: Layers, sections: ['sec-connessioni', 'sec-mesh'] },
     { id: 'agenti', group: 'Connessioni', label: 'Agenti', subtitle: 'Permessi agente PC, controllo desktop e loop supervisionato.', icon: Bot, sections: ['sec-agent'] },
+    { id: 'estensioni', group: 'Connessioni', label: 'Plugin & Skills', subtitle: 'Plugin bundle, skill SKILL.md progressive, regole AGENTS.md e hooks.', icon: Puzzle, sections: ['sec-extensions'] },
     { id: 'modelli', group: 'Modelli e motori', label: 'Modelli locali', subtitle: 'Modelli chat e immagini predefiniti, WebGPU on-device e scansione dischi.', icon: HardDrive, sections: ['sec-modelli', 'sec-ondevice', 'sec-discovery'] },
     { id: 'llama', group: 'Modelli e motori', label: 'Motore llama.cpp', subtitle: 'Bootstrapper binario, Flash Attention, KV cache e PLE/MTP.', icon: Zap, sections: ['sec-llama'] },
     { id: 'media', group: 'Modelli e motori', label: 'Motore Media', subtitle: 'Runtime Diffusers e PyTorch CUDA per Studio Immagini.', icon: ImageIcon, sections: ['sec-media'] },
@@ -809,11 +813,34 @@ export function SettingsView(props: SettingsViewProps) {
             <div className="space-y-4">
         {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
         <ConnectionsSection getApi={getApi} />
+        {/* IMPOSTAZIONE MCP LAZY SCHEMAS */}
+        <div className="rounded-3xl border border-[#ECE9E2] bg-white p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-xs font-semibold text-zinc-900">Caricamento Lazy degli schemi MCP</div>
+            <p className="text-[11px] text-zinc-600">
+              Con molti tool MCP, passa al modello solo un indice compatto + meta-tool on-demand per risparmiare migliaia di token di contesto.
+            </p>
+          </div>
+          <select
+            value={settings.mcp_lazy_tools || 'auto'}
+            onChange={e => setSettings({ ...settings, mcp_lazy_tools: e.target.value as 'auto' | 'on' | 'off' })}
+            aria-label="Modalità schemi MCP lazy"
+            className="h-9 rounded-full border border-[#ECE9E2] bg-[#FBFAF7] px-3 text-xs font-medium text-zinc-800 outline-none cursor-pointer"
+          >
+            <option value="auto">Automatico (&gt; 6 tool MCP)</option>
+            <option value="on">Sempre Lazy (massimo risparmio)</option>
+            <option value="off">Schemi completi (legacy)</option>
+          </select>
+        </div>
         {/* CARD COMMUNITY GPU MESH */}
         <div id="sec-mesh" className="scroll-mt-6">
           <MeshPanel getApi={getApi} />
         </div>
             </div>
+          )}
+
+          {showSec('sec-extensions') && (
+            <ExtensionsPanel getApi={getApi} />
           )}
 
           {showSec('sec-apk') && (
@@ -2366,6 +2393,31 @@ export function SettingsView(props: SettingsViewProps) {
                 }`}
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.memory_enabled !== 'off' ? 'translate-x-6' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            {/* MOTORE MEMORIA V2 IBRIDO (FTS5 + E5 + SUPERSEDE) */}
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#F3F1EA]">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                  Motore Memoria v2 Ibrido (FTS5 + E5 + Supersede)
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-500/20 font-medium">
+                    Consigliato
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-600">
+                  Ricerca semantica calibrata per scope (Globale / Progetto / Agente), correzioni automatiche dei vecchi fatti e pillole trasparenti in chat.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettings({ ...settings, memory_v2_live: settings.memory_v2_live === 'off' ? 'on' : 'off' })}
+                className={`w-12 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                  settings.memory_v2_live !== 'off' ? 'bg-emerald-600' : 'bg-[#F3F1EA]'
+                }`}
+              >
+                <div className={`w-5 h-5 rounded-full bg-white transition-transform ${settings.memory_v2_live !== 'off' ? 'translate-x-6' : 'translate-x-0'}`} />
               </button>
             </div>
 

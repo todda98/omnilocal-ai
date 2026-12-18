@@ -95,6 +95,76 @@ def filter_workspace_history(
     return filtered
 
 
+def estimate_messages_tokens(messages: List[Dict[str, Any]]) -> int:
+    """Stima conservativa dei token di una lista di messaggi (~3.6 char/token)."""
+    total_chars = 0
+    for m in messages or []:
+        total_chars += len(str(m.get("content") or "")) + 24
+    return max(1, int(total_chars / 3.6))
+
+
+def compact_conversation_history(
+    history: List[Dict[str, Any]],
+    *,
+    context_window: int = 32768,
+    keep_recent: int = 10,
+    threshold_ratio: float = 0.72,
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Auto-compattazione della cronologia quando supera ~72% del contesto o >24 messaggi.
+
+    Mantiene intatti gli ultimi `keep_recent` messaggi e sintetizza i turni piu' vecchi
+    in un unico messaggio strutturato preservando richieste, file toccati e decisioni chiave.
+    """
+    if not history or len(history) <= keep_recent:
+        return list(history), None
+
+    est_tokens = estimate_messages_tokens(history)
+    token_limit = max(2048, int(context_window * threshold_ratio))
+    needs_compact = (est_tokens > token_limit) or (len(history) > 24)
+    if not needs_compact:
+        return list(history), None
+
+    older = history[:-keep_recent]
+    recent = history[-keep_recent:]
+    summary_lines: List[str] = [
+        f"[CONTESTO AUTO-COMPATTATO — {len(older)} messaggi precedenti sintetizzati per mantenere fluida la finestra di contesto]:"
+    ]
+    files_mentioned: List[str] = []
+    for msg in older:
+        role = msg.get("role") or "user"
+        raw = re.sub(r"\s+", " ", str(msg.get("content") or "")).strip()
+        if not raw:
+            continue
+        # Raccogli percorsi file chiave citati nei turni vecchi
+        for fp in re.findall(r"[\w\-/\\]+\.(?:py|ts|tsx|js|jsx|json|md|html|css|sql|yaml|yml)\b", raw):
+            if fp not in files_mentioned and len(files_mentioned) < 12:
+                files_mentioned.append(fp)
+        prefix = "Utente" if role == "user" else "Assistente"
+        snippet = raw[:180] + ("…" if len(raw) > 180 else "")
+        summary_lines.append(f"- {prefix}: {snippet}")
+        if len(summary_lines) >= 18:
+            break
+
+    if files_mentioned:
+        summary_lines.append(f"- File/moduli discussi: {', '.join(files_mentioned)}")
+
+    compacted_text = "\n".join(summary_lines)[:3200]
+    compacted_msg = {
+        "role": "system",
+        "content": compacted_text,
+    }
+    compacted = [compacted_msg] + list(recent)
+    after_tokens = estimate_messages_tokens(compacted)
+    info = {
+        "compacted_messages": len(older),
+        "kept_recent": len(recent),
+        "before_tokens": est_tokens,
+        "after_tokens": after_tokens,
+        "summary_preview": compacted_text[:280],
+    }
+    return compacted, info
+
+
 def serialize_history_messages(filtered_history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Converte i messaggi DB filtrati nel formato chat OpenAI-compatibile preservando eventuali tool summary."""
     result: List[Dict[str, Any]] = []

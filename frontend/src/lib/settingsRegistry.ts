@@ -63,7 +63,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
     id: 'sec-connessioni',
     group: 'connessione',
     label: 'Connessioni esterne: Email, Samsung Health e MCP',
-    synonyms: 'email mail imap smtp gmail google calendar oauth health samsung mcp domotica integrazioni',
+    synonyms: 'email mail imap smtp gmail google calendar oauth health samsung mcp domotica integrazioni lazy mcp_config',
+  },
+  {
+    id: 'sec-extensions',
+    group: 'connessione',
+    label: 'Plugin, Skills (SKILL.md), Regole AGENTS.md e Hooks',
+    synonyms: 'plugin plugins skill skills skill.md agents.md regole rules hooks pre_tool post_tool estensioni starter',
   },
   {
     id: 'sec-mesh',

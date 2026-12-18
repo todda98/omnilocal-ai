@@ -64,6 +64,17 @@ class McpServerPatchIn(BaseModel):
     allowed_domains: Optional[List[str]] = None
 
 
+class McpConfigImportIn(BaseModel):
+    owner_id: str = "default"
+    raw_json: str
+
+
+class McpAppCallIn(BaseModel):
+    server_id: str
+    tool_name: str
+    arguments: Dict[str, Any] = {}
+
+
 class HealthSyncIn(BaseModel):
     owner_id: str = "default"
     source: str = "health_connect"
@@ -446,3 +457,45 @@ async def api_google_delete_account(account_id: str):
     if not database.delete_google_account(account_id):
         raise HTTPException(status_code=404, detail="Account Google non trovato.")
     return {"ok": True}
+
+
+# --- MCP 2.0: Import/Export mcp_config.json & MCP Apps (SEP-1865 ui://) ------
+
+@router.post("/api/integrations/mcp/import-config")
+async def api_mcp_import_config(req: McpConfigImportIn):
+    try:
+        return mcp_client.import_mcp_config_json(req.raw_json, owner_id=req.owner_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/integrations/mcp/export-config")
+async def api_mcp_export_config(owner_id: str = "default"):
+    return mcp_client.export_mcp_config_json(owner_id=owner_id)
+
+
+@router.get("/api/integrations/mcp/apps")
+async def api_mcp_list_apps(owner_id: str = "default"):
+    return {"apps": mcp_client.list_mcp_apps(owner_id=owner_id)}
+
+
+@router.get("/api/integrations/mcp/apps/resource")
+async def api_mcp_fetch_app_resource(server_id: str, resource_uri: str):
+    try:
+        return await mcp_client.fetch_mcp_app_resource(server_id, resource_uri)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Impossibile caricare la risorsa MCP App: {exc}") from exc
+
+
+@router.post("/api/integrations/mcp/apps/call")
+async def api_mcp_call_app_tool(req: McpAppCallIn):
+    try:
+        return await mcp_client.call_mcp_app_tool(req.server_id, req.tool_name, req.arguments)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Errore chiamata tool MCP App: {exc}") from exc

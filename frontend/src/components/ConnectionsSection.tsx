@@ -215,6 +215,9 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
   const [mcpPresets, setMcpPresets] = useState<McpPreset[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
   const [showMcpForm, setShowMcpForm] = useState(false);
+  const [showMcpImport, setShowMcpImport] = useState(false);
+  const [mcpImportText, setMcpImportText] = useState('');
+  const [mcpImportBusy, setMcpImportBusy] = useState(false);
   const [mcpSyncingId, setMcpSyncingId] = useState<string | null>(null);
   const [expandedMcpId, setExpandedMcpId] = useState<string | null>(null);
   const [mcpDraft, setMcpDraft] = useState({
@@ -1343,15 +1346,92 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
             <div className="text-[11px] text-zinc-600">
               Supporta server <code className="font-mono">stdio</code> (<code className="font-mono">npx</code>, <code className="font-mono">uvx</code>, <code className="font-mono">python</code>) e remoti <code className="font-mono">HTTP / SSE</code>. Scegli quali domini possono usare ciascun MCP.
             </div>
-            <button
-              type="button"
-              onClick={() => setShowMcpForm(v => !v)}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {showMcpForm ? 'Chiudi modulo' : 'Aggiungi MCP'}
-            </button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowMcpImport(v => !v)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium cursor-pointer"
+              >
+                Importa mcp_config.json
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const r = await fetch(getApi('/api/integrations/mcp/export-config'));
+                    if (r.ok) {
+                      const d = await r.json();
+                      const txt = JSON.stringify(d, null, 2);
+                      await navigator.clipboard?.writeText(txt).catch(() => {});
+                      setStatusBanner({ kind: 'ok', text: 'mcp_config.json copiato negli appunti (senza segreti in chiaro).' });
+                    }
+                  } catch {
+                    setStatusBanner({ kind: 'err', text: 'Errore esportazione mcp_config.json.' });
+                  }
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-zinc-700 text-xs font-medium cursor-pointer"
+              >
+                Esporta JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMcpForm(v => !v)}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {showMcpForm ? 'Chiudi modulo' : 'Aggiungi MCP'}
+              </button>
+            </div>
           </div>
+
+          {showMcpImport && (
+            <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
+              <div className="text-xs font-semibold text-zinc-800">Importa file mcp_config.json standard (Claude / Cursor / Antigravity)</div>
+              <textarea
+                rows={5}
+                value={mcpImportText}
+                onChange={e => setMcpImportText(e.target.value)}
+                placeholder={'{\n  "mcpServers": {\n    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Public"] }\n  }\n}'}
+                className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-lg px-2.5 py-2 text-[11px] font-mono text-zinc-900 outline-none"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMcpImport(false)}
+                  className="px-2.5 py-1 rounded-lg bg-[#FBFAF7] border border-[#ECE9E2] text-xs text-zinc-700 cursor-pointer"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  disabled={mcpImportBusy || !mcpImportText.trim()}
+                  onClick={async () => {
+                    setMcpImportBusy(true);
+                    try {
+                      const r = await fetch(getApi('/api/integrations/mcp/import-config'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ raw_json: mcpImportText }),
+                      });
+                      const d = await r.json().catch(() => ({}));
+                      if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+                      setStatusBanner({ kind: 'ok', text: `Importati ${d.imported || 0} server MCP da mcp_config.json.` });
+                      setMcpImportText('');
+                      setShowMcpImport(false);
+                      await loadOverview();
+                    } catch (e: any) {
+                      setStatusBanner({ kind: 'err', text: `Errore import: ${e?.message || e}` });
+                    } finally {
+                      setMcpImportBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  {mcpImportBusy ? 'Importazione...' : 'Importa Server MCP'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {showMcpForm && (
             <form onSubmit={handleSaveMcp} className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2.5">

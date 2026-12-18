@@ -18,6 +18,32 @@ export interface Conversation {
   message_count?: number;
 }
 
+export interface McpAppMeta {
+  server_id: string;
+  server_name: string;
+  tool_name: string;
+  title?: string;
+  resource_uri: string;
+  arguments?: Record<string, any>;
+  result_text?: string;
+}
+
+export interface SavedMemoryPill {
+  id: string;
+  content: string;
+  category?: string;
+  scope?: string;
+  domain?: string;
+}
+
+export interface CompactionInfo {
+  compacted_messages: number;
+  kept_recent: number;
+  before_tokens: number;
+  after_tokens: number;
+  summary_preview?: string;
+}
+
 export interface ToolEvent {
   id: string;
   step?: number;
@@ -27,6 +53,7 @@ export interface ToolEvent {
   duration_ms?: number;
   ok?: boolean;
   status?: 'running' | 'done' | 'error';
+  mcp_app?: McpAppMeta;
 }
 
 export interface PlanStepItem {
@@ -116,6 +143,8 @@ export interface Message {
   plan_steps?: PlanStepItem[];
   telemetry?: MessageTelemetry | null;
   agent_meta?: AgentMeta | null;
+  saved_memories?: SavedMemoryPill[];
+  compaction_info?: CompactionInfo | null;
   model?: string;
   created_at: string;
 }
@@ -243,6 +272,8 @@ export interface GlobalSettings {
   agent_access_level: 'sandbox' | 'standard' | 'full';
   pc_control?: 'on' | 'off';
   memory_enabled?: 'on' | 'off';
+  memory_v2_live?: 'on' | 'off';
+  mcp_lazy_tools?: 'auto' | 'on' | 'off';
   tts_voice?: string;
   voice_language?: string;
   voice_engine?: 'pipeline' | 'qwen_omni';

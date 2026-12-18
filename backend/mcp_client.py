@@ -208,6 +208,30 @@ def _format_exc(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def _extract_tool_ui_meta(tool_obj: Any) -> Dict[str, Any]:
+    """Estrae i metadati MCP Apps (SEP-1865) `_meta.ui` o legacy `_meta['ui/resourceUri']`."""
+    raw_meta = getattr(tool_obj, "meta", None) or getattr(tool_obj, "_meta", None)
+    if not isinstance(raw_meta, dict):
+        if hasattr(tool_obj, "model_dump"):
+            dumped = tool_obj.model_dump(by_alias=True)
+            raw_meta = dumped.get("_meta") or dumped.get("meta")
+    if not isinstance(raw_meta, dict):
+        return {}
+    ui_block = raw_meta.get("ui") if isinstance(raw_meta.get("ui"), dict) else {}
+    res_uri = str(ui_block.get("resourceUri") or raw_meta.get("ui/resourceUri") or "").strip()
+    if res_uri and not res_uri.startswith("ui://"):
+        res_uri = ""
+    vis = ui_block.get("visibility")
+    if not isinstance(vis, list):
+        vis = ["model", "app"]
+    else:
+        vis = [str(v) for v in vis if str(v) in ("model", "app")] or ["model", "app"]
+    out: Dict[str, Any] = {"visibility": vis}
+    if res_uri:
+        out["resource_uri"] = res_uri
+    return out
+
+
 async def test_and_sync_mcp_server(server_id: str) -> Dict[str, Any]:
     srv = database.get_mcp_server(server_id)
     if not srv:
@@ -222,13 +246,17 @@ async def test_and_sync_mcp_server(server_id: str) -> Dict[str, Any]:
                 continue
             ann = getattr(t, "annotations", None)
             ro_hint = getattr(ann, "readOnlyHint", None) if ann is not None else None
+            ui_meta = _extract_tool_ui_meta(t)
             items.append({
                 "openai_name": make_mcp_openai_name(server_id, raw_name),
                 "raw_name": raw_name,
+                "title": str(getattr(t, "title", "") or raw_name),
                 "description": str(getattr(t, "description", "") or f"Tool MCP {raw_name} ({srv['name']})"),
                 "parameters": _normalize_schema(getattr(t, "inputSchema", None)),
                 "read_only_hint": ro_hint,
                 "mutative": is_mutative_mcp_tool(raw_name, ro_hint),
+                "ui_resource_uri": ui_meta.get("resource_uri", ""),
+                "ui_visibility": ui_meta.get("visibility", ["model", "app"]),
             })
         return items
 
@@ -272,21 +300,291 @@ def get_mcp_tools_for_domain(domain: str = "global", owner_id: str = "default") 
         if not _server_allows_domain(srv, domain):
             continue
         for t in srv.get("tools") or []:
+            # Rispetta visibility SEP-1865: i tool `["app"]` sono nascosti al modello
+            vis = t.get("ui_visibility") or ["model", "app"]
+            if "model" not in vis:
+                continue
             oname = str(t.get("openai_name") or "")
             if not oname or oname in seen_names:
                 continue
             seen_names.add(oname)
             desc = str(t.get("description") or "")
             ro_badge = " [MCP sola lettura]" if srv.get("read_only") else " [MCP]"
+            app_badge = " [UI App]" if t.get("ui_resource_uri") else ""
             out.append({
                 "type": "function",
                 "function": {
                     "name": oname,
-                    "description": f"[{srv.get('name', 'MCP')}]{ro_badge} {desc}".strip()[:1024],
+                    "description": f"[{srv.get('name', 'MCP')}]{ro_badge}{app_badge} {desc}".strip()[:1024],
                     "parameters": _normalize_schema(t.get("parameters")),
                 },
             })
     return out
+
+
+# --- MCP 2.0: Lazy Schemas (risparmio token su LLM locali) -------------------
+
+MCP_LAZY_THRESHOLD = 6
+
+MCP_LAZY_META_TOOLS: List[Dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_get_tool_schema",
+            "description": "Legge lo schema JSON completo (parametri richiesti e tipi) di un tool MCP elencato nell'indice lazy prima di invocarlo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool_name": {"type": "string", "description": "Nome del tool MCP (es. mcp__server__tool)."},
+                },
+                "required": ["tool_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_call_tool",
+            "description": "Invoca un tool MCP lazy passando il nome del tool e il dizionario arguments conforme allo schema.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool_name": {"type": "string", "description": "Nome del tool MCP (es. mcp__server__tool)."},
+                    "arguments": {"type": "object", "description": "Argomenti JSON del tool."},
+                },
+                "required": ["tool_name"],
+            },
+        },
+    },
+]
+
+
+def get_mcp_tools_for_agent(
+    domain: str = "global",
+    owner_id: str = "default",
+    *,
+    lazy_mode: str = "auto",
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Restituisce `(tools_for_llm, lazy_index_prompt)`.
+
+    In modalita' lazy (`lazy_mode == 'on'` oppure `lazy_mode == 'auto'` con > 6 tool MCP),
+    al modello vengono passati solo 2 meta-tool (`mcp_get_tool_schema` + `mcp_call_tool`)
+    e un indice testuale compatto, risparmiando migliaia di token sugli LLM locali.
+    """
+    full_tools = get_mcp_tools_for_domain(domain=domain, owner_id=owner_id)
+    if not full_tools:
+        return [], ""
+    use_lazy = (lazy_mode == "on") or (lazy_mode == "auto" and len(full_tools) > MCP_LAZY_THRESHOLD)
+    if not use_lazy:
+        return full_tools, ""
+    lines = [
+        f"[TOOL MCP LAZY DISPONIBILI ({len(full_tools)} tool — schema on-demand)]:",
+        "Per usare uno di questi tool, chiama prima `mcp_get_tool_schema(tool_name)` per vederne i parametri esatti, poi `mcp_call_tool(tool_name, arguments)`:",
+    ]
+    for t in full_tools[:80]:
+        fn = t["function"]
+        lines.append(f"- `{fn['name']}`: {fn['description'][:160]}")
+    return list(MCP_LAZY_META_TOOLS), "\n".join(lines)
+
+
+def get_mcp_tool_schema_json(tool_name: str, owner_id: str = "default") -> str:
+    found = find_mcp_tool_binding(tool_name, owner_id=owner_id)
+    if not found:
+        return f"ERROR: Tool MCP '{tool_name}' non trovato o server disabilitato."
+    srv, tool_meta = found
+    payload = {
+        "tool_name": tool_meta.get("openai_name"),
+        "server": srv.get("name"),
+        "read_only": bool(srv.get("read_only")),
+        "mutative": bool(tool_meta.get("mutative")),
+        "description": tool_meta.get("description") or "",
+        "parameters": _normalize_schema(tool_meta.get("parameters")),
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+# --- MCP 2.0: Import / Export mcp_config.json standard -----------------------
+
+def import_mcp_config_json(raw_json: str, owner_id: str = "default") -> Dict[str, Any]:
+    """Importa server MCP da un file `mcp_config.json` standard (`{\"mcpServers\": {...}}`)."""
+    parsed = json.loads(raw_json)
+    if not isinstance(parsed, dict):
+        raise ValueError("Il JSON deve essere un oggetto con chiave 'mcpServers'.")
+    servers_map = parsed.get("mcpServers") if isinstance(parsed.get("mcpServers"), dict) else parsed.get("servers")
+    if not isinstance(servers_map, dict) or not servers_map:
+        raise ValueError("Nessuna voce valida trovata in 'mcpServers'.")
+
+    existing_by_name = {
+        str(s.get("name") or "").strip().lower(): s
+        for s in database.list_mcp_servers(owner_id=owner_id)
+    }
+    imported: List[Dict[str, Any]] = []
+    skipped: List[str] = []
+
+    for name, cfg in servers_map.items():
+        if not isinstance(cfg, dict):
+            skipped.append(str(name))
+            continue
+        clean_name = str(name).strip()
+        if not clean_name:
+            continue
+        cmd = str(cfg.get("command") or "").strip()
+        url = str(cfg.get("url") or cfg.get("serverUrl") or cfg.get("httpUrl") or "").strip()
+        if not cmd and not url:
+            skipped.append(clean_name)
+            continue
+        transport = str(cfg.get("transport") or ("stdio" if cmd else ("sse" if url.lower().endswith("/sse") else "http"))).strip().lower()
+        args = [str(a) for a in (cfg.get("args") or [])] if isinstance(cfg.get("args"), list) else []
+        env = cfg.get("env") if isinstance(cfg.get("env"), dict) else None
+        headers = cfg.get("headers") if isinstance(cfg.get("headers"), dict) else None
+        allowed_domains = cfg.get("allowed_domains") if isinstance(cfg.get("allowed_domains"), list) else ["*"]
+        read_only = bool(cfg.get("read_only", True))
+        enabled = bool(cfg.get("enabled", True))
+        prev = existing_by_name.get(clean_name.lower())
+        saved = database.upsert_mcp_server({
+            "id": prev["id"] if prev else None,
+            "owner_id": owner_id,
+            "name": clean_name,
+            "transport": transport,
+            "command": cmd,
+            "args": args,
+            "url": url,
+            "env_enc": secrets_vault.encrypt_json(env) if env else None,
+            "headers_enc": secrets_vault.encrypt_json(headers) if headers else None,
+            "allowed_domains": allowed_domains,
+            "enabled": enabled,
+            "read_only": read_only,
+        })
+        imported.append(sanitize_mcp_server(saved))
+
+    return {"ok": True, "imported": len(imported), "skipped": skipped, "servers": imported}
+
+
+def export_mcp_config_json(owner_id: str = "default") -> Dict[str, Any]:
+    """Esporta i server MCP configurati nel formato standard `mcp_config.json` (senza segreti in chiaro)."""
+    mcp_servers: Dict[str, Any] = {}
+    for s in database.list_mcp_servers(owner_id=owner_id):
+        name = str(s.get("name") or s.get("id"))
+        entry: Dict[str, Any] = {
+            "transport": s.get("transport") or "stdio",
+            "allowed_domains": list(s.get("allowed_domains") or ["*"]),
+            "read_only": bool(s.get("read_only", True)),
+            "enabled": bool(s.get("enabled", True)),
+        }
+        if s.get("command"):
+            entry["command"] = s["command"]
+            entry["args"] = list(s.get("args") or [])
+        if s.get("url"):
+            entry["url"] = s["url"]
+        env_keys = list(secrets_vault.decrypt_json(str(s.get("env_enc") or ""), default={}).keys())
+        if env_keys:
+            entry["env"] = {k: f"${{{k}}}" for k in env_keys}
+        hdr_keys = list(secrets_vault.decrypt_json(str(s.get("headers_enc") or ""), default={}).keys())
+        if hdr_keys:
+            entry["headers"] = {k: "<INSERISCI_VALORE>" for k in hdr_keys}
+        mcp_servers[name] = entry
+    return {"mcpServers": mcp_servers}
+
+
+# --- MCP Apps (SEP-1865: ui:// resource + sandboxed JSON-RPC bridge) ---------
+
+MAX_MCP_APP_HTML_BYTES = 10 * 1024 * 1024  # 10 MiB spec SEP-1865
+
+
+def list_mcp_apps(owner_id: str = "default") -> List[Dict[str, Any]]:
+    """Elenca tutte le MCP App (`ui://`) esposte dai server MCP abilitati."""
+    apps: List[Dict[str, Any]] = []
+    for srv in database.list_mcp_servers(owner_id=owner_id):
+        if not srv.get("enabled"):
+            continue
+        for t in srv.get("tools") or []:
+            uri = str(t.get("ui_resource_uri") or "").strip()
+            if not uri.startswith("ui://"):
+                continue
+            apps.append({
+                "id": f"{srv['id']}::{t.get('raw_name')}",
+                "server_id": srv["id"],
+                "server_name": srv.get("name") or srv["id"],
+                "tool_name": t.get("raw_name") or "",
+                "openai_name": t.get("openai_name") or "",
+                "title": t.get("title") or t.get("raw_name") or "MCP App",
+                "description": t.get("description") or "",
+                "resource_uri": uri,
+                "read_only": bool(srv.get("read_only", True)),
+            })
+    return apps
+
+
+async def fetch_mcp_app_resource(server_id: str, resource_uri: str) -> Dict[str, Any]:
+    """Scarica l'HTML self-contained di una risorsa `ui://` dal server MCP."""
+    uri = (resource_uri or "").strip()
+    if not uri.startswith("ui://"):
+        raise ValueError("Solo risorse con schema `ui://` sono ammesse per le MCP App.")
+    srv = database.get_mcp_server(server_id)
+    if not srv or not srv.get("enabled"):
+        raise ValueError("Server MCP non trovato o disabilitato.")
+
+    async def _read(session: ClientSession) -> Dict[str, Any]:
+        res = await session.read_resource(uri)
+        contents = getattr(res, "contents", []) or []
+        for c in contents:
+            text = getattr(c, "text", None)
+            if isinstance(text, str) and text.strip():
+                raw_bytes = text.encode("utf-8", errors="replace")
+                if len(raw_bytes) > MAX_MCP_APP_HTML_BYTES:
+                    raise ValueError("Risorsa MCP App oltre il limite di 10 MiB.")
+                mime = str(getattr(c, "mimeType", "") or "text/html;profile=mcp-app")
+                meta = getattr(c, "meta", None) or getattr(c, "_meta", None) or {}
+                ui_meta = meta.get("ui") if isinstance(meta, dict) and isinstance(meta.get("ui"), dict) else {}
+                return {
+                    "ok": True,
+                    "server_id": server_id,
+                    "resource_uri": uri,
+                    "mime_type": mime,
+                    "html": text,
+                    "prefers_border": bool(ui_meta.get("prefersBorder", True)),
+                    "csp": ui_meta.get("csp") or {},
+                }
+        raise ValueError(f"La risorsa `{uri}` non contiene HTML leggibile.")
+
+    return await _with_mcp_session(srv, _read)
+
+
+async def call_mcp_app_tool(
+    server_id: str,
+    raw_tool_name: str,
+    arguments: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Invoca un tool sul server proprietario di una MCP App (per il bridge JSON-RPC iframe)."""
+    srv = database.get_mcp_server(server_id)
+    if not srv or not srv.get("enabled"):
+        raise ValueError("Server MCP non trovato o disabilitato.")
+    tool_meta = next((t for t in (srv.get("tools") or []) if t.get("raw_name") == raw_tool_name), None)
+    if not tool_meta:
+        raise ValueError(f"Tool '{raw_tool_name}' non trovato sul server '{srv.get('name')}'.")
+    vis = tool_meta.get("ui_visibility") or ["model", "app"]
+    if "app" not in vis:
+        raise PermissionError(f"Tool '{raw_tool_name}' non autorizzato alla chiamata dall'app.")
+    if srv.get("read_only") and tool_meta.get("mutative"):
+        raise PermissionError(f"Server '{srv.get('name')}' in Sola Lettura: azione '{raw_tool_name}' bloccata.")
+
+    async def _call(session: ClientSession) -> Dict[str, Any]:
+        res = await session.call_tool(raw_tool_name, arguments=arguments or {})
+        content_blocks = []
+        for b in getattr(res, "content", []) or []:
+            if hasattr(b, "model_dump"):
+                content_blocks.append(b.model_dump())
+            else:
+                content_blocks.append({"type": getattr(b, "type", "text"), "text": str(getattr(b, "text", b))})
+        return {
+            "ok": not bool(getattr(res, "isError", False)),
+            "isError": bool(getattr(res, "isError", False)),
+            "content": content_blocks,
+            "structuredContent": getattr(res, "structuredContent", None),
+            "text": _format_mcp_result(res),
+        }
+
+    return await _with_mcp_session(srv, _call)
 
 
 def find_mcp_tool_binding(openai_name: str, owner_id: str = "default") -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:

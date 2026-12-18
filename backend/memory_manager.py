@@ -553,10 +553,22 @@ def capture_explicit_memory_fast(
     text = (user_message or "").strip()
     lower = text.lower()
     saved: List[str] = []
+    saved_items: List[Dict[str, Any]] = []
     deleted = 0
 
+    def _record_saved(res_obj: Any, fallback_content: str, fallback_cat: str, fallback_scope: str, fallback_domain: str) -> None:
+        saved.append(fallback_content)
+        mid = res_obj.get("id") if isinstance(res_obj, dict) else None
+        saved_items.append({
+            "id": mid or "",
+            "content": (res_obj.get("content") if isinstance(res_obj, dict) else None) or fallback_content,
+            "category": (res_obj.get("category") if isinstance(res_obj, dict) else None) or fallback_cat,
+            "scope": (res_obj.get("scope") if isinstance(res_obj, dict) else None) or fallback_scope,
+            "domain": (res_obj.get("domain") if isinstance(res_obj, dict) else None) or fallback_domain,
+        })
+
     if not text or len(text) < 4:
-        return {"saved": saved, "deleted": deleted}
+        return {"saved": saved, "saved_items": saved_items, "deleted": deleted}
 
     # 1. Cancellazione esplicita
     m_forget = re.search(
@@ -568,10 +580,10 @@ def capture_explicit_memory_fast(
         target = re.sub(r"^(?:che|il|la|lo|i|gli|le|di)\s+", "", m_forget.group(1).strip(" .!?\n\t"), flags=re.IGNORECASE)
         if len(target) >= 3:
             deleted = database.delete_memories_matching(target)
-            return {"saved": saved, "deleted": deleted}
+            return {"saved": saved, "saved_items": saved_items, "deleted": deleted}
 
     if not save_facts:
-        return {"saved": saved, "deleted": deleted}
+        return {"saved": saved, "saved_items": saved_items, "deleted": deleted}
 
     # 2. Nome / identita' esplicita
     if "?" not in text and not re.match(r"^\s*(?:se\s+|come\s+|quale\s+|chi\s+)", lower):
@@ -593,7 +605,7 @@ def capture_explicit_memory_fast(
                 )
                 if not used_sono or (cand[0].isupper() and len(cand) <= 20):
                     fact = f"L'utente si chiama {cand}"
-                    store_memory(
+                    res_m = store_memory(
                         content=fact,
                         category="identity",
                         scope="global",
@@ -603,7 +615,7 @@ def capture_explicit_memory_fast(
                         owner_id=owner_id,
                         domain="profile",
                     )
-                    saved.append(fact)
+                    _record_saved(res_m, fact, "identity", "global", "profile")
 
         # Nome assegnato dall'utente all'assistente AI (es. "ti chiami Nova", "da oggi il tuo nome è Jarvis")
         m_bot_name = re.search(
@@ -620,7 +632,7 @@ def capture_explicit_memory_fast(
             if bot_cand.lower() not in bad_bot:
                 database.delete_memories_matching("L'assistente AI si chiama")
                 bot_fact = f"L'assistente AI si chiama {bot_cand}"
-                store_memory(
+                res_m = store_memory(
                     content=bot_fact,
                     category="identity",
                     scope="global",
@@ -628,7 +640,7 @@ def capture_explicit_memory_fast(
                     importance=5,
                     source_conv_id=conv_id,
                 )
-                saved.append(bot_fact)
+                _record_saved(res_m, bot_fact, "identity", "global", "global")
 
     # 3. Istruzioni dirette o `@agente <fatto>`
     is_question = "?" in text or bool(re.match(r"^\s*(?:chi|come|cosa|quale|quando|quanto|dove|perch[eé])\b", lower))
@@ -664,18 +676,19 @@ def capture_explicit_memory_fast(
                 cat = "preference" if is_pref else ("rule" if "sempre" in raw_fact.lower() or "mai" in raw_fact.lower() else "fact")
                 fact_text = raw_fact[0].upper() + raw_fact[1:]
                 target_domain = resolve_memory_domain(f"{text} {fact_text}", fallback_domain=domain)
-                store_memory(
+                mem_scope = "project" if (project_id and "questo progetto" in lower) else "global"
+                res_m = store_memory(
                     content=fact_text,
                     category=cat,
-                    scope="project" if (project_id and "questo progetto" in lower) else "global",
-                    project_id=project_id if (project_id and "questo progetto" in lower) else None,
+                    scope=mem_scope,
+                    project_id=project_id if mem_scope == "project" else None,
                     keywords=" ".join(sorted(_tokenize_query(fact_text))[:10]),
                     importance=5,
                     source_conv_id=conv_id,
                     owner_id=owner_id,
                     domain=target_domain,
                 )
-                saved.append(fact_text)
+                _record_saved(res_m, fact_text, cat, mem_scope, target_domain)
 
         m_pref = re.search(
             r"\b(?:preferisco\s+(?:che\s+)?|da\s+oggi\s+(?:usa|rispondi|scrivi)|rispondimi\s+sempre)\s+(.{5,200})",
@@ -685,7 +698,8 @@ def capture_explicit_memory_fast(
         if m_pref and not m_rem and not m_tag_fact:
             pref_body = text.strip(" .!?\n\t")
             if len(pref_body) <= 220:
-                store_memory(
+                pref_dom = resolve_memory_domain(pref_body, fallback_domain=domain)
+                res_m = store_memory(
                     content=pref_body[0].upper() + pref_body[1:],
                     category="preference",
                     scope="global",
@@ -693,9 +707,9 @@ def capture_explicit_memory_fast(
                     importance=4,
                     source_conv_id=conv_id,
                     owner_id=owner_id,
-                    domain=resolve_memory_domain(pref_body, fallback_domain=domain),
+                    domain=pref_dom,
                 )
-                saved.append(pref_body)
+                _record_saved(res_m, pref_body[0].upper() + pref_body[1:], "preference", "global", pref_dom)
 
         # 4. Info dichiarative su di sé dentro un dominio personale attivo
         #    (es. blocco anagrafico/fisico dato al @coach): senza un salvataggio
@@ -714,7 +728,7 @@ def capture_explicit_memory_fast(
             and not re.search(r"\b(in\s+futuro|in\s+un\s+futuro|vorrei|sarebbe|piacerebbe|magari|idea|se\s+(?:un\s+giorno|fossi|avr[oò]|sar[oò])|al\s+momento\s+non\s+hai)\b", lower)
         ):
             fact_text = text.strip(" .!?\n\t")[:500]
-            store_memory(
+            res_m = store_memory(
                 content=fact_text[0].upper() + fact_text[1:],
                 category="fact",
                 scope="global",
@@ -724,9 +738,9 @@ def capture_explicit_memory_fast(
                 owner_id=owner_id,
                 domain=clean_domain,
             )
-            saved.append(fact_text)
+            _record_saved(res_m, fact_text[0].upper() + fact_text[1:], "fact", "global", clean_domain)
 
-    return {"saved": saved, "deleted": deleted}
+    return {"saved": saved, "saved_items": saved_items, "deleted": deleted}
 
 
 def search_memories_semantic(
@@ -848,7 +862,7 @@ def _memory_v2_live_context(
     """
     try:
         settings = database.get_settings() or {}
-        if str(settings.get("memory_v2_live", "off")).lower() != "on":
+        if str(settings.get("memory_v2_live", "on")).lower() == "off":
             return False, None
         import memory_v2
 

@@ -52,6 +52,7 @@ from search import (
 )
 from server_core import _save_data_url_upload, ensure_llama_server, get_gpu_status
 from services.chat_helpers import (
+    compact_conversation_history,
     filter_workspace_history,
     finalize_turn_output,
     format_sse,
@@ -213,6 +214,60 @@ def api_reindex_projects_memory():
         "backfilled_vectors": backfilled,
         "vector_status": memory_manager.get_embedding_status(),
     }
+
+
+class MemoryUpdateRequest(BaseModel):
+    content: str
+    category: Optional[str] = None
+    scope: Optional[str] = None
+    domain: Optional[str] = None
+
+
+@router.put("/api/memories/{memory_id}")
+def api_update_memory(memory_id: str, req: MemoryUpdateRequest):
+    clean = (req.content or "").strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Contenuto memoria obbligatorio")
+    with database.get_connection() as conn:
+        row = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Ricordo non trovato")
+        new_cat = req.category or row["category"]
+        new_scope = req.scope or row["scope"]
+        new_domain = req.domain or (row["domain"] if "domain" in row.keys() else "global")
+        conn.execute(
+            "UPDATE memories SET content = ?, category = ?, scope = ?, domain = ?, updated_at = datetime('now') WHERE id = ?",
+            (clean, new_cat, new_scope, new_domain, memory_id),
+        )
+        conn.commit()
+    try:
+        memory_manager._mirror_memory_v2(
+            memory_id,
+            content=clean,
+            category=new_cat,
+            scope=new_scope,
+            project_id=row["project_id"] if "project_id" in row.keys() else None,
+            domain=new_domain,
+        )
+    except Exception:
+        pass
+    return {"success": True, "id": memory_id, "content": clean, "category": new_cat, "scope": new_scope, "domain": new_domain}
+
+
+@router.post("/api/conversations/{conv_id}/compact")
+def api_compact_conversation(conv_id: str):
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversazione non trovata")
+    msgs = get_messages(conv_id)
+    _, info = compact_conversation_history(msgs, context_window=8192, keep_recent=6, threshold_ratio=0.05)
+    if not info:
+        return {"ok": True, "compacted": False, "message": "Conversazione già breve, nessuna compattazione necessaria."}
+    try:
+        database.update_conversation_summary(conv_id, info["summary_preview"])
+    except Exception:
+        pass
+    return {"ok": True, "compacted": True, **info}
 
 
 @router.delete("/api/memories/{memory_id}")
@@ -594,7 +649,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             save_facts=False,
         )
 
-    history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
+    history_to_include = existing_messages[:-1][-48:] if len(existing_messages) > 1 else []
     active_provider_name = (global_settings.get("llm_provider") or "local").strip().lower()
     req_model_for_target = req.model if active_provider_name != "local" else (req.model or conv["model"])
     # Fase 5.1: smart router — se attivo, il modello suggerito prevale per questa richiesta
@@ -645,6 +700,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         collected_reasoning = []
         collected_tool_events: List[Dict[str, Any]] = []
         collected_plan_steps: List[Dict[str, Any]] = []
+        saved_memories_this_turn: List[Dict[str, Any]] = []
+        compaction_info: Optional[Dict[str, Any]] = None
         response_telemetry: Optional[Dict[str, Any]] = None
         stream_start_t = time.perf_counter()
         first_tok_t: Optional[float] = None
@@ -787,7 +844,15 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             f"[DATA E ORA REALE DEL SISTEMA: {today_label} (Anno corrente: {now_dt.year}). "
             f"Considera sempre l'anno {now_dt.year} come presente reale e abbandona argomenti vecchi se l'utente cambia o corregge il tema nell'ultimo messaggio.]"
         )
+        # Lifecycle hook on_message (Plugin / Global hooks.json)
+        try:
+            import extensions_engine
+            extensions_engine.run_hooks("on_message", message=req.message)
+        except Exception:
+            pass
+
         memory_block = ""
+        saved_memories_this_turn: List[Dict[str, Any]] = []
         if memory_enabled:
             # L'assistente generale ("Predefinita") deve vedere TUTTI i ricordi
             # personali (peso/altezza, salute, casa...): i read_domains per
@@ -808,13 +873,37 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 memory_block = mem_ctx
             # Dopo il recupero: salva i fatti espliciti del turno corrente
             # (non entrano nel contesto di questo turno, ma dai prossimi si').
-            memory_manager.capture_explicit_memory_fast(
+            fast_cap = memory_manager.capture_explicit_memory_fast(
                 req.message,
                 conv_id=conv_id,
                 project_id=proj_id,
                 owner_id=active_owner_id,
                 domain=active_domain,
             )
+            saved_memories_this_turn = list(fast_cap.get("saved_items") or [])
+            if saved_memories_this_turn:
+                yield format_sse({
+                    "type": "memory_saved",
+                    "items": saved_memories_this_turn,
+                    "agent_label": active_profile.get("label") or "OmniLocal",
+                })
+
+        # Estensioni: Regole gerarchiche (AGENTS.md / plugin) + Indice progressivo Skills (SKILL.md)
+        try:
+            import extensions_engine
+            ws_for_ext = None
+            if proj_id:
+                _pm = projects_manager.get_db_project(proj_id)
+                if _pm and _pm.get("root_path"):
+                    ws_for_ext = str(_pm["root_path"])
+            rules_block = extensions_engine.build_rules_prompt(workspace_dir=ws_for_ext)
+            if rules_block:
+                final_system_prompt += f"\n\n{rules_block}"
+            skills_index = extensions_engine.build_skills_index_prompt(workspace_dir=ws_for_ext)
+            if skills_index:
+                final_system_prompt += f"\n\n{skills_index}"
+        except Exception:
+            pass
         final_system_prompt += (
             "\n\n[COMPRENSIONE DEI NOMI E FORMATTAZIONE]: "
             "Se l'utente cita un nome approssimativo o con un numero sbagliato (esempio reale: "
@@ -864,7 +953,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             is_correction_affirmative=is_correction_affirmative,
             is_workspace_fn=_is_pc_workspace_msg,
         )
-        llm_messages.extend(serialize_history_messages(filtered_history))
+        compacted_history, compaction_info = compact_conversation_history(
+            filtered_history,
+            context_window=context_window_val,
+        )
+        if compaction_info:
+            yield format_sse({"type": "context_compacted", "info": compaction_info})
+        llm_messages.extend(serialize_history_messages(compacted_history))
 
         correction_hint = (
             f"\n[NOTA: Con '{effective_prompt.strip()}', l'utente sta correggendo il turno precedente per CHIEDERE QUESTO argomento (non sta rifiutando l'argomento). Fornisci direttamente le informazioni aggiornate al {now_dt.year}.]"
@@ -1311,6 +1406,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 "telemetry": response_telemetry,
                 "model": model_id,
                 "agent_meta": agent_meta,
+                "saved_memories": saved_memories_this_turn,
+                "compaction_info": compaction_info,
             })
 
             if memory_enabled and full_text and not is_worker_role():

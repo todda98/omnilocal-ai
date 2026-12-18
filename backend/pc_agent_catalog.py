@@ -11,6 +11,23 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "read_skill",
+            "description": "Load the full instructions of an available Skill (SKILL.md) on demand when the user's request matches one of the skills listed in the prompt.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Exact skill name from the Skills index (e.g. 'daily-briefing', 'code-review-checklist').",
+                    }
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_system_info",
             "description": "Inspect the host machine's OS, shell, hardware CPU/drives, available developer CLIs, and connected Android ADB devices.",
             "parameters": {"type": "object", "properties": {}},

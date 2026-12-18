@@ -95,6 +95,8 @@ class SettingsUpdateRequest(BaseModel):
     agent_access_level: str = "sandbox"     # "sandbox", "standard", "full"
     pc_control: str = "off"           # "on", "off" - controllo PC sempre disponibile
     memory_enabled: str = "on"       # "on", "off"
+    memory_v2_live: str = "on"       # "on", "off" — Memoria v2 ibrida (FTS5 + E5 + supersede)
+    mcp_lazy_tools: str = "auto"     # "auto", "on", "off" — Lazy schemas MCP (>6 tool)
     tts_voice: str = "edge:it-IT-IsabellaNeural"
     voice_language: str = "it"
     voice_engine: str = "pipeline"   # "pipeline" | "qwen_omni"

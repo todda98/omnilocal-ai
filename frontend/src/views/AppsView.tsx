@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, Boxes, ChevronRight, ExternalLink, LayoutDashboard, Package, Receipt, Settings, XCircle } from 'lucide-react';
-import type { AppTab } from '../types';
+import { AppWindow, Boxes, ChevronRight, ExternalLink, LayoutDashboard, Package, Puzzle, Receipt, Settings, XCircle } from 'lucide-react';
+import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
+import { McpAppFrame } from '../components/McpAppFrame';
 
 interface Props {
   getApi: (path: string) => string;
@@ -17,15 +18,25 @@ interface Props {
 export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsumed }: Props) {
   const { t } = useI18n();
   const [programs, setPrograms] = useState<any[]>([]);
+  const [mcpApps, setMcpApps] = useState<McpAppMeta[]>([]);
+  const [activeMcpApp, setActiveMcpApp] = useState<McpAppMeta | null>(null);
   const [expenseWebApp, setExpenseWebApp] = useState<any>(null);
   const [notice, setNotice] = useState('');
 
   const loadPrograms = useCallback(async () => {
     try {
-      const res = await fetch(getApi('/api/programs/overview'));
-      if (!res.ok) return;
-      const json = await res.json();
-      setPrograms(json.programs || []);
+      const [res, mcpRes] = await Promise.all([
+        fetch(getApi('/api/programs/overview')),
+        fetch(getApi('/api/integrations/mcp/apps')),
+      ]);
+      if (res.ok) {
+        const json = await res.json();
+        setPrograms(json.programs || []);
+      }
+      if (mcpRes.ok) {
+        const mjson = await mcpRes.json();
+        setMcpApps(mjson.apps || []);
+      }
     } catch {
       /* fallback statico sui tile */
     }
@@ -136,6 +147,44 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
           ))}
         </div>
 
+        {/* SEZIONE MCP APPS (SEP-1865 ui://) */}
+        <div className="rounded-2xl border border-[#ECE9E2] bg-white p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Puzzle className="h-4 w-4 text-[var(--ol-accent)]" />
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-900">MCP Apps interattive (SEP-1865)</h2>
+                <p className="text-xs text-zinc-500">App sandboxate esposte da server MCP con risorse <code className="font-mono">ui://</code>.</p>
+              </div>
+            </div>
+            <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700">
+              {mcpApps.length} disponibili
+            </span>
+          </div>
+          {mcpApps.length === 0 ? (
+            <div className="text-xs text-zinc-500 bg-[#FBFAF7] border border-dashed border-[#ECE9E2] rounded-xl px-3.5 py-3">
+              Nessuna MCP App rilevata. Collega o importa un server MCP (che espone tool <code className="font-mono">ui://</code>) in <strong>Impostazioni → Connessioni → Server MCP</strong> e premi <strong>Sincronizza</strong>.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {mcpApps.map(app => (
+                <button
+                  key={`${app.server_id}:${app.tool_name}`}
+                  type="button"
+                  onClick={() => setActiveMcpApp(app)}
+                  className="text-left rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] p-3 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-zinc-900 truncate">{app.title || app.tool_name}</div>
+                    <div className="text-[11px] text-zinc-500 truncate">{app.server_name} · {app.resource_uri}</div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="rounded-2xl border border-[#ECE9E2] bg-white divide-y divide-[#ECE9E2] overflow-hidden">
           <button
             type="button"
@@ -168,6 +217,26 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
           </button>
         </div>
       </div>
+
+      {activeMcpApp && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]" role="dialog" aria-modal="true" aria-label={activeMcpApp.title || activeMcpApp.tool_name}>
+          <div className="flex items-center gap-3 border-b border-[#E7E3DA] bg-white px-4 py-2.5">
+            <Puzzle className="h-4 w-4 text-[var(--ol-accent)] shrink-0" />
+            <span className="font-semibold text-zinc-900 text-sm truncate">{activeMcpApp.title || activeMcpApp.tool_name}</span>
+            <span className="hidden sm:inline text-[11px] font-mono text-zinc-500">{activeMcpApp.server_name} · {activeMcpApp.resource_uri}</span>
+            <button
+              type="button"
+              className="ml-auto inline-flex items-center gap-1.5 rounded-full px-3.5 min-h-[40px] sm:min-h-[34px] text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-700 cursor-pointer"
+              onClick={() => setActiveMcpApp(null)}
+            >
+              <XCircle className="h-3.5 w-3.5" /> Chiudi
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+            <McpAppFrame app={activeMcpApp} getApi={getApi} inline={false} />
+          </div>
+        </div>
+      )}
 
       {expenseWebApp && (
         <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]" role="dialog" aria-modal="true" aria-label={expenseWebApp.name}>

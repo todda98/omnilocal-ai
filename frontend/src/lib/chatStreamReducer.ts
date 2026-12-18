@@ -2,7 +2,7 @@
  * Riduttore puro dello stato SSE lato frontend (OL-18).
  * Separa gestione eventi/accumulo/telemetria da React e dalle chiamate di rete in useChat.
  */
-import type { AgentMeta, Message, MessageTelemetry, PlanStepItem, ToolEvent } from '../types.ts';
+import type { AgentMeta, CompactionInfo, Message, MessageTelemetry, PlanStepItem, SavedMemoryPill, ToolEvent } from '../types.ts';
 import type { ChatSseEvent } from './sse.ts';
 
 export interface ActiveStreamState {
@@ -10,6 +10,8 @@ export interface ActiveStreamState {
   finalReasoning: string;
   finalTools: ToolEvent[];
   finalPlanSteps: PlanStepItem[];
+  savedMemories: SavedMemoryPill[];
+  compactionInfo: CompactionInfo | null;
   streamAgentMeta: AgentMeta | null;
   pendingApprovals: Array<{ call_id: string; tool: string; arguments: Record<string, unknown> }>;
   progressText: string;
@@ -27,6 +29,8 @@ export function createInitialStreamState(streamStartMs: number): ActiveStreamSta
     finalReasoning: '',
     finalTools: [],
     finalPlanSteps: [],
+    savedMemories: [],
+    compactionInfo: null,
     streamAgentMeta: null,
     pendingApprovals: [],
     progressText: '',
@@ -78,6 +82,10 @@ export function reduceChatSseEvent(
   } else if (data.type === 'agent_handoff' && data.agent_meta) {
     next.streamAgentMeta = data.agent_meta;
     agentUpdated = true;
+  } else if (data.type === 'memory_saved' && Array.isArray(data.items) && data.items.length > 0) {
+    next.savedMemories = [...prev.savedMemories, ...data.items];
+  } else if (data.type === 'context_compacted' && data.info) {
+    next.compactionInfo = data.info;
   } else if (data.type === 'plan_steps' && Array.isArray(data.steps)) {
     next.finalPlanSteps = data.steps;
     planUpdated = true;
@@ -131,6 +139,7 @@ export function reduceChatSseEvent(
       duration_ms: data.duration_ms,
       ok: data.ok,
       status: data.ok ? 'done' : 'error',
+      ...(data.mcp_app ? { mcp_app: data.mcp_app } : {}),
     };
     const nextTools = [...prev.finalTools];
     if (idx >= 0) nextTools[idx] = updated;
@@ -233,6 +242,8 @@ export function buildFinalizedAssistantMessage(
       plan_steps: data.plan_steps && data.plan_steps.length > 0 ? data.plan_steps : state.finalPlanSteps,
       telemetry,
       agent_meta: resolvedAgentMeta,
+      saved_memories: (data.saved_memories && data.saved_memories.length > 0) ? data.saved_memories : (state.savedMemories.length > 0 ? state.savedMemories : undefined),
+      compaction_info: data.compaction_info ?? state.compactionInfo ?? null,
       model: data.model || effectiveModel,
       created_at,
     };

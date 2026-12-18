@@ -1150,6 +1150,66 @@ async def execute_tool(
     confirm_action: Optional[Callable[[Dict[str, Any], str], bool]] = None,
 ) -> str:
     """Esegue in modo asincrono uno degli strumenti PC Agent e restituisce il risultato testuale."""
+    # Lifecycle hook pre_tool (Plugin / Global hooks.json)
+    hook_warnings: List[str] = []
+    try:
+        import extensions_engine
+        pre = extensions_engine.run_hooks("pre_tool", tool_name=name, tool_args=args)
+        if pre.get("blocked"):
+            return f"ERROR: {pre.get('reason') or f'Tool `{name}` bloccato da un hook pre_tool.'}"
+        hook_warnings = list(pre.get("warnings") or [])
+    except Exception:
+        hook_warnings = []
+
+    res = await _execute_tool_inner(
+        name=name,
+        args=args,
+        access_level=access_level,
+        agent_id=agent_id,
+        owner_id=owner_id,
+        domain=domain,
+        allowed_domains=allowed_domains,
+        on_progress=on_progress,
+        confirm_action=confirm_action,
+    )
+
+    try:
+        import extensions_engine
+        extensions_engine.run_hooks("post_tool", tool_name=name, tool_args=args, tool_result=res[:1000])
+    except Exception:
+        pass
+
+    if hook_warnings:
+        res = "\n".join(f"[Hook warning]: {w}" for w in hook_warnings) + "\n" + res
+    return res
+
+
+async def _execute_tool_inner(
+    name: str,
+    args: Dict[str, Any],
+    access_level: str = "standard",
+    agent_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
+    allowed_domains: Optional[List[str]] = None,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+    confirm_action: Optional[Callable[[Dict[str, Any], str], bool]] = None,
+) -> str:
+    if name == "read_skill":
+        import extensions_engine
+        sk_name = str(args.get("name", "")).strip()
+        sk = extensions_engine.read_skill_content(sk_name, workspace_dir=str(WORKSPACE_ROOT))
+        if not sk:
+            return f"ERROR: Skill '{sk_name}' non trovata."
+        return f"# Skill: {sk['name']} ({sk['source']})\n\n{sk['body']}"
+    if name == "mcp_get_tool_schema":
+        import mcp_client
+        return mcp_client.get_mcp_tool_schema_json(str(args.get("tool_name", "")), owner_id=owner_id)
+    if name == "mcp_call_tool":
+        import mcp_client
+        tname = str(args.get("tool_name", "")).strip()
+        targs = args.get("arguments") if isinstance(args.get("arguments"), dict) else {}
+        return await mcp_client.execute_mcp_tool(tname, targs, domain=domain, owner_id=owner_id)
     if name == "get_system_info":
         return await asyncio.to_thread(_tool_get_system_info, access_level)
     if name == "list_dir":
@@ -1729,9 +1789,20 @@ async def stream_agent_chat(
         active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
     try:
         import mcp_client
-        mcp_tools = mcp_client.get_mcp_tools_for_domain(domain=domain, owner_id=owner_id)
+        import database as _db_mcp
+        lazy_pref = str((_db_mcp.get_settings() or {}).get("mcp_lazy_tools", "auto")).strip().lower()
+        mcp_tools, mcp_lazy_index = mcp_client.get_mcp_tools_for_agent(
+            domain=domain,
+            owner_id=owner_id,
+            lazy_mode=lazy_pref if lazy_pref in ("auto", "on", "off") else "auto",
+        )
         if mcp_tools:
             active_tools = list(active_tools) + mcp_tools
+        if mcp_lazy_index and working_messages and working_messages[0].get("role") == "system":
+            working_messages[0] = {
+                **working_messages[0],
+                "content": f"{working_messages[0].get('content', '')}\n\n{mcp_lazy_index}",
+            }
     except Exception:
         pass
 
@@ -2147,8 +2218,31 @@ async def stream_agent_chat(
                 if ok and tc["name"] in ("write_file", "edit_file", "delete_path"):
                     any_mutated = True
                 preview = _truncate(result_text, 2500)
+                mcp_app_meta = None
+                try:
+                    import mcp_client as _mc_ui
+                    lookup_name = tc["name"]
+                    if lookup_name == "mcp_call_tool" and isinstance(tc.get("arguments"), dict):
+                        lookup_name = str(tc["arguments"].get("tool_name") or "")
+                    if _mc_ui.is_mcp_tool_name(lookup_name):
+                        found_binding = _mc_ui.find_mcp_tool_binding(lookup_name, owner_id=owner_id)
+                        if found_binding:
+                            _srv_b, _tool_b = found_binding
+                            _uri_b = str(_tool_b.get("ui_resource_uri") or "")
+                            if _uri_b.startswith("ui://"):
+                                mcp_app_meta = {
+                                    "server_id": _srv_b["id"],
+                                    "server_name": _srv_b.get("name") or _srv_b["id"],
+                                    "tool_name": _tool_b.get("raw_name") or "",
+                                    "title": _tool_b.get("title") or _tool_b.get("raw_name") or "MCP App",
+                                    "resource_uri": _uri_b,
+                                    "arguments": tc.get("arguments") or {},
+                                    "result_text": preview,
+                                }
+                except Exception:
+                    mcp_app_meta = None
 
-                tool_trace.append({
+                trace_entry: Dict[str, Any] = {
                     "id": tc["id"],
                     "step": step,
                     "name": tc["name"],
@@ -2156,8 +2250,11 @@ async def stream_agent_chat(
                     "result_preview": preview,
                     "duration_ms": elapsed_ms,
                     "ok": ok,
-                })
-                yield {
+                }
+                if mcp_app_meta:
+                    trace_entry["mcp_app"] = mcp_app_meta
+                tool_trace.append(trace_entry)
+                ev_res: Dict[str, Any] = {
                     "type": "tool_result",
                     "id": tc["id"],
                     "name": tc["name"],
@@ -2165,6 +2262,9 @@ async def stream_agent_chat(
                     "duration_ms": elapsed_ms,
                     "ok": ok,
                 }
+                if mcp_app_meta:
+                    ev_res["mcp_app"] = mcp_app_meta
+                yield ev_res
                 working_messages.append({
                     "role": "tool",
                     "tool_call_id": tc["id"],

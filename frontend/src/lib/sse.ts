@@ -1,13 +1,15 @@
-import type { AgentMeta, MessageTelemetry, PlanStepItem } from '../types';
+import type { AgentMeta, CompactionInfo, McpAppMeta, MessageTelemetry, PlanStepItem, SavedMemoryPill } from '../types';
 
 export type ChatSseEvent =
   | { type: 'status'; message?: string }
   | { type: 'agent_handoff'; agent_meta?: AgentMeta }
+  | { type: 'memory_saved'; items?: SavedMemoryPill[]; agent_label?: string }
+  | { type: 'context_compacted'; info?: CompactionInfo }
   | { type: 'tool_progress'; name?: string; delta_chars?: number; total_chars?: number; message?: string }
   | { type: 'plan_steps'; steps?: PlanStepItem[] }
   | { type: 'tool_call'; id: string; step?: number; name: string; arguments?: Record<string, any> }
   | { type: 'tool_approval_required'; call_id: string; id?: string; step?: number; tool: string; arguments?: Record<string, any> }
-  | { type: 'tool_result'; id: string; name?: string; result?: string; duration_ms?: number; ok?: boolean }
+  | { type: 'tool_result'; id: string; name?: string; result?: string; duration_ms?: number; ok?: boolean; mcp_app?: McpAppMeta }
   | { type: 'reasoning'; delta: string }
   | { type: 'content'; delta: string }
   | { type: 'tts'; wav_b64: string; text?: string }
@@ -21,6 +23,8 @@ export type ChatSseEvent =
       telemetry?: MessageTelemetry;
       model?: string;
       agent_meta?: AgentMeta;
+      saved_memories?: SavedMemoryPill[];
+      compaction_info?: CompactionInfo | null;
     };
 
 /**
