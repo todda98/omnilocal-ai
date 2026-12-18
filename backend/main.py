@@ -32,6 +32,12 @@ from server_core import ensure_llama_server, get_configured_api_token
 from worker_security import is_route_allowed_in_worker_mode, is_worker_role
 
 from routers import agent, agents, backup, chat, integrations, media, mesh, models, openai_gateway, projects, system, voice
+from features.pantry.router import router as pantry_router
+from features.stats.router import router as stats_router
+from features.programs.router import router as programs_router
+from features.finance.router import router as finance_router
+from features.apps.router import router as apps_router
+from features.training.router import router as training_router
 
 logger = logging.getLogger("omnilocal")
 
@@ -81,6 +87,18 @@ async def lifespan(_app: FastAPI):
             # carica solo su richiesta (UI/modalità live), con attesa ~2-3 min la prima volta.
             logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
         memory_manager.startup_memory_services()
+        # Dashboard: campionamento periodico risorse (CPU/RAM/disco/GPU), retention 30 gg
+        try:
+            from features.stats import collector as stats_collector
+            stats_collector.start_sampler(interval_s=15)
+        except Exception:
+            logger.exception("Sampler risorse non avviato")
+        # Widget desktop "PC Agent" (stato + STOP), sempre visibile sul desktop
+        try:
+            from pc_agent_widget import ensure_widget_running
+            ensure_widget_running()
+        except Exception:
+            logger.exception("Widget PC Agent non avviato")
         # Fase 6: loop scheduler per agenti personalizzati (giornalieri/settimanali)
         import agent_scheduler
         _agent_sched_task = asyncio.create_task(agent_scheduler.scheduler_loop(interval_s=60))
@@ -88,6 +106,11 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         # Shutdown pulito: disconnetti il worker mesh se attivo
+        try:
+            from features.stats import collector as stats_collector
+            stats_collector.stop_sampler()
+        except Exception:
+            pass
         try:
             mesh_worker.stop()
         except Exception:
@@ -202,10 +225,47 @@ app.include_router(backup.router)
 app.include_router(openai_gateway.router)
 app.include_router(agents.router)
 app.include_router(integrations.router)
+app.include_router(pantry_router)
+app.include_router(stats_router)
+app.include_router(programs_router)
+app.include_router(finance_router)
+app.include_router(apps_router)
+app.include_router(training_router)
 
 
 # --- Frontend statico (SPA) ------------------------------------------------------
 FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
+
+# App web interne: serve programs/<slug>/dist (o la sorgente statica) senza
+# bisogno di mount statici hardcoded, cosi' App Factory pubblicha subito nuove app.
+from features.apps.factory import app_root_for  # noqa: E402
+
+@app.get("/apps/{slug}")
+@app.get("/apps/{slug}/{subpath:path}")
+async def serve_internal_app(slug: str, subpath: str = ""):
+    root = app_root_for(slug)
+    if not root:
+        raise HTTPException(status_code=404, detail="App non trovata.")
+    clean = (subpath or "").lstrip("/")
+    root_resolved = root.resolve()
+    if clean:
+        target = (root_resolved / clean).resolve()
+        try:
+            target.relative_to(root_resolved)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="File non trovato.")
+        if target.is_file():
+            headers = {"Cache-Control": "no-store"} if target.suffix.lower() in (".html", ".json") else None
+            return FileResponse(str(target), headers=headers)
+        if target.is_dir():
+            index = target / "index.html"
+            if index.is_file():
+                return FileResponse(str(index), headers={"Cache-Control": "no-store"})
+    index_file = root_resolved / "index.html"
+    if index_file.is_file():
+        return FileResponse(str(index_file), headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="File non trovato.")
+
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
 

@@ -76,6 +76,104 @@ def due_agents(agents: List[Dict[str, Any]], now: datetime) -> List[Dict[str, An
     return [a for a in agents if is_due(a, now)]
 
 
+PANTRY_DIGEST_TITLE = "Dispensa · Avvisi"
+PANTRY_DIGEST_KEY = "pantry_digest_date"
+
+
+def maybe_pantry_digest(log=None, owner_id: str = "default") -> bool:
+    """Una volta al giorno scrive un promemoria Dispensa come messaggio nella chat
+    'Dispensa · Avvisi' se ci sono scorte basse/esaurite o prodotti in scadenza."""
+    import database
+
+    today = datetime.now().date().isoformat()
+    if (database.get_settings().get(PANTRY_DIGEST_KEY) or "") == today:
+        return False
+    try:
+        from features.pantry import service as pantry_service
+        payload = pantry_service.alerts_payload(owner_id, days=5)
+        alerts = payload.get("alerts") or []
+        if alerts:
+            lines = [f"**Dispensa — promemoria del {today}**"]
+            for alert in alerts[:20]:
+                lines.append(f"- {alert['message']}")
+            if len(alerts) > 20:
+                lines.append(f"- … e altri {len(alerts) - 20} avvisi")
+            lines.append("")
+            lines.append("Apri la Dispensa per aggiornare le scorte o generare la lista della spesa.")
+            text = "\n".join(lines)
+            conv = None
+            for existing in database.list_conversations(owner_id=owner_id):
+                if (existing.get("title") or "") == PANTRY_DIGEST_TITLE:
+                    conv = existing
+                    break
+            if conv is None:
+                conv = database.create_conversation(title=PANTRY_DIGEST_TITLE, owner_id=owner_id)
+            database.add_message(conv["id"], "assistant", text, model="pantry")
+            if log:
+                log.info("Digest Dispensa scritto (%d avvisi)", len(alerts))
+        database.save_settings({PANTRY_DIGEST_KEY: today})
+        return True
+    except Exception:
+        if log:
+            log.exception("Digest Dispensa non generato")
+        return False
+
+
+TRAINING_DIGEST_TITLE = "Training personale · Promemoria"
+
+
+def maybe_training_export(log=None, owner_id: str = "default") -> bool:
+    """Controllo periodico della raccolta dati: quando ci sono abbastanza nuovi
+    elementi (o è trascorsa la cadenza mensile) esporta il dataset; se
+    `auto_train` è attivo avvia anche il training LoRA in background."""
+    try:
+        from features.training import service as training_service
+        due, reason = training_service.is_due(owner_id)
+        if not due:
+            return False
+        result = training_service.build_dataset(owner_id, trigger="schedule")
+        if not result.get("examples_count"):
+            return False
+        if log:
+            log.info("Training personale: %s (%s)", result.get("message"), reason)
+        settings = training_service.get_settings(owner_id)
+        if settings.get("auto_train"):
+            try:
+                training_service.launch_training(owner_id, trigger="schedule")
+            except Exception:
+                if log:
+                    log.exception("Training personale: avvio automatico non riuscito")
+        try:
+            import database
+            text = (
+                f"**Training personale — dataset aggiornato**\n"
+                f"- Esempi nel dataset: {result['examples_count']}\n"
+                f"- Dati nuovi: {reason}\n"
+                f"- File: `{result['dataset_path']}`\n\n"
+                + (
+                    "Il training è partito in background (auto_train attivo)."
+                    if settings.get("auto_train") else
+                    "Apri Programmi → Training personale per avviare il training o aggiungere esempi curati."
+                )
+            )
+            conv = None
+            for existing in database.list_conversations(owner_id=owner_id):
+                if (existing.get("title") or "") == TRAINING_DIGEST_TITLE:
+                    conv = existing
+                    break
+            if conv is None:
+                conv = database.create_conversation(title=TRAINING_DIGEST_TITLE, owner_id=owner_id)
+            database.add_message(conv["id"], "assistant", text, model="training")
+        except Exception:
+            if log:
+                log.exception("Training personale: promemoria chat non scritto")
+        return True
+    except Exception:
+        if log:
+            log.exception("Training personale: controllo raccolta dati fallito")
+        return False
+
+
 async def scheduler_loop(interval_s: int = 60) -> None:
     """Loop asincrono: ogni `interval_s` controlla gli agenti scaduti e lancia
     le esecuzioni pianificate (trigger='schedule'). Import ritardato per evitare
@@ -94,6 +192,8 @@ async def scheduler_loop(interval_s: int = 60) -> None:
             for agent in due_agents(database.list_custom_agents(), now):
                 log.info("Scheduler: avvio agente '%s' (%s)", agent.get("name"), agent.get("id"))
                 asyncio.create_task(agent_runner.run_custom_agent(agent["id"], trigger="schedule"))
+            maybe_pantry_digest(log)
+            maybe_training_export(log)
         except asyncio.CancelledError:
             raise
         except Exception:

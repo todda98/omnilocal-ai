@@ -3,7 +3,7 @@ import sqlite3
 import uuid
 import shutil
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 try:
@@ -20,6 +20,15 @@ if OLD_DB_PATH.is_file() and not DB_PATH.is_file():
         shutil.copy2(OLD_DB_PATH, DB_PATH)
     except Exception:
         pass
+
+# Tassonomia unica dei tipi di ricordo (allineata al prompt di estrazione e a
+# memory_v2). Le categorie "goal/constraint/decision" coprono intenzioni
+# future, vincoli e scelte tecniche che prima finivano tutte in "fact".
+MEMORY_CATEGORIES = (
+    "identity", "preference", "goal", "constraint", "project",
+    "decision", "rule", "fact", "episode",
+)
+
 
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH))
@@ -65,6 +74,7 @@ def init_db():
                 model TEXT,
                 tool_events TEXT,
                 telemetry TEXT,
+                plan_steps TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
             )
@@ -79,6 +89,10 @@ def init_db():
             pass
         try:
             cursor.execute("ALTER TABLE messages ADD COLUMN agent_meta TEXT")
+        except Exception:
+            pass
+        try:
+            cursor.execute("ALTER TABLE messages ADD COLUMN plan_steps TEXT")
         except Exception:
             pass
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id)")
@@ -159,6 +173,7 @@ def init_db():
                 voice TEXT DEFAULT '',
                 avatar_url TEXT DEFAULT '',
                 voice_style TEXT DEFAULT '',
+                auto_approve INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
             )
         """)
@@ -166,6 +181,7 @@ def init_db():
             "ALTER TABLE persona_profiles ADD COLUMN voice TEXT DEFAULT ''",
             "ALTER TABLE persona_profiles ADD COLUMN avatar_url TEXT DEFAULT ''",
             "ALTER TABLE persona_profiles ADD COLUMN voice_style TEXT DEFAULT ''",
+            "ALTER TABLE persona_profiles ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 cursor.execute(col_sql)
@@ -193,6 +209,7 @@ def init_db():
             "ALTER TABLE custom_agents ADD COLUMN domain TEXT NOT NULL DEFAULT 'global'",
             "ALTER TABLE custom_agents ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE custom_agents ADD COLUMN allowed_tools TEXT DEFAULT ''",
+            "ALTER TABLE custom_agents ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 cursor.execute(col_sql)
@@ -248,6 +265,7 @@ def init_db():
             import memory_v2
             memory_v2.ensure_memory_v2_schema(conn)
             memory_v2.import_v1_memories(conn)
+            memory_v2.backfill_v1_category_layers(conn)
         except Exception:
             pass
         cursor.execute("""
@@ -255,6 +273,32 @@ def init_db():
             WHERE from_agent NOT IN (SELECT id FROM custom_agents)
                OR to_agent NOT IN (SELECT id FROM custom_agents)
         """)
+        # Metriche aggregate memoria (punto 2): eventi leggeri, nessun testo
+        # della query, per misurare qualita'/latenza/token del retrieval.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS memory_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                conv_id TEXT NOT NULL DEFAULT '',
+                intent TEXT NOT NULL DEFAULT '',
+                latency_ms REAL NOT NULL DEFAULT 0,
+                ctx_chars INTEGER NOT NULL DEFAULT 0,
+                facts_count INTEGER NOT NULL DEFAULT 0,
+                add_count INTEGER NOT NULL DEFAULT 0,
+                update_count INTEGER NOT NULL DEFAULT 0,
+                supersede_count INTEGER NOT NULL DEFAULT 0,
+                noop_count INTEGER NOT NULL DEFAULT 0,
+                skipped_count INTEGER NOT NULL DEFAULT 0,
+                meta_json TEXT NOT NULL DEFAULT '{}'
+            )
+        """)
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_metrics_created ON memory_metrics(created_at)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_metrics_type ON memory_metrics(event_type, created_at)"
+        )
         # Personal AI OS Fase 3-4: Connessioni (Email IMAP/SMTP, Server MCP, Samsung Health / Health Connect)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS email_accounts (
@@ -367,6 +411,7 @@ def init_db():
             "web_search": "off",
             "agent_mode": "off",
             "agent_access_level": "sandbox",
+            "pc_control": "off",
             "memory_enabled": "on",
             "memory_v2_shadow": "on",
             "memory_v2_live": "on",
@@ -392,6 +437,9 @@ def init_db():
             "default_image_model": "unsloth/Qwen-Image-2.1",
             "default_device_target": "server",
             "loop_supervisor_mode": "openrouter",
+            "computer_advisor_enabled": "on",
+            "computer_advisor_provider": "api",
+            "computer_agent_provider": "auto",
             "loop_worker_provider": "auto",
             "loop_max_corrections": "2",
             "llama_flash_attn": "auto",
@@ -402,19 +450,47 @@ def init_db():
         for k, v in defaults.items():
             cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
         conn.commit()
+        # Estensioni modulari versionate (Dispensa, Dashboard, Programmi, Finanze).
+        try:
+            from migrations import apply_migrations
+            apply_migrations(conn)
+        except Exception:
+            import logging
+            logging.getLogger("omnilocal").exception("Migrazioni modulari non applicate")
+
+_SENSITIVE_SETTING_KEYS = {"api_key", "strata_api_key"}
+
 
 def get_settings() -> Dict[str, str]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT key, value FROM settings")
         rows = cursor.fetchall()
-        return {row["key"]: row["value"] for row in rows}
+        out = {row["key"]: row["value"] for row in rows}
+    # I segreti sono cifrati nel DB (secrets_vault) ma decifrati in memoria per
+    # i chiamanti interni: nessuna API li restituisce in chiaro.
+    try:
+        import secrets_vault
+        for key in _SENSITIVE_SETTING_KEYS:
+            val = out.get(key)
+            if isinstance(val, str) and val.startswith("enc:v1:"):
+                out[key] = secrets_vault.decrypt_secret(val)
+    except Exception:
+        pass
+    return out
 
 def save_settings(settings_dict: Dict[str, Any]):
+    try:
+        import secrets_vault
+    except Exception:
+        secrets_vault = None
     with get_connection() as conn:
         cursor = conn.cursor()
         for k, v in settings_dict.items():
-            cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
+            raw = str(v)
+            if secrets_vault is not None and k in _SENSITIVE_SETTING_KEYS and raw.strip():
+                raw = secrets_vault.encrypt_secret(raw)
+            cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, raw))
         conn.commit()
 
 def list_conversations(owner_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -425,6 +501,15 @@ def list_conversations(owner_id: Optional[str] = None) -> List[Dict[str, Any]]:
                    COALESCE(c.owner_id, 'default') AS owner_id,
                    COALESCE(c.domain, 'global') AS domain,
                    COALESCE(c.persona, '') AS persona,
+                   COALESCE((
+                       SELECT cs.summary FROM conversation_summaries cs
+                       WHERE cs.conversation_id = c.id AND cs.summary != ''
+                       ORDER BY cs.updated_at DESC LIMIT 1
+                   ), '') AS summary,
+                   (SELECT COUNT(*) FROM messages m
+                    WHERE m.conversation_id = c.id AND m.role = 'user') AS user_message_count,
+                   (SELECT COUNT(*) FROM messages m
+                    WHERE m.conversation_id = c.id) AS message_count,
                    c.created_at, c.updated_at
             FROM conversations c
             LEFT JOIN projects p ON p.id = c.project_id
@@ -564,7 +649,7 @@ def get_messages(conv_id: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, agent_meta, created_at
+            SELECT id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, agent_meta, plan_steps, created_at
             FROM messages
             WHERE conversation_id = ?
             ORDER BY created_at ASC
@@ -573,7 +658,7 @@ def get_messages(conv_id: str) -> List[Dict[str, Any]]:
         result: List[Dict[str, Any]] = []
         for row in rows:
             item = dict(row)
-            for col, empty_val in (("tool_events", []), ("telemetry", None), ("agent_meta", None)):
+            for col, empty_val in (("tool_events", []), ("telemetry", None), ("agent_meta", None), ("plan_steps", [])):
                 raw_val = item.get(col)
                 if raw_val:
                     try:
@@ -594,18 +679,20 @@ def add_message(
     tool_events: Optional[List[Dict[str, Any]]] = None,
     telemetry: Optional[Dict[str, Any]] = None,
     agent_meta: Optional[Dict[str, Any]] = None,
+    plan_steps: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     msg_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     tool_events_json = json.dumps(tool_events, ensure_ascii=False) if tool_events else None
     telemetry_json = json.dumps(telemetry, ensure_ascii=False) if telemetry else None
     agent_meta_json = json.dumps(agent_meta, ensure_ascii=False) if agent_meta else None
+    plan_steps_json = json.dumps(plan_steps, ensure_ascii=False) if plan_steps else None
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO messages (id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, agent_meta, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (msg_id, conv_id, role, content, reasoning_content, model, tool_events_json, telemetry_json, agent_meta_json, now))
+            INSERT INTO messages (id, conversation_id, role, content, reasoning_content, model, tool_events, telemetry, agent_meta, plan_steps, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (msg_id, conv_id, role, content, reasoning_content, model, tool_events_json, telemetry_json, agent_meta_json, plan_steps_json, now))
         cursor.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conv_id))
         conn.commit()
     return {
@@ -618,6 +705,7 @@ def add_message(
         "tool_events": tool_events or [],
         "telemetry": telemetry,
         "agent_meta": agent_meta,
+        "plan_steps": plan_steps or [],
         "created_at": now
     }
 
@@ -874,7 +962,7 @@ def add_or_update_memory(
         raise ValueError("Contenuto memoria vuoto")
     scope = "project" if (scope == "project" and project_id) else "global"
     category = (category or "fact").strip().lower()
-    if category not in ("identity", "preference", "project", "fact", "rule", "episode"):
+    if category not in MEMORY_CATEGORIES:
         category = "fact"
     importance = max(1, min(5, int(importance or 3)))
     now = datetime.utcnow().isoformat()
@@ -986,6 +1074,123 @@ def add_or_update_memory(
         }
 
 
+def get_memory(memory_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        r = conn.execute(
+            "SELECT id, scope, project_id, category, content, keywords, importance, "
+            "source_conv_id, created_at, updated_at FROM memories WHERE id = ?",
+            (memory_id,),
+        ).fetchone()
+        return dict(r) if r else None
+
+
+def update_memory_by_id(
+    memory_id: str,
+    content: str,
+    category: str = "fact",
+    keywords: str = "",
+    importance: int = 3,
+    source_conv_id: Optional[str] = None,
+    embedding: Optional[bytes] = None,
+    embed_model: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Aggiorna un ricordo esistente per id (usato dal ciclo UPDATE di mem0)."""
+    clean = " ".join((content or "").strip().split())
+    if not clean:
+        return None
+    if category not in MEMORY_CATEGORIES:
+        category = "fact"
+    importance = max(1, min(5, int(importance or 3)))
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        if embedding is not None:
+            cur.execute(
+                """
+                UPDATE memories
+                SET content = ?, category = ?, keywords = ?, importance = ?,
+                    source_conv_id = COALESCE(?, source_conv_id),
+                    embedding = ?, embed_model = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (clean, category, keywords or "", importance, source_conv_id,
+                 embedding, embed_model or "", now, memory_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE memories
+                SET content = ?, category = ?, keywords = ?, importance = ?,
+                    source_conv_id = COALESCE(?, source_conv_id), updated_at = ?
+                WHERE id = ?
+                """,
+                (clean, category, keywords or "", importance, source_conv_id, now, memory_id),
+            )
+        if cur.rowcount <= 0:
+            return None
+        conn.commit()
+        row = cur.execute(
+            "SELECT id, scope, project_id, category, content, keywords, importance, "
+            "source_conv_id, created_at, updated_at FROM memories WHERE id = ?",
+            (memory_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def supersede_memory_v1(
+    old_id: str,
+    new_id: str,
+    content: str,
+    category: str = "fact",
+    scope: str = "global",
+    project_id: Optional[str] = None,
+    keywords: str = "",
+    importance: int = 3,
+    source_conv_id: Optional[str] = None,
+    embedding: Optional[bytes] = None,
+    embed_model: str = "",
+) -> Dict[str, Any]:
+    """Sostituisce in v1 il ricordo vecchio con uno nuovo (id nuovo).
+
+    La riga v2 del vecchio resta come storico (status superseded): qui si
+    tocca solo la tabella v1 ``memories`` usata dal fallback.
+    """
+    clean = " ".join((content or "").strip().split())
+    if not clean:
+        raise ValueError("Contenuto memoria vuoto")
+    if category not in MEMORY_CATEGORIES:
+        category = "fact"
+    scope = "project" if (scope == "project" and project_id) else "global"
+    importance = max(1, min(5, int(importance or 3)))
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM memories WHERE id = ?", (old_id,))
+        cur.execute(
+            """
+            INSERT INTO memories (id, scope, project_id, category, content, keywords,
+                                  importance, source_conv_id, embedding, embed_model,
+                                  created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (new_id, scope, project_id, category, clean, keywords or "", importance,
+             source_conv_id, embedding, embed_model or "", now, now),
+        )
+        conn.commit()
+        return {
+            "id": new_id,
+            "scope": scope,
+            "project_id": project_id,
+            "category": category,
+            "content": clean,
+            "keywords": keywords or "",
+            "importance": importance,
+            "source_conv_id": source_conv_id,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+
 def update_memory_embedding(memory_id: str, embedding: bytes, embed_model: str):
     with get_connection() as conn:
         cursor = conn.cursor()
@@ -1084,6 +1289,160 @@ def clear_memories(scope: Optional[str] = None, project_id: Optional[str] = None
         return deleted
 
 
+def record_memory_metric(
+    event_type: str,
+    *,
+    conv_id: str = "",
+    intent: str = "",
+    latency_ms: float = 0.0,
+    ctx_chars: int = 0,
+    facts_count: int = 0,
+    add_count: int = 0,
+    update_count: int = 0,
+    supersede_count: int = 0,
+    noop_count: int = 0,
+    skipped_count: int = 0,
+    meta: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Registra un evento metrica memoria. Non deve mai rompere il flusso."""
+    try:
+        now = datetime.utcnow().isoformat()
+        with get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO memory_metrics (
+                    created_at, event_type, conv_id, intent, latency_ms, ctx_chars,
+                    facts_count, add_count, update_count, supersede_count,
+                    noop_count, skipped_count, meta_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now, str(event_type or "event"), str(conv_id or "")[:64],
+                    str(intent or "")[:32], float(latency_ms or 0.0),
+                    int(ctx_chars or 0), int(facts_count or 0), int(add_count or 0),
+                    int(update_count or 0), int(supersede_count or 0),
+                    int(noop_count or 0), int(skipped_count or 0),
+                    json.dumps(meta or {}, ensure_ascii=False, default=str)[:2000],
+                ),
+            )
+        return True
+    except Exception:
+        return False
+
+
+def get_memory_metrics_summary(days: int = 7) -> Dict[str, Any]:
+    """Riepilogo metriche memoria per /api/memories/stats (finestra in giorni)."""
+    try:
+        days = max(1, min(90, int(days or 7)))
+    except Exception:
+        days = 7
+    since = (datetime.utcnow() - timedelta(days=days)).isoformat()
+    out: Dict[str, Any] = {
+        "period_days": days,
+        "since": since,
+        "ops": {"events": 0, "facts": 0, "add": 0, "update": 0,
+                "supersede": 0, "noop": 0, "skipped": 0},
+        "live": {"queries": 0, "non_empty": 0, "avg_ms": 0.0,
+                 "avg_ctx_chars": 0.0, "intents": {}},
+        "rerank_shadow": {"runs": 0, "avg_ms": 0.0},
+        "extraction_errors": 0,
+        "by_day": [],
+        "memories": {"active": 0, "by_category": {}, "by_layer": {}, "by_domain": {}},
+    }
+    try:
+        with get_connection() as conn:
+            out["ops"] = dict(conn.execute(
+                """
+                SELECT COUNT(*) AS events,
+                       COALESCE(SUM(facts_count), 0) AS facts,
+                       COALESCE(SUM(add_count), 0) AS "add",
+                       COALESCE(SUM(update_count), 0) AS "update",
+                       COALESCE(SUM(supersede_count), 0) AS supersede,
+                       COALESCE(SUM(noop_count), 0) AS noop,
+                       COALESCE(SUM(skipped_count), 0) AS skipped
+                FROM memory_metrics WHERE event_type = 'ops' AND created_at >= ?
+                """, (since,)).fetchone())
+            live = conn.execute(
+                """
+                SELECT COUNT(*) AS queries,
+                       COALESCE(SUM(CASE WHEN ctx_chars > 0 THEN 1 ELSE 0 END), 0) AS non_empty,
+                       COALESCE(AVG(latency_ms), 0.0) AS avg_ms,
+                       COALESCE(AVG(ctx_chars), 0.0) AS avg_ctx_chars
+                FROM memory_metrics WHERE event_type = 'live_query' AND created_at >= ?
+                """, (since,)).fetchone()
+            out["live"] = {
+                "queries": int(live["queries"] or 0),
+                "non_empty": int(live["non_empty"] or 0),
+                "avg_ms": round(float(live["avg_ms"] or 0.0), 2),
+                "avg_ctx_chars": round(float(live["avg_ctx_chars"] or 0.0), 1),
+                "intents": {
+                    str(r["intent"] or "unknown"): int(r["n"])
+                    for r in conn.execute(
+                        """
+                        SELECT intent, COUNT(*) AS n FROM memory_metrics
+                        WHERE event_type = 'live_query' AND created_at >= ?
+                        GROUP BY intent ORDER BY n DESC
+                        """, (since,)).fetchall()
+                },
+            }
+            rr = conn.execute(
+                """
+                SELECT COUNT(*) AS runs, COALESCE(AVG(latency_ms), 0.0) AS avg_ms
+                FROM memory_metrics WHERE event_type = 'rerank_shadow' AND created_at >= ?
+                """, (since,)).fetchone()
+            out["rerank_shadow"] = {
+                "runs": int(rr["runs"] or 0),
+                "avg_ms": round(float(rr["avg_ms"] or 0.0), 2),
+            }
+            out["extraction_errors"] = int(conn.execute(
+                "SELECT COUNT(*) FROM memory_metrics WHERE event_type = 'extraction_error' AND created_at >= ?",
+                (since,)).fetchone()[0] or 0)
+            out["by_day"] = [
+                {
+                    "day": str(r["day"]),
+                    "ops_events": int(r["ops_events"] or 0),
+                    "add": int(r["add"] or 0),
+                    "update": int(r["update"] or 0),
+                    "supersede": int(r["supersede"] or 0),
+                    "noop": int(r["noop"] or 0),
+                    "live_queries": int(r["live_queries"] or 0),
+                    "avg_ms": round(float(r["avg_ms"] or 0.0), 2),
+                    "avg_ctx_chars": round(float(r["avg_ctx_chars"] or 0.0), 1),
+                }
+                for r in conn.execute(
+                    """
+                    SELECT substr(created_at, 1, 10) AS day,
+                           SUM(CASE WHEN event_type = 'ops' THEN 1 ELSE 0 END) AS ops_events,
+                           SUM(CASE WHEN event_type = 'ops' THEN add_count ELSE 0 END) AS "add",
+                           SUM(CASE WHEN event_type = 'ops' THEN update_count ELSE 0 END) AS "update",
+                           SUM(CASE WHEN event_type = 'ops' THEN supersede_count ELSE 0 END) AS supersede,
+                           SUM(CASE WHEN event_type = 'ops' THEN noop_count ELSE 0 END) AS noop,
+                           SUM(CASE WHEN event_type = 'live_query' THEN 1 ELSE 0 END) AS live_queries,
+                           AVG(CASE WHEN event_type = 'live_query' THEN latency_ms END) AS avg_ms,
+                           AVG(CASE WHEN event_type = 'live_query' THEN ctx_chars END) AS avg_ctx_chars
+                    FROM memory_metrics WHERE created_at >= ?
+                    GROUP BY day ORDER BY day DESC LIMIT 30
+                    """, (since,)).fetchall()
+            ]
+            has_items = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_items'"
+            ).fetchone()
+            if has_items:
+                out["memories"]["active"] = int(conn.execute(
+                    "SELECT COUNT(*) FROM memory_items WHERE status = 'active'").fetchone()[0] or 0)
+                for field, col in (("by_category", "category"), ("by_layer", "layer"), ("by_domain", "domain")):
+                    out["memories"][field] = {
+                        str(r[col] or "unknown"): int(r["n"])
+                        for r in conn.execute(
+                            f"SELECT {col}, COUNT(*) AS n FROM memory_items "
+                            f"WHERE status = 'active' GROUP BY {col} ORDER BY n DESC"
+                        ).fetchall()
+                    }
+    except Exception as e:
+        out["error"] = str(e)
+    return out
+
+
 def upsert_conversation_summary(
     conversation_id: str,
     summary: str,
@@ -1167,19 +1526,19 @@ def get_custom_agent(agent_id: str) -> Optional[Dict[str, Any]]:
 
 def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str,
                         schedule_time: str, schedule_day: int, access_level: str,
-                        voice: str = "") -> Dict[str, Any]:
+                        voice: str = "", auto_approve: bool = False) -> Dict[str, Any]:
     agent_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         conn.execute(
             """
             INSERT INTO custom_agents (id, name, purpose, tasks, schedule, schedule_time,
-                                       schedule_day, enabled, access_level, voice, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                                       schedule_day, enabled, access_level, voice, auto_approve, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
             """,
             (agent_id, name, purpose, json.dumps(tasks or [], ensure_ascii=False),
              schedule, schedule_time, int(schedule_day), access_level,
-             (voice or "").strip(), now),
+             (voice or "").strip(), 1 if auto_approve else 0, now),
         )
         conn.commit()
     return get_custom_agent(agent_id) or {}
@@ -1187,14 +1546,14 @@ def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str
 
 def update_custom_agent(agent_id: str, fields: Dict[str, Any]) -> bool:
     allowed = {"name", "purpose", "tasks", "schedule", "schedule_time", "schedule_day",
-               "enabled", "access_level", "last_run_at", "voice"}
+               "enabled", "access_level", "last_run_at", "voice", "auto_approve"}
     sets, params = [], []
     for k, v in fields.items():
         if k not in allowed:
             continue
         if k == "tasks":
             v = json.dumps(v or [], ensure_ascii=False)
-        if k == "enabled":
+        if k in ("enabled", "auto_approve"):
             v = 1 if str(v) in ("1", "on", "true", "True") else 0
         sets.append(f"{k} = ?")
         params.append(v)
@@ -1331,13 +1690,14 @@ def list_persona_overrides() -> Dict[str, Dict[str, Any]]:
     try:
         with get_connection() as conn:
             rows = conn.execute(
-                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, updated_at FROM persona_profiles"
+                "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, updated_at FROM persona_profiles"
             ).fetchall()
             out: Dict[str, Dict[str, Any]] = {}
             for r in rows:
                 d = dict(r)
                 if d.get("local_only") is not None:
                     d["local_only"] = bool(d["local_only"])
+                d["auto_approve"] = bool(d.get("auto_approve"))
                 d["voice"] = str(d.get("voice") or "")
                 d["avatar_url"] = str(d.get("avatar_url") or "")
                 d["voice_style"] = str(d.get("voice_style") or "")
@@ -1358,13 +1718,14 @@ def upsert_persona_override(
     voice: Optional[str] = None,
     avatar_url: Optional[str] = None,
     voice_style: Optional[str] = None,
+    auto_approve: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Salva o aggiorna la configurazione personalizzata di un profilo agente."""
     pid = (persona_id or "default").strip().lower()
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         existing_row = conn.execute(
-            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style FROM persona_profiles WHERE id = ?",
+            "SELECT id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve FROM persona_profiles WHERE id = ?",
             (pid,),
         ).fetchone()
         cur = dict(existing_row) if existing_row else {}
@@ -1380,10 +1741,11 @@ def upsert_persona_override(
         next_voice = voice if voice is not None else (cur.get("voice") or "")
         next_avatar = avatar_url if avatar_url is not None else (cur.get("avatar_url") or "")
         next_vstyle = voice_style if voice_style is not None else (cur.get("voice_style") or "")
+        next_auto = (1 if auto_approve else 0) if auto_approve is not None else int(cur.get("auto_approve") or 0)
         conn.execute(
             """
-            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO persona_profiles (id, label, description, prompt, local_only, color, voice, avatar_url, voice_style, auto_approve, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 label = excluded.label,
                 description = excluded.description,
@@ -1393,9 +1755,10 @@ def upsert_persona_override(
                 voice = excluded.voice,
                 avatar_url = excluded.avatar_url,
                 voice_style = excluded.voice_style,
+                auto_approve = excluded.auto_approve,
                 updated_at = excluded.updated_at
             """,
-            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, next_vstyle, now),
+            (pid, next_label, next_desc, next_prompt, next_local, next_color, next_voice, next_avatar, next_vstyle, next_auto, now),
         )
         conn.commit()
     return {
@@ -1408,6 +1771,7 @@ def upsert_persona_override(
         "voice": next_voice,
         "avatar_url": next_avatar,
         "voice_style": next_vstyle,
+        "auto_approve": bool(next_auto),
         "updated_at": now,
     }
 

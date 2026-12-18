@@ -8,6 +8,7 @@ export interface ChatRequestPayload {
   web_search: boolean;
   agent_mode: boolean;
   agent_access_level: 'sandbox' | 'standard' | 'full';
+  pc_control?: boolean;
   reasoning_effort: string;
   voice_mode: boolean;
   attachments?: Array<{

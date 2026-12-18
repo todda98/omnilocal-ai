@@ -36,6 +36,15 @@ SAFE_TOOL_ALLOWLIST = [
     "save_memory",
     "search_memory",
     "ask_agent",
+    "pantry_list",
+    "pantry_low_stock",
+    "shopping_add",
+    "expense_tracker_summary",
+    "expense_tracker_search_transactions",
+    "program_factory_create",
+    "program_factory_write_files",
+    "program_factory_read_file",
+    "app_state_get",
 ]
 
 # Anti-doppio: un agente non può essere in esecuzione due volte contemporaneamente.

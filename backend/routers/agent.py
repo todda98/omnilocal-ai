@@ -49,6 +49,39 @@ def api_kill_agent_task(task_id: str):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@router.post("/api/agent/widget/launch")
+def api_launch_pc_widget():
+    """Avvia (o riattiva) il widget desktop OmniLocal PC Agent."""
+    import pc_agent_widget
+
+    visible = pc_agent_widget.widget_visible_in_current_session()
+    started = pc_agent_widget.ensure_widget_running() if visible else False
+    running = bool(pc_agent_widget.widget_is_running())
+    conv_id = None
+    try:
+        conv_id, _ = pc_agent_widget.ensure_widget_conversation()
+    except Exception:
+        conv_id = None
+    message = "" if visible else "Widget desktop non visibile in questa sessione: apro la chat Agente PC."
+    return {
+        "success": True,
+        "started": bool(started),
+        "running": running,
+        "visible": bool(visible),
+        "conv_id": conv_id,
+        "message": message,
+    }
+
+
+@router.post("/api/agent/computer/stop")
+def api_stop_computer_control():
+    """Ferma subito il task computer_control attivo (pulsante Stop della chat)."""
+    import pc_computer_agent
+
+    pc_computer_agent.request_stop()
+    return {"success": True, "task_running": pc_computer_agent.is_task_running()}
+
+
 class ApprovalDecisionRequest(BaseModel):
     approve: bool = True
     session: bool = False

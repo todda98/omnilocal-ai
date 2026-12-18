@@ -3,7 +3,7 @@ import type { AgentMeta, MessageTelemetry, PlanStepItem } from '../types';
 export type ChatSseEvent =
   | { type: 'status'; message?: string }
   | { type: 'agent_handoff'; agent_meta?: AgentMeta }
-  | { type: 'tool_progress'; name?: string; delta_chars?: number; total_chars?: number }
+  | { type: 'tool_progress'; name?: string; delta_chars?: number; total_chars?: number; message?: string }
   | { type: 'plan_steps'; steps?: PlanStepItem[] }
   | { type: 'tool_call'; id: string; step?: number; name: string; arguments?: Record<string, any> }
   | { type: 'tool_approval_required'; call_id: string; id?: string; step?: number; tool: string; arguments?: Record<string, any> }
@@ -17,6 +17,7 @@ export type ChatSseEvent =
       content?: string;
       reasoning?: string;
       tool_events?: any[];
+      plan_steps?: PlanStepItem[];
       telemetry?: MessageTelemetry;
       model?: string;
       agent_meta?: AgentMeta;

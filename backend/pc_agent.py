@@ -10,7 +10,7 @@ import platform
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -19,7 +19,7 @@ import database
 import memory_manager
 import tool_approval
 
-from pc_agent_intent import classify_intent, is_external_web_query  # noqa: F401 (re-export API storica)
+from pc_agent_intent import classify_intent, is_external_web_query, wants_computer_control  # noqa: F401 (re-export API storica)
 from pc_agent_catalog import AGENT_TOOLS, SLASH_COMMANDS, get_slash_commands, resolve_slash_command  # noqa: F401
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -89,7 +89,7 @@ SCRATCH_ROOTS = [
 ]
 
 # Tool che richiedono sempre l'approvazione umana (human-in-the-loop).
-ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent", "email_send_message", "google_calendar_create_event"}
+ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent", "computer_control", "email_send_message", "google_calendar_create_event", "program_factory_create", "program_factory_write_files"}
 # Tool mutativi su file: approvazione richiesta solo fuori dalle scratch root.
 FILE_MUTATION_TOOLS = {"write_file", "edit_file", "delete_path"}
 
@@ -258,10 +258,47 @@ def _refresh_task_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def list_background_tasks() -> List[Dict[str, Any]]:
-    return [_refresh_task_entry(v) for v in _BACKGROUND_TASKS.values()]
+    tasks = [_refresh_task_entry(v) for v in _BACKGROUND_TASKS.values()]
+    try:
+        import pc_computer_agent
+
+        info = pc_computer_agent.get_active_run_info()
+        if info:
+            tasks.append({
+                "task_id": "computer_control",
+                "pid": None,
+                "command": f"computer_control: {info.get('goal', '')[:120]}",
+                "cwd": str(pc_computer_agent.SCRATCH_DIR),
+                "started_at": info.get("started_at") or "",
+                "running": True,
+                "exit_code": None,
+                "log_path": info.get("run_dir") or "",
+                "tail": str(info.get("progress") or ""),
+            })
+    except Exception:
+        pass
+    return tasks
 
 
 def kill_background_task(task_id: str) -> Dict[str, Any]:
+    if task_id == "computer_control":
+        import pc_computer_agent
+
+        info = pc_computer_agent.get_active_run_info()
+        if not info:
+            raise KeyError(f"Task '{task_id}' non trovato")
+        pc_computer_agent.request_stop()
+        return {
+            "task_id": "computer_control",
+            "pid": None,
+            "command": f"computer_control: {info.get('goal', '')[:120]}",
+            "cwd": str(pc_computer_agent.SCRATCH_DIR),
+            "started_at": info.get("started_at") or "",
+            "running": False,
+            "exit_code": None,
+            "log_path": info.get("run_dir") or "",
+            "tail": "STOP richiesto dall'utente",
+        }
     entry = _BACKGROUND_TASKS.get(task_id)
     if not entry:
         raise KeyError(f"Task '{task_id}' non trovato")
@@ -1109,6 +1146,8 @@ async def execute_tool(
     owner_id: str = "default",
     domain: str = "global",
     allowed_domains: Optional[List[str]] = None,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+    confirm_action: Optional[Callable[[Dict[str, Any], str], bool]] = None,
 ) -> str:
     """Esegue in modo asincrono uno degli strumenti PC Agent e restituisce il risultato testuale."""
     if name == "get_system_info":
@@ -1188,6 +1227,12 @@ async def execute_tool(
         return await asyncio.to_thread(_tool_ocr_image, str(args.get("path", "")))
     if name == "vision_describe":
         return await asyncio.to_thread(_tool_vision_describe, str(args.get("path", "")), str(args.get("question", "")))
+    if name == "computer_control":
+        import pc_computer_agent
+
+        return await asyncio.to_thread(
+            pc_computer_agent.handle_computer_control, args, on_progress, confirm_action
+        )
     if name == "save_memory":
         def _do_save():
             target_domain = str(args.get("domain") or domain or "global").strip().lower() or "global"
@@ -1327,6 +1372,20 @@ async def execute_tool(
         )
         return json.dumps(res, ensure_ascii=False, indent=2)
     try:
+        from features.pantry import tools as pantry_tools
+        pantry_res = await asyncio.to_thread(pantry_tools.handle_tool, name, args, owner_id)
+        if pantry_res is not None:
+            return pantry_res
+    except Exception as exc:
+        return f"ERROR: Errore esecuzione tool Dispensa `{name}`: {exc}"
+    try:
+        from features.apps import tools as apps_tools
+        apps_res = await asyncio.to_thread(apps_tools.handle_tool, name, args, owner_id)
+        if apps_res is not None:
+            return apps_res
+    except Exception as exc:
+        return f"ERROR: Errore esecuzione tool Spese/Expense Tracker `{name}`: {exc}"
+    try:
         import mcp_client
         if mcp_client.is_mcp_tool_name(name):
             return await mcp_client.execute_mcp_tool(name, args, domain=domain, owner_id=owner_id)
@@ -1377,7 +1436,12 @@ def _parse_xml_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
     return calls, cleaned
 
 
-def build_agent_system_addition(allow_web_search: bool, access_level: str = "sandbox", web_focus: bool = False) -> str:
+def build_agent_system_addition(
+    allow_web_search: bool,
+    access_level: str = "sandbox",
+    web_focus: bool = False,
+    allow_computer_control: bool = True,
+) -> str:
     now = datetime.now()
     date_str = now.strftime("%Y-%m-%d %H:%M")
     year_str = str(now.year)
@@ -1417,10 +1481,17 @@ def build_agent_system_addition(allow_web_search: bool, access_level: str = "san
         "- CONTESTO WORKSPACE vs CHAT GENERALE: NON chiamare tool sui file (`list_dir`, `read_file`, `grep_search`, `network_security_audit`) per domande generali o esterne se l'utente non nomina file, codice, PC o questo progetto.\n"
         f"{web_note}"
         "2. Metodo Antigravity per codice/file/pagine web:\n"
-        "   - Su task complessi (3+ azioni), usa `update_steps` per mostrare la checklist di avanzamento in chat.\n"
+        "   - Checklist attivita: se il task richiede 2 o piu azioni concrete (tool, file, comandi, ricerche, analisi) chiama `update_steps` PRIMA di iniziare, con 2-8 passi chiari e il primo `in_progress`. Richiama `update_steps` con l'elenco completo aggiornato a ogni passaggio (passo precedente `done`, successivo `in_progress`, oppure `failed` se bloccato) e conclude con tutti i passi `done`/`failed` prima della risposta finale. Vale anche per domande operative su app, dati, documenti o PC, non solo per il codice.\n"
         "   - Usa `grep_search` prima di `read_file` per saltare alle righe esatte senza rileggere interi file.\n"
         "   - Per server/processi lunghi usa `run_command(background=true)` + `manage_task`.\n"
         "   - Dopo le modifiche verifica sempre con un comando reale (`run_command`); su `.html`/web app usa `browser_inspect` per verificare zero errori console JS e mostrare uno screenshot reale.\n"
+        "   - Per cambiare il tema chiaro/scuro di Windows non basta scrivere nel registro: imposta `AppsUseLightTheme` e `SystemUsesLightTheme` in `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize`, invia `WM_SETTINGCHANGE` con `ImmersiveColorSet` e riavvia `explorer.exe`; poi verifica. Non dire che il tema e' cambiato se l'effetto non e' applicato.\n"
+        + (
+            "   - Per compiti GUI su questo PC (disegnare in Paint, cliccare, digitare in app, usare il desktop) usa `computer_control`: cattura da solo gli screenshot reali e itera osserva->decidi->agisci->verifica. Non chiedere mai all'utente di mandare screenshot. Se l'utente fornisce un riferimento (foto/immagine, PDF, documento, audio, URL, testo o file di qualsiasi tipo) passalo nel parametro `references` (path, URL, data URL o testo inline): il tool lo analizza e lo usa come contesto. Richiede approvazione esplicita; l'utente puo fermarla con Ctrl+Alt+Q.\n"
+            if allow_computer_control
+            else "   - Il controllo del PC (mouse/tastiera/GUI, tool `computer_control`) NON e' stato richiesto dall'utente in questo messaggio: NON usarlo e non simulare azioni sul desktop. Se serve, chiedi all'utente di richiederlo esplicitamente; per il resto rispondi normalmente (testo, file, codice, web).\n"
+        )
+        +
         f"3. Non inventare mai output, file, prezzi o date precedenti al {year_str} spacciandole per attuali.\n"
         "4. Rispondi in italiano in modo diretto, preciso e concreto."
     )
@@ -1461,6 +1532,11 @@ async def run_subagent(
         allow_subagents=False,
         # Il sub-agente gira dentro una delega già autorizzata dall'utente:
         # l'approvazione human-in-the-loop è gestita a monte (delegate_subagent).
+        # Il controllo reale di mouse/tastiera resta pero' riservato all'agente principale
+        # (che ha l'approvazione esplicita), mai a un sub-agente silenzioso.
+        tool_allowlist=[
+            t["function"]["name"] for t in AGENT_TOOLS if t["function"]["name"] != "computer_control"
+        ],
         skip_approval=True,
     ):
         if ev.get("type") == "tool_call":
@@ -1621,6 +1697,8 @@ async def stream_agent_chat(
     stop_on_consecutive_errors: int = 2,
     extra_headers: Optional[Dict[str, str]] = None,
     skip_approval: bool = False,
+    auto_approve_tools: bool = False,
+    allow_computer_control: bool = True,
     tool_allowlist: Optional[List[str]] = None,
     agent_id: Optional[str] = None,
     owner_id: str = "default",
@@ -1644,6 +1722,7 @@ async def stream_agent_chat(
             for t in AGENT_TOOLS
             if (allow_web_search or t["function"]["name"] not in ("web_search", "fetch_url"))
             and (allow_subagents or t["function"]["name"] != "delegate_subagent")
+            and (allow_computer_control or t["function"]["name"] != "computer_control")
         ]
     if tool_allowlist is not None:
         allowed_set = set(tool_allowlist)
@@ -1928,8 +2007,10 @@ async def stream_agent_chat(
 
             # Human-in-the-loop (spec Fase 1.1): i tool mutativi attendono
             # l'approvazione esplicita dell'utente via SSE + /api/agent/approve.
+            # auto_approve_tools (toggle per agente) salta la conferma: l'utente
+            # si fida di questo agente e non vuole interruzioni.
             approval_by_call: Dict[str, str] = {}
-            if not skip_approval:
+            if not (skip_approval or auto_approve_tools):
                 for tc in parsed_calls:
                     tc_args = tc.get("arguments") or {}
                     if tc.get("parse_error"):
@@ -1948,6 +2029,45 @@ async def stream_agent_chat(
                         "arguments": tc_args,
                         "step": step,
                     }
+
+            progress_queue: asyncio.Queue = asyncio.Queue()
+            _progress_loop = asyncio.get_running_loop()
+
+            def _progress_cb(ev: Dict[str, Any]) -> None:
+                try:
+                    _progress_loop.call_soon_threadsafe(progress_queue.put_nowait, ev)
+                except Exception:
+                    pass
+
+            def _confirm_computer_action(action: Dict[str, Any], reason: str) -> bool:
+                """Conferma intermedia per un'azione rischiosa di computer_control.
+
+                Gira nel thread del tool: crea la richiesta sul loop della chat,
+                emette ``tool_approval_required`` e aspetta la decisione dell'utente.
+                Fail-closed: senza approvazione l'azione non viene eseguita.
+                """
+                async def _ask() -> bool:
+                    cid = tool_approval.create_request(
+                        "computer_action",
+                        {"azione": action, "motivo": reason},
+                        ref_id=f"computer_action_{step}_{int(time.time() * 1000)}",
+                    )
+                    _progress_cb({
+                        "type": "tool_approval_required",
+                        "call_id": cid,
+                        "id": f"computer_action_{step}_{cid}",
+                        "tool": "computer_action",
+                        "arguments": {"azione": action, "motivo": reason},
+                        "step": step,
+                    })
+                    decision = await tool_approval.wait_decision(cid)
+                    return decision == "approve"
+
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(_ask(), _progress_loop)
+                    return bool(fut.result(timeout=tool_approval.APPROVAL_TIMEOUT_SEC + 20))
+                except Exception:
+                    return False
 
             async def _run_one_call(tc_item: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
                 t0 = time.perf_counter()
@@ -1989,19 +2109,37 @@ async def stream_agent_chat(
                         owner_id=owner_id,
                         domain=domain,
                         allowed_domains=allowed_domains,
+                        on_progress=_progress_cb,
+                        confirm_action=_confirm_computer_action,
                     )
                 seen_calls[sig] = res_txt
                 ms = int((time.perf_counter() - t0) * 1000)
                 return tc_item, res_txt, ms
 
-            executed = await asyncio.gather(*[_run_one_call(tc) for tc in parsed_calls])
+            async def _run_all_calls():
+                return await asyncio.gather(*[_run_one_call(tc) for tc in parsed_calls])
+
+            exec_task = asyncio.create_task(_run_all_calls())
+            while not exec_task.done():
+                try:
+                    ev_prog = await asyncio.wait_for(progress_queue.get(), timeout=0.35)
+                except asyncio.TimeoutError:
+                    continue
+                yield ev_prog
+            executed = await exec_task
+            while not progress_queue.empty():
+                try:
+                    yield progress_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
             any_mutated = False
             step_had_error = False
             step_all_dups = bool(executed)
             for tc, result_text, elapsed_ms in executed:
                 is_dup = result_text.startswith("[TOOL GIA ESEGUITO]:")
-                ok = not result_text.startswith("ERROR:")
+                is_denied = result_text.startswith("[APPROVAL ") and "non ha approvato" in result_text
+                ok = not result_text.startswith("ERROR:") and not is_denied
                 if not is_dup:
                     step_all_dups = False
                 if not ok:

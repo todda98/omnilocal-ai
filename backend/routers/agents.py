@@ -20,6 +20,7 @@ class AgentCreateRequest(BaseModel):
     schedule_day: int = 1
     access_level: str = "standard"
     voice: str = Field("", max_length=80)
+    auto_approve: bool = False
 
 
 class AgentUpdateRequest(BaseModel):
@@ -32,6 +33,7 @@ class AgentUpdateRequest(BaseModel):
     enabled: Optional[bool] = None
     access_level: Optional[str] = None
     voice: Optional[str] = Field(None, max_length=80)
+    auto_approve: Optional[bool] = None
 
 
 def _validate_voice(voice: str) -> None:
@@ -78,6 +80,7 @@ def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
         schedule_day=req.schedule_day,
         access_level=req.access_level,
         voice=(req.voice or "").strip(),
+        auto_approve=bool(req.auto_approve),
     )
 
 

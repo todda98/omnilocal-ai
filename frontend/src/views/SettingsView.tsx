@@ -304,6 +304,11 @@ export function SettingsView(props: SettingsViewProps) {
 
   const [apiTokenDraft, setApiTokenDraft] = React.useState(getApiToken());
   const [apiTokenSaved, setApiTokenSaved] = React.useState(false);
+  // Pannello provider visualizzato: cambiarlo NON cambia il provider attivo (serve solo a configurare le API in parallelo).
+  const [providerPanel, setProviderPanel] = React.useState<'local' | 'strata' | 'api'>(() => ((settings.llm_provider as any) || 'local'));
+  React.useEffect(() => {
+    if (settings.llm_provider) setProviderPanel(settings.llm_provider as any);
+  }, [settings.llm_provider]);
 
   // --- ricerca rapido nelle sezioni impostazioni ---
   const [settingsQuery, setSettingsQuery] = React.useState('');
@@ -1838,11 +1843,11 @@ export function SettingsView(props: SettingsViewProps) {
                   key={tab.id}
                   type="button"
                   onClick={() => {
-                    setSettings(prev => ({ ...prev, llm_provider: tab.id }));
+                    setProviderPanel(tab.id);
                     setProviderTestMsg(null);
                   }}
                   className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    (settings.llm_provider || 'local') === tab.id ? 'bg-sky-500/15 border-sky-500/50 text-sky-700' : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+                    providerPanel === tab.id ? 'bg-sky-500/15 border-sky-500/50 text-sky-700' : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
                   }`}
                 >
                   <div className="text-xs font-semibold">{tab.label}</div>
@@ -1851,7 +1856,7 @@ export function SettingsView(props: SettingsViewProps) {
               ))}
             </div>
 
-            {(settings.llm_provider || 'local') === 'local' && (
+            {(providerPanel || 'local') === 'local' && (
               <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-xs text-zinc-700">
                   Stato GPU attuale: <strong className="text-zinc-900">{status?.active_model || 'Nessun modello carico'}</strong>
@@ -1866,7 +1871,7 @@ export function SettingsView(props: SettingsViewProps) {
               </div>
             )}
 
-            {settings.llm_provider === 'strata' && (
+            {providerPanel === 'strata' && (
               <div className="bg-[#FBFAF7] border border-emerald-500/25 rounded-xl p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-emerald-700">Istanze Strata rilevate automaticamente</span>
@@ -1937,8 +1942,12 @@ export function SettingsView(props: SettingsViewProps) {
               </div>
             )}
 
-            {settings.llm_provider === 'api' && (
+            {providerPanel === 'api' && (
               <div className="bg-[#FBFAF7] border border-sky-500/25 rounded-xl p-3 space-y-2.5">
+                <div className="text-[11px] text-zinc-600">
+                  Credenziali API indipendenti dal provider attivo: Locale e Strata restano attivi e funzionano in parallelo
+                  (provider attivo: <strong>{settings.llm_provider || 'local'}</strong>). Gli agenti a cui serve l&apos;API la usano tramite le loro impostazioni.
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
                     value={settings.api_provider_preset || 'openrouter'}
@@ -2017,10 +2026,28 @@ export function SettingsView(props: SettingsViewProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => onActivateProvider('api', { model_id: settings.api_model, unload_gpu: true })}
+                    onClick={() => {
+                      const patch: Partial<GlobalSettings> = {
+                        api_provider_preset: settings.api_provider_preset,
+                        api_base_url: settings.api_base_url,
+                        api_model: settings.api_model,
+                      };
+                      if (apiKeyDraft.trim()) patch.api_key = apiKeyDraft.trim();
+                      onQuickToggleSetting(patch);
+                      setApiKeyDraft('');
+                      setProviderTestMsg('✅ Credenziali API salvate in modo cifrato. Il provider attivo (Locale/Strata) NON è cambiato: scegli "API" solo negli agenti che devono usarla.');
+                    }}
                     className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer"
                   >
-                    Salva e Attiva Provider API (libera VRAM)
+                    Salva credenziali API (senza cambiare provider attivo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onActivateProvider('api', { model_id: settings.api_model, unload_gpu: true })}
+                    className="px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-xs text-zinc-800 cursor-pointer"
+                    title="Usa l'API anche per la chat principale; Local/Strata restano configurati ma il modello locale viene scaricato per liberare VRAM"
+                  >
+                    Usa API anche per la chat (opzionale)
                   </button>
                 </div>
               </div>
@@ -2084,6 +2111,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <option value="auto">Worker: Auto (Strata Qwen4 → GPU Locale)</option>
                 <option value="strata">Worker: Solo Strata (127.0.0.1:18500)</option>
                 <option value="local">Worker: Solo GPU Locale (llama.cpp)</option>
+                <option value="api">Worker: Solo API Esterna</option>
               </select>
               <select
                 value={settings.loop_max_corrections || 2}
@@ -2095,6 +2123,55 @@ export function SettingsView(props: SettingsViewProps) {
                 <option value={3}>Escalation Cord.md: max 3 correzioni</option>
               </select>
             </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] px-3 py-2.5">
+              <div>
+                <div className="text-xs font-semibold text-zinc-800">Consulente per agente computer-use</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">
+                  In caso di loop chiede diagnosi e piano al provider scelto qui sotto. Può usare API, Strata o Locale in parallelo al provider della chat.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onQuickToggleSetting({ computer_advisor_enabled: (settings.computer_advisor_enabled || 'on') === 'on' ? 'off' : 'on' })}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                  (settings.computer_advisor_enabled || 'on') === 'on'
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
+                }`}
+              >
+                {(settings.computer_advisor_enabled || 'on') === 'on' ? 'Attivo' : 'Spento'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">Provider agente computer-use</span>
+                <select
+                  value={settings.computer_agent_provider || 'auto'}
+                  onChange={e => onQuickToggleSetting({ computer_agent_provider: e.target.value as any })}
+                  className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                >
+                  <option value="auto">Auto (segue il provider attivo)</option>
+                  <option value="local">Locale GPU (llama.cpp)</option>
+                  <option value="strata">Strata locale</option>
+                  <option value="api">API Esterna</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">Provider consulente</span>
+                <select
+                  value={settings.computer_advisor_provider || 'api'}
+                  onChange={e => onQuickToggleSetting({ computer_advisor_provider: e.target.value as any })}
+                  className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                >
+                  <option value="api">API Esterna (chiave cifrata)</option>
+                  <option value="strata">Strata locale</option>
+                  <option value="local">Locale GPU (llama.cpp)</option>
+                </select>
+              </label>
+            </div>
+            <p className="text-[10px] text-zinc-500">
+              Ogni agente può usare un provider diverso: la chat e gli altri agenti continuano col provider attivo senza spegnere Locale o Strata.
+            </p>
           </div>
 
           {/* LINGUA & VOCE AI MULTILINGUA */}
@@ -2317,7 +2394,7 @@ export function SettingsView(props: SettingsViewProps) {
                       onAddMemory();
                     }
                   }}
-                  placeholder="Aggiungi un ricordo permanente (es. Mi chiamo Matteo, usa porte alte...)"
+                  placeholder="Aggiungi un ricordo permanente (es. Mi chiamo Mario, usa porte alte...)"
                   className="flex-1 bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-purple-400"
                 />
                 <button

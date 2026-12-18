@@ -783,13 +783,34 @@ def create_memory_v2(
 
 def _layer_for_v1_category(category: str, scope: str) -> str:
     category = (category or "fact").lower()
-    if category in {"identity", "preference", "rule"}:
+    # Punto 4: goal e constraint sono ricordi durevoli ad alta priorita'
+    # (sempre rilevanti per il comportamento dell'assistente) -> core.
+    # decision resta semantic (o project se legata a un progetto via scope).
+    if category in {"identity", "preference", "rule", "goal", "constraint"}:
         return "core"
     if category == "project" or scope == "project":
         return "project"
     if category == "episode":
         return "episodic"
     return "semantic"
+
+
+def backfill_v1_category_layers(conn: sqlite3.Connection) -> int:
+    """Allinea i layer v2 esistenti alla mappa aggiornata (goal/constraint -> core)."""
+    ensure_memory_v2_schema(conn)
+    now = _utcnow_iso()
+    with conn:
+        cur = conn.execute(
+            """
+            UPDATE memory_items
+            SET layer = 'core', updated_at = ?
+            WHERE category IN ('goal', 'constraint')
+              AND layer = 'semantic'
+              AND status IN ('active', 'candidate')
+            """,
+            (now,),
+        )
+    return int(cur.rowcount or 0)
 
 
 def import_v1_memories(
@@ -1272,6 +1293,7 @@ def search_memory_v2(
     now: Optional[datetime] = None,
     record_access: bool = False,
     allow_sensitive: bool = False,
+    type_boosts: Optional[Dict[str, float]] = None,
 ) -> List[Dict[str, Any]]:
     """Ricerca shadow ibrida FTS5/BM25 + vettori con Reciprocal Rank Fusion.
 
@@ -1687,6 +1709,11 @@ def search_memory_v2(
             if item["category"] in {"preference", "rule"}:
                 voice_boost += 0.02
 
+        # Punto 4: boost per tipo di ricordo in base all'intento della domanda
+        # (es. cibo -> goal/preference/constraint). E' un tie-breaker forte,
+        # non un filtro: nessun ricordo pertinente viene escluso.
+        type_boost = float((type_boosts or {}).get(str(item.get("category") or "").lower(), 0.0))
+
         score = (
             0.72 * rrf_norm
             + 0.12 * relevance
@@ -1696,6 +1723,7 @@ def search_memory_v2(
             + project_boost
             + personal_boost
             + voice_boost
+            + type_boost
         )
         item["score"] = round(score, 6)
         item["relevance"] = round(relevance, 6)

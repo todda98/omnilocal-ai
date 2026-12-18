@@ -7,14 +7,17 @@ Combina:
 100% locale, zero Docker/Neo4j/Qdrant esterni, 0 MB VRAM GPU usati per gli embeddings.
 """
 
+import asyncio
 import json
 import logging
+import math
 import os
 import re
 import subprocess
 import sys
 import threading
 import time
+import uuid
 import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -38,6 +41,10 @@ _STOPWORDS = {
     "siamo", "essere", "avere", "fatto", "fare", "puoi", "vuoi", "voglio",
     "vorrei", "dimmi", "spiega", "ricordi", "ricorda", "che", "con", "per",
     "tra", "fra", "una", "uno", "gli", "loro", "mio", "mia", "tuo", "tua",
+    "del", "dei", "sul", "sui", "nel", "nei", "dal", "dai", "col", "coi",
+    "non", "piu", "più", "gia", "già", "poi", "ora", "qui", "qua", "solo",
+    "ogni", "senza", "dopo", "prima", "bene", "tutto", "tutti", "tutta",
+    "tutte", "altro", "altra", "altri", "altre",
 }
 
 # Cluster semantici bilingui IT<->EN per richiamo affidabile su sinonimi e concetti tecnici
@@ -468,7 +475,9 @@ def detect_cross_domain_memory_handoff(
                     txt = f"{r['content']} {r['keywords'] or ''}"
                     m_toks = _tokenize_query(txt)
                     overlap = len(q_tokens & m_toks)
-                    if overlap >= 1:
+                    # Un solo token condiviso e' troppo debole per scambiare
+                    # il profilo attivo (es. trainer palestra che parte dal nulla).
+                    if overlap >= 2:
                         fallback_hits.append({
                             "public_id": r["public_id"],
                             "domain": r["domain"],
@@ -501,11 +510,13 @@ def detect_cross_domain_memory_handoff(
             txt_toks = _tokenize_query(f"{h.get('content', '')} {h.get('keywords', '')}")
             overlap = len(q_tokens & txt_toks) if q_tokens else 0
             adm = h.get("admission") or {}
-            fts_rank = float(adm.get("fts") or 0.0)
-            vec_sim = float(adm.get("vector") or 0.0)
-            if overlap == 0 and fts_rank <= 0.0 and vec_sim < 0.80:
+            coverage = float(adm.get("coverage") or 0.0)
+            # Cancello di pertinenza per il cambio profilo: serve evidenza
+            # lessica forte (>=2 token in comune o meta' della query), non un
+            # singolo token condiviso o una similarita' vettoriale debole.
+            if overlap < 2 and coverage < 0.5:
                 continue
-            w = float(h.get("score") or 0.0) + (overlap * 0.45) + (fts_rank * 0.5)
+            w = float(h.get("score") or 0.0) + (overlap * 0.45) + (coverage * 0.5)
             domain_scores[dom] = domain_scores.get(dom, 0.0) + w
             if dom not in top_by_domain:
                 top_by_domain[dom] = h
@@ -530,9 +541,14 @@ def capture_explicit_memory_fast(
     project_id: Optional[str] = None,
     owner_id: str = "default",
     domain: str = "global",
+    save_facts: bool = True,
 ) -> Dict[str, Any]:
     """
     Cattura istantanea (<1ms) di istruzioni esplicite di memoria prima ancora che il modello risponda.
+
+    Con ``save_facts=False`` gestisce solo le richieste di cancellazione ("dimentica ..."):
+    utile prima del recupero memoria, per non far rientrare nel contesto del turno
+    i fatti appena salvati dal messaggio corrente (auto-echo).
     """
     text = (user_message or "").strip()
     lower = text.lower()
@@ -553,6 +569,9 @@ def capture_explicit_memory_fast(
         if len(target) >= 3:
             deleted = database.delete_memories_matching(target)
             return {"saved": saved, "deleted": deleted}
+
+    if not save_facts:
+        return {"saved": saved, "deleted": deleted}
 
     # 2. Nome / identita' esplicita
     if "?" not in text and not re.match(r"^\s*(?:se\s+|come\s+|quale\s+|chi\s+)", lower):
@@ -690,6 +709,9 @@ def capture_explicit_memory_fast(
             and 40 <= len(text) <= 600
             and not re.match(r"^\s*(dimmi|spiega|calcola|trova|cerca|riassumi|accendi|spegni|apri|chiudi|scrivi|prepara|controlla|fammi|crea|come\s+va)\b", lower)
             and re.search(r"\b(mi\s+alleno|allenament|peso|alto|altezza|nato|non\s+(ho|mangio|bevo|amo)|il\s+mio|la\s+mia|sono|ho\s+\d+|in intolleranz|intolleranz|allergi|preferisco|di\s+solito|ogni\s+giorno|settimana)\b", lower)
+            # Esclude idee/desideri futuri e ipotesi: non sono fatti durevoli e
+            # salvarli verbatim li farebbe rientrare come "ricordo" inutile.
+            and not re.search(r"\b(in\s+futuro|in\s+un\s+futuro|vorrei|sarebbe|piacerebbe|magari|idea|se\s+(?:un\s+giorno|fossi|avr[oò]|sar[oò])|al\s+momento\s+non\s+hai)\b", lower)
         ):
             fact_text = text.strip(" .!?\n\t")[:500]
             store_memory(
@@ -798,23 +820,36 @@ def _get_v2_embedder():
     return _V2_EMBEDDER
 
 
+_CROSS_RECALL_RE = re.compile(
+    r"\b(ricordi|ricorda|altra chat|altre chat|altro progetto|altri progetti|quale progetto|quali progetti|ieri|prima|avevo detto|abbiamo fatto|di cosa|parlavamo|tutto quello che|sai di me|mi chiamo)\b"
+)
+
+
+def _asks_cross_recall(query: str) -> bool:
+    """True se la query chiede esplicitamente di recuperare ricordi passati."""
+    return bool(_CROSS_RECALL_RE.search((query or "").lower()))
+
+
 def _memory_v2_live_context(
     query: str,
     project_id: Optional[str] = None,
     web_focus: bool = False,
     owner_id: str = "default",
     domains: Optional[List[str]] = None,
-) -> Optional[str]:
-    """Contesto v2 primario (Fase B live). None -> il chiamante usa il v1.
+) -> Tuple[bool, Optional[str]]:
+    """Contesto v2 primario (Fase B live). Ritorna ``(ran, ctx)``.
 
-    Attivo solo con ``memory_v2_live=on``. Se la v2 non trova nulla o fallisce,
-    ritorna None: il fallback v1 garantisce che la chat non perda mai contesto
-    per colpa del trial. Ogni esito e' loggato come lo shadow.
+    - ``(False, None)``: v2 non eseguita (flag off) o fallita -> il chiamante
+      puo' usare il fallback v1;
+    - ``(True, None)``: v2 eseguita ma senza ricordi pertinenti -> il chiamante
+      NON deve ripiegare su v1 (che non filtra per pertinenza e inonderebbe il
+      prompt di memorie irrilevanti);
+    - ``(True, ctx)``: contesto v2 da usare.
     """
     try:
         settings = database.get_settings() or {}
         if str(settings.get("memory_v2_live", "off")).lower() != "on":
-            return None
+            return False, None
         import memory_v2
 
         t0 = time.time()
@@ -829,32 +864,48 @@ def _memory_v2_live_context(
                     conn.commit()
                 except Exception as be:
                     logger.warning("memory_v2 backfill E5 fallito (ignorato): %s", be)
+            intent = _detect_query_intent(query)
+            boosts = _INTENT_TYPE_BOOSTS.get(intent) or None
             ctx = memory_v2.build_memory_context_v2(
-                conn, query, debug=True, mode="chat", project_id=project_id,
+                conn, query, mode="chat", project_id=project_id,
                 owner_id=owner_id, domains=domains,
                 include_all_projects=(not is_personal_domain),
                 record_access=False, embedder=emb,
                 top1_vector_threshold=0.81,
+                type_boosts=boosts,
             )
-        logger.info("memory_v2_live query=%r ms=%.1f ctx_chars=%d e5=%s",
-                    str(query)[:160], (time.time() - t0) * 1000, len(ctx), bool(emb))
+        elapsed_ms = (time.time() - t0) * 1000
+        logger.info("memory_v2_live query=%r intent=%s boost=%s ms=%.1f ctx_chars=%d e5=%s",
+                    str(query)[:160], intent,
+                    ",".join(f"{k}:{v}" for k, v in (boosts or {}).items()) or "-",
+                    elapsed_ms, len(ctx), bool(emb))
+        database.record_memory_metric(
+            "live_query", intent=intent, latency_ms=elapsed_ms,
+            ctx_chars=len(ctx),
+            meta={"e5": bool(emb), "boost": boosts or {}, "personal": is_personal_domain},
+        )
         _rerank_shadow_v2(query, project_id=project_id)  # Fase D: solo log, mai altera ctx
-        if not ctx:
-            return None
-        if not web_focus and not is_personal_domain:
+        # I riassunti delle altre chat sono pesanti: li alleghiamo solo quando
+        # l'utente chiede esplicitamente un richiamo cross-chat/cross-progetto.
+        summaries_block = ""
+        if not web_focus and not is_personal_domain and _asks_cross_recall(query):
             try:
-                summaries = database.list_recent_conversation_summaries(limit=5)
+                summaries = database.list_recent_conversation_summaries(limit=2)
             except Exception:
                 summaries = []
             if summaries:
                 lines = ["Riassunto Sessioni Recenti (Altre Chat e Progetti):"]
                 for s in summaries:
                     lines.append(f"- {s.get('title') or 'Chat'}: {s.get('summary')}")
-                ctx = ctx + "\n" + "\n".join(lines)
-        return ctx
+                summaries_block = "\n".join(lines)
+        if ctx and summaries_block:
+            ctx = ctx + "\n" + summaries_block
+        elif summaries_block:
+            ctx = summaries_block
+        return True, (ctx or None)
     except Exception as e:
         logger.warning("memory_v2_live fallito, fallback v1: %s", e)
-        return None
+        return False, None
 
 
 # Warm-up in background: il caricamento E5 (~20s la prima volta) non deve
@@ -901,9 +952,9 @@ class _BgeRerankerScorer:
 def _resolve_bge_snapshot() -> Optional[str]:
     import glob
 
+    hub_cache = os.environ.get("HF_HUB_CACHE") or os.path.expanduser("~/.cache/huggingface/hub")
     patterns = [
-        r"C:\Users\Matteo\memory_v2_bench\model_cache\models--BAAI--bge-reranker-v2-m3\snapshots\*",
-        os.path.expanduser("~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/*"),
+        os.path.join(hub_cache, "models--BAAI--bge-reranker-v2-m3", "snapshots", "*"),
     ]
     for pat in patterns:
         for d in sorted(glob.glob(pat)):
@@ -999,7 +1050,10 @@ def _rerank_shadow_v2_inner(query: str, project_id: Optional[str] = None) -> Non
             if pid and pid not in pool:
                 pool[pid] = it
         if not pool:
-            logger.info("memory_v2_rerank_shadow query=%r n=0 ms=%.1f", str(query)[:160], (time.time() - t0) * 1000)
+            elapsed_ms = (time.time() - t0) * 1000
+            logger.info("memory_v2_rerank_shadow query=%r n=0 ms=%.1f", str(query)[:160], elapsed_ms)
+            database.record_memory_metric("rerank_shadow", latency_ms=elapsed_ms,
+                                         meta={"pool": 0})
             return
         pool = dict(list(pool.items())[:12])  # tetto costo CPU: ammessi prima, poi pool
         texts = [str(it.get("content") or "") for it in pool.values()]
@@ -1009,10 +1063,16 @@ def _rerank_shadow_v2_inner(query: str, project_id: Optional[str] = None) -> Non
             for i, pid in enumerate(pool.keys())
         ]
         dec = _f2_shadow_decision(scored)
+        elapsed_ms = (time.time() - t0) * 1000
         logger.info(
             "memory_v2_rerank_shadow query=%r ms=%.1f vetoed=%s rescue=%s items=%s",
-            str(query)[:160], (time.time() - t0) * 1000, dec["vetoed"],
+            str(query)[:160], elapsed_ms, dec["vetoed"],
             (dec["rescue"] or {}).get("public_id"), scored,
+        )
+        database.record_memory_metric(
+            "rerank_shadow", latency_ms=elapsed_ms,
+            meta={"pool": len(scored), "vetoed": dec["vetoed"],
+                  "rescue": (dec["rescue"] or {}).get("public_id")},
         )
     except Exception as e:
         logger.warning("memory_v2_rerank_shadow fallito (ignorato): %s", e)
@@ -1065,6 +1125,57 @@ def _shadow_memory_v2(query: str, project_id: Optional[str] = None) -> None:
         logger.warning("memory_v2_shadow fallito (ignorato): %s", e)
 
 
+def _core_user_facts(owner_id: str, domains: Optional[List[str]] = None) -> List[str]:
+    """Fatti-core dell'utente (identita', peso/altezza, preferenze, regole).
+
+    Vengono iniettati in OGNI contesto memoria, indipendentemente dalla query:
+    senza questo, un messaggio generico ("il resto dovresti saberlo gia'") non
+    attivava nessun match FTS/vettoriale e l'assistente rispondeva di non
+    conoscere dati che l'aveva gia' detti (caso reale: chat personal-trainer).
+    """
+    try:
+        with database.get_connection() as conn:
+            filters = [
+                "COALESCE(owner_id, 'default') = ?",
+                "status = 'active'",
+                "sensitivity != 'secret'",
+                "LOWER(COALESCE(category, 'fact')) IN ('identity', 'fact', 'preference', 'rule')",
+                "COALESCE(importance, 3) >= 4",
+            ]
+            params: List[Any] = [owner_id]
+            if domains:
+                dom_values = [str(d).strip().lower() for d in domains if str(d).strip()]
+                if not dom_values:
+                    return []
+                filters.append(
+                    "LOWER(COALESCE(domain, 'global')) IN (%s)" % ",".join("?" for _ in dom_values)
+                )
+                params.extend(dom_values)
+            rows = conn.execute(
+                f"SELECT content FROM memory_items WHERE {' AND '.join(filters)} "
+                "ORDER BY COALESCE(importance, 3) DESC, updated_at DESC LIMIT 6",
+                params,
+            ).fetchall()
+    except Exception as e:  # pragma: no cover - difensivo
+        logger.warning("core user facts fallito: %s", e)
+        return []
+    return [(r["content"] or "").strip() for r in rows if (r["content"] or "").strip()]
+
+
+def _format_core_facts(facts: List[str]) -> str:
+    if not facts:
+        return ""
+    lines = ["[PROFILO UTENTE — fatti noti sempre validi, non chiederli di nuovo:"]
+    lines += [f"- {t}" for t in facts]
+    lines.append("]")
+    return "\n".join(lines)
+
+
+def _estimate_tokens(text: str) -> int:
+    """Stima conservativa dei token (~4 caratteri/token + overhead)."""
+    return max(1, math.ceil(len(text or "") / 4)) + 8
+
+
 def build_memory_context(
     query: str,
     conv_id: Optional[str] = None,
@@ -1072,6 +1183,7 @@ def build_memory_context(
     web_focus: bool = False,
     max_facts: int = 24,
     max_summaries: int = 5,
+    max_tokens: int = 1500,
     owner_id: str = "default",
     domains: Optional[List[str]] = None,
 ) -> str:
@@ -1081,11 +1193,14 @@ def build_memory_context(
     2. Top ricordi semanticamente pertinenti (bge-small-en-v1.5 + NumPy multilingua)
     3. Mappe architetturali dei progetti & riassunti delle sessioni recenti
 
-    Fase B live (2026-12-13): se ``memory_v2_live=on`` e la ricerca v2 trova
-    ricordi pertinenti, il contesto primario e' quello v2; in caso contrario
-    (vuoto, errore, flag off) si prosegue con il percorso v1 qui sotto.
+    Fase B live (2026-12-13): se ``memory_v2_live=on``, il contesto primario e'
+    quello v2. Il fallback v1 qui sotto si usa solo se la v2 non e' disponibile
+    o fallisce: se la v2 ha risposto "nessun ricordo pertinente" si torna solo
+    con i fatti-core, senza inondare il prompt di memorie irrilevanti.
     """
-    v2_ctx = _memory_v2_live_context(
+    core_facts = _core_user_facts(owner_id=owner_id or "default", domains=domains)
+    core_block = _format_core_facts(core_facts)
+    v2_ran, v2_ctx = _memory_v2_live_context(
         query,
         project_id=project_id,
         web_focus=web_focus,
@@ -1093,13 +1208,22 @@ def build_memory_context(
         domains=domains,
     )
     if v2_ctx:
-        return v2_ctx
+        return (core_block + "\n" + v2_ctx) if core_block else v2_ctx
+    if v2_ran:
+        return core_block or ""
     is_personal_domain = bool(domains and any(d in ("health", "fitness", "home", "mail") for d in domains))
     if is_personal_domain:
-        # Nei domini personali isolati evita il fallback v1 cross-chat non filtrato per dominio
-        return ""
+        # Nei domini personali isolati evita il fallback v1 cross-chat non filtrato
+        # per dominio, ma conserva comunque i fatti-core dell'utente (peso, altezza,
+        # identificazione...) senza cui l'assistente "dimentica" l'utente.
+        return core_block or ""
+    asks_cross_recall = _asks_cross_recall(query)
     all_memories = database.list_memories(limit=500, include_embeddings=True)
-    summaries = [] if web_focus else database.list_recent_conversation_summaries(exclude_conv_id=conv_id, limit=max_summaries)
+    summaries = (
+        database.list_recent_conversation_summaries(exclude_conv_id=conv_id, limit=min(max_summaries, 2))
+        if (not web_focus and asks_cross_recall)
+        else []
+    )
 
     if not all_memories and not summaries:
         return ""
@@ -1112,20 +1236,17 @@ def build_memory_context(
         if enc:
             q_neural_vec = np.frombuffer(enc[0], dtype=np.float32)
 
-    asks_cross_recall = bool(
-        re.search(
-            r"\b(ricordi|ricorda|altra chat|altre chat|altro progetto|altri progetti|quale progetto|quali progetti|ieri|prima|avevo detto|abbiamo fatto|di cosa|parlavamo|tutto quello che|sai di me|mi chiamo)\b",
-            (query or "").lower(),
-        )
-    )
-
     core_items: List[Dict[str, Any]] = []
     project_maps: List[Tuple[float, Dict[str, Any]]] = []
     ranked_items: List[Tuple[float, Dict[str, Any]]] = []
 
+    core_seen = {f[:80] for f in core_facts}
+    intent_boosts = _INTENT_TYPE_BOOSTS.get(_detect_query_intent(query)) or {}
     for idx, mem in enumerate(all_memories):
         cat = (mem.get("category") or "fact").lower()
         imp = int(mem.get("importance") or 3)
+        if (mem.get("content") or "").strip()[:80] in core_seen:
+            continue
         scope = mem.get("scope") or "global"
         mem_proj = mem.get("project_id")
         content = mem.get("content") or ""
@@ -1159,7 +1280,8 @@ def build_memory_context(
         recency_bonus = max(0.0, 1.5 - (idx * 0.02))
         recall_bonus = 1.5 if asks_cross_recall else 0.0
 
-        score = (neural_sim * 7.5) + (fast_sim * 5.0) + (overlap * 2.5) + imp + proj_bonus + recency_bonus + recall_bonus
+        type_bonus = intent_boosts.get(cat, 0.0) * 12.0
+        score = (neural_sim * 7.5) + (fast_sim * 5.0) + (overlap * 2.5) + imp + proj_bonus + recency_bonus + recall_bonus + type_bonus
         if cat == "project" and content.startswith("Mappa Progetto "):
             project_maps.append((score, mem))
         else:
@@ -1168,15 +1290,52 @@ def build_memory_context(
     ranked_items.sort(key=lambda pair: pair[0], reverse=True)
     project_maps.sort(key=lambda pair: pair[0], reverse=True)
 
-    selected_core = core_items[:12]
+    # Tetto in token: il percorso v1 non filtra per pertinenza (somma overlap,
+    # importance e recency), quindi senza budget il prompt puo' gonfiarsi di
+    # migliaia di token, soprattutto di mappe progetto.
+    used_tokens = 0
+    summary_tokens = sum(
+        _estimate_tokens(f"{s.get('title') or ''}: {s.get('summary') or ''}")
+        for s in summaries
+    )
+    budget_left = max(0, max_tokens - summary_tokens)
+
+    selected_core: List[Dict[str, Any]] = []
+    for m in core_items[:12]:
+        t = _estimate_tokens(m.get("content") or "")
+        if used_tokens + t > budget_left:
+            break
+        selected_core.append(m)
+        used_tokens += t
+
     remaining_budget = max(0, max_facts - len(selected_core))
-    # Riserva fino a 6 slot per le mappe progetto più pertinenti (quando non siamo in pure web_focus)
-    pm_quota = 0 if web_focus else min(6, len(project_maps), max(2, remaining_budget // 2))
-    selected_maps = [m for _, m in project_maps[:pm_quota]]
-    selected_extra = [m for _, m in ranked_items[:max(0, remaining_budget - len(selected_maps))]]
+    # Le mappe progetto sono pesanti (~100 token l'una) e raramente pertinenti
+    # a una domanda generica: includile solo con progetto attivo o richiamo
+    # esplicito cross-progetto.
+    want_project_maps = not web_focus and bool(project_id or asks_cross_recall)
+    pm_quota = min(6, len(project_maps), max(2, remaining_budget // 2)) if want_project_maps else 0
+
+    selected_maps: List[Dict[str, Any]] = []
+    for _, m in project_maps[:pm_quota]:
+        t = _estimate_tokens(m.get("content") or "")
+        if used_tokens + t > budget_left:
+            break
+        selected_maps.append(m)
+        used_tokens += t
+
+    selected_extra: List[Dict[str, Any]] = []
+    max_extra = max(0, remaining_budget - len(selected_maps))
+    for _, m in ranked_items:
+        if len(selected_extra) >= max_extra:
+            break
+        t = _estimate_tokens(m.get("content") or "")
+        if used_tokens + t > budget_left:
+            continue
+        selected_extra.append(m)
+        used_tokens += t
 
     if not selected_core and not selected_extra and not selected_maps and not summaries:
-        return ""
+        return core_block or ""
 
     lines: List[str] = [
         "\n\n[MEMORIA PERSISTENTE GLOBALE SEMANTICA (ATTIVA TRA TUTTE LE CHAT E TUTTI I PROGETTI)]",
@@ -1207,7 +1366,432 @@ def build_memory_context(
             lines.append(f"  - {proj_lbl}: {s['summary']}")
 
     _shadow_memory_v2(query, project_id=project_id)
-    return "\n".join(lines)
+    body = "\n".join(lines)
+    return (core_block + "\n" + body) if core_block else body
+
+
+# ---------------------------------------------------------------------------
+# Mem0-style: tassonomia, ciclo ADD/UPDATE/SUPERSEDE/NOOP, intento di ricerca
+# ---------------------------------------------------------------------------
+
+MEMORY_TYPES = (
+    "identity", "preference", "goal", "constraint", "project",
+    "decision", "rule", "fact", "episode",
+)
+
+_TYPE_SYNONYMS = {
+    "identita": "identity", "identità": "identity",
+    "preferenza": "preference", "preferenze": "preference",
+    "obiettivo": "goal", "obiettivi": "goal", "intenzione": "goal", "idea": "goal",
+    "piano": "goal", "progetto_futuro": "goal",
+    "vincolo": "constraint", "vincoli": "constraint", "limite": "constraint",
+    "decisione": "decision", "scelta": "decision",
+    "regola": "rule", "regole": "rule",
+    "fatto": "fact", "episodio": "episode",
+}
+
+
+def normalize_memory_type(value: Any, default: str = "fact") -> str:
+    v = str(value or "").strip().lower()
+    if v in MEMORY_TYPES:
+        return v
+    return _TYPE_SYNONYMS.get(v, default)
+
+
+# Intento della domanda -> boost per tipo di ricordo (solo tie-breaker, mai
+# filtro rigido). Sommati al punteggio in memory_v2.search_memory_v2.
+_INTENT_TYPE_BOOSTS: Dict[str, Dict[str, float]] = {
+    "food": {
+        "goal": 0.07, "preference": 0.06, "constraint": 0.06,
+        "identity": 0.03, "fact": 0.02,
+    },
+    "fitness": {
+        "goal": 0.06, "preference": 0.05, "constraint": 0.05, "identity": 0.04,
+    },
+    "health": {
+        "constraint": 0.07, "identity": 0.05, "goal": 0.04, "fact": 0.03,
+    },
+    "code": {
+        "decision": 0.07, "rule": 0.06, "project": 0.05, "goal": 0.03,
+    },
+    "general": {},
+}
+
+
+def _detect_query_intent(query: str) -> str:
+    q = (query or "").lower()
+    if re.search(
+        r"\b(ricett\w*|cucin\w*|mangi\w*|dieta|colazione|pranzo|cena|dispensa|"
+        r"spesa|frutta|verdura|proteine|calorie|kcal|alimentaz\w*|snack|yogurt|"
+        r"uova|pollo|riso|pasta|cibo|alimenti)\b",
+        q,
+    ):
+        return "food"
+    if re.search(
+        r"\b(allena\w*|palestra|squat|panca|stacco|serie|ripetizioni|massimale|"
+        r"fitness|workout|bodybuilding|muscol\w*)\b",
+        q,
+    ):
+        return "fitness"
+    if re.search(
+        r"\b(salute|medic\w*|sangue|esame|ferritina|farmac\w*|sintom\w*|medico|"
+        r"psoriasi|terapia|dolore)\b",
+        q,
+    ):
+        return "health"
+    if re.search(
+        r"\b(codice|bug|errore|api|backend|frontend|python|fastapi|react|"
+        r"typescript|deploy|git|commit|test|database|sql|refactor)\b",
+        q,
+    ):
+        return "code"
+    return "general"
+
+
+def _fact_tokens(text: str) -> set:
+    # Include numeri e parole corte ("kg", "75") per riconoscere i cambi di valore.
+    return _tokenize_query(text or "") | (
+        set(re.findall(r"[a-z0-9àèéìòù]{2,}", (text or "").lower())) - _STOPWORDS
+    )
+
+
+def _extract_numbers(text: str) -> set:
+    return set(re.findall(r"\d+(?:[.,]\d+)?", text or ""))
+
+
+def apply_memory_ops(
+    facts: List[Dict[str, Any]],
+    *,
+    conv_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    owner_id: str = "default",
+    domain: str = "global",
+) -> Dict[str, int]:
+    """Ciclo ADD/UPDATE/SUPERSEDE/NOOP ispirato a mem0 per i fatti estratti.
+
+    - ADD: nuovo fatto durevole -> ``store_memory`` (v1 + mirror v2);
+    - UPDATE: stesso fatto arricchito/corretto -> aggiorna in place (v1 + v2);
+    - SUPERSEDE: valore cambiato o ``supersedes`` indicato dall'LLM -> nuovo
+      ricordo con ``supersedes_id`` e vecchio chiuso come ``superseded``;
+    - NOOP: duplicato quasi identico -> nessuna scrittura.
+    """
+    stats = {"add": 0, "update": 0, "supersede": 0, "noop": 0, "skipped": 0}
+    try:
+        existing = database.list_memories(limit=1000)
+    except Exception:
+        existing = []
+    active_dom = (domain or "global").strip().lower()
+
+    for fact in facts or []:
+        if not isinstance(fact, dict):
+            stats["skipped"] += 1
+            continue
+        content = " ".join(str(fact.get("content") or "").split())
+        if len(content) < 6:
+            stats["skipped"] += 1
+            continue
+        low = content.lower()
+        if re.search(r"(\$\d|\€\d|bitcoin oggi|prezzo attuale|variazione 24)", low):
+            stats["skipped"] += 1
+            continue
+
+        mtype = normalize_memory_type(fact.get("type") or fact.get("category"))
+        raw_scope = str(fact.get("scope") or "global").strip().lower()
+        scope = "project" if (raw_scope == "project" and project_id) else "global"
+        llm_dom = str(fact.get("domain") or "").strip().lower()
+        if active_dom not in ("global", "profile"):
+            valid_llm_dom = active_dom
+        else:
+            valid_llm_dom = (
+                llm_dom if llm_dom in ("health", "fitness", "home", "mail", "work", "dev", "profile")
+                else active_dom
+            )
+        final_dom = resolve_memory_domain(f"{content}", fallback_domain=valid_llm_dom)
+        try:
+            importance = max(1, min(5, int(fact.get("importance") or 3)))
+        except Exception:
+            importance = 3
+        try:
+            confidence = max(0.0, min(1.0, float(fact.get("confidence") or 0.65)))
+        except Exception:
+            confidence = 0.65
+        keywords = str(fact.get("keywords") or "")
+        supersedes_ref = str(fact.get("supersedes") or "").strip()
+
+        # Candidati confrontabili: stesso progetto (o globali) per scope project.
+        comparable = [
+            m for m in existing
+            if scope != "project"
+            or m.get("scope") == "global"
+            or str(m.get("project_id") or "") == str(project_id or "")
+        ]
+        ctoks = _fact_tokens(content)
+        cnums = _extract_numbers(content)
+
+        target = None
+        if supersedes_ref:
+            target = next((m for m in comparable if str(m.get("id")) == supersedes_ref), None)
+        if target is None and not supersedes_ref:
+            best, best_j = None, 0.0
+            for m in comparable:
+                base_t = _fact_tokens(m.get("content") or "")
+                mt = base_t | _fact_tokens(m.get("keywords") or "")
+                if not mt or not ctoks:
+                    continue
+                j_content = len(ctoks & base_t) / len(ctoks | base_t) if base_t else 0.0
+                j_all = len(ctoks & mt) / len(ctoks | mt)
+                j = max(j_content, j_all)
+                if j > best_j:
+                    best, best_j = m, j
+            if best is not None:
+                mt = _fact_tokens(best.get("content") or "")
+                if best_j >= 0.90:
+                    if len(ctoks) >= len(mt) + 2:
+                        target = best  # arricchimento quasi identico -> UPDATE
+                    else:
+                        stats["noop"] += 1
+                        continue
+                elif best_j >= 0.55:
+                    old_nums = _extract_numbers(best.get("content") or "")
+                    shared_ctx = (ctoks - cnums) & (mt - old_nums)
+                    if old_nums and cnums and old_nums != cnums and shared_ctx:
+                        target = best  # stesso contesto, numero cambiato -> SUPERSEDE
+                    elif ctoks >= mt and len(ctoks) > len(mt) + 1:
+                        target = best  # superset del vecchio -> UPDATE
+                    else:
+                        target = None
+                else:
+                    target = None
+        # Decidi l'azione
+        if supersedes_ref and target is not None:
+            action = "supersede"
+        elif target is not None:
+            mt = _fact_tokens(target.get("content") or "")
+            old_nums = _extract_numbers(target.get("content") or "")
+            shared_ctx = (ctoks - cnums) & (mt - old_nums)
+            if old_nums and cnums and old_nums != cnums and shared_ctx:
+                action = "supersede"
+            else:
+                action = "update"
+        else:
+            action = "add"
+
+        if action == "noop":
+            stats["noop"] += 1
+            continue
+
+        try:
+            if action == "add":
+                item = store_memory(
+                    content=content,
+                    category=mtype,
+                    scope=scope,
+                    project_id=project_id if scope == "project" else None,
+                    keywords=keywords,
+                    importance=importance,
+                    source_conv_id=conv_id,
+                    v2_confidence=confidence,
+                    v2_source_type="inferred",
+                    owner_id=owner_id,
+                    domain=final_dom,
+                )
+                existing.append({
+                    "id": item.get("id"), "content": content, "category": mtype,
+                    "scope": scope, "project_id": project_id if scope == "project" else None,
+                    "keywords": keywords,
+                })
+                stats["add"] += 1
+            elif action == "update":
+                old_id = str(target.get("id"))
+                old_v2 = None
+                try:
+                    import memory_v2
+                    with database.get_connection() as conn:
+                        memory_v2.ensure_memory_v2_schema(conn)
+                        old_v2 = memory_v2.get_memory_v2(conn, old_id)
+                except Exception:
+                    old_v2 = None
+                emb_blob, emb_model = _compute_embedding_blob(f"{content} {keywords}")
+                updated = database.update_memory_by_id(
+                    old_id, content, category=mtype, keywords=keywords,
+                    importance=importance, source_conv_id=conv_id,
+                    embedding=emb_blob, embed_model=emb_model,
+                )
+                if updated:
+                    _mirror_memory_v2(
+                        updated,
+                        confidence=confidence,
+                        source_type="inferred",
+                        owner_id=str((old_v2 or {}).get("owner_id") or owner_id or "default"),
+                        domain=str((old_v2 or {}).get("domain") or final_dom),
+                    )
+                    target.update({"content": content, "category": mtype, "keywords": keywords})
+                    stats["update"] += 1
+                else:
+                    stats["skipped"] += 1
+            else:  # supersede
+                old_id = str(target.get("id"))
+                new_id = str(uuid.uuid4())
+                old_v2 = None
+                try:
+                    import memory_v2
+                    with database.get_connection() as conn:
+                        memory_v2.ensure_memory_v2_schema(conn)
+                        old_v2 = memory_v2.get_memory_v2(conn, old_id)
+                except Exception:
+                    old_v2 = None
+                v2_ok = False
+                if old_v2 is not None:
+                    try:
+                        import memory_v2
+                        with database.get_connection() as conn:
+                            new_v2 = memory_v2.supersede_memory_v2(
+                                conn, old_id, content,
+                                reason="correction", actor="extract",
+                                embedder=_get_v2_embedder(),
+                                layer=memory_v2._layer_for_v1_category(mtype, scope),
+                                category=mtype,
+                                keywords=keywords,
+                                importance=importance,
+                                confidence=confidence,
+                                domain=str(old_v2.get("domain") or final_dom),
+                                scope_type=scope,
+                                project_id=project_id if scope == "project" else None,
+                                owner_id=str(old_v2.get("owner_id") or owner_id or "default"),
+                                source_conv_id=conv_id,
+                                source_type="inferred",
+                            )
+                            # Allinea il public_id v2 all'id v1 appena generato
+                            # (supersede_memory_v2 crea con id casuale proprio).
+                            if new_v2 and str(new_v2.get("public_id")) != new_id:
+                                with conn:
+                                    conn.execute(
+                                        "UPDATE memory_items SET public_id = ? WHERE id = ?",
+                                        (new_id, int(new_v2["id"])),
+                                    )
+                        v2_ok = True
+                    except Exception as se:
+                        logger.warning("supersede v2 fallito (fallback mirror): %s", se)
+                        try:
+                            import memory_v2
+                            with database.get_connection() as conn:
+                                memory_v2.set_memory_status_v2(conn, old_id, "superseded", actor="extract")
+                        except Exception:
+                            pass
+                emb_blob, emb_model = _compute_embedding_blob(f"{content} {keywords}")
+                new_item = database.supersede_memory_v1(
+                    old_id, new_id, content, category=mtype, scope=scope,
+                    project_id=project_id if scope == "project" else None,
+                    keywords=keywords, importance=importance, source_conv_id=conv_id,
+                    embedding=emb_blob, embed_model=emb_model,
+                )
+                if not v2_ok:
+                    if old_v2 is not None:
+                        _mirror_memory_v2(
+                            new_item, confidence=confidence, source_type="inferred",
+                            owner_id=str(old_v2.get("owner_id") or owner_id or "default"),
+                            domain=str(old_v2.get("domain") or final_dom),
+                        )
+                    else:
+                        # solo v1: crea il mirror v2 del nuovo se i flag lo vogliono
+                        _mirror_memory_v2(
+                            new_item, confidence=confidence, source_type="inferred",
+                            owner_id=owner_id, domain=final_dom,
+                        )
+                existing = [m for m in existing if str(m.get("id")) != old_id]
+                existing.append({
+                    "id": new_id, "content": content, "category": mtype,
+                    "scope": scope, "project_id": project_id if scope == "project" else None,
+                    "keywords": keywords,
+                })
+                stats["supersede"] += 1
+        except Exception as oe:
+            logger.warning("memory_ops azione=%s fallita (ignorata): %s", action, oe)
+            stats["skipped"] += 1
+
+    try:
+        database.record_memory_metric(
+            "ops", conv_id=str(conv_id or ""),
+            facts_count=len(facts or []),
+            add_count=stats.get("add", 0),
+            update_count=stats.get("update", 0),
+            supersede_count=stats.get("supersede", 0),
+            noop_count=stats.get("noop", 0),
+            skipped_count=stats.get("skipped", 0),
+            meta={"domain": active_dom, "project_id": str(project_id or "")},
+        )
+    except Exception:
+        pass
+    return stats
+
+
+def _extraction_candidates(query: str, owner_id: str, limit: int = 5) -> List[Dict[str, Any]]:
+    """Top-k ricordi simili da passare all'LLM come contesto per ADD/UPDATE."""
+    try:
+        import memory_v2
+        emb = _get_v2_embedder()
+        with database.get_connection() as conn:
+            memory_v2.ensure_memory_v2_schema(conn)
+            items = memory_v2.search_memory_v2(
+                conn,
+                query,
+                mode="chat",
+                owner_id=owner_id,
+                domains=["global", "profile", "health", "fitness", "home", "mail", "work", "dev"],
+                include_all_projects=True,
+                limit=limit,
+                record_access=False,
+                embedder=emb,
+                type_boosts=_INTENT_TYPE_BOOSTS.get(_detect_query_intent(query)),
+            )
+        return [
+            {
+                "id": str(it.get("public_id") or ""),
+                "category": str(it.get("category") or "fact"),
+                "content": " ".join(str(it.get("content") or "").split())[:220],
+            }
+            for it in items
+            if it.get("public_id")
+        ]
+    except Exception as ce:
+        logger.warning("estrazione: candidati simili non disponibili (ignorato): %s", ce)
+        return []
+
+
+_MEMORY_OPS_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "facts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string"},
+                    "type": {"type": "string", "enum": list(MEMORY_TYPES)},
+                    "scope": {"type": "string", "enum": ["global", "project"]},
+                    "domain": {
+                        "type": "string",
+                        "enum": ["global", "profile", "health", "fitness", "home", "mail", "work", "dev"],
+                    },
+                    "importance": {"type": "integer", "minimum": 1, "maximum": 5},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "keywords": {"type": "string"},
+                    "supersedes": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": [
+                    "content", "type", "scope", "domain", "importance",
+                    "confidence", "keywords", "supersedes", "reason",
+                ],
+                "additionalProperties": False,
+            },
+        },
+        "forget": {"type": "array", "items": {"type": "string"}},
+        "session_summary": {"type": "string"},
+    },
+    "required": ["facts", "forget", "session_summary"],
+    "additionalProperties": False,
+}
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -1241,93 +1825,149 @@ async def extract_and_store_memories_async(
     if "⚠️" in a_txt and ("errore connessione" in a_txt.lower() or "non pronto" in a_txt.lower()):
         return
 
-    existing_preview = [
-        f"[{m['category']}] {m['content']}"
-        for m in database.list_memories(limit=25)
-    ]
-    existing_block = "\n".join(existing_preview) if existing_preview else "(nessuno)"
+    try:
+        candidates = await asyncio.to_thread(_extraction_candidates, u_txt, owner_id)
+    except Exception:
+        candidates = []
+    candidates_block = (
+        "\n".join(
+            f"- id={c['id']} [{c['category']}] {c['content']}" for c in candidates
+        )
+        if candidates else "(nessuno)"
+    )
     proj_hint = f"Progetto attivo: '{project_name}' (id={project_id})" if project_id else "Chat generale (nessun progetto)"
 
     prompt = (
-        "Sei il modulo di Memoria Persistente di OmniLocal AI (stile Mem0).\n"
-        "Analizza SOLO questo turno di conversazione ed estrai esclusivamente fatti DUREVOLI utili nelle chat e nei progetti futuri:\n"
-        "- Identità utente (nome, ruolo, lingue, dispositivi, sistema, GPU, percorsi/progetti principali) e nome/identità assegnata dall'utente all'assistente AI\n"
-        "- Preferenze e regole di lavoro (stile risposte, convenzioni, porte, stack preferiti)\n"
-        "- Decisioni architetturali o scoperte importanti di un progetto (NON errori transitori o prezzi/notizie volatili di crypto/news)\n"
+        "Sei il modulo di Memoria Persistente di OmniLocal AI (metodo Mem0).\n"
+        "Analizza SOLO questo turno di conversazione ed estrai esclusivamente fatti DUREVOLI utili nelle chat e nei progetti futuri.\n"
+        "Classifica ogni fatto con il campo \"type\" secondo questa tassonomia:\n"
+        "- identity: chi e' l'utente (nome, eta', ruolo, dispositivi, lingua)\n"
+        "- preference: gusti, stile preferito, abitudini consolidate\n"
+        "- goal: obiettivi, piani o intenzioni future dichiarati dall'utente. Un'idea o un desiderio espresso in prima persona dall'utente e' un goal durevole e VA salvato\n"
+        "- constraint: vincoli, limiti, allergie, cose da evitare o da non fare\n"
+        "- project: stato o fatti di un progetto specifico\n"
+        "- decision: scelte tecniche, architetturali o personali gia' prese\n"
+        "- rule: regole operative o convenzioni da seguire sempre\n"
+        "- fact: altri fatti durevoli non classificabili sopra\n"
+        "- episode: evento datato o puntuale\n"
+        "Regole:\n"
+        "1. Scrivi ogni fatto in terza persona, in italiano, come frase autosufficiente (es. \"L'utente vuole in futuro registrare il cibo che ha in casa e collegare Samsung Health\").\n"
+        "2. Non salvare saluti, small talk, domande generiche, errori transitori o prezzi/notizie volatili.\n"
+        "3. Non duplicare un fatto identico a un ricordo candidato: omettilo.\n"
+        "4. Se un fatto arricchisce un candidato, restituiscilo aggiornato e indica in \"supersedes\" l'id del candidato. Se lo corregge o cambia un valore (es. numero, peso, massimale), indica sempre l'id del candidato in \"supersedes\". Altrimenti lascia \"supersedes\": \"\".\n"
+        "5. importance: 1 (banale) - 5 (essenziale). confidence: 0-1 quanto sei sicuro che sia durevole.\n"
         f"\nContesto sessione: {proj_hint} | Titolo chat: {conv_title}\n"
-        f"Ricordi già in memoria (non duplicare identici):\n{existing_block}\n\n"
+        f"Ricordi candidati simili (per confronto e per il campo supersedes):\n{candidates_block}\n\n"
         f"MESSAGGIO UTENTE:\n{u_txt[:1500]}\n\n"
         f"RISPOSTA ASSISTENTE:\n{a_txt[:1800]}\n\n"
         "Rispondi ESCLUSIVAMENTE con un JSON valido con questa struttura esatta:\n"
         "{\n"
         "  \"facts\": [\n"
-        '    {"content": "Fatto sintetico in italiano", "category": "identity|preference|project|fact|rule", "scope": "global|project", "domain": "global|profile|health|fitness|home|mail|work|dev", "importance": 1-5, "keywords": "parole chiave"}\n'
+        '    {"content": "Fatto in terza persona", "type": "identity|preference|goal|constraint|project|decision|rule|fact|episode", "scope": "global|project", "domain": "global|profile|health|fitness|home|mail|work|dev", "importance": 3, "confidence": 0.8, "keywords": "parole chiave", "supersedes": "", "reason": "breve motivo"}\n'
         "  ],\n"
         '  "forget": ["eventuali concetti che l\'utente ha chiesto di dimenticare"],\n'
         '  "session_summary": "1 frase concisa (max 25 parole) sullo stato attuale di questa chat/progetto"\n'
         "}\n"
-        "Se non ci sono fatti nuovi durevoli, usa \"facts\": []."
+        "Se non ci sono fatti nuovi durevoli, usa \"facts\": [], \"forget\": [], e valorizza solo \"session_summary\"."
     )
 
+    # ``server_url`` arriva da llm_target["v1_url"] e include gia' il suffisso /v1.
+    base_url = (server_url or "").rstrip("/")
+    if base_url.endswith("/v1"):
+        base_url = base_url[:-3]
+
     try:
+        parsed = None
+        raw_content = ""
+        last_err: Optional[Exception] = None
+        # Il modello locale a volte produce JSON non valido (virgolette non
+        # escapate, newline dentro le stringhe, output troncato): si ritenta
+        # una volta con piu' token e un promemoria piu' rigido.
+        use_schema = True
         async with httpx.AsyncClient(timeout=45.0) as client:
-            resp = await client.post(
-                f"{server_url}/v1/chat/completions",
-                headers=headers,
-                json={
+            for attempt in range(2):
+                attempt_prompt = prompt
+                if attempt == 1:
+                    attempt_prompt = (
+                        prompt
+                        + "\n\nATTENZIONE: la risposta precedente non era JSON valido. "
+                        "Rispondi SOLO con un oggetto JSON valido su una riga per campo, "
+                        "senza virgolette letterali non escapate ne' a capo dentro le stringhe. "
+                        "Se un fatto contiene virgolette, riscrivilo senza. Non troncare."
+                    )
+                payload = {
                     "model": model_id or "local-model",
                     "messages": [
                         {"role": "system", "content": "Restituisci solo JSON valido, nessun testo extra."},
-                        {"role": "user", "content": prompt},
+                        {"role": "user", "content": attempt_prompt},
                     ],
                     "temperature": 0.1,
-                    "max_tokens": 450,
+                    "max_tokens": 600 if attempt == 0 else 1200,
                     "reasoning_effort": "none",
                     "chat_template_kwargs": {"preserve_thinking": False},
-                },
-            )
-        if resp.status_code != 200:
-            raise RuntimeError(f"HTTP {resp.status_code}")
-        raw_content = resp.json()["choices"][0]["message"].get("content", "")
-        parsed = json.loads(_strip_json_fences(raw_content))
+                }
+                if use_schema:
+                    payload["response_format"] = {
+                        "type": "json_schema",
+                        "json_schema": {"name": "memory_ops", "schema": _MEMORY_OPS_SCHEMA},
+                    }
+                resp = await client.post(
+                    f"{base_url}/v1/chat/completions",
+                    headers=headers, json=payload,
+                )
+                if resp.status_code == 400 and use_schema:
+                    # Server senza supporto a response_format/json_schema:
+                    # si ripete una volta senza schema (resta il prompt + retry).
+                    logger.info("Memoria v1: response_format json_schema rifiutato, riprovo senza")
+                    use_schema = False
+                    payload.pop("response_format", None)
+                    resp = await client.post(
+                        f"{base_url}/v1/chat/completions",
+                        headers=headers, json=payload,
+                    )
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt == 0:
+                    # Gateway/modello momentaneamente non disponibile (es. 502
+                    # durante un ricaricamento): un solo ritentativo breve.
+                    logger.warning("Memoria v1: HTTP %s dal server LLM, ritento tra 2s",
+                                   resp.status_code)
+                    await asyncio.sleep(2.0)
+                    resp = await client.post(
+                        f"{base_url}/v1/chat/completions",
+                        headers=headers, json=payload,
+                    )
+                if resp.status_code != 200:
+                    raise RuntimeError(f"HTTP {resp.status_code}")
+                raw_content = resp.json()["choices"][0]["message"].get("content", "")
+                try:
+                    parsed = json.loads(_strip_json_fences(raw_content))
+                    break
+                except json.JSONDecodeError as e:
+                    last_err = e
+                    logger.warning(f"Memoria v1: JSON estrazione non valido (tentativo {attempt + 1}/2): {e}")
+                    continue
+        if parsed is None:
+            raise last_err or ValueError("JSON estrazione non valido")
 
         for fg in parsed.get("forget") or []:
             if isinstance(fg, str) and len(fg.strip()) >= 3:
                 database.delete_memories_matching(fg.strip())
 
-        for item in parsed.get("facts") or []:
-            if not isinstance(item, dict):
-                continue
-            fact_txt = str(item.get("content") or "").strip()
-            if len(fact_txt) < 6:
-                continue
-            if re.search(r"(\$\d|\€\d|bitcoin oggi|prezzo attuale|variazione 24)", fact_txt.lower()):
-                continue
-            raw_scope = str(item.get("scope") or "global").lower()
-            scope = "project" if (raw_scope == "project" and project_id) else "global"
-            llm_dom = str(item.get("domain") or "").strip().lower()
-            # Il dominio del profilo attivo vince su quello proposto dall'LLM:
-            # un fatto dato al @coach deve finire in 'fitness' (e comparire nei
-            # suoi ricordi), anche se l'estrazione lo classifica 'profile'.
-            active_dom = (domain or "global").strip().lower()
-            if active_dom not in ("global", "profile"):
-                valid_llm_dom = active_dom
-            else:
-                valid_llm_dom = llm_dom if llm_dom in ("health", "fitness", "home", "mail", "work", "dev", "profile") else domain
-            final_dom = resolve_memory_domain(f"{u_txt} {fact_txt}", fallback_domain=valid_llm_dom)
-            store_memory(
-                content=fact_txt,
-                category=str(item.get("category") or "fact"),
-                scope=scope,
-                project_id=project_id if scope == "project" else None,
-                keywords=str(item.get("keywords") or ""),
-                importance=int(item.get("importance") or 3),
-                source_conv_id=conv_id,
-                v2_confidence=0.65,
-                v2_source_type="inferred",
-                owner_id=owner_id,
-                domain=final_dom,
-            )
+        facts = parsed.get("facts") or []
+        if not isinstance(facts, list):
+            facts = []
+        ops_stats = apply_memory_ops(
+            facts,
+            conv_id=conv_id,
+            project_id=project_id,
+            owner_id=owner_id,
+            domain=domain,
+        )
+        logger.info(
+            "memory_ops facts=%d add=%d update=%d supersede=%d noop=%d skipped=%d conv=%s",
+            len(facts), ops_stats.get("add", 0), ops_stats.get("update", 0),
+            ops_stats.get("supersede", 0), ops_stats.get("noop", 0),
+            ops_stats.get("skipped", 0), str(conv_id)[:12],
+        )
 
         summary = str(parsed.get("session_summary") or "").strip()
         if summary:
@@ -1339,6 +1979,10 @@ async def extract_and_store_memories_async(
             )
     except Exception as e:
         logger.warning(f"Memoria v1: estrazione automatica fallita su {server_url}: {e}")
+        database.record_memory_metric(
+            "extraction_error", conv_id=str(conv_id or ""),
+            meta={"error": str(e)[:300], "server": str(server_url or "")[:120]},
+        )
         if len(u_txt) >= 18 and not re.search(r"\b(btc|bitcoin|meteo|prezzo oggi)\b", u_txt.lower()):
             fallback_sum = f"Richiesta: {u_txt[:110].replace(chr(10), ' ')}"
             database.upsert_conversation_summary(

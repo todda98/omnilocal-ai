@@ -7,17 +7,56 @@ evento `tool_approval_required` e attende una decisione su
 APPROVAL_TIMEOUT_SEC la chiamata viene NEGATA (fail-closed).
 
 L'utente può scegliere "Approva per questa sessione": in tal caso lo stesso
-tool non richiederà più conferma fino al riavvio del server.
+tool non richiederà più conferma. Le approvazioni di sessione sono persistenti
+(sopravvivono al riavvio del server) e si azzerano con
+`clear_session_approvals()`.
 """
 import asyncio
 import secrets
 import time
 from typing import Any, Dict, List, Set
 
+import database
+
 APPROVAL_TIMEOUT_SEC = 600
 
 _PENDING: Dict[str, Dict[str, Any]] = {}
 _SESSION_APPROVED: Set[str] = set()
+
+_PERSIST_TABLE = "tool_session_approvals"
+
+
+def _ensure_table(conn) -> None:
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {_PERSIST_TABLE} ("
+        "tool TEXT PRIMARY KEY, approved_at TEXT NOT NULL)"
+    )
+
+
+def _load_persistent_approvals() -> None:
+    """Ricarica le approvazioni di sessione survive al riavvio del server."""
+    try:
+        with database.get_connection() as conn:
+            _ensure_table(conn)
+            conn.commit()
+            rows = conn.execute(f"SELECT tool FROM {_PERSIST_TABLE}").fetchall()
+        for row in rows:
+            _SESSION_APPROVED.add(str(row[0]))
+    except Exception:
+        pass
+
+
+def _persist_session_approval(tool: str) -> None:
+    try:
+        with database.get_connection() as conn:
+            _ensure_table(conn)
+            conn.execute(
+                f"INSERT OR REPLACE INTO {_PERSIST_TABLE} (tool, approved_at) VALUES (?, ?)",
+                (tool, time.strftime("%Y-%m-%dT%H:%M:%S")),
+            )
+            conn.commit()
+    except Exception:
+        pass
 
 
 def session_approved(tool: str) -> bool:
@@ -26,10 +65,21 @@ def session_approved(tool: str) -> bool:
 
 def mark_session_approved(tool: str) -> None:
     _SESSION_APPROVED.add(tool)
+    _persist_session_approval(tool)
 
 
 def clear_session_approvals() -> None:
     _SESSION_APPROVED.clear()
+    try:
+        with database.get_connection() as conn:
+            _ensure_table(conn)
+            conn.execute(f"DELETE FROM {_PERSIST_TABLE}")
+            conn.commit()
+    except Exception:
+        pass
+
+
+_load_persistent_approvals()
 
 
 def create_request(tool: str, args: Dict[str, Any], ref_id: str = "") -> str:
@@ -71,7 +121,7 @@ def resolve(call_id: str, approve: bool, session: bool = False) -> bool:
     if entry is None:
         return False
     if approve and session:
-        _SESSION_APPROVED.add(entry["tool"])
+        mark_session_approved(entry["tool"])
     entry["decision"] = "approve" if approve else "deny"
     entry["event"].set()
     return True

@@ -72,6 +72,10 @@ def resolve_worker_target(
             return st
         if pref == "strata":
             return st
+    if pref == "api":
+        api_cfg = dict(settings)
+        api_cfg["llm_provider"] = "api"
+        return llm_providers.resolve_active_llm_target(api_cfg, llama_manager)
     if llama_manager is not None:
         local_cfg = dict(settings)
         local_cfg["llm_provider"] = "local"

@@ -52,6 +52,16 @@ input, textarea, [contenteditable="true"] {
   user-select: text;
 }
 
+/* Finestra staccata della chat: nasconde sidebar, header e barra mobile. */
+.detached-window > aside,
+.detached-window header,
+.detached-window > nav {
+  display: none !important;
+}
+.detached-window main {
+  padding-bottom: 0 !important;
+}
+
 .gemini-gradient-text {
   background: linear-gradient(74deg, #2563EB 0%, #059669 52%, #D97706 100%);
   -webkit-background-clip: text;

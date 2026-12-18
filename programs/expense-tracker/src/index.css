@@ -1,0 +1,171 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/* Semantic tokens exposed to Tailwind. `inline` makes utilities reference the
+   CSS variables, so flipping the `.dark` class re-themes everything at once. */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Light theme (default when .dark is absent) */
+:root {
+  --canvas: #fafafa;
+  --surface: #ffffff;
+  --surface2: #f4f4f5;
+  --line: rgba(9, 9, 11, 0.08);
+  --fg: #0a0a0b;
+  --muted: #52525b;
+  --faint: #a1a1aa;
+  --accent: #0a0a0b;
+  --positive: #16a34a;
+  --negative: #dc2626;
+  --btn-bg: #0a0a0b;
+  --btn-fg: #ffffff;
+  color-scheme: light;
+}
+
+/* Dark theme — the hero look */
+.dark {
+  --canvas: #0a0a0b;
+  --surface: #141416;
+  --surface2: #1e1e22;
+  --line: rgba(255, 255, 255, 0.09);
+  --fg: #f4f4f5;
+  --muted: #a1a1aa;
+  --faint: #71717a;
+  --accent: #ffffff;
+  --positive: #34d399;
+  --negative: #f87171;
+  --btn-bg: #ffffff;
+  --btn-fg: #0a0a0b;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Monetary figures align in columns */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dense data tables.
+
+   Financial figures are read by comparing them down a column, so numbers are
+   right-aligned with tabular figures and rows are separated by a hairline
+   rather than by space — the eye tracks a row across without needing padding
+   to hold it together. Headers are small and quiet: they label the columns
+   once and then get out of the way. */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.data-table thead th {
+  padding: 0 0 8px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.data-table tbody td {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: baseline;
+}
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+/* Cells carry no side padding — the highlight is stretched back out to the
+   card edge so a hovered row reads as one band, not a row of blocks. */
+.data-table tbody tr:hover td {
+  background-color: var(--surface2);
+  box-shadow: -8px 0 0 var(--surface2), 8px 0 0 var(--surface2);
+}
+/* Column gutter. Set here rather than with a utility class on each cell: the
+   shorthand `padding` above is unlayered, so it beats Tailwind's layered
+   `pr-4` and the columns ended up touching. */
+.data-table th + th,
+.data-table td + td {
+  padding-left: 16px;
+}
+.data-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.data-table thead th.num {
+  text-align: right;
+}
+/* The leading column carries the name; everything else is a figure. */
+.data-table .name {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Labels.
+
+   Three sizes of heading, all quiet: the view title, the panel title inside a
+   card, and the label that introduces a group of rows. Colour and weight carry
+   the hierarchy so the figures below stay the loudest thing on screen. */
+.page-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.card-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.section-label {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+/* Primary action button (inverted) */
+.btn-primary {
+  background-color: var(--btn-bg);
+  color: var(--btn-fg);
+}
+.btn-primary:hover {
+  opacity: 0.9;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+}

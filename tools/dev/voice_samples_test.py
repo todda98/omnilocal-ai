@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
-OUT = Path(__file__).resolve().parent / "voice_samples"
+OUT = Path(__file__).resolve().parents[2] / "voice_samples"
 OUT.mkdir(exist_ok=True)
 
 

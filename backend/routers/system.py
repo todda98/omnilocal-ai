@@ -72,6 +72,7 @@ class PersonaUpdateRequest(BaseModel):
     voice: Optional[str] = Field(None, max_length=120)
     avatar_url: Optional[str] = Field(None, max_length=350000)
     voice_style: Optional[Dict[str, Any]] = None
+    auto_approve: Optional[bool] = None
 
 
 class ImprovePromptRequest(BaseModel):
@@ -91,6 +92,7 @@ class SettingsUpdateRequest(BaseModel):
     web_search: str = "off"          # "on", "off"
     agent_mode: str = "off"           # "on", "off"
     agent_access_level: str = "sandbox"     # "sandbox", "standard", "full"
+    pc_control: str = "off"           # "on", "off" - controllo PC sempre disponibile
     memory_enabled: str = "on"       # "on", "off"
     tts_voice: str = "edge:it-IT-IsabellaNeural"
     voice_language: str = "it"
@@ -119,6 +121,9 @@ class SettingsUpdateRequest(BaseModel):
     llama_kv_cache: str = "auto"
     llama_ple_mtp: str = "auto"
     llama_extra_args: str = ""
+    computer_advisor_enabled: str = "on"  # "on" | "off": consulente per autocorrezione computer-use
+    computer_advisor_provider: str = "api"  # "api" | "strata" | "local"
+    computer_agent_provider: str = "auto"   # "auto" | "local" | "strata" | "api"
 
 @router.get("/api/status")
 async def get_status():
@@ -233,6 +238,7 @@ def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
         voice=voice_clean,
         avatar_url=avatar_clean,
         voice_style=vstyle_json,
+        auto_approve=req.auto_approve,
     )
     return {
         "persona": personas_mod.get_persona_profile(pid),

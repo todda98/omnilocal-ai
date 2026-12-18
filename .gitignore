@@ -88,3 +88,10 @@ agent-loop/inbox/
 # File runtime SQLite WAL (non versionare)
 *.db-wal
 *.db-shm
+
+# Dati locali non versionati
+training_data/
+backend/custom_voices/
+backend/tools/
+qwen3_serena_sample.wav
+*.tsbuildinfo

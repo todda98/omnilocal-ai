@@ -1,0 +1,419 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AppWindow, Brain, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
+import type { AppTab } from '../types';
+
+interface Props {
+  getApi: (path: string) => string;
+  onOpenTab: (tab: AppTab) => void;
+}
+
+const CARD = 'bg-white border border-[#E7E3DA] rounded-2xl';
+const INPUT = 'rounded-xl border border-[#E7E3DA] bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500 w-full';
+const BTN = 'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer';
+const BTN_DARK = `${BTN} bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-50`;
+const BTN_SOFT = `${BTN} bg-[#F3F1EA] text-zinc-700 hover:bg-[#E7E3DA] disabled:opacity-50`;
+
+export function ProgramsView({ getApi, onOpenTab }: Props) {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState('');
+  const [runResult, setRunResult] = useState<any>(null);
+  const [webApp, setWebApp] = useState<any>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [training, setTraining] = useState<any>(null);
+  const [trainingBusy, setTrainingBusy] = useState('');
+  const [trainingMsg, setTrainingMsg] = useState('');
+  const [form, setForm] = useState({
+    name: '', description: '', kind: 'cli', command: '', args: '', allowlist: 'python, node, git',
+    requires_approval: true, timeout_sec: '30', mcp_server_id: '',
+  });
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(getApi('/api/programs/overview'));
+      if (!res.ok) throw new Error(`Errore ${res.status}`);
+      setData(await res.json());
+      setError('');
+    } catch (e: any) {
+      setError(e?.message || 'Impossibile caricare i programmi');
+    } finally {
+      setLoading(false);
+    }
+  }, [getApi]);
+
+  const loadTraining = useCallback(async () => {
+    try {
+      const res = await fetch(getApi('/api/training/status'));
+      if (res.ok) setTraining(await res.json());
+    } catch {
+      /* il pannello training è opzionale */
+    }
+  }, [getApi]);
+
+  useEffect(() => { void load(); void loadTraining(); }, [load, loadTraining]);
+
+  const trainingAction = async (action: string, body?: any) => {
+    setTrainingBusy(action);
+    setTrainingMsg('');
+    try {
+      const res = await fetch(getApi(`/api/training/${action}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.detail || `Errore ${res.status}`);
+      setTrainingMsg(json?.message || json?.run?.message || (action === 'dataset/build' ? `Dataset: ${json?.examples_count ?? 0} esempi` : 'Operazione completata'));
+      await loadTraining();
+    } catch (e: any) {
+      setTrainingMsg(e?.message || 'Operazione non riuscita');
+    } finally {
+      setTrainingBusy('');
+    }
+  };
+
+  const run = async (prog: any) => {
+    if (prog.kind === 'internal') {
+      if (prog.target_tab) onOpenTab(prog.target_tab as AppTab);
+      return;
+    }
+    if (prog.kind === 'webapp') {
+      setWebApp(prog);
+      return;
+    }
+    if (prog.requires_approval) {
+      const preview = prog.kind === 'cli' ? `"${prog.command}" ${(prog.args || []).join(' ')}` : 'scoperta strumenti MCP';
+      if (!window.confirm(`Approvare l'esecuzione di "${prog.name}"?\n\n${preview}`)) return;
+    }
+    setBusyId(prog.id);
+    try {
+      const path = prog.kind === 'mcp' ? `/api/programs/${prog.id}/discover` : `/api/programs/${prog.id}/run`;
+      const res = await fetch(getApi(path), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(prog.kind === 'mcp' ? {} : { approved: true }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.detail || `Errore ${res.status}`);
+      setRunResult({ program: prog.name, ...json });
+      await load();
+    } catch (e: any) {
+      setError(e?.message || 'Esecuzione non riuscita');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const remove = async (prog: any) => {
+    if (!window.confirm(`Eliminare il programma "${prog.name}"?`)) return;
+    try {
+      const res = await fetch(getApi(`/api/programs/${prog.id}`), { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        throw new Error(json?.detail || `Errore ${res.status}`);
+      }
+      await load();
+    } catch (e: any) {
+      setError(e?.message || 'Eliminazione non riuscita');
+    }
+  };
+
+  const create = async () => {
+    if (!form.name.trim()) { setError('Il nome è obbligatorio'); return; }
+    const args = form.args.trim() ? form.args.trim().split(/\s+/) : [];
+    const allowlist = form.allowlist.split(',').map(s => s.trim()).filter(Boolean);
+    try {
+      const res = await fetch(getApi('/api/programs'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name.trim(), description: form.description.trim(), kind: form.kind,
+          command: form.kind === 'cli' ? form.command.trim() : '',
+          args, allowlist, requires_approval: form.requires_approval,
+          timeout_sec: Number(form.timeout_sec) || 30,
+          mcp_server_id: form.kind === 'mcp' ? form.mcp_server_id : '',
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.detail || `Errore ${res.status}`);
+      setShowForm(false);
+      setForm({ ...form, name: '', description: '', command: '', args: '', mcp_server_id: '' });
+      await load();
+    } catch (e: any) {
+      setError(e?.message || 'Creazione non riuscita');
+    }
+  };
+
+  const programs: any[] = data?.programs || [];
+  const servers: any[] = data?.mcp_servers || [];
+  const runs: any[] = data?.runs || [];
+
+  return (
+    <div className="flex-1 overflow-y-auto min-h-0 px-4 md:px-8 py-6 pb-24 md:pb-8">
+      <div className="max-w-6xl mx-auto space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">Programmi</h2>
+            <p className="text-sm text-zinc-500">App interne, comandi locali e connettori MCP. Nulla parte senza approvazione e allowlist.</p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className={BTN_SOFT} onClick={() => void load()} disabled={loading}><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Aggiorna</button>
+            <button type="button" className={BTN_DARK} onClick={() => setShowForm(v => !v)}><Plus className="h-3.5 w-3.5" /> Nuovo programma</button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 flex items-center justify-between gap-3">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError('')} className="cursor-pointer"><XCircle className="h-4 w-4" /></button>
+          </div>
+        )}
+
+        {showForm && (
+          <div className={`${CARD} p-4 space-y-3`}>
+            <div className="font-semibold text-zinc-900">Nuovo programma</div>
+            <div className="grid md:grid-cols-3 gap-2">
+              <input className={INPUT} placeholder="Nome" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+              <input className={`${INPUT} md:col-span-2`} placeholder="Descrizione (opzionale)" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+              <select className={INPUT} value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })}>
+                <option value="cli">Comando CLI</option>
+                <option value="mcp">Connettore MCP</option>
+              </select>
+              {form.kind === 'cli' ? (
+                <>
+                  <input className={`${INPUT} md:col-span-2`} placeholder='Comando eseguibile (es. "C:\\...\\python.exe")' value={form.command} onChange={e => setForm({ ...form, command: e.target.value })} />
+                  <input className={INPUT} placeholder="Argomenti separati da spazio" value={form.args} onChange={e => setForm({ ...form, args: e.target.value })} />
+                  <input className={`${INPUT} md:col-span-2`} placeholder="Allowlist (separata da virgole)" value={form.allowlist} onChange={e => setForm({ ...form, allowlist: e.target.value })} />
+                  <input className={INPUT} placeholder="Timeout secondi" inputMode="numeric" value={form.timeout_sec} onChange={e => setForm({ ...form, timeout_sec: e.target.value })} />
+                </>
+              ) : (
+                <select className={`${INPUT} md:col-span-2`} value={form.mcp_server_id} onChange={e => setForm({ ...form, mcp_server_id: e.target.value })}>
+                  <option value="">Scegli server MCP…</option>
+                  {servers.map(s => <option key={s.id} value={s.id}>{s.name} ({s.transport})</option>)}
+                </select>
+              )}
+            </div>
+            <label className="flex items-center gap-2 text-sm text-zinc-700">
+              <input type="checkbox" checked={form.requires_approval} onChange={e => setForm({ ...form, requires_approval: e.target.checked })} />
+              Chiedi conferma prima di ogni esecuzione
+            </label>
+            <div className="text-xs text-zinc-500">Allowlist di default: {(data?.default_allowlist || []).join(', ')}</div>
+            <div className="flex gap-2">
+              <button type="button" className={BTN_DARK} onClick={() => void create()}><Plus className="h-3.5 w-3.5" /> Crea</button>
+              <button type="button" className={BTN_SOFT} onClick={() => setShowForm(false)}>Annulla</button>
+            </div>
+          </div>
+        )}
+
+        {runResult && (
+          <div className={`${CARD} p-4 space-y-2`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-zinc-900 flex items-center gap-2">
+                {runResult.ok || runResult.status === 'ok' || runResult.tools !== undefined ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <XCircle className="h-4 w-4 text-red-600" />}
+                Risultato · {runResult.program}
+              </div>
+              <button type="button" onClick={() => setRunResult(null)} className="text-zinc-400 hover:text-zinc-700 cursor-pointer"><XCircle className="h-4 w-4" /></button>
+            </div>
+            {runResult.run?.stdout && <pre className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3 text-xs overflow-x-auto max-h-64 whitespace-pre-wrap">{runResult.run.stdout}</pre>}
+            {runResult.run?.stderr && <pre className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 overflow-x-auto max-h-48 whitespace-pre-wrap">{runResult.run.stderr}</pre>}
+            {runResult.error && <div className="text-sm text-red-700">{runResult.error}</div>}
+            {runResult.tools !== undefined && (
+              <div className="text-sm text-zinc-700">
+                {runResult.count ?? (Array.isArray(runResult.tools) ? runResult.tools.length : 0)} strumenti sincronizzati dal server MCP.
+                {Array.isArray(runResult.tools) && runResult.tools.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {runResult.tools.slice(0, 20).map((t: any, i: number) => (
+                      <span key={i} className="rounded-full bg-[#F3F1EA] px-2 py-0.5 text-[11px] font-mono text-zinc-600">{typeof t === 'string' ? t : t?.name || 'tool'}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {runResult.run && <div className="text-xs text-zinc-500">Stato: {runResult.run.status} · codice {runResult.run.exit_code ?? '—'} · {runResult.run.duration_ms ?? 0} ms</div>}
+          </div>
+        )}
+
+        {loading ? (
+          <div className={`${CARD} p-8 text-sm text-zinc-500`}>Caricamento programmi…</div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-4">
+            {programs.map((p: any) => (
+              <div key={p.id} className={`${CARD} p-4 flex flex-col gap-3`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-zinc-900 flex items-center gap-2">
+                      {p.kind === 'cli' ? <Terminal className="h-4 w-4 text-zinc-500" /> : p.kind === 'mcp' ? <ShieldCheck className="h-4 w-4 text-zinc-500" /> : <AppWindow className="h-4 w-4 text-zinc-500" />}
+                      <span className="truncate">{p.name}</span>
+                      {p.builtin && <span className="rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5 text-[10px] font-medium">Interna</span>}
+                    </div>
+                    <div className="text-xs text-zinc-500 mt-1 line-clamp-2">{p.description || 'Nessuna descrizione'}</div>
+                  </div>
+                  <span className="text-[10px] uppercase tracking-wide text-zinc-400 shrink-0">{p.kind === 'webapp' ? 'app web' : p.kind}</span>
+                </div>
+                {p.kind === 'cli' && (
+                  <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] px-3 py-2 text-xs font-mono text-zinc-600 truncate" title={`${p.command} ${(p.args || []).join(' ')}`}>
+                    {p.command} {(p.args || []).join(' ')}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                  {p.kind === 'cli' && <span>allowlist: {(p.allowlist || []).join(', ') || '—'}</span>}
+                  {p.kind === 'cli' && <span>· timeout {p.timeout_sec}s</span>}
+                  {p.kind !== 'internal' && <span>· {p.requires_approval ? 'con approvazione' : 'senza approvazione'}</span>}
+                  {p.kind === 'mcp' && <span>· server: {servers.find(s => s.id === p.mcp_server_id)?.name || p.mcp_server_id || '—'}</span>}
+                </div>
+                <div className="flex items-center gap-2 mt-auto">
+                  <button type="button" className={BTN_DARK} disabled={busyId === p.id} onClick={() => void run(p)}>
+                    {p.kind === 'internal' || p.kind === 'webapp' ? <ExternalLink className="h-3.5 w-3.5" /> : p.kind === 'mcp' ? <RefreshCw className={`h-3.5 w-3.5 ${busyId === p.id ? 'animate-spin' : ''}`} /> : <Play className="h-3.5 w-3.5" />}
+                    {p.kind === 'internal' || p.kind === 'webapp' ? 'Apri' : p.kind === 'mcp' ? 'Scopri strumenti' : 'Esegui'}
+                  </button>
+                  {!p.builtin && (
+                    <button type="button" className={`${BTN_SOFT} text-red-600`} onClick={() => void remove(p)} title="Elimina"><Trash2 className="h-3.5 w-3.5" /></button>
+                  )}
+                  <span className="ml-auto text-[11px] text-zinc-400">{(p.last_run_at || '').slice(0, 16).replace('T', ' ')}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {training && (
+          <div className={`${CARD} p-4 md:p-5 space-y-4`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-zinc-900 flex items-center gap-2"><Brain className="h-4 w-4 text-zinc-500" /> Training personale</h3>
+                <div className="text-xs text-zinc-500 mt-1">Raccolta mensile dei tuoi dati per un piccolo adapter LoRA. La conoscenza resta nelle memorie: l'adapter imita stile e preferenze.</div>
+              </div>
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${training.active_adapter ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F3F1EA] text-zinc-600'}`}>
+                {training.active_adapter ? `Adapter attivo${training.active_scale && training.active_scale !== 1 ? ` ×${training.active_scale}` : ''}` : 'Modello base'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
+                <div className="text-[11px] text-zinc-500">Esempi totali</div>
+                <div className="text-lg font-semibold text-zinc-900">{(training.stats?.messages ?? 0) + (training.stats?.memories ?? 0) + (training.stats?.curated ?? 0)}</div>
+                <div className="text-[10px] text-zinc-400">curati {training.stats?.curated ?? 0} · messaggi {training.stats?.messages ?? 0} · memorie {training.stats?.memories ?? 0}</div>
+              </div>
+              <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
+                <div className="text-[11px] text-zinc-500">Nuovi dall'ultimo export</div>
+                <div className="text-lg font-semibold text-zinc-900">{training.new_data?.total ?? 0}</div>
+                <div className="text-[10px] text-zinc-400">{training.due ? 'pronto per un nuovo dataset' : 'in raccolta'}</div>
+              </div>
+              <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
+                <div className="text-[11px] text-zinc-500">Ultimo dataset</div>
+                <div className="text-sm font-semibold text-zinc-900 truncate" title={training.latest_dataset?.dataset_path || ''}>
+                  {training.latest_dataset?.created_at ? training.latest_dataset.created_at.slice(0, 16).replace('T', ' ') : '—'}
+                </div>
+                <div className="text-[10px] text-zinc-400">{training.latest_dataset?.examples_count ?? 0} esempi</div>
+              </div>
+              <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3">
+                <div className="text-[11px] text-zinc-500">Cadenza</div>
+                <div className="text-lg font-semibold text-zinc-900">{training.settings?.cadence_days ?? 30} giorni</div>
+                <div className="text-[10px] text-zinc-400">soglia {training.settings?.min_new_items ?? 20} nuovi · auto-train {training.settings?.auto_train ? 'on' : 'off'}</div>
+              </div>
+            </div>
+
+            {(training.due_reason || training.latest_dataset?.message) && (
+              <div className="text-xs text-zinc-600 space-y-1">
+                {training.due_reason && <div>Stato raccolta: {training.due_reason}</div>}
+                {training.latest_dataset?.message && <div>Ultimo export: {training.latest_dataset.message}</div>}
+                {training.latest_dataset?.dataset_path && <div className="font-mono text-[11px] text-zinc-400 truncate">{training.latest_dataset.dataset_path}</div>}
+              </div>
+            )}
+
+            {training.dependencies_missing?.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                Per addestrare in locale mancano: <span className="font-mono">{training.dependencies_missing.join(', ')}</span>.
+                Installa con <span className="font-mono">pip install -r .\tools\personal_training\requirements-train.txt</span> (o imposta OMNILOCAL_TRAINING_PYTHON). Puoi comunque generare ed esportare il dataset.
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={BTN_SOFT} disabled={!!trainingBusy} onClick={() => void trainingAction('dataset/build', {})}>
+                <Sparkles className="h-3.5 w-3.5" /> {trainingBusy === 'dataset/build' ? 'Genero…' : 'Genera dataset ora'}
+              </button>
+              <button type="button" className={BTN_DARK} disabled={!!trainingBusy || !training.can_train} title={!training.can_train ? 'Installa le dipendenze di training' : ''} onClick={() => void trainingAction('train', {})}>
+                <Brain className="h-3.5 w-3.5" /> {trainingBusy === 'train' ? 'Avvio…' : 'Addestra adapter'}
+              </button>
+              {training.latest_adapter_available && !training.active_adapter && (
+                <button type="button" className={BTN_SOFT} disabled={!!trainingBusy} onClick={() => { if (window.confirm('Attivare l\'ultimo adapter trovato? Verrà caricato al prossimo avvio del modello.')) void trainingAction('activate', { adapter_path: training.latest_adapter_available, scale: 1 }); }}>
+                  Attiva ultimo adapter
+                </button>
+              )}
+              {training.active_adapter && (
+                <button type="button" className={`${BTN_SOFT} text-red-600`} disabled={!!trainingBusy} onClick={() => void trainingAction('deactivate')}>
+                  Disattiva adapter
+                </button>
+              )}
+              <button type="button" className={BTN_SOFT} onClick={() => { void loadTraining(); }} title="Aggiorna stato"><RefreshCw className="h-3.5 w-3.5" /></button>
+            </div>
+            {trainingMsg && <div className="text-xs rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] px-3 py-2 text-zinc-700 break-words">{trainingMsg}</div>}
+            {training.active_adapter && (
+              <div className="text-[11px] text-zinc-500 truncate">Adapter attivo: <span className="font-mono">{training.active_adapter}</span> — ricarica il modello per applicarlo.</div>
+            )}
+            {Array.isArray(training.runs) && training.runs.length > 0 && (
+              <div>
+                <div className="text-xs font-medium text-zinc-700 mb-1">Ultime attività</div>
+                <div className="divide-y divide-[#ECE9E2]">
+                  {training.runs.slice(0, 4).map((r: any) => (
+                    <div key={r.id} className="py-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-medium text-zinc-800">{r.kind === 'dataset' ? 'Dataset' : 'Training'}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] ${r.status === 'ok' ? 'bg-emerald-50 text-emerald-700' : r.status === 'empty' ? 'bg-zinc-100 text-zinc-600' : r.status === 'running' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>{r.status}</span>
+                      <span className="text-zinc-500">{r.examples_count ?? 0} esempi{r.message ? ` · ${r.message}` : ''}</span>
+                      <span className="ml-auto text-zinc-400">{(r.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className={`${CARD} p-4`}>
+          <h3 className="font-semibold text-zinc-900 mb-3">Esecuzioni recenti</h3>
+          {runs.length === 0 ? (
+            <div className="text-sm text-zinc-500">Nessuna esecuzione registrata.</div>
+          ) : (
+            <div className="divide-y divide-[#ECE9E2]">
+              {runs.map((r: any) => (
+                <div key={r.id} className="py-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-medium text-zinc-800">{r.program_name || r.program_id}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] ${r.status === 'ok' ? 'bg-emerald-50 text-emerald-700' : r.status === 'denied' ? 'bg-zinc-100 text-zinc-600' : 'bg-red-50 text-red-700'}`}>{r.status}</span>
+                  <span className="text-zinc-500">{r.duration_ms ?? 0} ms</span>
+                  <span className="ml-auto text-zinc-400">{(r.started_at || '').slice(0, 16).replace('T', ' ')}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {webApp && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]">
+          <div className="flex items-center gap-3 border-b border-[#E7E3DA] bg-white px-4 py-2.5">
+            <AppWindow className="h-4 w-4 text-emerald-600" />
+            <span className="font-semibold text-zinc-900 text-sm">{webApp.name}</span>
+            <span className="text-[11px] text-zinc-500">Programma interno · dati sincronizzati con OmniLocal</span>
+            <a
+              href={webApp.target_url}
+              target="_blank"
+              rel="noreferrer"
+              className={`${BTN_SOFT} ml-auto`}
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Nuova scheda
+            </a>
+            <button type="button" className={BTN_DARK} onClick={() => setWebApp(null)}>
+              <XCircle className="h-3.5 w-3.5" /> Chiudi
+            </button>
+          </div>
+          <iframe
+            title={webApp.name}
+            src={webApp.target_url}
+            className="flex-1 w-full border-0 bg-white"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

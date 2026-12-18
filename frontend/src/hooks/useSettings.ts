@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   web_search: 'off',
   agent_mode: 'on',
   agent_access_level: 'full',
+  pc_control: 'off',
   memory_enabled: 'on',
   tts_voice: 'edge:it-IT-IsabellaNeural',
   voice_language: 'it',
@@ -30,6 +31,9 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   default_image_model: 'FLUX.2-klein-9B',
   default_device_target: 'server',
   loop_supervisor_mode: 'openrouter',
+  computer_advisor_enabled: 'on',
+  computer_advisor_provider: 'api',
+  computer_agent_provider: 'auto',
   loop_worker_provider: 'auto',
   loop_max_corrections: 2,
   smart_router: 'off',
@@ -78,6 +82,7 @@ export function useSettings() {
           web_search: data.web_search || 'off',
           agent_mode: data.agent_mode || 'on',
           agent_access_level: data.agent_access_level === 'standard' ? 'standard' : 'full',
+          pc_control: data.pc_control === 'on' ? 'on' : 'off',
           memory_enabled: data.memory_enabled === 'off' ? 'off' : 'on',
           tts_voice: data.tts_voice || 'edge:it-IT-IsabellaNeural',
           voice_language: data.voice_language || 'it',
@@ -100,6 +105,9 @@ export function useSettings() {
           default_image_model: data.default_image_model || 'FLUX.2-klein-9B',
           default_device_target: (data.default_device_target as any) || 'server',
           loop_supervisor_mode: data.loop_supervisor_mode === 'inbox' ? 'inbox' : 'openrouter',
+          computer_advisor_enabled: data.computer_advisor_enabled === 'off' ? 'off' : 'on',
+          computer_advisor_provider: (data.computer_advisor_provider === 'strata' || data.computer_advisor_provider === 'local') ? data.computer_advisor_provider : 'api',
+          computer_agent_provider: (['local', 'strata', 'api'].includes(data.computer_agent_provider) ? data.computer_agent_provider : 'auto') as any,
           loop_worker_provider: (data.loop_worker_provider as any) || 'auto',
           loop_max_corrections: parseInt(data.loop_max_corrections) || 2,
           smart_router: data.smart_router === 'on' ? 'on' : 'off',
@@ -195,7 +203,7 @@ export function useSettings() {
     const updated: GlobalSettings = { ...settings, ...patch };
     setSettings(updated);
     try {
-      await fetch(getApi('/api/settings'), {
+      const res = await fetch(getApi('/api/settings'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -205,6 +213,16 @@ export function useSettings() {
           default_device_target: updated.default_device_target || ctx.deviceTarget,
         }),
       });
+      const data = await res.json().catch(() => null);
+      const saved = data?.settings;
+      if (saved) {
+        setSettings(prev => ({
+          ...prev,
+          has_api_key: saved.has_api_key ?? prev.has_api_key,
+          api_key_masked: saved.api_key_masked ?? prev.api_key_masked,
+          api_key: saved.has_api_key === 'true' ? '__KEEP__' : prev.api_key,
+        }));
+      }
     } catch {
       // ignore quick save error
     }

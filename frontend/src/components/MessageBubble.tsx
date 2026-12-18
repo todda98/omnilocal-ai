@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Lock, Pencil, RefreshCw, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2, Image as ImageIcon, Lock, Pencil, RefreshCw, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { highlightCode } from '../lib/highlight';
 import remarkGfm from 'remark-gfm';
@@ -10,6 +10,7 @@ import { withApiToken } from '../lib/server';
 import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from './GeminiSparkle';
 import { ToolTraceList } from './ToolTraceList';
+import { TaskPlanCard } from './TaskPlanCard';
 
 const WORKSPACE_FILE_RE =
   /^(?:file:\/\/\/|[a-zA-Z]:[/\\]|scratch\/|backend\/|frontend\/|agent-loop\/|chrome-extension\/)?[^\s"'<>]+?\.(html?|png|jpe?g|webp|gif|svg|py|tsx?|jsx?|css|json|md|txt|csv|sql|yaml|yml|sh|ps1)$/i;
@@ -47,7 +48,23 @@ interface MessageBubbleProps {
   onDelete?: () => void;
 }
 
-export function MessageBubble({
+function areBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): boolean {
+  // I callback (onCopy, onEdit, onDelete, ...) sono considerati stabili per semantica:
+  // rigenerano la stessa azione legata allo stesso messaggio. Il confronto è su msg e sugli
+  // stati che ne cambiano il rendering, così i messaggi vecchi non si ri-renderizzano a ogni token.
+  return (
+    prev.msg === next.msg &&
+    prev.settings === next.settings &&
+    prev.showThinking === next.showThinking &&
+    prev.expandedTools === next.expandedTools &&
+    prev.copiedId === next.copiedId &&
+    prev.speakingMsgId === next.speakingMsgId &&
+    prev.getApi === next.getApi &&
+    prev.canRegenerate === next.canRegenerate
+  );
+}
+
+export const MessageBubble = React.memo(function MessageBubble({
   msg,
   settings,
   showThinking,
@@ -70,6 +87,9 @@ export function MessageBubble({
     const url = getApi(p);
     return p.startsWith('/api/media/') ? withApiToken(url) : url;
   };
+  // Se il messaggio viene da un agente (persona diversa dalla default), il riquadro prende il suo colore.
+  const agentMeta = msg.role === 'assistant' && msg.agent_meta && msg.agent_meta.persona_id !== 'default' ? msg.agent_meta : null;
+  const agentTheme = agentMeta ? getPersonaColorTheme(agentMeta.color) : null;
   return (
     <div className={`max-w-3xl mx-auto w-full flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
       {msg.role === 'user' ? (
@@ -86,6 +106,8 @@ export function MessageBubble({
                     <img
                       src={url}
                       alt={alt || 'Immagine allegata'}
+                      loading="lazy"
+                      decoding="async"
                       onClick={() => onPreviewPath && src && onPreviewPath(String(src).replace(/^\/api\/workspace\/raw\//, ''))}
                       className="max-h-56 rounded-xl border border-white/15 cursor-pointer"
                     />
@@ -125,10 +147,18 @@ export function MessageBubble({
         </div>
       ) : (
         <div className="w-full flex items-start gap-3 sm:gap-4 text-[15px] text-zinc-900">
-          <div className="pt-1 hidden sm:block shrink-0">
-            <GeminiSparkle size="md" />
+          <div className={`pt-1 hidden sm:flex shrink-0 items-center justify-center ${agentTheme ? `h-8 w-8 rounded-full overflow-hidden ${agentTheme.avatar}` : ''}`}>
+            {agentMeta ? (
+              agentMeta.avatar_url ? (
+                <img src={resolveUrl(agentMeta.avatar_url)} alt={agentMeta.label} className="h-full w-full object-cover" />
+              ) : (
+                <Bot className="h-4 w-4" />
+              )
+            ) : (
+              <GeminiSparkle size="md" />
+            )}
           </div>
-          <div className="flex-1 min-w-0">
+          <div className={`flex-1 min-w-0 ${agentTheme ? `${agentTheme.bubble} shadow-2xs` : ''}`}>
             {msg.agent_meta && msg.agent_meta.persona_id !== 'default' && (() => {
               const theme = getPersonaColorTheme(msg.agent_meta.color);
               return (
@@ -150,6 +180,9 @@ export function MessageBubble({
                 </div>
               );
             })()}
+            {msg.plan_steps && msg.plan_steps.length > 0 && (
+              <TaskPlanCard steps={msg.plan_steps} durationS={msg.telemetry?.duration_s ?? null} />
+            )}
             <ToolTraceList
               events={msg.tool_events}
               prefix={msg.id}
@@ -172,7 +205,7 @@ export function MessageBubble({
                   {showThinking ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 </button>
                 {showThinking && (
-                  <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#ECE9E2] whitespace-pre-wrap font-mono">
+                  <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#ECE9E2] whitespace-pre-wrap font-mono max-h-64 overflow-y-auto overscroll-contain">
                     {msg.reasoning_content}
                   </div>
                 )}
@@ -244,6 +277,8 @@ export function MessageBubble({
                       <img
                         src={url}
                         alt={alt || 'Immagine'}
+                        loading="lazy"
+                        decoding="async"
                         onClick={() => onPreviewPath && rel && onPreviewPath(rel)}
                         className="my-2 max-h-80 rounded-2xl border border-[#ECE9E2] shadow-xs cursor-pointer bg-white"
                       />
@@ -377,4 +412,4 @@ export function MessageBubble({
       )}
     </div>
   );
-}
+}, areBubblePropsEqual);

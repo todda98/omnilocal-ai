@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, Menu, Moon, Settings, Sun } from 'lucide-react';
+import { Bot, ChevronDown, Menu, Moon, Settings, Sun } from 'lucide-react';
 import type { AppTab, GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getTheme, toggleTheme } from '../lib/theme';
@@ -31,6 +31,8 @@ interface HeaderBarProps {
   onActivateProvider: (prov: 'local' | 'strata' | 'api', opts?: { model_id?: string; unload_gpu?: boolean }) => Promise<void>;
   onLoadModelToGpu: (modelId: string, modelPath?: string) => Promise<void>;
   onUnloadGpuAll: () => Promise<void>;
+  getApi: (path: string) => string;
+  onOpenConversation?: (id: string) => void | Promise<void>;
 }
 
 export function HeaderBar({
@@ -58,10 +60,37 @@ export function HeaderBar({
   onActivateProvider,
   onLoadModelToGpu,
   onUnloadGpuAll,
+  getApi,
+  onOpenConversation,
 }: HeaderBarProps) {
   const { t } = useI18n();
   const [dark, setDark] = useState(() => getTheme() === 'dark');
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
+  const [widgetState, setWidgetState] = useState<'idle' | 'busy' | 'ok' | 'chat' | 'err'>('idle');
+
+  const handleLaunchWidget = async () => {
+    if (widgetState === 'busy') return;
+    setWidgetState('busy');
+    try {
+      const res = await fetch(getApi('/api/agent/widget/launch'), { method: 'POST' });
+      if (!res.ok) {
+        setWidgetState('err');
+      } else {
+        const data = await res.json();
+        if (data?.visible === false && data?.conv_id && onOpenConversation) {
+          // Il widget desktop non e' visibile in questa sessione: apro la chat
+          // dedicata all'Agente PC, cosi' cliccare il pulsante fa sempre qualcosa.
+          await onOpenConversation(String(data.conv_id));
+          setWidgetState('chat');
+        } else {
+          setWidgetState('ok');
+        }
+      }
+    } catch {
+      setWidgetState('err');
+    }
+    window.setTimeout(() => setWidgetState('idle'), 3500);
+  };
 
   // Etichetta compatta del pill modello mobile
   const activeBaseLabel =
@@ -291,6 +320,27 @@ export function HeaderBar({
                 • {(gpuTelemetry.vram_used_mb / 1024).toFixed(1)}G
               </span>
             ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLaunchWidget}
+            disabled={widgetState === 'busy'}
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-[11px] font-medium text-zinc-700 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+            title="Apre il widget desktop dell'Agente PC oppure, se non disponibile, la chat dedicata Agente PC"
+          >
+            <Bot className="h-4 w-4" />
+            <span className="hidden sm:inline">
+              {widgetState === 'busy'
+                ? 'Apro...'
+                : widgetState === 'ok'
+                  ? 'Widget attivo'
+                  : widgetState === 'chat'
+                    ? 'Chat Agente PC'
+                    : widgetState === 'err'
+                      ? 'Errore widget'
+                      : 'Agente PC'}
+            </span>
           </button>
 
           <button

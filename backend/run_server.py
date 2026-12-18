@@ -10,6 +10,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+    _orig_popen_init = subprocess.Popen.__init__
+
+    def _silent_popen_init(self, *args, **kwargs):
+        flags = kwargs.get("creationflags", 0)
+        if not (flags & getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)):
+            kwargs["creationflags"] = flags | subprocess.CREATE_NO_WINDOW
+        return _orig_popen_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _silent_popen_init
+
 from projects_manager import _find_tailscale_exe, detect_tailscale_dns, get_https_cert_paths
 
 
@@ -53,7 +64,23 @@ def _has_api_token() -> bool:
         return False
 
 
+def _configure_memory_logging() -> None:
+    """Porta il logger della memoria a INFO su stderr (server.err), così lo
+    shadow v2 (memory_v2_live / rerank_shadow) viene davvero registrato."""
+    import logging
+
+    mem_logger = logging.getLogger("omnilocal.memory")
+    if not any(getattr(h, "_omnilocal_memory", False) for h in mem_logger.handlers):
+        handler = logging.StreamHandler()
+        handler._omnilocal_memory = True
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        mem_logger.addHandler(handler)
+    mem_logger.setLevel(logging.INFO)
+    mem_logger.propagate = False  # evita righe duplicate dai logger root/uvicorn
+
+
 def main() -> None:
+    _configure_memory_logging()
     parser = argparse.ArgumentParser(description="OmniLocal AI Launcher")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))

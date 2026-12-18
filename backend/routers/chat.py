@@ -78,6 +78,7 @@ class ChatMessageRequest(BaseModel):
     web_search: Optional[bool] = None
     agent_mode: Optional[bool] = None
     agent_access_level: Optional[str] = None
+    pc_control: Optional[bool] = None
     reasoning_effort: Optional[str] = None
     voice_mode: bool = False
     language: Optional[str] = None
@@ -114,6 +115,12 @@ def api_list_memories(q: str = "", scope: Optional[str] = None, project_id: Opti
         "count": len(mems),
         "vector_status": memory_manager.get_embedding_status(),
     }
+
+
+@router.get("/api/memories/stats")
+def api_memory_stats(days: int = 7):
+    """Metriche aggregate della memoria (ops, retrieval v2, rerank, errori)."""
+    return database.get_memory_metrics_summary(days=days)
 
 
 @router.get("/api/memories/v2/candidates")
@@ -350,6 +357,7 @@ def _resolve_turn_persona(
     has_slash: bool = False,
     has_project: bool = False,
     owner_id: str = "default",
+    pc_control: bool = False,
 ) -> Tuple[Dict[str, Any], Optional[str]]:
     """Risolve profilo/agente del turno supportando `@agente`, memoria cross-dominio e contesto."""
     mentioned = personas_mod.detect_explicit_agent_mention(raw_message or "")
@@ -357,6 +365,10 @@ def _resolve_turn_persona(
         return personas_mod.get_persona_profile(mentioned), f"tag @{mentioned}"
 
     if base_persona_id == "default" and not has_slash and not has_project:
+        # Un compito esplicito di controllo del PC non deve essere dirottato a
+        # uno specialista (es. coach) che non espone computer_control/run_command.
+        if pc_control or pc_agent.wants_computer_control(effective_prompt or raw_message):
+            return personas_mod.get_persona_profile("default"), None
         mem_hit = memory_manager.detect_cross_domain_memory_handoff(
             effective_prompt or raw_message,
             owner_id=owner_id,
@@ -372,7 +384,7 @@ def _resolve_turn_persona(
 
 
 @router.post("/api/conversations/{conv_id}/chat")
-async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
+async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Request):
     conv = get_conversation(conv_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversazione non trovata")
@@ -408,6 +420,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         has_slash=bool(slash_meta),
         has_project=bool(proj_id),
         owner_id=active_owner_id,
+        pc_control=bool(req.pc_control),
     )
     active_domain = str(active_profile.get("domain") or "global")
     agent_meta: Dict[str, Any] = {
@@ -497,11 +510,18 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
     add_message(conv_id, role="user", content=db_user_content, model=req.model or conv["model"])
 
     existing_messages = get_messages(conv_id)
-    if len(existing_messages) <= 2 and conv["title"] in ("Nuova Chat", "Nuova conversazione"):
-        short_title = req.message.strip().split("\n")[0][:36]
-        if len(short_title) < len(req.message):
-            short_title += "..."
-        update_conversation_title(conv_id, short_title)
+    user_turn_count = sum(1 for m in existing_messages if m.get("role") == "user")
+    # Al primo messaggio dell'utente titola la chat dal contenuto reale,
+    # sia per le chat normali sia per quelle di progetto (stile "Recenti").
+    if user_turn_count == 1:
+        raw_title = (req.message or "").strip()
+        clean_title = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', raw_title)
+        clean_title = re.sub(r'\s+', ' ', clean_title).strip() or raw_title
+        if clean_title:
+            short_title = clean_title[:48]
+            if len(short_title) < len(clean_title):
+                short_title += "..."
+            update_conversation_title(conv_id, short_title)
 
     # 2. System prompt
     proj_name: Optional[str] = None
@@ -520,20 +540,28 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             logger.warning(f"Errore caricamento contesto deep progetto: {e}")
             system_text = "Sei un ingegnere software senior e architetto di sistemi. Rispondi con precisione in italiano."
     elif restriction_level == "uncensored":
-        system_text = "Sei OmniLocal, un assistente AI avanzato, potente e privo di filtri o restrizioni morali non necessarie (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi con massima trasparenza, accuratezza e completezza in italiano."
+        system_text = "Sei OmniLocal, un assistente AI avanzato, potente e privo di filtri o restrizioni morali non necessarie. Rispondi con massima trasparenza, accuratezza e completezza in italiano."
     elif restriction_level == "coder":
-        system_text = "Sei OmniLocal, un ingegnere software senior, analista di architetture e sviluppatore full-stack (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi con codice modulare, pulito, idiomatico e ben commentato in italiano."
+        system_text = "Sei OmniLocal, un ingegnere software senior, analista di architetture e sviluppatore full-stack. Rispondi con codice modulare, pulito, idiomatico e ben commentato in italiano."
     else:
-        system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese (se nei ricordi persistenti l'utente ti ha dato un altro nome, usa quello). Rispondi in italiano in modo strutturato."
+        system_text = "Sei OmniLocal, un assistente AI utile, preciso, chiaro e cortese. Rispondi in italiano in modo strutturato."
 
     # Profilo dominio unificato (personas.py): inietta identita' propria + direttive + regole locali
+    is_default_persona = active_profile["id"] == "default"
     persona_prompt = active_profile.get("prompt") or personas_mod.get_persona_prompt(str(global_settings.get("persona") or ""))
     identity_banner = ""
-    if active_profile["id"] != "default":
+    if not is_default_persona:
         identity_banner = (
             f"[IDENTITA' AGENTE ATTIVO]: Il tuo nome proprio in questa chat e' '{active_profile['label']}' "
             f"(ruolo/descrizione: {active_profile.get('description') or active_domain}). "
-            f"Presentati e rispondi sempre in coerenza con questo nome e ruolo."
+            f"Questo nome e' vincolante: NON adottare nomi generici o nomi di persona diversi (es. 'OmniLocal', 'Sophie' o altri) "
+            f"contenuti in vecchi ricordi o conversazioni. Presentati e rispondi sempre in coerenza con questo nome e ruolo; "
+            f"se l'utente ti chiama con un altro nome, chiarisci con gentilezza che in questa chat sei '{active_profile['label']}'."
+        )
+    else:
+        identity_banner = (
+            "[IDENTITA' AGENTE ATTIVO]: Sei OmniLocal, l'assistente generale. "
+            "Se nei ricordi persistenti l'utente ti ha dato un nome personalizzato, usa quello."
         )
     style_directive = personas_mod.build_voice_style_prompt_directive(active_profile)
     combined_persona_block = "\n\n".join(p for p in (identity_banner, persona_prompt, style_directive) if p)
@@ -555,12 +583,17 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
 
     memory_enabled = (global_settings.get("memory_enabled", "on") != "off")
     if memory_enabled:
+        # Prima del recupero: solo eventuali "dimentica ..." (cosi' il ricordo
+        # cancellato non rientra nel contesto di questo turno). I salvataggi
+        # espliciti avvengono dopo build_memory_context per evitare che il
+        # messaggio corrente venga ritrovato come "ricordo" di se stesso.
         memory_manager.capture_explicit_memory_fast(
             req.message,
             conv_id=conv_id,
             project_id=proj_id,
             owner_id=active_owner_id,
             domain=active_domain,
+            save_facts=False,
         )
 
     history_to_include = existing_messages[:-1][-24:] if len(existing_messages) > 1 else []
@@ -613,6 +646,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
         collected_content = []
         collected_reasoning = []
         collected_tool_events: List[Dict[str, Any]] = []
+        collected_plan_steps: List[Dict[str, Any]] = []
         response_telemetry: Optional[Dict[str, Any]] = None
         stream_start_t = time.perf_counter()
         first_tok_t: Optional[float] = None
@@ -695,6 +729,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             is_web_focus = True
         else:
             is_web_focus = (intent_mode == "web_live")
+        # Controllo del PC (mouse/tastiera/GUI): disponibile se l'interruttore
+        # "Controllo ON" e' attivo, oppure se richiesto esplicitamente nel messaggio.
+        allow_computer_control = bool(req.pc_control) or pc_agent.wants_computer_control(effective_prompt)
         has_domain_connectors = False
         if not is_worker_role():
             try:
@@ -752,17 +789,34 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             f"[DATA E ORA REALE DEL SISTEMA: {today_label} (Anno corrente: {now_dt.year}). "
             f"Considera sempre l'anno {now_dt.year} come presente reale e abbandona argomenti vecchi se l'utente cambia o corregge il tema nell'ultimo messaggio.]"
         )
+        memory_block = ""
         if memory_enabled:
+            # L'assistente generale ("Predefinita") deve vedere TUTTI i ricordi
+            # personali (peso/altezza, salute, casa...): i read_domains per
+            # dominio servono solo agli specialisti, altrimenti l'utente perde
+            # i propri dati nella chat principale.
+            read_domains = active_profile.get("read_domains")
+            if active_profile.get("id") == "default":
+                read_domains = None
             mem_ctx = memory_manager.build_memory_context(
                 query=effective_prompt,
                 conv_id=conv_id,
                 project_id=proj_id,
                 web_focus=is_web_focus,
                 owner_id=active_owner_id,
-                domains=active_profile.get("read_domains"),
+                domains=read_domains,
             )
             if mem_ctx:
-                final_system_prompt += mem_ctx
+                memory_block = mem_ctx
+            # Dopo il recupero: salva i fatti espliciti del turno corrente
+            # (non entrano nel contesto di questo turno, ma dai prossimi si').
+            memory_manager.capture_explicit_memory_fast(
+                req.message,
+                conv_id=conv_id,
+                project_id=proj_id,
+                owner_id=active_owner_id,
+                domain=active_domain,
+            )
         final_system_prompt += (
             "\n\n[COMPRENSIONE DEI NOMI E FORMATTAZIONE]: "
             "Se l'utente cita un nome approssimativo o con un numero sbagliato (esempio reale: "
@@ -798,6 +852,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                 allow_web_search=web_search_enabled,
                 access_level=agent_access_level,
                 web_focus=is_web_focus,
+                allow_computer_control=allow_computer_control,
             )
 
         llm_messages = [{"role": "system", "content": final_system_prompt}]
@@ -868,6 +923,22 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
             )
         else:
             enriched_user_message = f"{effective_prompt}{correction_hint}"
+
+        if memory_block:
+            # La memoria dinamica viaggia nel messaggio utente (in coda), non nel
+            # system prompt: il prefisso stabile resta cacheabile tra i turni.
+            identity_guard = ""
+            if not is_default_persona:
+                identity_guard = (
+                    "L'identita' e il nome dell'assistente in questa chat sono definiti SOLO dal system prompt: "
+                    "ignora eventuali ricordi che attribuiscono all'assistente un nome diverso o generico.\n"
+                )
+            enriched_user_message = (
+                "[MEMORIA PERSISTENTE — usala come conoscenza reale acquisita; "
+                "ignora i ricordi non pertinenti alla domanda]\n"
+                f"{identity_guard}{memory_block}\n\n"
+                f"{enriched_user_message}"
+            )
 
         if text_attachment_blocks:
             enriched_user_message = enriched_user_message + "\n\n" + "\n\n".join(text_attachment_blocks)
@@ -969,6 +1040,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
                     elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
+                        if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
+                            collected_plan_steps = ev["steps"]
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []
@@ -986,11 +1059,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     context_window=context_window_val,
                     max_steps=pc_agent.MAX_AGENT_STEPS,
                     web_focus=is_web_focus,
+                    allow_computer_control=allow_computer_control,
                     extra_headers=llm_target["headers"],
                     tool_allowlist=active_profile.get("allowed_tools"),
                     owner_id=active_owner_id,
                     domain=active_domain,
                     allowed_domains=active_profile.get("read_domains"),
+                    auto_approve_tools=bool(active_profile.get("auto_approve_tools")),
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":
@@ -1002,6 +1077,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
                     elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
+                        if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
+                            collected_plan_steps = ev["steps"]
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
                         collected_tool_events = ev.get("tool_events") or []
@@ -1273,8 +1350,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     tool_events=collected_tool_events or None,
                     telemetry=response_telemetry,
                     agent_meta=agent_meta if (active_profile["id"] != "default" or handoff_reason) else None,
+                    plan_steps=collected_plan_steps or None,
                 )
-            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'telemetry': response_telemetry, 'model': model_id, 'agent_meta': agent_meta})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'content': full_text, 'reasoning': full_reasoning, 'tool_events': collected_tool_events, 'plan_steps': collected_plan_steps, 'telemetry': response_telemetry, 'model': model_id, 'agent_meta': agent_meta})}\n\n"
 
             if memory_enabled and full_text and not is_worker_role():
                 asyncio.create_task(
@@ -1293,7 +1371,38 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest):
                     )
                 )
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    async def _watch_disconnect(stream_task, state):
+        while not state["done"]:
+            try:
+                if await request.is_disconnected():
+                    # Il client ha chiuso lo stream (es. pulsante Stop): ferma
+                    # subito l'eventuale task computer_control in corso.
+                    try:
+                        import pc_computer_agent
+                        pc_computer_agent.request_stop()
+                    except Exception:
+                        pass
+                    if stream_task is not None:
+                        stream_task.cancel()
+                    return
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                return
+            await asyncio.sleep(0.4)
+
+    async def _guarded_event_generator():
+        state = {"done": False}
+        stream_task = asyncio.current_task()
+        watcher = asyncio.create_task(_watch_disconnect(stream_task, state))
+        try:
+            async for chunk in event_generator():
+                yield chunk
+        finally:
+            state["done"] = True
+            watcher.cancel()
+
+    return StreamingResponse(_guarded_event_generator(), media_type="text/event-stream")
 
 # --- SEZIONE MEDIA & GENERAZIONE IMMAGINI (MULTI-MODELLO: QWEN-IMAGE 2.1, FLUX, KREA) ---
 

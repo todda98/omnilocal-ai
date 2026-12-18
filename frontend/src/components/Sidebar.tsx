@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AppWindow,
   Bot,
   Boxes,
   ChevronDown,
@@ -9,8 +10,13 @@ import {
   Edit2,
   FolderGit2,
   Image as ImageIcon,
+  Home,
+  LayoutDashboard,
+  Lightbulb,
+  Bell,
   MessageSquare,
   MoreHorizontal,
+  Package,
   QrCode,
   Search,
   Server,
@@ -22,6 +28,11 @@ import type { AppTab, Conversation, GlobalSettings, ModelItem, ServerStatus } fr
 import type { ClientHardwareInfo } from '../lib/webllm';
 import { useI18n } from '../lib/i18n';
 import { GeminiSparkle } from './GeminiSparkle';
+
+type HouseProgram = { id: string; name: string; kind?: string; target_tab?: string; target_url?: string };
+const DEFAULT_HOUSE_PROGRAMS: HouseProgram[] = [
+  { id: 'builtin-pantry', name: 'Dispensa', kind: 'internal', target_tab: 'pantry' },
+];
 
 interface SidebarProps {
   sidebarOpen: boolean;
@@ -41,6 +52,7 @@ interface SidebarProps {
   phoneRam: { modelName: string; modelGb: string; totalUsedGb: string; totalRamGb: number; pct: number };
   serverGpuName: string;
   serverGpuVram: string;
+  getApi: (path: string) => string;
   conversations: Conversation[];
   activeConvId: string | null;
   editingTitleId: string | null;
@@ -65,15 +77,9 @@ export function Sidebar({
   settings,
   serverOnline,
   deviceTarget,
-  setDeviceTarget,
-  deviceModels,
-  models,
-  setSelectedModel,
-  pickBestServerModelId,
   clientDevice,
-  phoneRam,
   serverGpuName,
-  serverGpuVram,
+  getApi,
   conversations,
   activeConvId,
   editingTitleId,
@@ -92,6 +98,36 @@ export function Sidebar({
   // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
   const [agentsMenuOpen, setAgentsMenuOpen] = React.useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
+  const [homeMenuOpen, setHomeMenuOpen] = React.useState(false);
+  const [housePrograms, setHousePrograms] = React.useState<HouseProgram[]>(DEFAULT_HOUSE_PROGRAMS);
+
+  React.useEffect(() => {
+    if (!homeMenuOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(getApi('/api/programs/overview'));
+        if (!res.ok) throw new Error('programs');
+        const json = await res.json();
+        const list: HouseProgram[] = (json.programs || []).filter(
+          (p: any) =>
+            p.enabled !== false &&
+            p.target_tab !== 'expense-tracker' &&
+            p.id !== 'builtin-expense-tracker',
+        );
+        if (!cancelled && list.length > 0) setHousePrograms(list);
+      } catch {
+        /* resta la lista di default */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [homeMenuOpen, getApi]);
+
+  const openHouseProgram = (p: HouseProgram) => {
+    if (p.kind === 'internal' && p.target_tab) setActiveTab(p.target_tab as AppTab);
+    else setActiveTab('programs');
+    setSidebarOpen(false);
+  };
   const goToSettingsSection = (sectionId: string) => {
     setActiveTab('settings');
     setSidebarOpen(false);
@@ -120,12 +156,12 @@ export function Sidebar({
 
       {/* SIDEBAR (ALABASTER CERAMIC SURFACE) */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-[#ECE9E2] bg-white transition-transform duration-300 ease-in-out md:translate-x-0 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 flex w-[86vw] max-w-[22rem] md:w-80 lg:w-96 md:max-w-none flex-col border-r border-[#ECE9E2] bg-white transition-transform duration-300 ease-in-out md:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* BRAND / GPU STATUS */}
-        <div className="safe-top-padding p-4 border-b border-[#ECE9E2]">
+        <div className="safe-top-padding px-4 py-3 border-b border-[#ECE9E2]">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F3F1EA] border border-[#ECE9E2]">
@@ -156,98 +192,21 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* TELEMETRIA HARDWARE COMPATTA */}
-          <div className="mt-3 rounded-2xl bg-[#FBFAF7] p-2.5 border border-[#ECE9E2] text-xs space-y-2">
-            <div className="flex items-center justify-between pb-1 border-b border-[#ECE9E2]">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeviceTarget('device');
-                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
-                  }}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
-                    deviceTarget === 'device'
-                      ? 'bg-zinc-900 text-white'
-                      : 'text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  📱 {clientDevice.short}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeviceTarget('server');
-                    const best = pickBestServerModelId(models);
-                    if (best) setSelectedModel(best);
-                  }}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
-                    deviceTarget === 'server'
-                      ? 'bg-zinc-900 text-white'
-                      : 'text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  🖥️ {serverGpuName}
-                </button>
-              </div>
-              <span className="text-[10px] text-zinc-500 font-mono">
-                {deviceTarget === 'device' ? clientDevice.tag : (status?.gpu?.temp_c ? `${status.gpu.temp_c}°C` : '40°C')}
-              </span>
-            </div>
-
-            {deviceTarget === 'device' ? (
-              <div>
-                <div className="flex items-center justify-between text-zinc-800 font-medium mb-1">
-                  <span className="flex items-center gap-1.5 text-[11px] text-emerald-700 truncate max-w-[140px]">
-                    <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse" />
-                    {clientDevice.npu}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-mono">~{phoneRam.modelGb} GB Modello</span>
-                </div>
-                <div className="w-full bg-[#ECE9E2] h-1.5 rounded-full overflow-hidden my-1">
-                  <div
-                    className="bg-zinc-900 h-full rounded-full transition-all duration-500"
-                    style={{ width: `${phoneRam.pct}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[10px] text-zinc-500 font-mono">
-                  <span>RAM: {phoneRam.totalUsedGb} / {phoneRam.totalRamGb} GB</span>
-                  <span className="text-emerald-700 font-semibold">100% Locale</span>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <div className="flex items-center justify-between text-zinc-800 font-medium mb-1">
-                  <span className="flex items-center gap-1.5 text-[11px] truncate max-w-[150px]">
-                    <span className="h-2 w-2 rounded-full bg-zinc-900 animate-pulse" />
-                    {serverGpuName} ({serverGpuVram})
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-mono">
-                    {status?.gpu?.memory_used_mb ? `${(status.gpu.memory_used_mb / 1024).toFixed(1)} GB` : '0 GB'}
-                  </span>
-                </div>
-                <div className="w-full bg-[#ECE9E2] h-1.5 rounded-full overflow-hidden my-1">
-                  <div
-                    className="bg-zinc-900 h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${status && status.gpu.memory_total_mb > 0 ? Math.round((status.gpu.memory_used_mb / status.gpu.memory_total_mb) * 100) : 50}%`,
-                    }}
-                  />
-                </div>
-                <div className="flex justify-between text-[10px] text-zinc-500">
-                  <span>VRAM: {status ? Math.round(status.gpu.memory_used_mb / 1024) : 0} / {status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32} GB</span>
-                  <span className={serverOnline ? 'text-emerald-700 font-semibold' : 'text-zinc-500'}>{serverOnline ? 'Online' : 'Offline'}</span>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
 
-        {/* NAV PRINCIPALE — stile Unsloth: Nuova chat in testa, voci con sottomenu espandibili */}
+        {/* NAV PRINCIPALE — ordine: Dashboard, Nuova chat, Progetti, poi le altre sezioni */}
         <div className="p-2.5 space-y-0.5">
           <button
             type="button"
-            onClick={() => { onNewChat(); setSidebarOpen(false); }}
+            onClick={() => { setActiveTab('dashboard'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'dashboard')}
+          >
+            <LayoutDashboard className="h-4 w-4 shrink-0" />
+            Dashboard
+          </button>
+          <button
+            type="button"
+            onClick={() => { onNewChat(); setActiveTab('chat'); setSidebarOpen(false); }}
             className={navItemCls(false)}
           >
             <Edit2 className="h-4 w-4 shrink-0" />
@@ -255,11 +214,11 @@ export function Sidebar({
           </button>
           <button
             type="button"
-            onClick={() => { setActiveTab('chat'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'chat')}
+            onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
+            className={navItemCls(activeTab === 'projects')}
           >
-            <MessageSquare className="h-4 w-4 shrink-0" />
-            {t('navChat')}
+            <FolderGit2 className="h-4 w-4 shrink-0" />
+            {t('navProjects')}
           </button>
           <button
             type="button"
@@ -277,14 +236,41 @@ export function Sidebar({
             <ImageIcon className="h-4 w-4 shrink-0" />
             {t('navMedia')}
           </button>
-          <button
-            type="button"
-            onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'projects')}
-          >
-            <FolderGit2 className="h-4 w-4 shrink-0" />
-            {t('navProjects')}
-          </button>
+
+          {/* Casa: sottomenu con i programmi di casa (Dispensa, luci, allarmi, ...) */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setHomeMenuOpen(v => !v)}
+              className={navItemCls(activeTab === 'pantry' || activeTab === 'programs')}
+            >
+              <Home className="h-4 w-4 shrink-0" />
+              <span className="flex-1 text-left">{t('navHome')}</span>
+              <ChevronDown className={`h-4 w-4 text-zinc-400 transition-transform ${homeMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {homeMenuOpen && (
+              <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
+                {housePrograms.map(p => {
+                  const Icon = p.target_tab === 'pantry' ? Package : /luci|light/i.test(p.name) ? Lightbulb : /allarm|alarm/i.test(p.name) ? Bell : AppWindow;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.name}
+                      className={subItemCls}
+                      onClick={() => openHouseProgram(p)}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <span className="truncate">{p.name}</span>
+                    </button>
+                  );
+                })}
+                <button type="button" className={subItemCls} onClick={() => { setActiveTab('programs'); setSidebarOpen(false); }}>
+                  <AppWindow className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Tutti i programmi
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Agenti: voce principale + sottomenu con i profili (@tag) */}
           <div>
@@ -379,11 +365,15 @@ export function Sidebar({
         </div>
 
         {/* CRONOLOGIA CHAT (raggruppata per progetto, stile Strata) */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-1">
+        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-3 space-y-1.5">
           {(() => {
             const groups: { id: string; name: string; convs: Conversation[] }[] = [];
             const plain: Conversation[] = [];
             for (const conv of conversations) {
+              // Nasconde le sessioni progetto vuote (solo messaggio di benvenuto)
+              // e le chat normali completamente vuote.
+              if (conv.project_id && (conv.user_message_count ?? 1) === 0) continue;
+              if (!conv.project_id && (conv.message_count ?? 1) === 0) continue;
               if (conv.project_id) {
                 let g = groups.find(x => x.id === conv.project_id);
                 if (!g) {
@@ -404,7 +394,7 @@ export function Sidebar({
               <div
                 key={conv.id}
                 onClick={() => onLoadConversation(conv.id)}
-                className={`group relative flex items-center justify-between rounded-lg px-2.5 py-2 text-sm cursor-pointer transition-colors ${
+                className={`group relative flex items-center justify-between rounded-xl px-3 py-2.5 text-sm cursor-pointer transition-colors ${
                   activeConvId === conv.id
                     ? 'bg-[#F3F1EA] text-zinc-900 font-semibold'
                     : 'text-zinc-600 hover:bg-[#F3F1EA]/70 hover:text-zinc-900'
@@ -412,8 +402,8 @@ export function Sidebar({
               >
                 <div className="flex items-center gap-2 overflow-hidden pr-6">
                   {conv.project_id
-                    ? <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    : <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-700" />}
+                    ? <FolderGit2 className="h-4 w-4 shrink-0 text-zinc-400" />
+                    : <MessageSquare className="h-4 w-4 shrink-0 text-zinc-400 group-hover:text-zinc-700" />}
                   {editingTitleId === conv.id ? (
                     <input
                       type="text"
@@ -425,9 +415,17 @@ export function Sidebar({
                       className="w-full bg-white px-1 py-0.5 text-xs text-zinc-900 rounded-sm border border-zinc-400 outline-none"
                       onClick={e => e.stopPropagation()}
                     />
-                  ) : (
-                    <span className="truncate text-xs">{conv.title}</span>
-                  )}
+                  ) : (() => {
+                    const displayTitle =
+                      conv.title.startsWith('Progetto: ') && conv.summary
+                        ? conv.summary
+                        : conv.title;
+                    return (
+                      <span className="truncate text-[13px]" title={conv.summary || conv.title}>
+                        {displayTitle}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 <div className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">

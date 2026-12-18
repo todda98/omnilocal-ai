@@ -1,0 +1,12 @@
+# Dipendenze opzionali per il training LoRA personale (Unsloth/QLoRA).
+# Il backend funziona anche senza: installa in un ambiente separato o nel .venv
+# quando vuoi addestrare. Su GPU V100 32GB usa QLoRA 4-bit (default dello script).
+unsloth
+unsloth_zoo
+trl
+peft
+datasets
+transformers
+accelerate
+bitsandbytes
+# xformers non è indispensabile su Windows; Unsloth lo usa se disponibile.

@@ -146,7 +146,7 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "update_steps",
-            "description": "Publish a live progress checklist shown to the user in OmniLocal chat for multi-step tasks (3-8 steps).",
+            "description": "Publish and update a live progress checklist shown to the user in OmniLocal chat. Use it for ANY task requiring 2+ concrete actions: call it before starting, resend the full steps array at each status change, and finish with all steps done or failed before the final answer.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -246,6 +246,36 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                     "question": {"type": "string", "description": "Optional specific visual question about the image."},
                 },
                 "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "computer_control",
+            "description": "Autonomous real computer-use on this Windows PC: captures its OWN live screenshots (never ask the user for screenshots), sees them with the active vision-capable model, and performs real mouse/keyboard actions in a observe-decide-act-verify loop. Use for GUI tasks: open and draw in MS Paint, click/type in apps, browse a visible UI, etc. Supports generic reference material (image, PDF, DOCX/PPTX/XLSX, text/code/CSV/JSON, audio transcription, URL, data URL or inline text) via 'references', so it can draw from a painting photo, follow a document, replicate a UI, etc. Requires explicit user approval at start; the user can stop anytime with Ctrl+Alt+Q or by creating scratch/computer_agent/STOP.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "goal": {
+                        "type": "string",
+                        "description": "Concrete visual goal in natural language, e.g. 'Apri Paint, massimizza e disegna un ritratto astratto stile Picasso con piu colori; salva il risultato'.",
+                    },
+                    "references": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional generic reference material for the task. Each entry can be: a local file path (absolute/relative, or a filename from scratch/_uploads) such as an image, PDF, DOCX/PPTX/XLSX, TXT/MD/CSV/JSON/code, audio (transcribed with Whisper if ready); an http(s) URL; a data URL; or plain inline text. Examples: ['scratch/_uploads/mondrian.jpg'] or ['C:\\\\docs\\\\brief.pdf', 'usa colori caldi']. Max 8 items, max 3 images.",
+                    },
+                    "max_steps": {
+                        "type": "integer",
+                        "description": "Max observe-decide-act steps (default 30, max 80).",
+                    },
+                    "max_seconds": {
+                        "type": "integer",
+                        "description": "Time budget in seconds (default 240, max 600).",
+                    },
+                },
+                "required": ["goal"],
             },
         },
     },
@@ -451,6 +481,216 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                     "account_id": {"type": "string", "description": "Optional specific Google account ID."},
                 },
                 "required": ["summary", "start_iso"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pantry_list",
+            "description": "List pantry/household stock items with quantities, units, thresholds, expiry and status (ok/low/out/expiring/expired). Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Optional text filter on name, category or location."},
+                    "low_only": {"type": "boolean", "description": "If true, only items that are low, out of stock or expired."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pantry_low_stock",
+            "description": "Return pantry alerts: low/out-of-stock items and products expiring within a horizon. Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "Expiry horizon in days (default 5)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pantry_add",
+            "description": "Add stock to a pantry item (merges by name+unit). NEVER modifies quantities without explicit user confirmation: call first without confirmed to get a preview, show it, then call again with confirmed=true only after the user agrees.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Item name, e.g. 'Latte'."},
+                    "quantity": {"type": "number", "description": "Quantity to add (default 1)."},
+                    "unit": {"type": "string", "description": "Unit, e.g. pz, g, ml, confezioni."},
+                    "category": {"type": "string", "description": "Category such as Alimentari, Casa, Igiene, Bevande, Altro."},
+                    "min_threshold": {"type": "number", "description": "Optional minimum stock threshold."},
+                    "expires_on": {"type": "string", "description": "Optional expiry date YYYY-MM-DD."},
+                    "location": {"type": "string", "description": "Optional storage location (dispensa, frigo, freezer)."},
+                    "note": {"type": "string", "description": "Optional note."},
+                    "confirmed": {"type": "boolean", "description": "Set true ONLY after explicit user confirmation."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pantry_consume",
+            "description": "Consume/remove quantity from a pantry item by item_id or name. NEVER changes stock without explicit user confirmation: first call without confirmed to get a preview, show it, then call again with confirmed=true only after the user agrees.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item_id": {"type": "string", "description": "Pantry item id (preferred)."},
+                    "name": {"type": "string", "description": "Item name if item_id is unknown."},
+                    "quantity": {"type": "number", "description": "Quantity consumed."},
+                    "unit": {"type": "string", "description": "Optional unit check/override."},
+                    "note": {"type": "string", "description": "Optional reason/note."},
+                    "confirmed": {"type": "boolean", "description": "Set true ONLY after explicit user confirmation."},
+                },
+                "required": ["quantity"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pantry_update",
+            "description": "Update an item's threshold, expiry, location, category, note or rename it. Requires explicit user confirmation: preview first without confirmed, then call with confirmed=true.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item_id": {"type": "string", "description": "Pantry item id (preferred)."},
+                    "name": {"type": "string", "description": "Item name if item_id is unknown."},
+                    "replacement_name": {"type": "string", "description": "New name if renaming."},
+                    "quantity": {"type": "number", "description": "New quantity (optional)."},
+                    "unit": {"type": "string", "description": "New unit (optional)."},
+                    "category": {"type": "string", "description": "New category (optional)."},
+                    "min_threshold": {"type": "number", "description": "New minimum threshold."},
+                    "expires_on": {"type": "string", "description": "Expiry date YYYY-MM-DD."},
+                    "location": {"type": "string", "description": "Storage location."},
+                    "note": {"type": "string", "description": "Note."},
+                    "confirmed": {"type": "boolean", "description": "Set true ONLY after explicit user confirmation."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "program_factory_create",
+            "description": "App Factory: crea una nuova app web personale sotto programs/<slug>/ con un template statico sincronizzato con OmniLocal e la registra in Programmi. Usalo quando l'utente chiede di creare un'app o un programma fatto dall'AI. Dopo la creazione scrivi il codice con program_factory_write_files. L'app è subito disponibile su /apps/<slug>/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Nome breve dell'app (es. 'Spese casa')."},
+                    "description": {"type": "string", "description": "Descrizione di cosa fa l'app."},
+                    "slug": {"type": "string", "description": "Identificativo opzionale (a-z, 0-9, trattino)."},
+                    "template": {"type": "string", "description": "Template iniziale: 'static' (default)."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "program_factory_write_files",
+            "description": "App Factory: scrive o aggiorna file di testo dentro programs/<slug>/ (es. index.html, styles.css, app.js). Supporta sottocartelle. I file sono serviti subito su /apps/<slug>/; usa window.OmniApp.load()/save() per lo stato persistente condiviso con OmniLocal.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Slug dell'app creata con program_factory_create."},
+                    "files": {
+                        "type": "object",
+                        "description": "Mappa percorso relativo -> contenuto testuale completo. Es. {\"index.html\": \"<!doctype html>...\", \"app.js\": \"...\"}.",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["slug", "files"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "program_factory_read_file",
+            "description": "App Factory: legge un file di testo di un'app in programs/<slug>/ (es. per controllare o correggere il codice). Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Slug dell'app."},
+                    "path": {"type": "string", "description": "Percorso relativo, es. 'app.js'."},
+                    "max_chars": {"type": "integer", "description": "Massimo caratteri restituiti (default 20000)."},
+                },
+                "required": ["slug", "path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "app_state_get",
+            "description": "Legge lo stato salvato di un'app interna (es. 'expense-tracker' o una app creata con App Factory). Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "app_id": {"type": "string", "description": "ID app, es. 'expense-tracker' o lo slug di App Factory."},
+                    "max_chars": {"type": "integer", "description": "Massimo caratteri JSON restituiti (default 12000)."},
+                },
+                "required": ["app_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "expense_tracker_summary",
+            "description": "Riepilogo finanziario personale dai dati dell'app interna Spese — Expense Tracker: entrate/spese del periodo, spese per categoria, budget mensili, saldi conti, andamento ultimi 6 mesi, investimenti e movimenti recenti. Usalo per consigli, report e analisi delle finanze dell'utente. Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "period": {"type": "string", "description": "Periodo: 'current' (mese corrente, default), 'YYYY-MM', 'YYYY', 'last-N' (ultimi N mesi, es. last-3), 'all'."},
+                    "recent_limit": {"type": "integer", "description": "Quanti movimenti recenti includere (default 20, max 50)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "expense_tracker_search_transactions",
+            "description": "Cerca nei movimenti dell'app Spese — Expense Tracker per testo, categoria, conto, date e importo. Utile per verificare spese specifiche, merchant o abbonamenti. Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Testo da cercare nella descrizione o nota (es. 'Netflix')."},
+                    "category": {"type": "string", "description": "Categoria (nome o id, es. 'Alimentari' o 'groceries')."},
+                    "account": {"type": "string", "description": "Nome conto (es. Revolut)."},
+                    "date_from": {"type": "string", "description": "Data inizio YYYY-MM-DD."},
+                    "date_to": {"type": "string", "description": "Data fine YYYY-MM-DD."},
+                    "min_amount": {"type": "number", "description": "Importo assoluto minimo."},
+                    "max_amount": {"type": "number", "description": "Importo assoluto massimo."},
+                    "limit": {"type": "integer", "description": "Numero massimo risultati (default 50, max 200)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "shopping_add",
+            "description": "Add an item to the shared shopping list (does not change pantry stock).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Product to buy."},
+                    "quantity": {"type": "number", "description": "Quantity (default 1)."},
+                    "unit": {"type": "string", "description": "Unit (default pz)."},
+                    "category": {"type": "string", "description": "Category."},
+                    "note": {"type": "string", "description": "Optional note."},
+                },
+                "required": ["name"],
             },
         },
     },

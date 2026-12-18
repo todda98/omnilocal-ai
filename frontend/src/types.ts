@@ -3,7 +3,7 @@
  * Estratti da App.tsx (Fase 1 refactor) — nessuna logica, solo tipi.
  */
 
-export type AppTab = 'chat' | 'hub' | 'media' | 'projects' | 'agents' | 'settings';
+export type AppTab = 'chat' | 'hub' | 'media' | 'projects' | 'agents' | 'pantry' | 'dashboard' | 'programs' | 'settings';
 
 export interface Conversation {
   id: string;
@@ -13,6 +13,9 @@ export interface Conversation {
   updated_at: string;
   project_id?: string | null;
   project_name?: string | null;
+  summary?: string | null;
+  user_message_count?: number;
+  message_count?: number;
 }
 
 export interface ToolEvent {
@@ -110,6 +113,7 @@ export interface Message {
   content: string;
   reasoning_content?: string | null;
   tool_events?: ToolEvent[];
+  plan_steps?: PlanStepItem[];
   telemetry?: MessageTelemetry | null;
   agent_meta?: AgentMeta | null;
   model?: string;
@@ -161,6 +165,7 @@ export interface PersonaSpec {
   read_domains?: string[];
   allowed_tools?: string[] | null;
   local_only: boolean;
+  auto_approve_tools?: boolean;
   tier: 'free' | 'paid' | string;
   color?: string;
   voice?: string;
@@ -236,6 +241,7 @@ export interface GlobalSettings {
   web_search: 'on' | 'off';
   agent_mode: 'on' | 'off';
   agent_access_level: 'sandbox' | 'standard' | 'full';
+  pc_control?: 'on' | 'off';
   memory_enabled?: 'on' | 'off';
   tts_voice?: string;
   voice_language?: string;
@@ -258,7 +264,10 @@ export interface GlobalSettings {
   default_image_model?: string;
   default_device_target?: 'server' | 'device' | 'hybrid';
   loop_supervisor_mode?: 'openrouter' | 'inbox';
-  loop_worker_provider?: 'auto' | 'strata' | 'local';
+  computer_advisor_enabled?: 'on' | 'off';
+  computer_advisor_provider?: 'api' | 'strata' | 'local';
+  computer_agent_provider?: 'auto' | 'local' | 'strata' | 'api';
+  loop_worker_provider?: 'auto' | 'strata' | 'local' | 'api';
   loop_max_corrections?: number;
   smart_router?: 'on' | 'off';
   persona?: string;

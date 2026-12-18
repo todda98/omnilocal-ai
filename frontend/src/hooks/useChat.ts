@@ -17,6 +17,7 @@ import { createConversationApi, openChatStreamApi, apiJson, type ApiUrlResolver 
 import { consumeSseJsonStream, type ChatSseEvent } from '../lib/sse';
 import { notifyCompletion } from '../lib/notifications';
 import type { VoiceLiveTurnResult } from '../hooks/useVoiceLiveSession';
+import { imageFileToResizedDataUrl } from '../lib/imageResize';
 
 export function useChat(deps: {
   getApi: ApiUrlResolver;
@@ -29,6 +30,7 @@ export function useChat(deps: {
   status: ServerStatus | null;
   serverGpuName: string;
   setSidebarOpen: (open: boolean) => void;
+  initialConversationId?: string | null;
   voiceBridgeRef: React.MutableRefObject<{
     autoVoiceReply: boolean;
     chatTtsRef: React.MutableRefObject<StreamingTtsQueue | null>;
@@ -47,6 +49,7 @@ export function useChat(deps: {
     status,
     serverGpuName,
     setSidebarOpen,
+    initialConversationId,
     voiceBridgeRef,
     fetchStatus,
   } = deps;
@@ -68,6 +71,7 @@ export function useChat(deps: {
   const [pendingApprovals, setPendingApprovals] = useState<
     Array<{ call_id: string; tool: string; arguments: Record<string, any> }>
   >([]);
+  const recentResolvedApprovalsRef = useRef<Record<string, number>>({});
   const [showThinking, setShowThinking] = useState(false); // ripiegato di default: niente finestra pensiero invasiva
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
@@ -130,22 +134,21 @@ export function useChat(deps: {
       const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
       if (isImg) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
-          if (!dataUrl) return;
-          setAttachments(prev =>
-            prev.slice(0, 5).concat({
-              id,
-              name: file.name,
-              kind: 'image',
-              mime: file.type || 'image/png',
-              size: file.size,
-              data_url: dataUrl,
-            }),
-          );
-        };
-        reader.readAsDataURL(file);
+        // Ridimensiona lato client: le foto da telefono (4K, ~3-5 MB) diventano ~200-400 KB.
+        void imageFileToResizedDataUrl(file, 1600, 0.85)
+          .then(res => {
+            setAttachments(prev =>
+              prev.slice(0, 5).concat({
+                id,
+                name: file.name,
+                kind: 'image',
+                mime: res.mime,
+                size: res.size,
+                data_url: res.dataUrl,
+              }),
+            );
+          })
+          .catch(() => {});
       } else {
         const reader = new FileReader();
         reader.onload = () => {
@@ -213,13 +216,65 @@ export function useChat(deps: {
         );
         setConversations(visible);
         if (visible.length > 0 && !activeConvId) {
-          loadConversation(visible[0].id);
+          const wanted = initialConversationId && visible.some((c: Conversation) => c.id === initialConversationId)
+            ? initialConversationId
+            : visible[0].id;
+          loadConversation(wanted);
         }
       }
     } catch (e) {
       console.error('Errore fetch conversazioni:', e);
     }
   };
+
+  // Se il token API viene impostato/cambiato dopo l'avvio (Impostazioni o
+  // pairing QR), le richieste del boot possono aver ricevuto 401: rifai
+  // subito il fetch della cronologia cosi' la sidebar non resta vuota.
+  const fetchConversationsRef = useRef(fetchConversations);
+  fetchConversationsRef.current = fetchConversations;
+  useEffect(() => {
+    const onTokenChanged = () => {
+      void fetchConversationsRef.current();
+    };
+    window.addEventListener('omnilocal-api-token-changed', onTokenChanged);
+    return () => window.removeEventListener('omnilocal-api-token-changed', onTokenChanged);
+  }, []);
+
+  // Sincronizza le richieste di autorizzazione tra tutte le finestre (chat
+  // principale e finestra staccata): cosi' l'utente vede subito la richiesta
+  // anche se il turno e' in esecuzione nell'altra finestra.
+  useEffect(() => {
+    let cancelled = false;
+    const pollApprovals = async () => {
+      try {
+        const res = await fetch(getApi('/api/agent/approvals/pending'));
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data?.pending) ? data.pending : [];
+        const now = Date.now();
+        const recent = recentResolvedApprovalsRef.current;
+        for (const cid of Object.keys(recent)) {
+          if (now - recent[cid] > 4000) delete recent[cid];
+        }
+        const mapped = list
+          .filter((p: any) => p && p.call_id && !recent[p.call_id])
+          .map((p: any) => ({
+            call_id: String(p.call_id),
+            tool: String(p.tool || 'tool'),
+            arguments: (p.args && typeof p.args === 'object' ? p.args : {}) as Record<string, any>,
+          }));
+        if (!cancelled) setPendingApprovals(mapped);
+      } catch {
+        // rete transitoria: mantieni lo stato corrente
+      }
+    };
+    void pollApprovals();
+    const timer = window.setInterval(() => void pollApprovals(), 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [getApi]);
 
   const loadConversation = async (id: string) => {
     try {
@@ -542,6 +597,7 @@ export function useChat(deps: {
           web_search: settings.web_search === 'on',
           agent_mode: settings.agent_mode !== 'off',
           agent_access_level: settings.agent_access_level || 'full',
+          pc_control: settings.pc_control === 'on',
           reasoning_effort: settings.reasoning_effort,
           voice_mode: liveAutoVoice,
           attachments: currentAttachments.map(a => ({
@@ -575,6 +631,7 @@ export function useChat(deps: {
       let finalContent = '';
       let finalReasoning = '';
       let finalTools: ToolEvent[] = [];
+      let finalPlanSteps: PlanStepItem[] = [];
       let streamAgentMeta: AgentMeta | null = null;
       const activePersonaObj = (status?.personas || []).find(p => p.id === (settings.persona || 'default'));
       const activePersonaVoice = activePersonaObj?.voice || '';
@@ -584,7 +641,12 @@ export function useChat(deps: {
       let chunkUnits = 0;
       let toolStreamChars = 0;
 
-      const refreshLiveStats = () => {
+      let statsClosed = false;
+      let lastStatsAt = 0;
+      let statsTimer: number | null = null;
+      const pushLiveStats = () => {
+        if (statsClosed) return;
+        lastStatsAt = performance.now();
         const elapsedS = Math.max(0.1, (performance.now() - streamStartMs) / 1000);
         const estTokens = Math.max(
           chunkUnits,
@@ -595,6 +657,24 @@ export function useChat(deps: {
           estTokens,
           tps: Number((estTokens / elapsedS).toFixed(1)),
         });
+      };
+      // Aggiorna le statistiche live al massimo ~4 volte al secondo (prima: a ogni token).
+      const refreshLiveStats = () => {
+        if (statsClosed) return;
+        const now = performance.now();
+        if (lastStatsAt === 0 || now - lastStatsAt >= 250) {
+          if (statsTimer != null) {
+            window.clearTimeout(statsTimer);
+            statsTimer = null;
+          }
+          pushLiveStats();
+          return;
+        }
+        if (statsTimer != null) return;
+        statsTimer = window.setTimeout(() => {
+          statsTimer = null;
+          pushLiveStats();
+        }, Math.max(16, 250 - (now - lastStatsAt)));
       };
 
       let ttsSentenceBuf = '';
@@ -625,15 +705,21 @@ export function useChat(deps: {
           setStreamingAgentMeta(data.agent_meta);
           setLastTurnAgentMeta(data.agent_meta);
         } else if (data.type === 'plan_steps' && Array.isArray(data.steps)) {
+          finalPlanSteps = data.steps;
           setStreamingPlanSteps(data.steps);
         } else if (data.type === 'tool_progress') {
-          const deltaChars = Number(data.delta_chars || 0);
-          toolStreamChars += Math.max(0, deltaChars);
-          chunkUnits += Math.max(1, Math.round(deltaChars / 4));
-          const kb = (Math.max(Number(data.total_chars || 0), 0) / 1024).toFixed(1);
-          const fnName = data.name || 'tool';
-          setWebSearchProgress(`Generazione ${fnName} (${kb} KB)...`);
-          refreshLiveStats();
+          if (data.message) {
+            setWebSearchProgress(data.message);
+            refreshLiveStats();
+          } else {
+            const deltaChars = Number(data.delta_chars || 0);
+            toolStreamChars += Math.max(0, deltaChars);
+            chunkUnits += Math.max(1, Math.round(deltaChars / 4));
+            const kb = (Math.max(Number(data.total_chars || 0), 0) / 1024).toFixed(1);
+            const fnName = data.name || 'tool';
+            setWebSearchProgress(`Generazione ${fnName} (${kb} KB)...`);
+            refreshLiveStats();
+          }
         } else if (data.type === 'tool_call') {
           setWebSearchProgress(`Esecuzione tool PC: ${data.name}...`);
           finalTools = [
@@ -721,6 +807,7 @@ export function useChat(deps: {
             content: data.content || finalContent,
             reasoning_content: settings.reasoning_effort !== 'off' ? data.reasoning || finalReasoning : undefined,
             tool_events: data.tool_events && data.tool_events.length > 0 ? data.tool_events : finalTools,
+            plan_steps: data.plan_steps && data.plan_steps.length > 0 ? data.plan_steps : finalPlanSteps,
             telemetry: resolvedTelemetry,
             agent_meta: resolvedAgentMeta,
             model: data.model || effectiveChatModel,
@@ -733,6 +820,11 @@ export function useChat(deps: {
           setStreamingReasoning('');
           setStreamingTools([]);
           setStreamingPlanSteps([]);
+          statsClosed = true;
+          if (statsTimer != null) {
+            window.clearTimeout(statsTimer);
+            statsTimer = null;
+          }
           setStreamingStats(null);
           setWebSearchProgress('');
           setPendingApprovals([]);
@@ -763,6 +855,7 @@ export function useChat(deps: {
               '⚠️ Lo stream si è chiuso in modo imprevisto prima del completamento. Riprova o controlla i log del backend.',
             reasoning_content: settings.reasoning_effort !== 'off' ? finalReasoning || undefined : undefined,
             tool_events: finalTools,
+            plan_steps: finalPlanSteps,
             telemetry: {
               duration_s: elapsedFallback,
               completion_tokens: Math.max(chunkUnits, Math.round(finalContent.length / 3.8)),
@@ -903,6 +996,9 @@ export function useChat(deps: {
   }, []);
 
   const handleStopStreaming = () => {
+    // Ferma anche l'eventuale task computer_control lato server: l'abort del
+    // fetch da solo non interrompe il loop autonomo gia' avviato.
+    void fetch(getApi('/api/agent/computer/stop'), { method: 'POST' }).catch(() => {});
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       setIsStreaming(false);
@@ -980,6 +1076,7 @@ export function useChat(deps: {
   /** Human-in-the-loop: approva o nega un'azione sensibile dell'agente. */
   const resolveApproval = useCallback(
     async (callId: string, approve: boolean, session = false) => {
+      recentResolvedApprovalsRef.current[callId] = Date.now();
       setPendingApprovals(prev => prev.filter(a => a.call_id !== callId));
       try {
         await apiJson(getApi, `/api/agent/approve/${callId}`, {

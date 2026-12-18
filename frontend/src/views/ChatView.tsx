@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Lock, CheckCircle2, Circle, Eye, FolderGit2, ListChecks, RefreshCw, Server, ShieldAlert, Smartphone, Sparkles, Square, Terminal, XCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDown, Bot, Lock, RefreshCw, ShieldAlert, Sparkles, Square, Terminal } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -13,12 +13,15 @@ import { MessageBubble } from '../components/MessageBubble';
 import { ChatComposer } from '../components/ChatComposer';
 import { CordLoopBanner } from '../components/CordLoopBanner';
 import { WorkspacePreviewDrawer } from '../components/WorkspacePreviewDrawer';
+import { TaskPlanCard } from '../components/TaskPlanCard';
 
 interface ChatViewProps {
   getApi?: (path: string) => string;
   activeConvId?: string | null;
   activeProjectName?: string | null;
   onProjectLinked?: () => void;
+  onDetachChat?: () => void;
+  isDetached?: boolean;
   deviceTarget: 'server' | 'device' | 'hybrid';
   setDeviceTarget: (t: 'server' | 'device' | 'hybrid') => void;
   models: ModelItem[];
@@ -92,16 +95,6 @@ export function ChatView(props: ChatViewProps) {
   const {
     getApi,
     activeConvId,
-    activeProjectName,
-    onProjectLinked,
-    deviceTarget,
-    setDeviceTarget,
-    models,
-    deviceModels,
-    setSelectedModel,
-    pickBestServerModelId,
-    serverGpuName,
-    clientDevice,
     status,
     settings,
     quickToggleSetting,
@@ -166,33 +159,58 @@ export function ChatView(props: ChatViewProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
 
-  // --- Collegamento chat ↔ progetto (stile Strata: workspace su ogni chat) ---
-  const [projPickerOpen, setProjPickerOpen] = useState(false);
-  const [projOptions, setProjOptions] = useState<{ id: string; name: string }[]>([]);
+  // --- Scroll intelligente: segue il fondo solo se l'utente è già in fondo ---
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const lastUserMsgIdRef = useRef<string | null>(null);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+
+  const handleFeedScroll = useCallback(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 64;
+    stickToBottomRef.current = nearBottom;
+    setShowJumpToBottom(!nearBottom);
+  }, []);
+
+  const jumpToBottom = useCallback((smooth = true) => {
+    const el = feedRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setShowJumpToBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
 
   useEffect(() => {
-    if (!projPickerOpen || !getApi) return;
-    fetch(getApi('/api/projects'))
-      .then(r => (r.ok ? r.json() : { projects: [] }))
-      .then(d => setProjOptions(d.projects || []))
-      .catch(() => setProjOptions([]));
-  }, [projPickerOpen, getApi]);
+    // Cambio conversazione: riparti dal fondo, senza animazione.
+    stickToBottomRef.current = true;
+    lastUserMsgIdRef.current = null;
+    setShowJumpToBottom(false);
+    const timer = window.setTimeout(() => jumpToBottom(false), 60);
+    return () => window.clearTimeout(timer);
+  }, [activeConvId, jumpToBottom]);
 
-  const linkProject = async (projectId: string | null) => {
-    setProjPickerOpen(false);
-    if (!activeConvId || !getApi) return;
-    try {
-      const res = await fetch(getApi(`/api/conversations/${activeConvId}/project`), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: projectId }),
-      });
-      if (!res.ok) throw new Error('link failed');
-      onProjectLinked?.();
-    } catch {
-      alert('Impossibile collegare il progetto: connessione al server fallita. Riprova.');
+  useEffect(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    const lastMsg = messages[messages.length - 1];
+    const isNewUserMsg = lastMsg?.role === 'user' && lastMsg.id !== lastUserMsgIdRef.current;
+    if (isNewUserMsg) {
+      lastUserMsgIdRef.current = lastMsg.id;
+      stickToBottomRef.current = true;
+      setShowJumpToBottom(false);
     }
-  };
+    // Se l'utente ha risalito la chat non lo trasciniamo giù mentre il modello pensa.
+    if (!stickToBottomRef.current) return;
+    // Scroll istantaneo (non smooth): evita l'effetto "corsa" durante lo streaming.
+    const raf = window.requestAnimationFrame(() => {
+      const node = feedRef.current;
+      if (!node) return;
+      node.scrollTop = node.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [messages, isStreaming, streamingContent, streamingReasoning, streamingTools, streamingPlanSteps]);
+
   const [bgTasks, setBgTasks] = useState<BackgroundTaskItem[]>([]);
 
   const openPreview = (path: string) => {
@@ -236,117 +254,12 @@ export function ChatView(props: ChatViewProps) {
     }
   };
 
+  // Colore dell'agente anche mentre sta rispondendo in streaming.
+  const streamAgent = streamingAgentMeta && streamingAgentMeta.persona_id !== 'default' ? streamingAgentMeta : null;
+  const streamAgentTheme = streamAgent ? getPersonaColorTheme(streamAgent.color) : null;
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#FBFAF7]">
-      {/* ULTRA-SLIM HARDWARE EXECUTION TARGET BAR */}
-      <div className="px-3 sm:px-4 py-1.5 flex items-center justify-center gap-2 shrink-0">
-        <div className="inline-flex items-center p-0.5 bg-white border border-[#ECE9E2] shadow-2xs rounded-full gap-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => {
-              setDeviceTarget('server');
-              const best = pickBestServerModelId(models);
-              if (best) setSelectedModel(best);
-            }}
-            className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
-              deviceTarget === 'server'
-                ? 'bg-[#F3F1EA] text-zinc-900 font-semibold shadow-2xs'
-                : 'text-zinc-500 hover:text-zinc-900'
-            }`}
-          >
-            <Server className="h-3 w-3 text-blue-600" />
-            <span className="truncate max-w-[115px]">{serverGpuName.startsWith('NVIDIA ') ? serverGpuName.replace('NVIDIA ', '') : serverGpuName}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDeviceTarget('device');
-              if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
-            }}
-            className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
-              deviceTarget === 'device'
-                ? 'bg-[#F3F1EA] text-zinc-900 font-semibold shadow-2xs'
-                : 'text-zinc-500 hover:text-zinc-900'
-            }`}
-          >
-            <Smartphone className="h-3 w-3 text-emerald-600" />
-            <span className="truncate max-w-[95px]">{clientDevice.short}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeviceTarget('hybrid')}
-            className={`flex items-center gap-1.5 py-1 px-3 rounded-full font-medium transition-all cursor-pointer ${
-              deviceTarget === 'hybrid'
-                ? 'bg-[#F3F1EA] text-zinc-900 font-semibold shadow-2xs'
-                : 'text-zinc-500 hover:text-zinc-900'
-            }`}
-          >
-            <Sparkles className="h-3 w-3 text-amber-600" />
-            <span>Ibrido</span>
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setPreviewOpen(v => !v)}
-          className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
-            previewOpen
-              ? 'bg-zinc-900 text-white border-zinc-900'
-              : 'bg-white text-zinc-700 border-[#ECE9E2] hover:bg-[#F3F1EA]'
-          }`}
-          title="Apri pannello Anteprima File, Immagini e Web HTML"
-        >
-          <Eye className="h-3 w-3 text-blue-600" />
-          <span className="hidden sm:inline">Anteprima</span>
-        </button>
-
-        {/* CHIP PROGETTO + SELETTORE (collega una chat a un progetto) */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setProjPickerOpen(v => !v)}
-            className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
-              activeProjectName
-                ? 'bg-amber-600/12 text-amber-800 border-amber-600/30'
-                : 'bg-white text-zinc-700 border-[#ECE9E2] hover:bg-[#F3F1EA]'
-            }`}
-            title={activeProjectName
-              ? `Chat collegata al progetto ${activeProjectName}`
-              : 'Collega un progetto a questa chat per fargli domande su quel codice'}
-          >
-            <FolderGit2 className="h-3 w-3 text-amber-600" />
-            <span className="hidden sm:inline truncate max-w-[110px]">{activeProjectName || 'Progetto'}</span>
-          </button>
-          {projPickerOpen && (
-            <div className="absolute right-0 mt-1 z-30 w-56 max-h-64 overflow-y-auto rounded-xl border border-[#ECE9E2] bg-white shadow-lg py-1">
-              <button
-                type="button"
-                onClick={() => linkProject(null)}
-                className="w-full text-left px-3 py-1.5 text-xs text-zinc-600 hover:bg-[#F3F1EA] cursor-pointer"
-              >
-                ✕ Nessun progetto
-              </button>
-              {projOptions.map(p => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => linkProject(p.id)}
-                  className="w-full text-left px-3 py-1.5 text-xs text-zinc-700 hover:bg-[#F3F1EA] flex items-center gap-1.5 cursor-pointer"
-                >
-                  <FolderGit2 className="h-3 w-3 text-amber-600 shrink-0" />
-                  <span className="truncate">{p.name}</span>
-                </button>
-              ))}
-              {projOptions.length === 0 && (
-                <p className="px-3 py-2 text-[11px] text-zinc-400 italic">
-                  Nessun progetto: aggiungili dalla scheda Progetti.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
       <CordLoopBanner
         getApi={getApi}
         isStreaming={isStreaming}
@@ -384,7 +297,12 @@ export function ChatView(props: ChatViewProps) {
       )}
 
       {/* FEED MESSAGGI GEMINI */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 space-y-6 flex flex-col">
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 space-y-6 flex flex-col"
+      >
         {messages.length === 0 && !isStreaming && (
           <div className="flex flex-col items-start sm:items-center justify-center my-auto max-w-2xl mx-auto w-full py-6 px-2 space-y-6">
             <div className="space-y-1.5 sm:text-center w-full">
@@ -392,15 +310,10 @@ export function ChatView(props: ChatViewProps) {
                 <GeminiSparkle size="lg" />
               </div>
               <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight gemini-gradient-text">
-                Ciao Matteo
+                Ciao
               </h2>
               <p className="text-xl sm:text-2xl text-zinc-500 font-normal">
                 Come posso aiutarti oggi?
-              </p>
-              <p className="text-xs text-zinc-500 pt-1">
-                {deviceTarget === 'device'
-                  ? `${clientDevice.name} (${clientDevice.type}) • Inferenza locale`
-                  : `${serverGpuName} • Contesto ${status?.context_size ? Math.round(status.context_size / 1024) : Math.round((settings.context_window || 51200) / 1024)}K token • ${settings.agent_access_level === 'full' ? 'Pieno Potere' : 'Standard'}`}
               </p>
             </div>
 
@@ -449,10 +362,18 @@ export function ChatView(props: ChatViewProps) {
 
         {isStreaming && (
           <div className="max-w-3xl mx-auto w-full flex items-start gap-3 sm:gap-4 text-[15px] text-zinc-900">
-            <div className="pt-1 hidden sm:block shrink-0">
-              <GeminiSparkle spinning size="md" />
+            <div className={`pt-1 hidden sm:flex shrink-0 items-center justify-center ${streamAgentTheme ? `h-8 w-8 rounded-full overflow-hidden ${streamAgentTheme.avatar}` : ''}`}>
+              {streamAgent ? (
+                streamAgent.avatar_url ? (
+                  <img src={streamAgent.avatar_url} alt={streamAgent.label} className="h-full w-full object-cover" />
+                ) : (
+                  <Bot className="h-4 w-4" />
+                )
+              ) : (
+                <GeminiSparkle spinning size="md" />
+              )}
             </div>
-            <div className="flex-1 min-w-0">
+            <div className={`flex-1 min-w-0 ${streamAgentTheme ? `${streamAgentTheme.bubble} shadow-2xs` : ''}`}>
               {streamingAgentMeta && streamingAgentMeta.persona_id !== 'default' && (() => {
                 const stTheme = getPersonaColorTheme(streamingAgentMeta.color);
                 return (
@@ -482,30 +403,11 @@ export function ChatView(props: ChatViewProps) {
               )}
 
               {streamingPlanSteps.length > 0 && (
-                <div className="mb-3 rounded-2xl bg-white border border-[#ECE9E2] shadow-2xs p-3 text-xs space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-semibold text-zinc-800 text-[11.5px]">
-                    <ListChecks className="h-3.5 w-3.5 text-blue-600" />
-                    <span>Avanzamento Task</span>
-                  </div>
-                  <div className="space-y-1">
-                    {streamingPlanSteps.map((st, sidx) => (
-                      <div key={`${st.title}-${sidx}`} className="flex items-center gap-2 text-[11.5px]">
-                        {st.status === 'done' ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                        ) : st.status === 'in_progress' ? (
-                          <RefreshCw className="h-3.5 w-3.5 text-blue-600 animate-spin shrink-0" />
-                        ) : st.status === 'failed' ? (
-                          <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0" />
-                        ) : (
-                          <Circle className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
-                        )}
-                        <span className={st.status === 'done' ? 'text-zinc-500 line-through' : st.status === 'in_progress' ? 'text-zinc-900 font-medium' : 'text-zinc-600'}>
-                          {st.title}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <TaskPlanCard
+                  steps={streamingPlanSteps}
+                  isStreaming={isStreaming}
+                  durationS={streamingStats?.elapsedS}
+                />
               )}
 
               <ToolTraceList
@@ -539,13 +441,15 @@ export function ChatView(props: ChatViewProps) {
                         >
                           Approva
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void resolveApproval(ap.call_id, true, true)}
-                          className="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-600/40 text-emerald-800 hover:bg-emerald-600/10 text-[10.5px] font-semibold cursor-pointer"
-                        >
-                          Approva per questa sessione
-                        </button>
+                        {ap.tool !== 'computer_action' && (
+                          <button
+                            type="button"
+                            onClick={() => void resolveApproval(ap.call_id, true, true)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-600/40 text-emerald-800 hover:bg-emerald-600/10 text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            Approva per questa sessione
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void resolveApproval(ap.call_id, false)}
@@ -576,7 +480,7 @@ export function ChatView(props: ChatViewProps) {
                     <span className="text-[10px] text-zinc-400">{showThinking ? 'Nascondi' : 'Mostra'}</span>
                   </button>
                   {showThinking && (
-                    <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#ECE9E2] whitespace-pre-wrap font-mono">
+                    <div className="px-3.5 pb-3 text-zinc-600 text-[12px] leading-relaxed border-t border-[#ECE9E2] whitespace-pre-wrap font-mono max-h-64 overflow-y-auto overscroll-contain">
                       {streamingReasoning}
                     </div>
                   )}
@@ -597,7 +501,7 @@ export function ChatView(props: ChatViewProps) {
                       ⚡ {streamingStats.tps} tok/s • {streamingStats.elapsedS}s • ~{streamingStats.estTokens} tok
                     </span>
                   ) : (
-                    <span>Elaborazione su {deviceTarget === 'device' ? clientDevice.short : serverGpuName}...</span>
+                    <span>Sto pensando...</span>
                   )}
                 </span>
               </div>
@@ -606,6 +510,18 @@ export function ChatView(props: ChatViewProps) {
         )}
 
         <div ref={messagesEndRef} />
+      </div>
+      {showJumpToBottom && (
+        <button
+          type="button"
+          onClick={() => jumpToBottom(true)}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur border border-[#E7E3DA] shadow-md text-[11.5px] font-medium text-zinc-800 hover:bg-[#F3F1EA] transition-colors cursor-pointer"
+          title="Torna in fondo alla chat"
+        >
+          <ArrowDown className={`h-3.5 w-3.5 text-emerald-600 ${isStreaming ? 'animate-bounce' : ''}`} />
+          <span>{isStreaming ? 'Nuovi contenuti · Vai in fondo' : 'Vai in fondo'}</span>
+        </button>
+      )}
       </div>
 
       <ChatComposer

@@ -24,12 +24,21 @@ import { MediaStudioView } from './views/MediaStudioView';
 import { ProjectsView } from './views/ProjectsView';
 import { AgentsView } from './views/AgentsView';
 import { SettingsView } from './views/SettingsView';
+import { PantryView } from './views/PantryView';
+import { DashboardView } from './views/DashboardView';
+import { ProgramsView } from './views/ProgramsView';
 
 export { DEFAULT_SLASH_COMMANDS };
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('chat');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Finestra staccata: ?detached=1&conv=<id> apre solo la chat in una finestra
+  // separata (senza sidebar/header), cosi' le richieste di autorizzazione
+  // restano sempre visibili e si puo' approvare/rifiutare subito.
+  const detachedParams = new URLSearchParams(window.location.search);
+  const isDetached = detachedParams.get('detached') === '1';
+  const detachedConvId = isDetached ? detachedParams.get('conv') : null;
   const [agentsEditorRequest, setAgentsEditorRequest] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -150,6 +159,7 @@ export default function App() {
     status,
     serverGpuName,
     setSidebarOpen,
+    initialConversationId: detachedConvId,
     voiceBridgeRef,
     fetchStatus,
   });
@@ -290,11 +300,21 @@ export default function App() {
       deviceTarget,
     });
 
+  // "Nuova chat" parte sempre con il profilo Predefinita, non con l'ultima
+  // persona usata (es. Personal Trainer).
+  const handleNewChatDefault = async () => {
+    if ((settings.persona || 'default') !== 'default') {
+      await quickToggleSetting({ persona: 'default' });
+    }
+    await handleNewChat();
+  };
+
   const autoDetectServer = (manualTarget?: string) =>
     modelState.autoDetectServer(manualTarget, () => {
       fetchSettings();
       fetchImageModels();
       fetchGallery();
+      fetchConversations();
     });
 
   const copyToClipboard = async (text: string, id: string) => {
@@ -314,6 +334,23 @@ export default function App() {
     }
   };
 
+  const handleDetachChat = () => {
+    try {
+      const base = `${window.location.origin}${window.location.pathname}`;
+      const params = new URLSearchParams({ detached: '1' });
+      if (activeConvId) params.set('conv', activeConvId);
+      const url = `${base}?${params.toString()}`;
+      const win = window.open(
+        url,
+        'omnilocal_detached_chat',
+        'popup=yes,width=620,height=920,resizable=yes,scrollbars=yes',
+      );
+      win?.focus();
+    } catch {
+      // popup bloccato dal browser: nessun problema, la chat resta nella finestra principale
+    }
+  };
+
   useEffect(() => {
     if (activeTab === 'projects') {
       fetchProjects(false);
@@ -322,10 +359,6 @@ export default function App() {
     }
     // serverUrl nei deps: changing address re-fetches the projects list immediately
   }, [activeTab, serverUrl]);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingContent, streamingReasoning]);
 
   useEffect(() => {
     detectClientHardware().then(setClientDevice).catch(() => {});
@@ -429,7 +462,7 @@ export default function App() {
   }, [activeTab]);
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#FBFAF7] text-[#18181B] font-sans select-none relative">
+    <div className={`flex h-[100dvh] w-screen overflow-hidden bg-[#FBFAF7] text-[#18181B] font-sans select-none relative${isDetached ? ' detached-window' : ''}`}>
       <OfflineBanner
         serverOnline={serverOnline}
         serverUrl={serverUrl}
@@ -458,13 +491,14 @@ export default function App() {
         phoneRam={phoneRam}
         serverGpuName={serverGpuName}
         serverGpuVram={serverGpuVram}
+        getApi={getApi}
         conversations={conversations}
         activeConvId={activeConvId}
         editingTitleId={editingTitleId}
         setEditingTitleId={setEditingTitleId}
         editTitleValue={editTitleValue}
         setEditTitleValue={setEditTitleValue}
-        onNewChat={handleNewChat}
+        onNewChat={handleNewChatDefault}
         onLoadConversation={loadConversation}
         onSaveTitle={handleSaveTitle}
         onDeleteConversation={handleDeleteConversation}
@@ -502,6 +536,12 @@ export default function App() {
           onActivateProvider={handleActivateProvider}
           onLoadModelToGpu={handleLoadModelToGpu}
           onUnloadGpuAll={handleUnloadGpuAll}
+          getApi={getApi}
+          onOpenConversation={async (convId: string) => {
+            await loadConversation(convId);
+            setActiveTab('chat');
+            setTimeout(() => chatInputRef.current?.focus(), 120);
+          }}
         />
 
         <SettingsModal
@@ -540,6 +580,8 @@ export default function App() {
             activeConvId={activeConvId}
             activeProjectName={conversations.find(c => c.id === activeConvId)?.project_name ?? null}
             onProjectLinked={() => { void fetchConversations(); }}
+            onDetachChat={handleDetachChat}
+            isDetached={isDetached}
             deviceTarget={deviceTarget}
             setDeviceTarget={setDeviceTarget}
             models={models}
@@ -762,6 +804,12 @@ export default function App() {
             }}
           />
         )}
+
+        {activeTab === 'pantry' && <PantryView getApi={getApi} />}
+
+        {activeTab === 'dashboard' && <DashboardView getApi={getApi} />}
+
+        {activeTab === 'programs' && <ProgramsView getApi={getApi} onOpenTab={setActiveTab} />}
 
         {activeTab === 'settings' && (
           <SettingsView

@@ -495,6 +495,28 @@ class LlamaServerManager:
                     args.extend(["--spec-draft-n-max", "2"])
                 applied_mtp = True
 
+        # Adapter LoRA personale (training mensile): caricato solo se il file esiste
+        # e llama-server supporta --lora. Disattivabile svuotando personal_lora_path.
+        personal_lora_applied = ""
+        try:
+            personal_lora_raw = str(cfg.get("personal_lora_path") or "").strip()
+            if personal_lora_raw and "--lora" in supported_flags:
+                personal_lora = Path(personal_lora_raw)
+                if personal_lora.is_file():
+                    try:
+                        scale_val = float(str(cfg.get("personal_lora_scale") or "1").strip())
+                    except (TypeError, ValueError):
+                        scale_val = 1.0
+                    if abs(scale_val - 1.0) > 1e-6 and "--lora-scaled" in supported_flags:
+                        args.extend(["--lora-scaled", str(personal_lora), str(scale_val)])
+                    else:
+                        args.extend(["--lora", str(personal_lora)])
+                    personal_lora_applied = str(personal_lora)
+                else:
+                    logger.warning("Adapter personale ignorato: file non trovato o non valido (%s)", personal_lora_raw)
+        except Exception:
+            logger.exception("Errore lettura adapter personale")
+
         # Flag extra avanzati dell'utente (whitelist token safe, no metacaratteri shell)
         if extra_raw:
             try:
@@ -513,6 +535,7 @@ class LlamaServerManager:
             "kv_cache": eff_kv,
             "spec_mtp": applied_mtp,
             "compute_cap": cc_raw or backend,
+            "personal_lora": personal_lora_applied,
         }
         return args, meta
 

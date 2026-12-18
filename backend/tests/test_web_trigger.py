@@ -1,5 +1,5 @@
 """Trigger ricerca web: attualita' colloquiale e richieste esplicite."""
-from pc_agent_intent import classify_intent
+from pc_agent_intent import classify_intent, wants_computer_control
 from search import (
     build_contextual_search_query,
     clean_search_query,
@@ -17,6 +17,47 @@ def test_cosa_sta_succedendo_triggera_ricerca():
 def test_richiesta_esplicita_forza_web_live_anche_con_web_off():
     q = "cerca su internet il teorema dei 3 carabinieri"
     assert classify_intent(q, True, False) == "web_live"
+
+
+def test_ricerca_volo_in_linguaggio_naturale_va_sul_web_non_agente_pc():
+    q = "ciao ho bisogno ch emi cerchi un volo su skyscanner da treviso a madrid per domani"
+    assert classify_intent(q, True, True) == "web_live"
+    assert wants_computer_control(q) is False
+    assert classify_intent("cercami un volo da treviso a madrid per domani", True, True) == "web_live"
+
+
+def test_controllo_pc_solo_se_richiesto_esplicitamente():
+    assert wants_computer_control("apri paint e disegna un quadrato") is True
+    assert wants_computer_control("disegnami una casa su paint") is True
+    assert wants_computer_control("disegnamiuna casa su paint") is True
+    assert wants_computer_control("controlla il computer e clicca su X") is True
+    assert wants_computer_control("cercami un volo da treviso a madrid per domani") is False
+    assert wants_computer_control("disegna un logo in svg") is False
+    assert wants_computer_control("che tempo fa a Treviso") is False
+
+
+def test_azioni_sistema_riconosciute_come_pc_agent():
+    assert classify_intent("ora alza la luminosità al massimo", True, True) == "pc_agent"
+    assert classify_intent("metti il tema scuro", True, True) == "pc_agent"
+    assert classify_intent("calcola il volume di un cilindro", True, True) == "chat_direct"
+
+
+def test_controllo_pc_non_dirottato_a_persona_ristretta():
+    from routers import chat as chat_router
+
+    q = "Usa il controllo del PC: apri Blocco note, scrivi 5 righe numerate di impegni di lavoro, salva sul Desktop come prova_pc.txt"
+    prof, reason = chat_router._resolve_turn_persona(q, q, "default")
+    assert prof["id"] == "default"
+    assert prof.get("allowed_tools") is None
+    assert reason is None
+
+
+def test_stopwords_non_fanno_scattare_handoff_fitness():
+    import memory_manager
+
+    q = "Usa il controllo del PC: apri Blocco note, scrivi 5 righe numerate di impegni di lavoro"
+    memory = "L'utente ha la psoriasi e segue un'alimentazione che tenga conto del controllo dell'infiammazione"
+    assert len(memory_manager._tokenize_query(q) & memory_manager._tokenize_query(memory)) < 2
 
 
 def test_niente_ricerca_per_chiaccchere_e_locale():

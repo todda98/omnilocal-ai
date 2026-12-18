@@ -217,6 +217,7 @@ export function AgentsView({
     description: '',
     prompt: '',
     local_only: false,
+    auto_approve: false,
     color: 'zinc',
     voice: '',
     voice_style: { ...DEFAULT_VOICE_STYLE },
@@ -238,7 +239,7 @@ export function AgentsView({
     'Deep resonant baritone male voice, strong energetic motivational coach, clear studio articulation',
   );
   const [vdSampleText, setVdSampleText] = useState(
-    'Ciao Matteo! Oggi spingiamo forte ma con testa: dimmi come ti senti e partiamo.',
+    'Ciao! Oggi spingiamo forte ma con testa: dimmi come ti senti e partiamo.',
   );
   const [vdVoiceName, setVdVoiceName] = useState('');
   const [vdBusy, setVdBusy] = useState(false);
@@ -258,7 +259,7 @@ export function AgentsView({
   const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [testVoicePreviewUrl, setTestVoicePreviewUrl] = useState('');
   const [testSampleText, setTestSampleText] = useState(
-    'Ciao Matteo, dimmi pure cosa dobbiamo analizzare oggi.',
+    'Ciao, dimmi pure cosa dobbiamo analizzare oggi.',
   );
 
   const editingPersonaIdRef = useRef<string | null>(null);
@@ -319,6 +320,7 @@ export function AgentsView({
       description: p.description || '',
       prompt: p.prompt || '',
       local_only: Boolean(p.local_only),
+      auto_approve: Boolean(p.auto_approve_tools),
       color: p.color || 'zinc',
       voice: p.voice || '',
       voice_style: normalizeUiVoiceStyle(p.voice_style),
@@ -568,7 +570,7 @@ export function AgentsView({
       const sampleName = (personaForm.label || editingPersona?.id || 'OmniLocal').replace(/^[^\wÀ-ÿ]+\s*/, '').trim() || 'OmniLocal';
       const spokenText =
         testSampleText.trim() ||
-        `Ciao Matteo, sono ${sampleName}. Questa è una prova della mia voce.`;
+        `Ciao, sono ${sampleName}. Questa è una prova della mia voce.`;
       const res = await fetch(getApi('/api/voice/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -672,6 +674,7 @@ export function AgentsView({
             description: data.persona.description || '',
             prompt: data.persona.prompt || '',
             local_only: Boolean(data.persona.local_only),
+            auto_approve: Boolean(data.persona.auto_approve_tools),
             color: data.persona.color || 'zinc',
             voice: data.persona.voice || '',
             voice_style: normalizeUiVoiceStyle(data.persona.voice_style),
@@ -855,6 +858,15 @@ export function AgentsView({
                             >
                               <Lock className="h-2.5 w-2.5" />
                               Locale
+                            </span>
+                          )}
+                          {p.auto_approve_tools && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium"
+                              title="Auto-approva i tool — niente conferme in chat"
+                            >
+                              <ShieldCheck className="h-2.5 w-2.5" />
+                              Auto
                             </span>
                           )}
                           {p.customized && (
@@ -1638,7 +1650,7 @@ export function AgentsView({
                     type="button"
                     onClick={() =>
                       setTestSampleText(
-                        'Ciao Matteo. Tutti i sistemi sono stabili e pronti per lavorare.',
+                        'Ciao. Tutti i sistemi sono stabili e pronti per lavorare.',
                       )
                     }
                     className="text-[11px] font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
@@ -1958,6 +1970,28 @@ export function AgentsView({
                 }`}
               >
                 <div className={`w-5 h-5 rounded-full bg-white transition-transform ${personaForm.local_only ? 'translate-x-5' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2]">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-blue-700" />
+                  Auto-approva i tool
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  Quando attivo, questo agente esegue comandi, scrittura file e deleghe senza chiedere conferma in chat.
+                  Disattivalo se non ti fidi ciecamente del suo lavoro.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPersonaForm(f => ({ ...f, auto_approve: !f.auto_approve }))}
+                className={`w-11 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 ${
+                  personaForm.auto_approve ? 'bg-blue-600' : 'bg-zinc-300'
+                }`}
+              >
+                <div className={`w-5 h-5 rounded-full bg-white transition-transform ${personaForm.auto_approve ? 'translate-x-5' : 'translate-x-0'}`} />
               </button>
             </div>
 

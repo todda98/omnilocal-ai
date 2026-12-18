@@ -21,13 +21,26 @@ export function getApiToken(): string {
   }
 }
 
+export const API_TOKEN_CHANGED_EVENT = 'omnilocal-api-token-changed';
+
 export function setApiToken(token: string): void {
   try {
     const trimmed = token.trim();
+    const previous = getApiToken();
     if (trimmed) {
       localStorage.setItem(TOKEN_KEY, trimmed);
     } else {
       localStorage.removeItem(TOKEN_KEY);
+    }
+    // Notifica l'app quando il token viene impostato/cambiato (es. da
+    // Impostazioni o pairing QR) cosi' puo' rifare subito le richieste
+    // autenticate fallite al primo avvio (es. cronologia chat vuota).
+    if (previous !== trimmed && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new Event(API_TOKEN_CHANGED_EVENT));
+      } catch {
+        // CustomEvent/Event non disponibile: ignora
+      }
     }
   } catch {
     // storage non disponibile (es. modalità privata): il token non viene persistito

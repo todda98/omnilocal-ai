@@ -632,13 +632,26 @@ export function ChatComposer({
                     : 'bg-emerald-600/12 text-emerald-800'
                   : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
               }`}
-              title="Attiva/Disattiva accesso Agente Sistema"
+              title="Agente PC (tool su file, codice e sistema). Il controllo del mouse/tastiera/desktop si abilita con l'interruttore Controllo PC ON oppure chiedendolo esplicitamente."
             >
               {settings.agent_mode !== 'off'
                 ? settings.agent_access_level === 'full'
-                  ? '⚡ Full'
-                  : '⚡ Agent'
-                : 'Agent Off'}
+                  ? '🤖 Agente PC · Full'
+                  : '🤖 Agente PC'
+                : 'Agente PC off'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => quickToggleSetting({ pc_control: settings.pc_control === 'on' ? 'off' : 'on' })}
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                settings.pc_control === 'on'
+                  ? 'bg-emerald-600/15 text-emerald-800'
+                  : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
+              }`}
+              title="Controllo PC (mouse/tastiera/GUI). ON: sempre disponibile in chat. OFF: solo se lo chiedi esplicitamente. Le azioni rischiose chiedono comunque conferma."
+            >
+              {settings.pc_control === 'on' ? '🖱️ Controllo PC ON' : '🖱️ Controllo PC OFF'}
             </button>
 
             <button
@@ -649,7 +662,7 @@ export function ChatComposer({
                   ? 'bg-zinc-900 text-white'
                   : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
               }`}
-              title="Attiva/Disattiva ricerca web"
+              title="Attiva/Disattiva ricerca web in tempo reale (usata per notizie, prezzi, voli, meteo...)"
             >
               {settings.web_search === 'on' ? '🌐 Web' : 'Offline'}
             </button>

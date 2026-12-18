@@ -242,6 +242,14 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     assert prof_tag["id"] == "casa"
     assert "@casa" in (tag_reason or "")
 
+    # Falso positivo: un messaggio generico non deve avviare il trainer palestra
+    prof_generic, generic_reason = chat_router._resolve_turn_persona(
+        "Ho finito la revisione del codice e devo fare il commit",
+        "Ho finito la revisione del codice e devo fare il commit",
+        "default",
+    )
+    assert prof_generic["id"] == "default"
+
     # 4. Ripristina profilo predefinito + cleanup memoria
     import database
     database.delete_memories_matching("testtherock")
