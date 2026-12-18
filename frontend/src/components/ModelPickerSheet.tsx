@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Cpu, Globe, X, Zap } from 'lucide-react';
 import type { AppTab, GlobalSettings, ImageModel, ModelItem, ServerStatus } from '../types';
@@ -47,6 +48,15 @@ export function ModelPickerSheet({
   onSelectImageModel,
   onOpenSettings,
 }: Props) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const provider = settings.llm_provider || 'local';
@@ -110,7 +120,7 @@ export function ModelPickerSheet({
           ) : (
             <>
               <p className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                Provider
+                In locale (PC / GPU)
               </p>
               <button
                 type="button"
@@ -125,7 +135,7 @@ export function ModelPickerSheet({
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
-                  <Cpu className="h-4 w-4 shrink-0" /> GPU locale (GGUF)
+                  <Cpu className="h-4 w-4 shrink-0" /> GPU locale (llama.cpp GGUF)
                 </span>
                 {provider === 'local' && <Check className="h-4 w-4 shrink-0" />}
               </button>
@@ -143,11 +153,17 @@ export function ModelPickerSheet({
               >
                 <span className="flex items-center gap-2 truncate">
                   <Zap className="h-4 w-4 shrink-0" />
-                  Strata{strataInstances.length ? ' ●' : ''} ·{' '}
-                  {strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced'}
+                  <span className="truncate">
+                    Strata{strataInstances.length ? ' ●' : ''} (Locale via API) ·{' '}
+                    {strataInstances[0]?.model_id || settings.strata_model || 'qwen4-35b-a3b-balanced'}
+                  </span>
                 </span>
                 {provider === 'strata' && <Check className="h-4 w-4 shrink-0" />}
               </button>
+
+              <p className="px-3 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 border-t border-[#ECE9E2]">
+                Tramite API (Cloud / Esterno)
+              </p>
               <button
                 type="button"
                 onClick={() => {
@@ -168,7 +184,7 @@ export function ModelPickerSheet({
                   <Globe className="h-4 w-4 shrink-0" />
                   {settings.api_model
                     ? `${(settings.api_provider_preset || 'API').replace(/^./, c => c.toUpperCase())} · ${settings.api_model}`
-                    : 'Configura API esterna...'}
+                    : 'Configura API esterna (OpenRouter, OpenAI...)'}
                 </span>
                 {provider === 'api' && <Check className="h-4 w-4 shrink-0" />}
               </button>

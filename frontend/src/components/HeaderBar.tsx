@@ -141,14 +141,14 @@ export function HeaderBar({
 
   return (
     <>
-      <header className="safe-top-padding shrink-0 flex flex-col justify-end px-2.5 sm:px-5 pb-1.5 sm:pb-2 bg-white/95 backdrop-blur-md z-10 border-b border-[#ECE9E2]">
-        <div className="flex items-center justify-between w-full min-h-[44px] gap-1.5 sm:gap-2">
-          <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+      <header className="shrink-0 bg-white/95 backdrop-blur-md z-10 border-b border-[#ECE9E2] px-3 sm:px-5" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+        <div className="flex items-center justify-between w-full h-14 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {showBackButton && backTarget && (
               <button
                 type="button"
                 onClick={() => setActiveTab(backTarget)}
-                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center h-9 w-9 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all shrink-0 cursor-pointer"
                 title={`${t('backTo')} ${t(getNavRoute(backTarget).titleKey)}`}
                 aria-label={`${t('backTo')} ${t(getNavRoute(backTarget).titleKey)}`}
               >
@@ -158,15 +158,15 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all md:hidden shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center h-9 w-9 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] active:scale-95 transition-all md:hidden shrink-0 cursor-pointer"
               title={t('openMenu')}
               aria-label={t('openMenu')}
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 min-w-0">
-              <OmniLogo size={22} />
-              <span className="text-base font-semibold text-[#18181B] tracking-tight truncate">
+              <OmniLogo size={24} className="shrink-0" />
+              <span className="text-[15px] leading-none font-semibold text-[#18181B] tracking-tight truncate">
                 {activeTab === 'chat' ? (
                   'OmniLocal'
                 ) : routeMeta.shortTitleKey ? (
@@ -181,12 +181,12 @@ export function HeaderBar({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 justify-end shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 justify-end shrink-0">
             {onOpenSearch && (
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:px-2.5 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium text-zinc-700 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 h-9 w-9 lg:w-auto lg:px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium leading-none text-zinc-700 hover:text-zinc-900 transition-colors cursor-pointer shrink-0"
                 title="Ricerca rapida (Ctrl+K)"
                 aria-label="Ricerca rapida"
               >
@@ -202,7 +202,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setDetailOpen(v => !v)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium text-zinc-800 transition-colors cursor-pointer shrink-0 max-w-[165px] sm:max-w-none"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium leading-none text-zinc-800 transition-colors cursor-pointer shrink-0 max-w-[165px] sm:max-w-none"
               title="Mostra dettagli GPU, modello e connessione"
               aria-label={`Stato: ${syntheticStatus}`}
               aria-expanded={detailOpen}
@@ -217,10 +217,10 @@ export function HeaderBar({
                 type="button"
                 onClick={handleLaunchWidget}
                 disabled={widgetState === 'busy'}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-[11px] font-medium text-zinc-700 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium leading-none text-zinc-700 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                 title="Apre il widget desktop dell'Agente PC oppure la chat dedicata Agente PC"
               >
-                <Bot className="h-4 w-4" />
+                <Bot className="h-4 w-4 shrink-0" />
                 <span>
                   {widgetState === 'busy'
                     ? 'Apro...'
@@ -238,7 +238,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setDark(toggleTheme() === 'dark')}
-              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center h-9 w-9 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
               title={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
               aria-label={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
             >
@@ -248,9 +248,9 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setActiveTab(activeTab === 'settings' ? 'chat' : 'settings')}
-              className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-full transition-colors cursor-pointer shrink-0 ${
+              className={`inline-flex items-center justify-center h-9 w-9 rounded-full transition-colors cursor-pointer shrink-0 ${
                 activeTab === 'settings'
-                  ? 'bg-emerald-600/15 text-emerald-800'
+                  ? 'ol-nav-active'
                   : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
               }`}
               title={t('navSettings')}

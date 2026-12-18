@@ -1,5 +1,5 @@
-import React, { useRef } from 'react';
-import { AudioWaveform, Brain, ChevronDown, Cpu, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AudioWaveform, Brain, ChevronDown, Cpu, FileDown, FileText, Globe, Image as ImageIcon, Lock, Mic, Paperclip, Plus, Send, Shield, ShieldAlert, ShieldCheck, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { AgentMeta, ChatAttachmentItem, ExtensionClipItem, GlobalSettings, Message, PersonaSpec, ServerStatus, SlashCommandSpec } from '../types';
 import type { ChatRouteDecision } from '../lib/chatRouting';
 import { unlockSharedAudioSync } from '../lib/ttsPlayer';
@@ -106,6 +106,31 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [shieldMenuOpen, setShieldMenuOpen] = useState(false);
+  const composerToolbarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!plusMenuOpen && !shieldMenuOpen) return;
+    const onOutside = (ev: MouseEvent) => {
+      if (composerToolbarRef.current && !composerToolbarRef.current.contains(ev.target as Node)) {
+        setPlusMenuOpen(false);
+        setShieldMenuOpen(false);
+      }
+    };
+    const onEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setPlusMenuOpen(false);
+        setShieldMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [plusMenuOpen, shieldMenuOpen]);
 
   // "/btw <domanda>" manda nella corsia laterale parallela (stile Antigravity):
   // la chat principale — anche se sta generando — non viene toccata.
@@ -591,221 +616,289 @@ export function ChatComposer({
           className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
 
-        <div className="flex items-end justify-between gap-1.5 sm:gap-2 pt-1.5 sm:pt-2">
-          <div className="flex flex-1 flex-wrap items-center gap-1 sm:gap-1.5 min-w-0">
+        {routePreview?.target === 'blocked' && (
+          <div className="mb-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-100 max-w-full truncate">
+            <span className="truncate">{routePreview.badgeLabel}</span>
+          </div>
+        )}
+
+        {/* BARRA COMPOSER PULITA STILE ANTIGRAVITY: [+] [Modello ⌄] ... [Scudo Permessi] [Mic] [Live] [Invia] */}
+        <div ref={composerToolbarRef} className="relative flex items-center justify-between gap-2 pt-2">
+          {/* LATO SINISTRO: + (allega/comandi) + selettore Modello (locale o API) */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShieldMenuOpen(false);
+                  setPlusMenuOpen(v => !v);
+                }}
+                aria-expanded={plusMenuOpen}
+                aria-label="Allega file, foto o comandi"
+                title="Allega file, foto, comandi / o @agente"
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+                  plusMenuOpen
+                    ? 'ol-nav-active border-[var(--ol-accent)]'
+                    : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] border-[#ECE9E2] text-zinc-700 hover:text-zinc-900'
+                }`}
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+
+              {plusMenuOpen && (
+                <div className="absolute bottom-full left-0 mb-2 w-60 rounded-2xl border border-[#ECE9E2] bg-white shadow-xl p-1.5 space-y-0.5 z-30">
+                  {onAddFiles && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer text-left"
+                    >
+                      <Paperclip className="h-4 w-4 text-[var(--ol-accent)] shrink-0" />
+                      <span>Allega documenti, codice o foto</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setSlashManualOpen(v => !v);
+                      setSlashActiveIdx(0);
+                      setTimeout(() => chatInputRef.current?.focus(), 20);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer text-left"
+                  >
+                    <span className="inline-flex h-4 w-4 items-center justify-center font-mono font-bold text-[var(--ol-accent)]">/</span>
+                    <span>Comandi agenti (/)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setInputText(inputText && !/\s$/.test(inputText) ? `${inputText} @` : `${inputText}@`);
+                      setSlashActiveIdx(0);
+                      setTimeout(() => chatInputRef.current?.focus(), 20);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer text-left"
+                  >
+                    <span className="inline-flex h-4 w-4 items-center justify-center font-mono font-bold text-[var(--ol-accent)]">@</span>
+                    <span>Tagga un agente (@)</span>
+                  </button>
+                  {onExportChat && (
+                    <button
+                      type="button"
+                      disabled={!canExportChat}
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        onExportChat();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer text-left disabled:opacity-40"
+                    >
+                      <FileDown className="h-4 w-4 text-zinc-500 shrink-0" />
+                      <span>Esporta chat (.md)</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {onOpenModelPicker && (
               <button
                 type="button"
                 onClick={onOpenModelPicker}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 min-h-[36px] rounded-full text-xs font-semibold border transition-colors cursor-pointer shrink-0 max-w-[165px] sm:max-w-[210px] ${
-                  settings.llm_provider === 'strata'
-                    ? 'bg-emerald-600/10 border-emerald-600/30 text-emerald-800 hover:bg-emerald-600/15'
-                    : settings.llm_provider === 'api'
-                      ? 'bg-blue-600/10 border-blue-600/30 text-blue-800 hover:bg-blue-600/15'
-                      : 'bg-[#F3F1EA] border-[#E3E0D6] text-zinc-800 hover:bg-[#ECE9E2]'
-                }`}
-                title="Scegli modello o motore per questa chat"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-medium border bg-[#F3F1EA] hover:bg-[#ECE9E2] border-[#ECE9E2] text-zinc-800 transition-colors cursor-pointer shrink-0 max-w-[175px] sm:max-w-[230px]"
+                title="Scegli modello in locale (GPU / Strata) o tramite API"
               >
-                <Cpu className="h-3.5 w-3.5 shrink-0" />
+                {settings.llm_provider === 'api' ? (
+                  <Globe className="h-3.5 w-3.5 text-[var(--ol-accent)] shrink-0" />
+                ) : (
+                  <Cpu className="h-3.5 w-3.5 text-[var(--ol-accent)] shrink-0" />
+                )}
                 <span className="truncate">{modelBadgeLabel}</span>
-                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setSlashManualOpen(v => !v);
-                setSlashActiveIdx(0);
-              }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                slashManualOpen || inputText.trimStart().startsWith('/')
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-[#F3F1EA] text-zinc-700 hover:bg-[#ECE9E2]'
-              }`}
-              title="Apri comandi rapidi `/` per invocare agenti specializzati"
-            >
-              <span className="font-mono font-bold">/</span>
-              <span className="hidden sm:inline">Agenti</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setInputText(inputText && !/\s$/.test(inputText) ? `${inputText} @` : `${inputText}@`);
-                setSlashActiveIdx(0);
-                setTimeout(() => chatInputRef.current?.focus(), 20);
-              }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                showMentionPalette
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-[#F3F1EA] text-zinc-700 hover:bg-[#ECE9E2]'
-              }`}
-              title="Tagga un agente con @ (es. @coach, @TheRock)"
-            >
-              <span className="font-mono font-bold">@</span>
-              <span className="hidden sm:inline">Tagga agente</span>
-            </button>
-
-            <span
-              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium shrink-0 whitespace-nowrap transition-colors ${displayColorTheme.pill}`}
-              title={
-                isAutoHandoffPill
-                  ? `Ha risposto ${displayPersonaSpec.label} in automatico — seleziona Predefinita o un altro agente per cambiare`
-                  : displayLocalOnly
-                    ? `${displayPersonaSpec.label} (🔒 Privacy Lock 100% locale)`
-                    : 'Seleziona profilo dominio o agente'
-              }
-            >
-              {displayPersonaSpec?.avatar_url ? (
-                <img src={displayPersonaSpec.avatar_url} alt={displayPersonaSpec.label} className="h-4 w-4 rounded-full object-cover shrink-0" />
-              ) : displayLocalOnly ? (
-                <Lock className="h-3 w-3 shrink-0" />
-              ) : (
-                <span className={`h-2 w-2 rounded-full shrink-0 ${displayColorTheme.swatch}`} />
-              )}
-              <select
-                value={displayPersonaId}
-                onChange={e => {
-                  onClearLastTurnAgentMeta?.();
-                  quickToggleSetting({ persona: e.target.value });
-                }}
-                className="bg-transparent border-0 outline-none font-medium cursor-pointer text-current max-w-[140px] truncate"
-                aria-label="Profilo dominio assistente"
-              >
-                {personaOptions.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {isAutoHandoffPill && p.id === displayPersonaId ? `⚡ ${p.label}` : p.label}
-                  </option>
-                ))}
-              </select>
-            </span>
-
-            <span
-              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium bg-[#F3F1EA] text-zinc-700 shrink-0 whitespace-nowrap"
-              title="Livello di pensiero del modello (ragionamento)"
-            >
-              <Brain className="h-3.5 w-3.5" />
-              <select
-                value={settings.reasoning_effort || 'medium'}
-                onChange={e => quickToggleSetting({ reasoning_effort: e.target.value as GlobalSettings['reasoning_effort'] })}
-                className="bg-transparent border-0 outline-none font-medium cursor-pointer text-zinc-700"
-                aria-label="Livello di pensiero"
-              >
-                <option value="off">Spento</option>
-                <option value="low">Basso</option>
-                <option value="medium">Medio</option>
-                <option value="high">Alto</option>
-              </select>
-            </span>
-
-            <button
-              type="button"
-              onClick={() => quickToggleSetting({ agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
-              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                settings.agent_mode !== 'off'
-                  ? settings.agent_access_level === 'full'
-                    ? 'bg-amber-500/15 text-amber-800'
-                    : 'bg-emerald-600/12 text-emerald-800'
-                  : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
-              }`}
-              title="Agente PC (tool su file, codice e sistema). Il controllo del mouse/tastiera/desktop si abilita con l'interruttore Controllo PC ON oppure chiedendolo esplicitamente."
-            >
-              {settings.agent_mode !== 'off'
-                ? settings.agent_access_level === 'full'
-                  ? '🤖 Agente PC · Full'
-                  : '🤖 Agente PC'
-                : 'Agente PC off'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => quickToggleSetting({ pc_control: settings.pc_control === 'on' ? 'off' : 'on' })}
-              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                settings.pc_control === 'on'
-                  ? 'bg-emerald-600/15 text-emerald-800'
-                  : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
-              }`}
-              title="Controllo PC (mouse/tastiera/GUI). ON: sempre disponibile in chat. OFF: solo se lo chiedi esplicitamente. Le azioni rischiose chiedono comunque conferma."
-            >
-              {settings.pc_control === 'on' ? '🖱️ Controllo PC ON' : '🖱️ Controllo PC OFF'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => quickToggleSetting({ web_search: settings.web_search === 'on' ? 'off' : 'on' })}
-              className={`px-2 sm:px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                settings.web_search === 'on'
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
-              }`}
-              title="Attiva/Disattiva ricerca web in tempo reale (usata per notizie, prezzi, voli, meteo...)"
-            >
-              {settings.web_search === 'on' ? '🌐 Web' : 'Offline'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleAutoVoice}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                autoVoiceReply ? 'bg-zinc-900 text-white' : 'bg-[#F3F1EA] text-zinc-500 hover:bg-[#ECE9E2]'
-              }`}
-              title="Leggi automaticamente ad alta voce le risposte AI"
-            >
-              {autoVoiceReply ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">Voce</span>
-            </button>
-
-            <span className="hidden sm:inline text-[11px] font-mono text-zinc-500 px-1.5">
-              {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
-            </span>
-
-            {routePreview && (
+            {displayPersonaId !== 'default' && (
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium max-w-[230px] truncate ${
-                  routePreview.target === 'blocked'
-                    ? 'bg-amber-100 text-amber-900'
-                    : routePreview.target === 'device'
-                      ? 'bg-emerald-50 text-emerald-800'
-                      : 'bg-[#F3F1EA] text-zinc-600'
-                }`}
-                title={routePreview.reason}
+                className={`hidden sm:inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[11px] font-medium shrink-0 ${displayColorTheme.pill}`}
+                title={displayLocalOnly ? `${displayPersonaSpec.label} (100% locale)` : displayPersonaSpec.label}
               >
-                <span className="truncate">{routePreview.badgeLabel}</span>
+                {displayLocalOnly ? <Lock className="h-3 w-3 shrink-0" /> : <span className={`h-1.5 w-1.5 rounded-full ${displayColorTheme.swatch}`} />}
+                <span className="truncate max-w-[110px]">{displayPersonaSpec.label}</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            {onAddFiles && (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer"
-                title="Allega file o immagine"
-                aria-label="Allega file o immagine"
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-            )}
+          {/* LATO DESTRO: Scudo Permessi + Microfono + Chat Live + Invia/Stop */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative">
+              {(() => {
+                const accessLvl = settings.agent_access_level || 'full';
+                const agentOn = settings.agent_mode !== 'off';
+                const ShieldIcon = !agentOn ? Shield : accessLvl === 'full' ? ShieldAlert : ShieldCheck;
+                const activeExtras =
+                  (settings.web_search === 'on' ? 1 : 0) +
+                  (settings.pc_control === 'on' ? 1 : 0) +
+                  (autoVoiceReply ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setShieldMenuOpen(v => !v);
+                    }}
+                    aria-expanded={shieldMenuOpen}
+                    aria-label="Permessi, Web e controlli di questa chat"
+                    title="Permessi agente, Controllo PC, Web, Pensiero e Voce"
+                    className={`relative inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-full border text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                      shieldMenuOpen
+                        ? 'ol-nav-active border-[var(--ol-accent)]'
+                        : agentOn && accessLvl === 'full'
+                          ? 'bg-[#F3F1EA] hover:bg-[#ECE9E2] border-[#ECE9E2] text-zinc-800'
+                          : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] border-[#ECE9E2] text-zinc-700'
+                    }`}
+                  >
+                    <ShieldIcon className="h-4 w-4 text-[var(--ol-accent)] shrink-0" />
+                    <span className="hidden md:inline capitalize">{agentOn ? accessLvl : 'Off'}</span>
+                    {activeExtras > 0 && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--ol-accent)] shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })()}
 
-            {onExportChat && (
-              <button
-                type="button"
-                onClick={onExportChat}
-                disabled={!canExportChat}
-                className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                title="Esporta la chat corrente in Markdown (.md)"
-                aria-label="Esporta chat in Markdown"
-              >
-                <FileDown className="h-4 w-4" />
-              </button>
-            )}
+              {shieldMenuOpen && (
+                <div className="absolute bottom-full right-0 mb-2 w-[min(320px,calc(100vw-32px))] rounded-2xl border border-[#ECE9E2] bg-white shadow-2xl p-3.5 space-y-3 z-30 text-left">
+                  <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
+                    <span className="text-xs font-semibold text-zinc-900">Permessi e opzioni chat</span>
+                    <span className="text-[10px] font-mono text-zinc-500">
+                      {status?.context_size ? `${Math.round(status.context_size / 1024)}K` : `${Math.round((settings.context_window || 51200) / 1024)}K`}
+                    </span>
+                  </div>
+
+                  {/* Livello accesso agente */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-zinc-700">Agente PC (tool workspace)</span>
+                      <button
+                        type="button"
+                        onClick={() => quickToggleSetting({ agent_mode: settings.agent_mode !== 'off' ? 'off' : 'on' })}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer ${
+                          settings.agent_mode !== 'off' ? 'ol-btn-primary' : 'bg-[#F3F1EA] text-zinc-600'
+                        }`}
+                      >
+                        {settings.agent_mode !== 'off' ? 'Attivo' : 'Spento'}
+                      </button>
+                    </div>
+                    {settings.agent_mode !== 'off' && (
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['sandbox', 'standard', 'full'] as const).map(lvl => (
+                          <button
+                            key={lvl}
+                            type="button"
+                            onClick={() => quickToggleSetting({ agent_access_level: lvl })}
+                            className={`py-1.5 rounded-xl border text-[11px] font-medium capitalize cursor-pointer transition-colors ${
+                              (settings.agent_access_level || 'full') === lvl
+                                ? 'ol-nav-active border-[var(--ol-accent)]'
+                                : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+                            }`}
+                          >
+                            {lvl}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Interruttori rapidi: Controllo PC, Web, Voce */}
+                  <div className="space-y-1.5 pt-1 border-t border-[#ECE9E2]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-700">Controllo PC (mouse/tastiera)</span>
+                      <button
+                        type="button"
+                        onClick={() => quickToggleSetting({ pc_control: settings.pc_control === 'on' ? 'off' : 'on' })}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          settings.pc_control === 'on' ? 'ol-btn-primary' : 'bg-[#F3F1EA] text-zinc-600'
+                        }`}
+                      >
+                        {settings.pc_control === 'on' ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-700 flex items-center gap-1.5">
+                        <Globe className="h-3.5 w-3.5 text-zinc-500" /> Ricerca Web live
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => quickToggleSetting({ web_search: settings.web_search === 'on' ? 'off' : 'on' })}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          settings.web_search === 'on' ? 'ol-btn-primary' : 'bg-[#F3F1EA] text-zinc-600'
+                        }`}
+                      >
+                        {settings.web_search === 'on' ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-700 flex items-center gap-1.5">
+                        {autoVoiceReply ? <Volume2 className="h-3.5 w-3.5 text-zinc-500" /> : <VolumeX className="h-3.5 w-3.5 text-zinc-500" />}
+                        Lettura vocale automatica
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onToggleAutoVoice}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          autoVoiceReply ? 'ol-btn-primary' : 'bg-[#F3F1EA] text-zinc-600'
+                        }`}
+                      >
+                        {autoVoiceReply ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Ragionamento + Profilo agente */}
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#ECE9E2]">
+                    <label className="space-y-1 text-[11px]">
+                      <span className="text-zinc-500 flex items-center gap-1"><Brain className="h-3 w-3" /> Pensiero</span>
+                      <select
+                        value={settings.reasoning_effort || 'medium'}
+                        onChange={e => quickToggleSetting({ reasoning_effort: e.target.value as GlobalSettings['reasoning_effort'] })}
+                        className="w-full rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] px-2 py-1.5 text-xs text-zinc-900"
+                      >
+                        <option value="off">Spento</option>
+                        <option value="low">Basso</option>
+                        <option value="medium">Medio</option>
+                        <option value="high">Alto</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-[11px]">
+                      <span className="text-zinc-500">Agente</span>
+                      <select
+                        value={displayPersonaId}
+                        onChange={e => {
+                          onClearLastTurnAgentMeta?.();
+                          quickToggleSetting({ persona: e.target.value });
+                        }}
+                        className="w-full rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] px-2 py-1.5 text-xs text-zinc-900"
+                      >
+                        {personaOptions.map(p => (
+                          <option key={p.id} value={p.id}>
+                            {isAutoHandoffPill && p.id === displayPersonaId ? `⚡ ${p.label}` : p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
               onClick={onToggleDictation}
-              className={`flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
+              className={`flex h-9 w-9 items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
                 isDictating
                   ? 'bg-red-600/15 text-red-700 border border-red-500/40 animate-pulse'
                   : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700'
@@ -822,11 +915,11 @@ export function ChatComposer({
                 unlockSharedAudioSync();
                 onOpenVoiceLive();
               }}
-              className="flex h-11 sm:h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-[#F1EFE9] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-zinc-800 text-xs font-medium shrink-0 transition-all cursor-pointer"
+              className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-zinc-800 text-xs font-medium shrink-0 transition-all cursor-pointer"
               title="Apri Chat Vocale Live"
               aria-label="Apri Chat Vocale Live"
             >
-              <AudioWaveform className="h-4 w-4" />
+              <AudioWaveform className="h-4 w-4 text-[var(--ol-accent)]" />
               <span className="hidden sm:inline">Live</span>
             </button>
 
@@ -835,7 +928,7 @@ export function ChatComposer({
                 <button
                   type="submit"
                   disabled={!inputText.trim() && attachments.length === 0}
-                  className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                  className="flex h-9 w-9 items-center justify-center rounded-full ol-btn-primary disabled:opacity-40 shrink-0 transition-all cursor-pointer shadow-2xs"
                   title={queuedMessages.length > 0 ? 'Invia altro messaggio in coda' : 'Invia: parte appena finisce la risposta attuale'}
                   aria-label="Invia messaggio in coda"
                 >
@@ -844,7 +937,7 @@ export function ChatComposer({
                 <button
                   type="button"
                   onClick={onStopStreaming}
-                  className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-red-600 hover:bg-red-500 active:scale-95 text-white shrink-0 transition-all cursor-pointer"
                   title="Interrompi generazione"
                   aria-label="Interrompi generazione"
                 >
@@ -855,7 +948,7 @@ export function ChatComposer({
               <button
                 type="submit"
                 disabled={!inputText.trim() && attachments.length === 0}
-                className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-[#F3F1EA] disabled:text-zinc-400 text-white shrink-0 transition-all cursor-pointer shadow-2xs"
+                className="flex h-9 w-9 items-center justify-center rounded-full ol-btn-primary disabled:opacity-40 shrink-0 transition-all cursor-pointer shadow-2xs"
                 title="Invia messaggio"
                 aria-label="Invia messaggio"
               >

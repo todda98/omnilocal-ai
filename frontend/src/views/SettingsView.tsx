@@ -14,7 +14,10 @@ import {
   Image as ImageIcon,
   KeyRound,
   Layers,
+  Bot,
+  Cloud,
   LayoutGrid,
+  MessageSquare,
   Palette,
   Plus,
   QrCode,
@@ -273,41 +276,84 @@ export function SettingsView(props: SettingsViewProps) {
     if (settings.llm_provider) setProviderPanel(settings.llm_provider as any);
   }, [settings.llm_provider]);
 
-  // --- ricerca rapida nelle sezioni impostazioni ---
-  const [settingsQuery, setSettingsQuery] = React.useState('');
-  const matchedSections = React.useMemo(
-    () => searchSettingsSections(settingsQuery),
-    [settingsQuery],
-  );
+  // --- Sottomenu Impostazioni stile Unsloth (raggruppati per ambito, vista singola pulita) ---
+  type SettingsSubmenuId =
+    | 'aspetto'
+    | 'sistema'
+    | 'chat'
+    | 'voce'
+    | 'api'
+    | 'remoto'
+    | 'integrazioni'
+    | 'agenti'
+    | 'modelli'
+    | 'llama'
+    | 'media'
+    | 'memoria'
+    | 'backup';
 
-  // --- categoria attiva (navigazione pulita stile Antigravity) ---
-  const [settingsCategory, setSettingsCategory] = React.useState<string>(initialCategory || 'tutto');
+  interface SettingsSubmenuSpec {
+    id: SettingsSubmenuId;
+    group: 'Generali' | 'Connessioni' | 'Modelli e motori' | 'Dati e accesso';
+    label: string;
+    subtitle: string;
+    icon: React.ComponentType<{ className?: string }>;
+    sections: string[];
+  }
+
+  const SUBMENUS: SettingsSubmenuSpec[] = [
+    { id: 'aspetto', group: 'Generali', label: 'Aspetto', subtitle: 'Tema chiaro/scuro, palette colori, sfondo Home e lingua.', icon: Palette, sections: ['sec-aspetto'] },
+    { id: 'sistema', group: 'Generali', label: 'Sistema', subtitle: 'Hardware GPU/CPU, architettura ibrida e aggiornamenti APK Android.', icon: Cpu, sections: ['sec-hardware', 'sec-ibrido', 'sec-apk'] },
+    { id: 'chat', group: 'Generali', label: 'Chat', subtitle: 'Temperatura, lunghezza risposte, finestra di contesto e ricerca web.', icon: MessageSquare, sections: ['sec-inferenza'] },
+    { id: 'voce', group: 'Generali', label: 'Voce', subtitle: 'Microfono, dettatura, sintesi vocale TTS e gestione voci.', icon: Volume2, sections: ['sec-voce'] },
+    { id: 'api', group: 'Connessioni', label: 'API e Provider', subtitle: 'Motore locale llama.cpp, Strata e provider cloud OpenAI-compatibili.', icon: Cloud, sections: ['sec-provider'] },
+    { id: 'remoto', group: 'Connessioni', label: 'Remoto e LAN', subtitle: 'Endpoint PC, Tailscale, LAN, Token API e QR pairing.', icon: Globe, sections: ['sec-server'] },
+    { id: 'integrazioni', group: 'Connessioni', label: 'Connessioni', subtitle: 'Google Account, Email IMAP/SMTP, Samsung Health, MCP e GPU Mesh.', icon: Layers, sections: ['sec-connessioni', 'sec-mesh'] },
+    { id: 'agenti', group: 'Connessioni', label: 'Agenti', subtitle: 'Permessi agente PC, controllo desktop e loop supervisionato.', icon: Bot, sections: ['sec-agent'] },
+    { id: 'modelli', group: 'Modelli e motori', label: 'Modelli locali', subtitle: 'Modelli chat e immagini predefiniti, WebGPU on-device e scansione dischi.', icon: HardDrive, sections: ['sec-modelli', 'sec-ondevice', 'sec-discovery'] },
+    { id: 'llama', group: 'Modelli e motori', label: 'Motore llama.cpp', subtitle: 'Bootstrapper binario, Flash Attention, KV cache e PLE/MTP.', icon: Zap, sections: ['sec-llama'] },
+    { id: 'media', group: 'Modelli e motori', label: 'Motore Media', subtitle: 'Runtime Diffusers e PyTorch CUDA per Studio Immagini.', icon: ImageIcon, sections: ['sec-media'] },
+    { id: 'memoria', group: 'Dati e accesso', label: 'Memoria', subtitle: 'Memoria persistente globale, embeddings locali e indicizzazione progetti.', icon: Sparkles, sections: ['sec-memoria'] },
+    { id: 'backup', group: 'Dati e accesso', label: 'Backup e archivio', subtitle: 'Esportazione e ripristino archivio .zip di database e configurazione.', icon: DatabaseBackup, sections: ['sec-backup'] },
+  ];
+
+  const mapInitialToSubmenu = (cat?: string): SettingsSubmenuId => {
+    if (!cat || cat === 'tutto') return 'aspetto';
+    if (cat === 'connessione') return 'remoto';
+    if (cat === 'dati_permessi') return 'memoria';
+    if (cat === 'avanzate') return 'sistema';
+    if (SUBMENUS.some(m => m.id === cat)) return cat as SettingsSubmenuId;
+    return 'aspetto';
+  };
+
+  const [settingsQuery, setSettingsQuery] = React.useState('');
+  const matchedSections = React.useMemo(() => searchSettingsSections(settingsQuery), [settingsQuery]);
+  const [activeSubmenu, setActiveSubmenu] = React.useState<SettingsSubmenuId>(() => mapInitialToSubmenu(initialCategory));
   React.useEffect(() => {
-    if (initialCategory) setSettingsCategory(initialCategory);
+    if (initialCategory) setActiveSubmenu(mapInitialToSubmenu(initialCategory));
   }, [initialCategory]);
 
-  const showGroup = (groupId: string) => settingsCategory === 'tutto' || settingsCategory === groupId;
-
-  const scrollToSettingsSection = (sectionId: string, categoryId?: string) => {
-    const nextCat = categoryId || SECTION_CATEGORY[sectionId] || 'tutto';
-    setSettingsCategory(nextCat);
+  const currentSubmenu = SUBMENUS.find(m => m.id === activeSubmenu) || SUBMENUS[0];
+  const scrollToSettingsSection = (sectionId: string) => {
+    const owner = SUBMENUS.find(m => m.sections.includes(sectionId));
+    if (owner) setActiveSubmenu(owner.id);
     setSettingsQuery('');
     window.setTimeout(() => {
       document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 45);
   };
-
-  const categoryIcon = (id: string) => {
-    switch (id) {
-      case 'connessione': return Globe;
-      case 'modelli': return Cpu;
-      case 'voce': return Volume2;
-      case 'dati_permessi': return ShieldCheck;
-      case 'aspetto': return Palette;
-      case 'avanzate': return Sliders;
-      default: return LayoutGrid;
-    }
-  };
+  const showSec = (secId: string) => currentSubmenu.sections.includes(secId);
+  const groupedSubmenus: Array<{ group: SettingsSubmenuSpec['group']; items: SettingsSubmenuSpec[] }> = [
+    { group: 'Generali', items: SUBMENUS.filter(m => m.group === 'Generali') },
+    { group: 'Connessioni', items: SUBMENUS.filter(m => m.group === 'Connessioni') },
+    { group: 'Modelli e motori', items: SUBMENUS.filter(m => m.group === 'Modelli e motori') },
+    { group: 'Dati e accesso', items: SUBMENUS.filter(m => m.group === 'Dati e accesso') },
+  ];
+  void SETTINGS_GROUPS;
+  void SECTION_CATEGORY;
+  void LayoutGrid;
+  void ShieldCheck;
+  void Sliders;
 
   // --- pairing QR (mostra/scansiona) ---
   const [showPairingQr, setShowPairingQr] = React.useState(false);
@@ -434,160 +480,191 @@ export function SettingsView(props: SettingsViewProps) {
     }
   };
 
+
   return (
-    <div className="flex-1 p-4 sm:p-6 pb-28 safe-bottom-padding overflow-y-auto max-w-6xl mx-auto w-full">
-      <div className="rounded-3xl border border-[#ECE9E2] bg-white p-4 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
-        <div className="space-y-4 border-b border-[#ECE9E2] pb-5">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+    <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-[#FBFAF7]">
+      {/* SIDEBAR SOTTOMENU IMPOSTAZIONI (STILE UNSLOTH) */}
+      <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-[#ECE9E2] bg-[#F3F1EA] overflow-y-auto p-4 space-y-4">
+        <div className="space-y-3">
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900 px-1">Impostazioni</h2>
+          <div className="relative">
+            <div className="flex items-center gap-2 rounded-full border border-[#ECE9E2] bg-white px-3 py-2">
+              <Search className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+              <input
+                value={settingsQuery}
+                onChange={e => setSettingsQuery(e.target.value)}
+                placeholder="Cerca"
+                aria-label="Cerca nelle impostazioni"
+                className="w-full bg-transparent border-0 text-xs text-zinc-900 placeholder-zinc-400 outline-none"
+              />
+              {settingsQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsQuery('')}
+                  className="text-zinc-400 hover:text-zinc-700 cursor-pointer shrink-0"
+                  aria-label="Svuota ricerca"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            {settingsQuery.trim() && (
+              <div className="absolute z-30 left-0 right-0 mt-1.5 rounded-xl border border-[#ECE9E2] bg-white shadow-xl overflow-hidden max-h-72 overflow-y-auto">
+                {matchedSections.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-zinc-500">Nessun risultato per &quot;{settingsQuery}&quot;</div>
+                ) : (
+                  matchedSections.map(sec => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => scrollToSettingsSection(sec.id)}
+                      className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer border-b border-[#F3F1EA] last:border-b-0"
+                    >
+                      {sec.label}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <nav aria-label="Sottomenu impostazioni" className="space-y-4 pb-6">
+          {groupedSubmenus.map(grp => (
+            <div key={grp.group} className="space-y-0.5">
+              <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-zinc-500">
+                {grp.group}
+              </div>
+              {grp.items.map(item => {
+                const Icon = item.icon;
+                const active = activeSubmenu === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveSubmenu(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-colors cursor-pointer text-left ${
+                      active
+                        ? 'ol-nav-active'
+                        : 'text-zinc-700 hover:text-zinc-900 hover:bg-[#ECE9E2]/60'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+      </aside>
+
+      {/* PANNELLO DESTRO PULITO (CONTENUTO DEL SOTTOMENU ATTIVO) */}
+      <div className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-8 py-5 pb-28 safe-bottom-padding">
+        <div className="max-w-3xl mx-auto space-y-5">
+          {/* Navigazione mobile compatta (< md) */}
+          <div className="md:hidden space-y-2.5">
+            <div className="flex items-center gap-2 rounded-full border border-[#ECE9E2] bg-white px-3.5 py-2">
+              <Search className="h-4 w-4 text-zinc-500 shrink-0" />
+              <input
+                value={settingsQuery}
+                onChange={e => setSettingsQuery(e.target.value)}
+                placeholder="Cerca nelle impostazioni..."
+                className="w-full bg-transparent border-0 text-xs text-zinc-900 placeholder-zinc-400 outline-none"
+              />
+              {settingsQuery && (
+                <button type="button" onClick={() => setSettingsQuery('')} className="text-zinc-400 cursor-pointer">
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            {settingsQuery.trim() && (
+              <div className="rounded-xl border border-[#ECE9E2] bg-white shadow-lg overflow-hidden">
+                {matchedSections.length === 0 ? (
+                  <div className="px-3 py-2 text-xs text-zinc-500">Nessun risultato</div>
+                ) : (
+                  matchedSections.map(sec => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => scrollToSettingsSection(sec.id)}
+                      className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-[#F3F1EA] border-b border-[#F3F1EA] last:border-b-0"
+                    >
+                      {sec.label}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {SUBMENUS.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSubmenu(item.id)}
+                  className={`px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+                    activeSubmenu === item.id
+                      ? 'ol-nav-active border-[var(--ol-accent)]'
+                      : 'bg-white border-[#ECE9E2] text-zinc-700'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Intestazione della sotto-sezione attiva + Salva/Annulla */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#ECE9E2] pb-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="ol-display-serif text-2xl sm:text-3xl font-normal tracking-tight text-zinc-900">
-                  Impostazioni
-                </h2>
+                <h3 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900">
+                  {currentSubmenu.label}
+                </h3>
                 {hasUnsavedChanges && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-600/50 px-2.5 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-100">
+                  <span className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-600/50 px-2.5 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-100">
                     Modifiche non salvate
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                Gestione globale di connessione, modelli, voce, dati e aspetto ({clientDevice.short} / {serverGpuName}).
-              </p>
+              <p className="text-xs sm:text-sm text-zinc-500 mt-1">{currentSubmenu.subtitle}</p>
             </div>
-            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 flex-wrap">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
               {hasUnsavedChanges && onDiscardUnsavedSettings && (
                 <button
                   type="button"
                   onClick={onDiscardUnsavedSettings}
                   disabled={savingSettings}
-                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-50 text-amber-900 text-xs font-medium transition-all cursor-pointer shrink-0 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-50 text-amber-900 text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Annulla</span>
+                  <X className="h-3.5 w-3.5" /> Annulla
                 </button>
               )}
               <button
                 type="button"
-                onClick={onDownloadApk}
-                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] hover:bg-[#F3F1EA] active:scale-95 text-zinc-800 text-xs font-medium transition-all cursor-pointer shrink-0"
-                title="Scarica e installa l'ultimo APK direttamente dal server"
-              >
-                <Download className="h-4 w-4" />
-                <span className="hidden sm:inline">Aggiorna APK</span>
-                <span className="sm:hidden">APK</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => onSaveGlobalSettings(settings)}
                 disabled={savingSettings}
-                className="flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2 rounded-xl ol-btn-primary active:scale-95 text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl ol-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
                 <span>{savingSettings ? 'Salvataggio...' : 'Salva modifiche'}</span>
               </button>
             </div>
           </div>
+
           {saveError && (
             <div role="alert" className="rounded-2xl border border-red-300 bg-red-50 dark:bg-red-950/70 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-100 flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
               <span>{saveError}</span>
             </div>
           )}
-          {/* Categorie canoniche su mobile/tablet (< lg) */}
-          <div className="lg:hidden flex gap-1 p-1 rounded-2xl bg-[#F1EFE9] w-full overflow-x-auto">
-            {SETTINGS_GROUPS.map(cat => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setSettingsCategory(cat.id)}
-                className={`px-3.5 py-2 rounded-xl text-[13px] whitespace-nowrap transition-all cursor-pointer ${
-                  settingsCategory === cat.id
-                    ? 'ol-nav-active shadow-2xs'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
-        {/* RICERCA RAPIDA SEZIONI IMPOSTAZIONI */}
-        <div className="relative">
-          <div className="flex items-center gap-2 rounded-2xl border border-[#ECE9E2] bg-[#FBFAF7] px-4 py-2.5">
-            <Search className="h-4 w-4 text-zinc-500 shrink-0" />
-            <input
-              value={settingsQuery}
-              onChange={e => setSettingsQuery(e.target.value)}
-              placeholder="Cerca nelle impostazioni (es. tema, foto, token, voce, gpu, memoria...)"
-              className="w-full bg-transparent border-0 text-sm text-zinc-900 placeholder-zinc-400 outline-none"
-            />
-            {settingsQuery && (
-              <button
-                type="button"
-                onClick={() => setSettingsQuery('')}
-                className="text-zinc-400 hover:text-zinc-700 cursor-pointer shrink-0"
-                title="Svuota ricerca"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-          {settingsQuery.trim() && (
-            <div className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl border border-[#ECE9E2] bg-white shadow-xl overflow-hidden">
-              {matchedSections.length === 0 ? (
-                <div className="px-3.5 py-2.5 text-xs text-zinc-500">
-                  Nessuna sezione trovata per &quot;{settingsQuery}&quot;
-                </div>
-              ) : (
-                matchedSections.map(s => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => scrollToSettingsSection(s.id)}
-                    className="w-full text-left px-3.5 py-2.5 text-xs text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer border-b border-[#F3F1EA] last:border-b-0 flex items-center justify-between gap-2"
-                  >
-                    <span>{s.label}</span>
-                    <span className="text-[10px] font-mono text-zinc-500 uppercase">{s.group}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          )}
-        </div>
+          {/* CONTENUTO MIRATO DEL SOTTOMENU */}
+          {showSec('sec-aspetto') && <SettingsAppearanceCard />}
 
-        {/* LAYOUT PULITO A DUE COLONNE (MENU LATERALE STILE ANTIGRAVITY SU DESKTOP) */}
-        <div className="flex flex-col lg:flex-row gap-6 items-start">
-          <nav
-            aria-label="Sezioni impostazioni"
-            className="hidden lg:flex flex-col w-56 shrink-0 gap-1 sticky top-4 rounded-2xl bg-[#FBFAF7] border border-[#ECE9E2] p-2"
-          >
-            {SETTINGS_GROUPS.map(cat => {
-              const Icon = categoryIcon(cat.id);
-              const active = settingsCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSettingsCategory(cat.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] transition-all cursor-pointer text-left ${
-                    active
-                      ? 'ol-nav-active'
-                      : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{cat.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex-1 min-w-0 w-full space-y-6">
-        {/* GRUPPO 1: CONNESSIONE */}
-        {showGroup('connessione') && (
-        <SettingsConnectionGroup>
+          {showSec('sec-server') && (
+            <SettingsConnectionGroup>
         {/* CARD 4: CONNESSIONE SERVER */}
         <div id="sec-server" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex items-center justify-between">
@@ -626,9 +703,9 @@ export function SettingsView(props: SettingsViewProps) {
               <button
                 type="button"
                 onClick={() => onAutoDetectServer(`http://${status.tailscale_ip}:8000`)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50/80 hover:bg-blue-50/80 border border-blue-600/30 text-blue-700 text-xs font-medium transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/60 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 border border-blue-600/30 dark:border-blue-400/40 text-blue-700 dark:text-blue-200 text-xs font-medium transition-colors cursor-pointer"
               >
-                <Globe className="h-3.5 w-3.5 text-blue-700" />
+                <Globe className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
                 <span>🌐 Usa Tailscale ({status.tailscale_ip})</span>
               </button>
             )}
@@ -725,11 +802,248 @@ export function SettingsView(props: SettingsViewProps) {
             </p>
           </div>
         </div>
+            </SettingsConnectionGroup>
+          )}
+
+          {showSec('sec-connessioni') && (
+            <div className="space-y-4">
         {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
         <ConnectionsSection getApi={getApi} />
         {/* CARD COMMUNITY GPU MESH */}
         <div id="sec-mesh" className="scroll-mt-6">
           <MeshPanel getApi={getApi} />
+        </div>
+            </div>
+          )}
+
+          {showSec('sec-apk') && (
+            <div className="space-y-4">
+        {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
+        <div id="sec-hardware" className="rounded-3xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ECE9E2] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-blue-700 border border-blue-600/20 shadow-inner">
+                {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-700" /> : <Cpu className="h-5 w-5" />}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    {deviceTarget === 'device' ? `Acceleratore On-Device • ${clientDevice.name}` : 'Acceleratore Neurale & Compute Engine'}
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border flex items-center gap-1 ${
+                      deviceTarget === 'device'
+                        ? 'bg-blue-500/10 text-blue-700 border-blue-500/20'
+                        : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${deviceTarget === 'device' ? 'bg-blue-600' : 'bg-emerald-600'} animate-pulse`} />
+                    {deviceTarget === 'device' ? clientDevice.tag : 'Accelerazione Server'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-600">
+                  {deviceTarget === 'device'
+                    ? `${clientDevice.name} • ${clientDevice.npu} • ~${phoneRam.totalRamGb} GB RAM Totale`
+                    : `${serverGpuName} • ${serverGpuVram}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 bg-[#FBFAF7] p-1 rounded-xl border border-[#ECE9E2]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('device');
+                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    deviceTarget === 'device' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
+                  }`}
+                >
+                  📱 {clientDevice.short}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceTarget('server');
+                    const best = pickBestServerModelId(models);
+                    if (best) setSelectedModel(best);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    deviceTarget === 'server' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
+                  }`}
+                >
+                  🖥️ {serverGpuName}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={onFetchModels}
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                title="Aggiorna telemetria hardware"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Aggiorna</span>
+              </button>
+              {deviceTarget !== 'device' && activeModelInfo?.status === 'ready' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(getApi('/api/models/unload'), { method: 'POST' });
+                    onFetchModels();
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-red-50/80 hover:bg-red-50/80 border border-red-500/30 text-red-700 text-xs font-medium transition-colors"
+                  title="Scarica il modello dalla VRAM per liberare tutta la memoria"
+                >
+                  Libera VRAM
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                <span>{deviceTarget === 'device' ? 'RAM Dispositivo' : 'VRAM Allocata'}</span>
+                <span className={`font-mono font-semibold ${deviceTarget === 'device' ? 'text-blue-700' : 'text-blue-700'}`}>
+                  {deviceTarget === 'device'
+                    ? `${phoneRam.totalUsedGb} / ${phoneRam.totalRamGb} GB`
+                    : `${gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'} / ${status?.gpu?.memory_total_mb ? (status.gpu.memory_total_mb / 1024).toFixed(0) : '32'} GB`}
+                </span>
+              </div>
+              <div className="h-2 w-full bg-[#F3F1EA] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    deviceTarget === 'device'
+                      ? 'bg-gradient-to-r from-blue-500 to-cyan-400'
+                      : 'bg-gradient-to-r from-purple-500 to-indigo-400'
+                  }`}
+                  style={{
+                    width: `${deviceTarget === 'device' ? phoneRam.pct : Math.min(100, Math.max(5, ((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <span className="text-[10px] text-zinc-600 block text-right font-mono">
+                {deviceTarget === 'device'
+                  ? `Modello: ~${phoneRam.modelGb} GB (${phoneRam.pct}%)`
+                  : `${Math.round(((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100)}% Utilizzato`}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+              <span className="text-[11px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Temperatura Dispositivo' : 'Temperatura GPU'}
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-bold text-zinc-900 font-mono">
+                  {deviceTarget === 'device' ? '33°C' : `${gpuTelemetry?.temperature_c || 29}°C`}
+                </span>
+                <span className="text-[10px] text-emerald-700 font-medium">Ottimale</span>
+              </div>
+              <span className="text-[10px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Operativo' : 'Raffreddamento attivo'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+              <span className="text-[11px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Assorbimento Batteria' : 'Assorbimento TDP'}
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-bold text-zinc-900 font-mono">
+                  {deviceTarget === 'device' ? '~3.5W' : `${gpuTelemetry?.power_w || 25}W`}
+                </span>
+                <span className="text-[10px] text-zinc-600 font-mono">
+                  {deviceTarget === 'device' ? '/ Batteria' : '/ 250W'}
+                </span>
+              </div>
+              <span className="text-[10px] text-emerald-700 block">
+                {deviceTarget === 'device' ? 'Basso consumo' : 'Efficienza massima'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
+              <span className="text-[11px] text-zinc-600 block">
+                {deviceTarget === 'device' ? 'Modello in RAM' : 'Modello in VRAM'}
+              </span>
+              <span
+                className="text-xs font-semibold text-zinc-800 block truncate"
+                title={deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
+              >
+                {deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
+              </span>
+              <span
+                className={`text-[10px] font-medium flex items-center gap-1 ${
+                  deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-600' : 'bg-amber-600 animate-pulse'
+                  }`}
+                />
+                {deviceTarget === 'device' ? '100% In-Memory' : activeModelInfo?.status_message || 'Pronto su GPU'}
+              </span>
+            </div>
+          </div>
+        </div>
+        {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
+        <div id="sec-ibrido" className="space-y-2 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
+            <Smartphone className="h-4 w-4 text-blue-700" />
+            Target Architettura Ibrida (Edge vs Server):
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div
+              onClick={() => {
+                setDeviceTarget('server');
+                setSettings({ ...settings, default_device_target: 'server' });
+              }}
+              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                deviceTarget === 'server' ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <Server className="h-4 w-4 text-blue-700" />
+                <span className="text-xs font-semibold">🖥️ Server GPU</span>
+              </div>
+              <span className="text-[11px] text-zinc-600">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
+            </div>
+
+            <div
+              onClick={() => {
+                setDeviceTarget('device');
+                setSettings({ ...settings, default_device_target: 'device' });
+              }}
+              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                deviceTarget === 'device' ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <Smartphone className="h-4 w-4 text-emerald-700" />
+                <span className="text-xs font-semibold">📱 {clientDevice.short} Locale</span>
+              </div>
+              <span className="text-[11px] text-zinc-600">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS compatti)</span>
+            </div>
+
+            <div
+              onClick={() => {
+                setDeviceTarget('hybrid');
+                setSettings({ ...settings, default_device_target: 'hybrid' });
+              }}
+              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
+                deviceTarget === 'hybrid' ? 'bg-sky-600/10 border-sky-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <Sparkles className="h-4 w-4 text-sky-700" />
+                <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
+              </div>
+              <span className="text-[11px] text-zinc-600">Prompt sul dispositivo, elaborazione pesante su server</span>
+            </div>
+          </div>
         </div>
         {/* AGGIORNAMENTO APP (APK) */}
         {(() => {
@@ -808,12 +1122,11 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           );
         })()}
-        </SettingsConnectionGroup>
-        )}
+            </div>
+          )}
 
-        {/* GRUPPO 2: MODELLI & INFERENZA */}
-        {showGroup('modelli') && (
-        <SettingsModelsGroup>
+          {showSec('sec-modelli') && (
+            <SettingsModelsGroup>
         {/* CARD 1: SELEZIONE MODELLI & CARICAMENTO ISTANTANEO */}
         <div id="sec-modelli" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
@@ -1022,6 +1335,176 @@ export function SettingsView(props: SettingsViewProps) {
             </select>
           </div>
         </div>
+        {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE */}
+        <div id="sec-ondevice" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
+                <Smartphone className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
+                  Modelli sul {clientDevice.name} ({clientDevice.type})
+                </h3>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Esecuzione 100% offline in memoria locale per Gemma 4B e modelli GGUF memorizzati sul dispositivo.
+                </p>
+              </div>
+            </div>
+            <span className="text-xs text-emerald-700 font-medium bg-emerald-50/80 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+              {deviceModels.length} Modelli sul Dispositivo
+            </span>
+          </div>
+
+          <input
+            type="file"
+            ref={localModelFileInputRef}
+            onChange={onSelectLocalModelFile}
+            accept=".gguf,.bin,.task,.litertlm,.tflite,.safetensors,*"
+            className="hidden"
+          />
+          <div
+            onClick={() => localModelFileInputRef.current?.click()}
+            className="p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-50/80 hover:bg-emerald-50/80 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left"
+          >
+            <div className="flex w-full sm:w-auto items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700 shrink-0">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <span className="text-xs font-bold text-emerald-700 block">
+                  📂 Seleziona file Modello (.gguf / .bin) dal Dispositivo
+                </span>
+                <span className="text-[11px] text-zinc-600 block mt-0.5">
+                  Tocca per sfogliare la cartella Download o l&apos;archivio interno del tuo dispositivo.
+                </span>
+              </div>
+            </div>
+            <span className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">
+              Sfoglia File
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] text-xs space-y-2">
+            <div className="flex items-center gap-2 text-zinc-700 font-semibold">
+              <span className="text-amber-700">💡</span>
+              <span>Perché Edge Gallery non mostra il file nelle altre app?</span>
+            </div>
+            <p className="text-[11px] text-zinc-600 leading-relaxed">
+              L&apos;app <strong>AI Edge Gallery</strong> salva i modelli nella sua sandbox privata protetta (<code className="text-zinc-700">/data/data/com.google.ai.edge.gallery/files/</code>) in formato proprietario LiteRT (<code className="text-zinc-700">.litertlm</code>). Per motivi di sicurezza, Android impedisce alle altre app di leggere direttamente quella cartella privata.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <a
+                href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
+              >
+                <Download className="h-3.5 w-3.5 text-emerald-700" />
+                <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
+              </a>
+              <a
+                href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
+              >
+                <Download className="h-3.5 w-3.5 text-blue-700" />
+                <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
+              </a>
+            </div>
+            <p className="text-[10px] text-zinc-500">
+              I file scaricati tramite browser finiscono nella cartella <strong>Download</strong> del dispositivo e possono essere selezionati all&apos;istante con il tasto &quot;Sfoglia File&quot;!
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {deviceModels.map(dm => {
+              const isSelected = selectedModel === dm.id && deviceTarget === 'device';
+              return (
+                <div
+                  key={dm.id}
+                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
+                    isSelected ? 'bg-emerald-50/80 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30' : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-zinc-900 truncate">{dm.name}</span>
+                      {isSelected && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 font-semibold border border-emerald-500/30 shrink-0">
+                          ATTIVO
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-zinc-600 block mt-1">
+                      {dm.type} • RAM: ~{Math.round(dm.vram_mb / 1024)} GB
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1 border-t border-[#ECE9E2]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModel(dm.id);
+                        setDeviceTarget('device');
+                      }}
+                      className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        isSelected ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/40' : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800'
+                      }`}
+                    >
+                      {isSelected ? '✓ Modello Attivo' : `Attiva su ${clientDevice.short}`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
+        <div id="sec-discovery" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
+              <HardDrive className="h-4 w-4 text-indigo-700" />
+              Auto-Discovery & Cartelle Modelli Rilevate
+            </label>
+            <button
+              type="button"
+              onClick={onScanSystemModels}
+              disabled={scanningModels}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${scanningModels ? 'animate-spin text-blue-700' : ''}`} />
+              <span>{scanningModels ? 'Scansione in corso...' : 'Scansiona Dischi'}</span>
+            </button>
+          </div>
+
+          <p className="text-xs text-zinc-600">
+            Il sistema individua automaticamente i modelli presenti su Hugging Face Hub, <code className="text-blue-700">MODELS_DIR</code> e nella cartella locale <code className="text-blue-700">./models</code>.
+          </p>
+
+          {scannedModels && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
+                <div className="text-[11px] text-zinc-600">Modelli Diffusione:</div>
+                <div className="text-sm font-bold text-blue-700 mt-0.5">{scannedModels.diffusion_models?.length || 0} trovati</div>
+              </div>
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
+                <div className="text-[11px] text-zinc-600">Modelli LLM GGUF:</div>
+                <div className="text-sm font-bold text-indigo-700 mt-0.5">{scannedModels.llm_models?.length || 0} trovati</div>
+              </div>
+              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
+                <div className="text-[11px] text-zinc-600">VAE & Text Encoders:</div>
+                <div className="text-sm font-bold text-zinc-800 mt-0.5">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</div>
+              </div>
+            </div>
+          )}
+        </div>
+            </SettingsModelsGroup>
+          )}
+
+          {showSec('sec-provider') && (
+            <div className="space-y-4">
           {/* MOTORE LLM, GPU A RIPOSO & PROVIDER API */}
           <div id="sec-provider" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1343,6 +1826,11 @@ export function SettingsView(props: SettingsViewProps) {
               <div className="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#ECE9E2] text-zinc-800">{providerTestMsg}</div>
             )}
           </div>
+            </div>
+          )}
+
+          {showSec('sec-inferenza') && (
+            <div className="space-y-4">
         {/* CARD 5: PARAMETRI DI INFERENZA, PROVIDER, VOCE & MEMORIA */}
         <div id="sec-inferenza" className="space-y-4 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex justify-between items-center text-xs font-semibold text-zinc-800 border-b border-[#ECE9E2] pb-2">
@@ -1431,132 +1919,11 @@ export function SettingsView(props: SettingsViewProps) {
             </button>
           </div>
         </div>
-        {/* CARD DEDICATA: MODELLI LOCALI ON-DEVICE */}
-        <div id="sec-ondevice" className="space-y-4 p-5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E2] pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
-                <Smartphone className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
-                  Modelli sul {clientDevice.name} ({clientDevice.type})
-                </h3>
-                <p className="text-xs text-zinc-600 mt-0.5">
-                  Esecuzione 100% offline in memoria locale per Gemma 4B e modelli GGUF memorizzati sul dispositivo.
-                </p>
-              </div>
             </div>
-            <span className="text-xs text-emerald-700 font-medium bg-emerald-50/80 border border-emerald-500/30 px-2.5 py-1 rounded-full">
-              {deviceModels.length} Modelli sul Dispositivo
-            </span>
-          </div>
+          )}
 
-          <input
-            type="file"
-            ref={localModelFileInputRef}
-            onChange={onSelectLocalModelFile}
-            accept=".gguf,.bin,.task,.litertlm,.tflite,.safetensors,*"
-            className="hidden"
-          />
-          <div
-            onClick={() => localModelFileInputRef.current?.click()}
-            className="p-4 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-50/80 hover:bg-emerald-50/80 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left"
-          >
-            <div className="flex w-full sm:w-auto items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700 shrink-0">
-                <Upload className="h-5 w-5" />
-              </div>
-              <div>
-                <span className="text-xs font-bold text-emerald-700 block">
-                  📂 Seleziona file Modello (.gguf / .bin) dal Dispositivo
-                </span>
-                <span className="text-[11px] text-zinc-600 block mt-0.5">
-                  Tocca per sfogliare la cartella Download o l&apos;archivio interno del tuo dispositivo.
-                </span>
-              </div>
-            </div>
-            <span className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">
-              Sfoglia File
-            </span>
-          </div>
-
-          <div className="p-3.5 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] text-xs space-y-2">
-            <div className="flex items-center gap-2 text-zinc-700 font-semibold">
-              <span className="text-amber-700">💡</span>
-              <span>Perché Edge Gallery non mostra il file nelle altre app?</span>
-            </div>
-            <p className="text-[11px] text-zinc-600 leading-relaxed">
-              L&apos;app <strong>AI Edge Gallery</strong> salva i modelli nella sua sandbox privata protetta (<code className="text-zinc-700">/data/data/com.google.ai.edge.gallery/files/</code>) in formato proprietario LiteRT (<code className="text-zinc-700">.litertlm</code>). Per motivi di sicurezza, Android impedisce alle altre app di leggere direttamente quella cartella privata.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <a
-                href="https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
-                target="_blank"
-                rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
-              >
-                <Download className="h-3.5 w-3.5 text-emerald-700" />
-                <span>Scarica Gemma 2 2B GGUF nei Download (1.6 GB)</span>
-              </a>
-              <a
-                href="https://huggingface.co/bartowski/gemma-2-9b-it-GGUF/resolve/main/gemma-2-9b-it-IQ3_M.gguf"
-                target="_blank"
-                rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-medium flex items-center gap-1.5 transition-colors border border-[#ECE9E2]"
-              >
-                <Download className="h-3.5 w-3.5 text-blue-700" />
-                <span>Scarica Gemma 2 4B/9B GGUF (Download)</span>
-              </a>
-            </div>
-            <p className="text-[10px] text-zinc-500">
-              I file scaricati tramite browser finiscono nella cartella <strong>Download</strong> del dispositivo e possono essere selezionati all&apos;istante con il tasto &quot;Sfoglia File&quot;!
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {deviceModels.map(dm => {
-              const isSelected = selectedModel === dm.id && deviceTarget === 'device';
-              return (
-                <div
-                  key={dm.id}
-                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between space-y-2.5 ${
-                    isSelected ? 'bg-emerald-50/80 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/30' : 'bg-[#FBFAF7] border-[#ECE9E2] hover:border-[#ECE9E2]'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-zinc-900 truncate">{dm.name}</span>
-                      {isSelected && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 font-semibold border border-emerald-500/30 shrink-0">
-                          ATTIVO
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[11px] text-zinc-600 block mt-1">
-                      {dm.type} • RAM: ~{Math.round(dm.vram_mb / 1024)} GB
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1 border-t border-[#ECE9E2]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedModel(dm.id);
-                        setDeviceTarget('device');
-                      }}
-                      className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                        isSelected ? 'bg-emerald-500/20 text-emerald-700 border border-emerald-500/40' : 'bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800'
-                      }`}
-                    >
-                      {isSelected ? '✓ Modello Attivo' : `Attiva su ${clientDevice.short}`}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+          {showSec('sec-llama') && (
+            <div className="space-y-4">
         {/* CARD MOTORE LLAMA.CPP BOOTSTRAPPER */}
         <div id="sec-llama" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
@@ -1777,6 +2144,11 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
         </div>
+            </div>
+          )}
+
+          {showSec('sec-media') && (
+            <div className="space-y-4">
         {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
         <div id="sec-media" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="flex items-center justify-between border-b border-[#ECE9E2] pb-2">
@@ -1820,52 +2192,11 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
         </div>
-        {/* CARD 3: AUTO-DISCOVERY & SCANSIONE DISCHI */}
-        <div id="sec-discovery" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-indigo-700" />
-              Auto-Discovery & Cartelle Modelli Rilevate
-            </label>
-            <button
-              type="button"
-              onClick={onScanSystemModels}
-              disabled={scanningModels}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanningModels ? 'animate-spin text-blue-700' : ''}`} />
-              <span>{scanningModels ? 'Scansione in corso...' : 'Scansiona Dischi'}</span>
-            </button>
-          </div>
-
-          <p className="text-xs text-zinc-600">
-            Il sistema individua automaticamente i modelli presenti su Hugging Face Hub, <code className="text-blue-700">MODELS_DIR</code> e nella cartella locale <code className="text-blue-700">./models</code>.
-          </p>
-
-          {scannedModels && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
-                <div className="text-[11px] text-zinc-600">Modelli Diffusione:</div>
-                <div className="text-sm font-bold text-blue-700 mt-0.5">{scannedModels.diffusion_models?.length || 0} trovati</div>
-              </div>
-              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
-                <div className="text-[11px] text-zinc-600">Modelli LLM GGUF:</div>
-                <div className="text-sm font-bold text-indigo-700 mt-0.5">{scannedModels.llm_models?.length || 0} trovati</div>
-              </div>
-              <div className="p-3 rounded-lg bg-white border border-[#ECE9E2]">
-                <div className="text-[11px] text-zinc-600">VAE & Text Encoders:</div>
-                <div className="text-sm font-bold text-zinc-800 mt-0.5">{(scannedModels.vae_models?.length || 0) + (scannedModels.text_encoders?.length || 0)} pronti</div>
-              </div>
             </div>
           )}
-        </div>
-        </SettingsModelsGroup>
-        )}
 
-        {/* GRUPPO 3: VOCE */}
-        {showGroup('voce') && (
-        <section aria-label="Impostazioni Voce" className="space-y-4">
-          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Voce e sintesi</span></div>
+          {showSec('sec-voce') && (
+            <div className="space-y-4">
           {/* LINGUA & VOCE AI MULTILINGUA */}
           <div id="sec-voce" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2">
@@ -2010,13 +2341,11 @@ export function SettingsView(props: SettingsViewProps) {
               )}
             </div>
           </div>
-        </section>
-        )}
+            </div>
+          )}
 
-        {/* GRUPPO 4: DATI E PERMESSI */}
-        {showGroup('dati_permessi') && (
-        <section aria-label="Impostazioni Dati e permessi" className="space-y-4">
-          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Dati, memoria e permessi</span></div>
+          {showSec('sec-memoria') && (
+            <div className="space-y-4">
           {/* MEMORIA PERSISTENTE GLOBALE */}
           <div id="sec-memoria" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between">
@@ -2144,6 +2473,11 @@ export function SettingsView(props: SettingsViewProps) {
               </div>
             </div>
           </div>
+            </div>
+          )}
+
+          {showSec('sec-agent') && (
+            <div className="space-y-4">
           {/* AGENT LOOP SUPERVISIONATO (CORD.MD: WORKER + SUPERVISORE) */}
           <div id="sec-agent" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2268,6 +2602,11 @@ export function SettingsView(props: SettingsViewProps) {
           />
           </div>
           </div>
+            </div>
+          )}
+
+          {showSec('sec-backup') && (
+            <div className="space-y-4">
         {/* BACKUP E RIPRISTINO DATI */}
         <div id="sec-backup" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
           <div className="space-y-0.5">
@@ -2317,264 +2656,8 @@ export function SettingsView(props: SettingsViewProps) {
             )}
           </div>
         </div>
-        </section>
-        )}
-
-        {/* GRUPPO 5: ASPETTO */}
-        {showGroup('aspetto') && (
-        <section aria-label="Impostazioni Aspetto" className="space-y-4">
-          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Aspetto e lingua UI</span></div>
-          <SettingsAppearanceCard />
-        </section>
-        )}
-
-        {/* GRUPPO 6: AVANZATE */}
-        {showGroup('avanzate') && (
-        <section aria-label="Impostazioni Avanzate" className="space-y-4">
-          <div className="px-1"><span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Avanzate &amp; Hardware</span></div>
-        {/* APPLE STUDIO HARDWARE & NEURAL ENGINE MONITOR */}
-        <div id="sec-hardware" className="rounded-3xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ECE9E2] pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-blue-700 border border-blue-600/20 shadow-inner">
-                {deviceTarget === 'device' ? <Smartphone className="h-5 w-5 text-blue-700" /> : <Cpu className="h-5 w-5" />}
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    {deviceTarget === 'device' ? `Acceleratore On-Device • ${clientDevice.name}` : 'Acceleratore Neurale & Compute Engine'}
-                  </h3>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-medium border flex items-center gap-1 ${
-                      deviceTarget === 'device'
-                        ? 'bg-blue-500/10 text-blue-700 border-blue-500/20'
-                        : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${deviceTarget === 'device' ? 'bg-blue-600' : 'bg-emerald-600'} animate-pulse`} />
-                    {deviceTarget === 'device' ? clientDevice.tag : 'Accelerazione Server'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-zinc-600">
-                  {deviceTarget === 'device'
-                    ? `${clientDevice.name} • ${clientDevice.npu} • ~${phoneRam.totalRamGb} GB RAM Totale`
-                    : `${serverGpuName} • ${serverGpuVram}`}
-                </p>
-              </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 bg-[#FBFAF7] p-1 rounded-xl border border-[#ECE9E2]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeviceTarget('device');
-                    if (deviceModels.length > 0) setSelectedModel(deviceModels[0].id);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    deviceTarget === 'device' ? 'bg-blue-600 text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
-                  }`}
-                >
-                  📱 {clientDevice.short}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeviceTarget('server');
-                    const best = pickBestServerModelId(models);
-                    if (best) setSelectedModel(best);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    deviceTarget === 'server' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-zinc-600 hover:text-zinc-800'
-                  }`}
-                >
-                  🖥️ {serverGpuName}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={onFetchModels}
-                className="px-2.5 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
-                title="Aggiorna telemetria hardware"
-              >
-                <RefreshCw className="h-3 w-3" />
-                <span>Aggiorna</span>
-              </button>
-              {deviceTarget !== 'device' && activeModelInfo?.status === 'ready' && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await fetch(getApi('/api/models/unload'), { method: 'POST' });
-                    onFetchModels();
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-red-50/80 hover:bg-red-50/80 border border-red-500/30 text-red-700 text-xs font-medium transition-colors"
-                  title="Scarica il modello dalla VRAM per liberare tutta la memoria"
-                >
-                  Libera VRAM
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-zinc-600">
-                <span>{deviceTarget === 'device' ? 'RAM Dispositivo' : 'VRAM Allocata'}</span>
-                <span className={`font-mono font-semibold ${deviceTarget === 'device' ? 'text-blue-700' : 'text-blue-700'}`}>
-                  {deviceTarget === 'device'
-                    ? `${phoneRam.totalUsedGb} / ${phoneRam.totalRamGb} GB`
-                    : `${gpuTelemetry?.vram_used_mb ? (gpuTelemetry.vram_used_mb / 1024).toFixed(1) : '0'} / ${status?.gpu?.memory_total_mb ? (status.gpu.memory_total_mb / 1024).toFixed(0) : '32'} GB`}
-                </span>
-              </div>
-              <div className="h-2 w-full bg-[#F3F1EA] rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    deviceTarget === 'device'
-                      ? 'bg-gradient-to-r from-blue-500 to-cyan-400'
-                      : 'bg-gradient-to-r from-purple-500 to-indigo-400'
-                  }`}
-                  style={{
-                    width: `${deviceTarget === 'device' ? phoneRam.pct : Math.min(100, Math.max(5, ((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100))}%`,
-                  }}
-                />
-              </div>
-              <span className="text-[10px] text-zinc-600 block text-right font-mono">
-                {deviceTarget === 'device'
-                  ? `Modello: ~${phoneRam.modelGb} GB (${phoneRam.pct}%)`
-                  : `${Math.round(((gpuTelemetry?.vram_used_mb || 0) / (status?.gpu?.memory_total_mb || 32768)) * 100)}% Utilizzato`}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
-              <span className="text-[11px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Temperatura Dispositivo' : 'Temperatura GPU'}
-              </span>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-lg font-bold text-zinc-900 font-mono">
-                  {deviceTarget === 'device' ? '33°C' : `${gpuTelemetry?.temperature_c || 29}°C`}
-                </span>
-                <span className="text-[10px] text-emerald-700 font-medium">Ottimale</span>
-              </div>
-              <span className="text-[10px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Operativo' : 'Raffreddamento attivo'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
-              <span className="text-[11px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Assorbimento Batteria' : 'Assorbimento TDP'}
-              </span>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-lg font-bold text-zinc-900 font-mono">
-                  {deviceTarget === 'device' ? '~3.5W' : `${gpuTelemetry?.power_w || 25}W`}
-                </span>
-                <span className="text-[10px] text-zinc-600 font-mono">
-                  {deviceTarget === 'device' ? '/ Batteria' : '/ 250W'}
-                </span>
-              </div>
-              <span className="text-[10px] text-emerald-700 block">
-                {deviceTarget === 'device' ? 'Basso consumo' : 'Efficienza massima'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1">
-              <span className="text-[11px] text-zinc-600 block">
-                {deviceTarget === 'device' ? 'Modello in RAM' : 'Modello in VRAM'}
-              </span>
-              <span
-                className="text-xs font-semibold text-zinc-800 block truncate"
-                title={deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
-              >
-                {deviceTarget === 'device' ? selectedModel || 'Gemma 2 4B' : activeModelInfo?.current_model || 'Qwen 3.8 27B Vision'}
-              </span>
-              <span
-                className={`text-[10px] font-medium flex items-center gap-1 ${
-                  deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'text-emerald-700' : 'text-amber-700'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    deviceTarget === 'device' || activeModelInfo?.status === 'ready' ? 'bg-emerald-600' : 'bg-amber-600 animate-pulse'
-                  }`}
-                />
-                {deviceTarget === 'device' ? '100% In-Memory' : activeModelInfo?.status_message || 'Pronto su GPU'}
-              </span>
-            </div>
-          </div>
-        </div>
-        {/* CARD 2: TARGET ARCHITETTURA IBRIDA */}
-        <div id="sec-ibrido" className="space-y-2 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
-          <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
-            <Smartphone className="h-4 w-4 text-blue-700" />
-            Target Architettura Ibrida (Edge vs Server):
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div
-              onClick={() => {
-                setDeviceTarget('server');
-                setSettings({ ...settings, default_device_target: 'server' });
-              }}
-              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'server' ? 'bg-blue-600/10 border-blue-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Server className="h-4 w-4 text-blue-700" />
-                <span className="text-xs font-semibold">🖥️ Server GPU</span>
-              </div>
-              <span className="text-[11px] text-zinc-600">{serverGpuName} ({serverGpuVram}) per modelli pesanti</span>
-            </div>
-
-            <div
-              onClick={() => {
-                setDeviceTarget('device');
-                setSettings({ ...settings, default_device_target: 'device' });
-              }}
-              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'device' ? 'bg-emerald-600/10 border-emerald-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Smartphone className="h-4 w-4 text-emerald-700" />
-                <span className="text-xs font-semibold">📱 {clientDevice.short} Locale</span>
-              </div>
-              <span className="text-[11px] text-zinc-600">100% Offline in RAM (Gemma 4B, Qwen 3B, SDXS compatti)</span>
-            </div>
-
-            <div
-              onClick={() => {
-                setDeviceTarget('hybrid');
-                setSettings({ ...settings, default_device_target: 'hybrid' });
-              }}
-              className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                deviceTarget === 'hybrid' ? 'bg-sky-600/10 border-sky-600/40 text-zinc-900 shadow-xs' : 'bg-white border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Sparkles className="h-4 w-4 text-sky-700" />
-                <span className="text-xs font-semibold">⚡ Ibrido Intelligente</span>
-              </div>
-              <span className="text-[11px] text-zinc-600">Prompt sul dispositivo, elaborazione pesante su server</span>
-            </div>
-          </div>
-        </div>
-        </section>
-        )}
-
-        {/* PULSANTE GRANDE SALVA IN BASSO */}
-        <div className="pt-2">
-          <button
-            type="button"
-            onClick={() => onSaveGlobalSettings(settings)}
-            disabled={savingSettings}
-            className="w-full py-3 rounded-xl ol-btn-primary active:scale-98 font-semibold text-sm shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            <Check className="h-4 w-4" />
-            <span>{savingSettings ? 'Salvataggio in corso...' : 'Salva Tutte le Impostazioni'}</span>
-          </button>
-        </div>
-          </div>
+          )}
         </div>
       </div>
 

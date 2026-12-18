@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
-  Boxes,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,7 +10,6 @@ import {
   Download,
   ExternalLink,
   Eye,
-  Flame,
   FolderOpen,
   HardDrive,
   Heart,
@@ -125,6 +123,18 @@ function fmtPipeline(p?: string | null): string {
   return p;
 }
 
+function modelFamilyAvatar(name: string, author: string): { letter: string; cls: string } {
+  const s = `${name} ${author}`.toLowerCase();
+  if (s.includes('qwen')) return { letter: 'Q', cls: 'bg-indigo-600/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30' };
+  if (s.includes('deepseek')) return { letter: 'D', cls: 'bg-blue-600/15 text-blue-600 dark:text-blue-300 border-blue-500/30' };
+  if (s.includes('gemma') || s.includes('google')) return { letter: 'G', cls: 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' };
+  if (s.includes('llama') || s.includes('meta')) return { letter: 'L', cls: 'bg-sky-600/15 text-sky-700 dark:text-sky-300 border-sky-500/30' };
+  if (s.includes('flux') || s.includes('sdxl') || s.includes('z-image')) return { letter: 'F', cls: 'bg-amber-600/15 text-amber-700 dark:text-amber-300 border-amber-500/30' };
+  if (s.includes('minimax') || s.includes('mistral')) return { letter: 'M', cls: 'bg-rose-600/15 text-rose-700 dark:text-rose-300 border-rose-500/30' };
+  const ch = (name || author || 'M').trim().charAt(0).toUpperCase() || 'M';
+  return { letter: ch, cls: 'bg-[#F3F1EA] text-[var(--ol-accent)] border-[#ECE9E2]' };
+}
+
 export const ModelHubView: React.FC<ModelHubViewProps> = ({
   getApi,
   status,
@@ -176,6 +186,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
   const [customDirDraft, setCustomDirDraft] = useState('');
   const [savingDir, setSavingDir] = useState(false);
   const [dirMsg, setDirMsg] = useState<string | null>(null);
+  const [dirBarOpen, setDirBarOpen] = useState(false);
 
   const vramTotalGb = status?.gpu?.memory_total_mb ? Math.round(status.gpu.memory_total_mb / 1024) : 32;
   const vramFreeGb = status?.gpu?.memory_free_mb ? (status.gpu.memory_free_mb / 1024).toFixed(1) : String(vramTotalGb);
@@ -195,6 +206,9 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
       });
       const res = await fetch(getApi(`/api/models/discover?${qs.toString()}`));
       if (!res.ok) {
+        if (res.status === 401) {
+          throw new Error('Accesso API protetto da token (401). Configura il Token API in Impostazioni → Remoto e LAN.');
+        }
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || `Errore HTTP ${res.status}`);
       }
@@ -277,7 +291,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
     void fetchDownloadTargets();
     void fetchTrending(kind);
     void fetchHub(kind, '', sort);
-  }, [kind]);
+  }, [kind, getApi]);
 
   const pollDownloadStatus = () => {
     const poll = setInterval(async () => {
@@ -493,122 +507,122 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
-      <div className="max-w-6xl mx-auto space-y-5 pb-12">
-        {/* HEADER STILE UNSLOTH HUB */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 sm:py-7">
+      <div className="max-w-6xl mx-auto space-y-6 pb-16">
+        {/* HEADER STILE UNSLOTH MODEL HUB */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 flex items-center gap-2">
-              <Boxes className="h-5 w-5 text-emerald-700" />
-              Hub dei Modelli
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900">
+              Hub dei modelli
             </h2>
-            <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
-              Scopri, cerca su Hugging Face Hub e scarica modelli GGUF, Vision o Diffusers direttamente sul tuo PC.
+            <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
+              Scopri e scarica modelli GGUF, Vision e Diffusers in locale.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 font-medium">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+            <button
+              type="button"
+              onClick={() => setDirBarOpen(v => !v)}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full border transition-colors cursor-pointer ${
+                dirBarOpen ? 'ol-nav-active border-[var(--ol-accent)]' : 'bg-white border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+              }`}
+              title="Scegli cartella di destinazione download"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-[var(--ol-accent)]" />
+              <span className="hidden sm:inline">Cartella</span>
+            </button>
+            <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 font-medium">
+              <Layers className="h-3.5 w-3.5 text-zinc-500" />
+              <strong>{cachedImagesCount}</strong> Cache
+            </span>
+            <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 font-medium">
               <HardDrive className="h-3.5 w-3.5 text-zinc-500" />
-              {localCount} Locali
+              <strong>{localCount}</strong> Locali
             </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#ECE9E2] text-zinc-800 font-medium">
-              <Cpu className="h-3.5 w-3.5 text-emerald-700" />
-              {vramTotalGb} GB VRAM <span className="text-zinc-500">({vramFreeGb} liberi)</span>
+            <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white border border-[#ECE9E2] text-zinc-800 font-medium">
+              <Cpu className="h-3.5 w-3.5 text-[var(--ol-accent)]" />
+              <strong>{vramTotalGb} GiB</strong> VRAM
+              <span className="text-zinc-500 hidden sm:inline">({vramFreeGb} liberi)</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#ECE9E2] text-zinc-700 font-mono">
+            <span className="hidden md:inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white border border-[#ECE9E2] text-zinc-600 font-mono">
               {hwInfo?.name || serverGpuName}
-              {status?.gpu?.compute_cap ? ` · sm_${status.gpu.compute_cap.replace('.', '')}` : ''}
             </span>
           </div>
         </div>
 
-        {/* BARRA TABS + RICERCA + ORDINAMENTO */}
-        <div className="rounded-3xl bg-white border border-[#ECE9E2] p-3 sm:p-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] space-y-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Discover vs On Device */}
-            <div className="inline-flex rounded-full bg-[#F3F1EA] p-1 border border-[#ECE9E2]">
-              <button
-                type="button"
-                onClick={() => setSubTab('discover')}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                  subTab === 'discover' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                Scopri Online
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('local')}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                  subTab === 'local' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                Installati ({localCount})
-              </button>
-            </div>
+        {/* BARRA CONTROLLI FLOATING STILE UNSLOTH (Discover/On Device + Search + Tipo + Sort) */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center h-10 rounded-full bg-[#F3F1EA] p-1 border border-[#ECE9E2] shrink-0">
+            <button
+              type="button"
+              onClick={() => setSubTab('discover')}
+              className={`h-8 inline-flex items-center px-4 rounded-full text-xs font-semibold leading-none transition-all cursor-pointer ${
+                subTab === 'discover' ? 'ol-nav-active shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              Discover
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('local')}
+              className={`h-8 inline-flex items-center px-4 rounded-full text-xs font-semibold leading-none transition-all cursor-pointer ${
+                subTab === 'local' ? 'ol-nav-active shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              On Device ({localCount})
+            </button>
+          </div>
 
-            {subTab === 'discover' && (
-              <div className="inline-flex rounded-full bg-[#F3F1EA] p-1 border border-[#ECE9E2]">
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              if (subTab === 'discover') {
+                void fetchHub(kind, query, sort);
+              }
+            }}
+            className="flex-1 min-w-[210px] flex items-center gap-2"
+          >
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder={
+                  subTab === 'local'
+                    ? 'Cerca tra i modelli installati...'
+                    : kind === 'llm'
+                      ? 'Cerca tutti i modelli (Qwen4, DeepSeek, Gemma, Llama...)'
+                      : 'Cerca modelli immagini (Flux, Z-Image, SDXL...)'
+                }
+                className="w-full h-10 bg-white border border-[#ECE9E2] rounded-full pl-10 pr-4 text-xs sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[var(--ol-accent)]"
+              />
+            </div>
+          </form>
+
+          {subTab === 'discover' && (
+            <>
+              <div className="inline-flex items-center h-10 rounded-full bg-[#F3F1EA] p-1 border border-[#ECE9E2] shrink-0">
                 <button
                   type="button"
                   onClick={() => setKind('llm')}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                    kind === 'llm' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:text-zinc-900'
+                  className={`h-8 inline-flex items-center px-3.5 rounded-full text-xs font-medium leading-none cursor-pointer transition-colors ${
+                    kind === 'llm' ? 'ol-btn-primary' : 'text-zinc-600 hover:text-zinc-900'
                   }`}
                 >
-                  LLM &amp; Vision (GGUF)
+                  LLM
                 </button>
                 <button
                   type="button"
                   onClick={() => setKind('image')}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                    kind === 'image' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:text-zinc-900'
+                  className={`h-8 inline-flex items-center px-3.5 rounded-full text-xs font-medium leading-none cursor-pointer transition-colors ${
+                    kind === 'image' ? 'ol-btn-primary' : 'text-zinc-600 hover:text-zinc-900'
                   }`}
                 >
-                  Immagini (Diffusers)
+                  Immagini
                 </button>
               </div>
-            )}
 
-            {/* Barra ricerca */}
-            <form
-              onSubmit={e => {
-                e.preventDefault();
-                if (subTab === 'discover') {
-                  void fetchHub(kind, query, sort);
-                }
-              }}
-              className="flex-1 min-w-[220px] flex items-center gap-2"
-            >
-              <div className="relative flex-1">
-                <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  placeholder={
-                    subTab === 'local'
-                      ? 'Filtra i modelli già scaricati...'
-                      : kind === 'llm'
-                        ? 'Cerca modelli online (es. Qwen4, Uncensored, DeepSeek, Llama, Gemma)...'
-                        : 'Cerca modelli immagini (es. Flux, Z-Image, SDXL, Qwen-Image)...'
-                  }
-                  className="w-full bg-[#FBFAF7] border border-[#ECE9E2] rounded-full pl-9 pr-4 py-2 text-xs sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-              {subTab === 'discover' && (
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5"
-                >
-                  {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-                  <span>Cerca</span>
-                </button>
-              )}
-            </form>
-
-            {subTab === 'discover' && (
               <select
                 value={sort}
                 onChange={e => {
@@ -616,21 +630,24 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                   setSort(next);
                   void fetchHub(kind, query, next);
                 }}
-                className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-full px-3 py-2 text-xs font-medium text-zinc-800 focus:outline-none cursor-pointer"
+                aria-label="Ordina modelli"
+                className="h-10 bg-white border border-[#ECE9E2] rounded-full px-3.5 py-0 text-xs font-medium leading-10 text-zinc-800 focus:outline-none cursor-pointer shrink-0"
               >
-                <option value="recommended">Consigliati (Fit HW)</option>
-                <option value="trending">Trending Now</option>
-                <option value="latest">Più recenti (Latest)</option>
-                <option value="downloads">Più scaricati</option>
-                <option value="likes">Più votati (Likes)</option>
+                <option value="recommended">Recommended</option>
+                <option value="latest">Latest</option>
+                <option value="trending">Trending</option>
+                <option value="downloads">Downloads</option>
+                <option value="likes">Likes</option>
               </select>
-            )}
-          </div>
+            </>
+          )}
+        </div>
 
-          {/* CARTELLA DESTINAZIONE DOWNLOAD (ES. G:\Modelli\LLM) */}
-          <div className="pt-2.5 border-t border-[#ECE9E2] flex flex-wrap items-center gap-2 text-xs">
+        {/* CARTELLA DESTINAZIONE DOWNLOAD (COLLASSABILE PER TENERE L'HUB PULITO) */}
+        {dirBarOpen && (
+          <div className="rounded-2xl bg-white border border-[#ECE9E2] p-3.5 flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-700 shrink-0">
-              <FolderOpen className="h-3.5 w-3.5 text-emerald-700" />
+              <FolderOpen className="h-3.5 w-3.5 text-[var(--ol-accent)]" />
               Cartella download LLM:
             </span>
             {!customDirMode ? (
@@ -677,13 +694,13 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
               type="button"
               disabled={savingDir}
               onClick={() => void handleSaveDefaultDownloadDir(customDirMode ? customDirDraft : selectedDownloadDir)}
-              className="px-3 py-1.5 rounded-xl bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-800 text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+              className="px-3 py-1.5 rounded-xl ol-btn-primary text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
             >
               {savingDir ? 'Salvo...' : 'Imposta predefinita'}
             </button>
-            {dirMsg && <span className="text-[11px] text-emerald-700 font-medium">{dirMsg}</span>}
+            {dirMsg && <span className="text-[11px] text-[var(--ol-accent)] font-medium">{dirMsg}</span>}
           </div>
-        </div>
+        )}
 
         {/* AVVISO VRAM OCCUPATA DA ALTRO MOTORE */}
         {vramWarning && (
@@ -1043,55 +1060,67 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
               </div>
             )}
 
-            {/* SEZIONE 2: TRENDING NOW HORIZONTAL STRIP */}
+            {/* SEZIONE 2: TRENDING NOW HORIZONTAL STRIP (STILE UNSLOTH) */}
             {!activeQuery && trending.length > 0 && (
-              <div className="space-y-2.5">
-                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
-                  <Flame className="h-4 w-4 text-amber-600" />
-                  Trending Now su Hugging Face
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-zinc-900 flex items-center gap-1.5">
+                  <span>Trending Now</span>
+                  <span className="text-zinc-400">›</span>
                 </h3>
                 <div className="flex gap-3 overflow-x-auto pb-2">
-                  {trending.map(m => (
-                    <button
-                      key={`tr-${m.id}`}
-                      type="button"
-                      onClick={() => void openRepoDetail(m.id, 'main')}
-                      className="min-w-[230px] max-w-[240px] shrink-0 text-left rounded-2xl bg-white border border-[#ECE9E2] hover:border-zinc-400 p-3.5 transition-all cursor-pointer space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-zinc-900 truncate">{m.name}</div>
-                          <div className="text-[11px] text-zinc-500 truncate">{m.author}</div>
+                  {trending.map(m => {
+                    const av = modelFamilyAvatar(m.name, m.author);
+                    return (
+                      <button
+                        key={`tr-${m.id}`}
+                        type="button"
+                        onClick={() => void openRepoDetail(m.id, 'main')}
+                        className="min-w-[236px] max-w-[248px] shrink-0 text-left rounded-2xl bg-white border border-[#ECE9E2] hover:border-[var(--ol-accent)] p-3.5 transition-all cursor-pointer flex flex-col justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span className={`h-9 w-9 rounded-xl border flex items-center justify-center text-sm font-bold shrink-0 ${av.cls}`}>
+                            {av.letter}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-zinc-900 leading-snug line-clamp-2">{m.name}</div>
+                            <div className="text-[11px] text-zinc-500 truncate mt-0.5">{m.author}</div>
+                          </div>
                         </div>
-                        {m.params_b ? (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#F3F1EA] text-[10px] font-mono text-zinc-700 shrink-0">
-                            {m.params_b}B
+                        <div className="flex items-center justify-between text-[11px] text-zinc-500 tabular-nums">
+                          <span className="flex items-center gap-2.5">
+                            <span className="inline-flex items-center gap-1"><Download className="h-3 w-3" /> {fmtCompact(m.downloads)}</span>
+                            <span className="inline-flex items-center gap-1"><Heart className="h-3 w-3" /> {fmtCompact(m.likes)}</span>
                           </span>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-zinc-600 pt-1 border-t border-[#F3F1EA]">
-                        <span className="flex items-center gap-2">
-                          <span className="inline-flex items-center gap-0.5"><Download className="h-3 w-3" /> {fmtCompact(m.downloads)}</span>
-                          <span className="inline-flex items-center gap-0.5"><Heart className="h-3 w-3" /> {fmtCompact(m.likes)}</span>
-                        </span>
-                        {m.is_vision && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
-                            <Eye className="h-3 w-3" /> Vision
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  ))}
+                          {m.params_b ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[10px] font-mono font-semibold text-zinc-700 shrink-0">
+                              {m.params_b}B
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* SEZIONE 3: RISULTATI HUGGING FACE HUB (2 COLONNE) */}
-            <div className="space-y-2.5">
+            {/* SEZIONE 3: RISULTATI HUGGING FACE HUB (GRIGLIA 2 COLONNE STILE UNSLOTH) */}
+            <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
-                  <Layers className="h-4 w-4 text-blue-700" />
-                  {activeQuery ? `Risultati per "${activeQuery}"` : 'Esplora Modelli Online (Hugging Face Hub)'}
+                <h3 className="text-sm font-semibold text-zinc-900 flex items-center gap-2">
+                  <span>{activeQuery ? `Risultati per "${activeQuery}"` : 'Latest Models'}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void fetchTrending(kind);
+                      void fetchHub(kind, query, sort);
+                    }}
+                    className="p-1 rounded-full text-zinc-400 hover:text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer"
+                    title="Aggiorna elenco modelli"
+                    aria-label="Aggiorna elenco modelli"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  </button>
                 </h3>
                 {activeQuery && (
                   <button
@@ -1100,7 +1129,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                       setQuery('');
                       void fetchHub(kind, '', sort);
                     }}
-                    className="text-xs text-blue-700 hover:underline cursor-pointer"
+                    className="text-xs text-[var(--ol-accent)] hover:underline cursor-pointer"
                   >
                     Mostra tutti
                   </button>
@@ -1108,7 +1137,19 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
               </div>
 
               {error && (
-                <div className="p-3 rounded-2xl bg-red-50 border border-red-500/30 text-xs text-red-800">{error}</div>
+                <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-500/40 text-xs text-red-900 dark:text-red-100 flex items-center justify-between gap-3">
+                  <span>Impossibile caricare il catalogo online ({error}). Verifica che il server backend sia attivo e connesso a internet.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void fetchTrending(kind);
+                      void fetchHub(kind, query, sort);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    Riprova
+                  </button>
+                </div>
               )}
 
               {loading && results.length === 0 ? (
@@ -1118,6 +1159,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                   {results.map(m => {
+                    const av = modelFamilyAvatar(m.name, m.author);
                     const isExpanded = expandedRepo === m.id;
                     const inspected = repoFilesMap[m.id];
                     const fileOptions: HubVariant[] = inspected?.variants?.length
@@ -1128,40 +1170,40 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                     return (
                       <div
                         key={m.id}
-                        className="rounded-2xl bg-white border border-[#ECE9E2] p-4 shadow-[0_1px_2px_rgba(16,16,16,0.03)] space-y-2.5"
+                        className="rounded-2xl bg-white border border-[#ECE9E2] hover:border-[var(--ol-accent)] p-3.5 shadow-[0_1px_2px_rgba(16,16,16,0.03)] transition-colors space-y-2.5"
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                        <div className="flex items-start gap-3">
+                          <span className={`h-10 w-10 rounded-xl border flex items-center justify-center text-sm font-bold shrink-0 ${av.cls}`}>
+                            {av.letter}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
                                 onClick={() => void openRepoDetail(m.id, repoRevDraft[m.id] || 'main')}
-                                className="text-sm font-bold text-zinc-900 hover:text-emerald-700 hover:underline text-left truncate cursor-pointer"
+                                className="text-sm font-semibold text-zinc-900 hover:text-[var(--ol-accent)] hover:underline text-left truncate cursor-pointer flex items-center gap-1.5"
                               >
-                                {m.name}
+                                <span className="truncate">{m.name}</span>
+                                {m.is_vision && (
+                                  <span className="h-2 w-2 rounded-full bg-sky-500 shrink-0" title="Supporta Visione" />
+                                )}
                               </button>
-                              {m.is_vision && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 border border-sky-500/30">
-                                  <Eye className="h-3 w-3" /> Vision
-                                </span>
-                              )}
+                              {fitBadge(m.fit_tier, m.fit_label)}
                             </div>
-                            <div className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium text-zinc-700">{m.author}</span>
-                              <span>•</span>
+                            <div className="text-[11px] text-zinc-500 truncate">{m.author}</div>
+                            <div className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-1.5 tabular-nums pt-0.5">
                               <span>{fmtPipeline(m.pipeline)}</span>
                               {m.params_b ? (
                                 <>
-                                  <span>•</span>
+                                  <span>·</span>
                                   <span className="font-mono">{m.params_b}B</span>
                                 </>
                               ) : null}
-                              <span>•</span>
+                              <span>·</span>
                               <span className="inline-flex items-center gap-0.5"><Download className="h-3 w-3" /> {fmtCompact(m.downloads)}</span>
                               <span className="inline-flex items-center gap-0.5"><Heart className="h-3 w-3" /> {fmtCompact(m.likes)}</span>
                             </div>
                           </div>
-                          {fitBadge(m.fit_tier, m.fit_label)}
                         </div>
 
                         {m.kind === 'llm' ? (

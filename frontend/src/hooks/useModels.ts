@@ -372,9 +372,9 @@ export function useModels(deps: {
       ]),
     ).filter(Boolean);
 
-    const probe = async (url: string): Promise<string> => {
+    const probe = async (url: string, timeoutMs = 2400): Promise<string> => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2400);
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await fetch(`${url.replace(/\/+$/, '')}/api/status`, { signal: controller.signal });
         clearTimeout(timeout);
@@ -391,8 +391,30 @@ export function useModels(deps: {
       throw new Error(`Unreachable: ${url}`);
     };
 
+    // Se la web UI e' servita dal server stesso (currentOrigin valido, non Vite dev e non APK),
+    // resta SEMPRE same-origin: dirottare verso un altro host/porta (:8000) verrebbe bloccato
+    // dal CORS del backend e causerebbe "Failed to fetch" su Hub Modelli e tutte le API.
+    if (currentOrigin) {
+      setServerUrl(currentOrigin);
+      localStorage.setItem('omnilocal_server_url', currentOrigin);
+      try {
+        const sameOriginOk = await probe(currentOrigin, 6500);
+        if (sameOriginOk) {
+          setServerOnline(true);
+          fetchModels();
+          scanSystemModels();
+          onDiscovered?.();
+          return sameOriginOk;
+        }
+      } catch {
+        setServerOnline(false);
+        return null;
+      }
+    }
+
     try {
-      const winner = await Promise.any(candidates.map(url => probe(url)));
+      const fallbackCandidates = candidates.filter(u => u !== currentOrigin);
+      const winner = await Promise.any((fallbackCandidates.length ? fallbackCandidates : candidates).map(url => probe(url)));
       if (winner) {
         setServerUrl(winner);
         localStorage.setItem('omnilocal_server_url', winner);
