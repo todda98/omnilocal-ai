@@ -20,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ApiUrlResolver } from '../lib/api';
+import { HelpPopover } from './HelpPopover';
 
 interface EmailPreset {
   id: string;
@@ -210,6 +211,13 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
   const healthFileRef = useRef<HTMLInputElement | null>(null);
   const [hcAvailability, setHcAvailability] = useState<string>('unavailable');
   const [hcPermsGranted, setHcPermsGranted] = useState<boolean>(false);
+  const [hcAutoSync, setHcAutoSync] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omnilocal_hc_autosync') !== 'off';
+    } catch {
+      return true;
+    }
+  });
 
   // MCP state
   const [mcpPresets, setMcpPresets] = useState<McpPreset[]>([]);
@@ -1229,6 +1237,20 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       {/* TAB 2: SALUTE & FITNESS (HUB MULTI-SORGENTE GENERICO) */}
       {subTab === 'health' && (
         <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[11px] text-zinc-600">
+              I tuoi dati biometrici restano 100% cifrati e locali nel database del tuo PC.
+            </span>
+            <HelpPopover
+              title="Come collegare i dati Salute & Fitness"
+              summary="Apple Health e Samsung Health non offrono API web cloud pubbliche per motivi di privacy, ma puoi sincronizzare i tuoi dati in 3 modi semplici."
+              steps={[
+                'Android (automatico con APK): collega la tua app fitness (Samsung Health, Google Fit, Garmin, Fitbit, Strava) ad Android Health Connect, concedi i permessi nell’APK OmniLocal e attiva l’auto-sync qui sotto.',
+                'iPhone / qualsiasi piattaforma (export file): esporta lo ZIP/CSV/JSON dall’app salute e caricalo nel box 1.',
+                'Servizi con API cloud (Strava, Fitbit, Oura, Garmin): collegali come connettori nella tab "Server MCP & App".',
+              ]}
+            />
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {/* Import universale export salute/fitness */}
             <div className="bg-white border border-[#ECE9E2] rounded-xl p-3 space-y-2">
@@ -1285,26 +1307,42 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                 Sincronizza automaticamente qualsiasi app collegata ad <strong>Android Health Connect</strong> (Google Fit, Samsung Health, Fitbit, Garmin, Strava, Zepp, Mi Fitness, ecc.) direttamente dall&apos;APK. Per altri ecosistemi puoi anche collegare un server nella tab <strong>Server MCP &amp; App</strong>.
               </p>
               {getDeviceBridge()?.syncHealthConnect ? (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => getDeviceBridge()?.requestHealthConnectPermissions()}
-                    className="px-2.5 py-1.5 rounded-lg border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] text-zinc-800 text-xs font-medium cursor-pointer"
-                  >
-                    {hcPermsGranted ? 'Permessi attivi ✓' : 'Concedi permessi'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={healthBusy}
-                    onClick={() => {
-                      setHealthBusy(true);
-                      setStatusBanner(null);
-                      getDeviceBridge()?.syncHealthConnect(30);
-                    }}
-                    className="px-3 py-1.5 rounded-lg ol-btn-primary disabled:opacity-40 text-xs font-semibold cursor-pointer"
-                  >
-                    {healthBusy ? 'Lettura dal telefono...' : 'Sincronizza ultimi 30 giorni'}
-                  </button>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => getDeviceBridge()?.requestHealthConnectPermissions()}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] text-zinc-800 text-xs font-medium cursor-pointer"
+                    >
+                      {hcPermsGranted ? 'Permessi attivi ✓' : 'Concedi permessi'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={healthBusy}
+                      onClick={() => {
+                        setHealthBusy(true);
+                        setStatusBanner(null);
+                        getDeviceBridge()?.syncHealthConnect(30);
+                      }}
+                      className="px-3 py-1.5 rounded-lg ol-btn-primary disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                    >
+                      {healthBusy ? 'Lettura dal telefono...' : 'Sincronizza ultimi 30 giorni'}
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-zinc-700 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={hcAutoSync}
+                      onChange={e => {
+                        const on = e.target.checked;
+                        setHcAutoSync(on);
+                        try {
+                          localStorage.setItem('omnilocal_hc_autosync', on ? 'on' : 'off');
+                        } catch {}
+                      }}
+                    />
+                    <span>Sincronizza automaticamente all&apos;apertura dell&apos;app (ogni 6 ore)</span>
+                  </label>
                 </div>
               ) : (
                 <p className="text-[11px] text-zinc-500 italic">
@@ -1343,8 +1381,20 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       {subTab === 'mcp' && (
         <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-2xl p-3 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="text-[11px] text-zinc-600">
-              Supporta server <code className="font-mono">stdio</code> (<code className="font-mono">npx</code>, <code className="font-mono">uvx</code>, <code className="font-mono">python</code>) e remoti <code className="font-mono">HTTP / SSE</code>. Scegli quali domini possono usare ciascun MCP.
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="text-[11px] text-zinc-600">
+                Supporta server <code className="font-mono">stdio</code> (<code className="font-mono">npx</code>, <code className="font-mono">uvx</code>, <code className="font-mono">python</code>) e remoti <code className="font-mono">HTTP / SSE</code>. Scegli quali domini possono usare ciascun MCP.
+              </div>
+              <HelpPopover
+                title="Come usare Server MCP e MCP Apps"
+                summary="MCP (Model Context Protocol) collega qualsiasi servizio esterno (Home Assistant, Notion, GitHub, Filesystem, Calendar, Database) agli agenti di OmniLocal."
+                steps={[
+                  'Premi "Importa mcp_config.json" e incolla un blocco standard { "mcpServers": { ... } }, oppure usa "Aggiungi MCP".',
+                  'Premi "Sincronizza" sulla card del server per scoprire i suoi strumenti (e eventuali MCP Apps ui://).',
+                  'Scegli Sola lettura (consigliato all’inizio) e i domini autorizzati (es. solo @casa per Home Assistant).',
+                ]}
+                example={'{\n  "mcpServers": {\n    "documenti": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\\\Users\\\\Public"]\n    }\n  }\n}'}
+              />
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
               <button

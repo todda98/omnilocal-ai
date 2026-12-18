@@ -53,6 +53,7 @@ import { PairingScan, type PairingPayload } from '../components/PairingScan';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { ConnectionsSection } from '../components/ConnectionsSection';
 import { ExtensionsPanel } from '../components/ExtensionsPanel';
+import { HelpPopover } from '../components/HelpPopover';
 import { SettingsAppearanceCard } from '../components/settings/SettingsAppearanceCard';
 import { SettingsConnectionGroup } from '../components/settings/SettingsConnectionGroup';
 import { SettingsModelsGroup } from '../components/settings/SettingsModelsGroup';
@@ -816,7 +817,18 @@ export function SettingsView(props: SettingsViewProps) {
         {/* IMPOSTAZIONE MCP LAZY SCHEMAS */}
         <div className="rounded-3xl border border-[#ECE9E2] bg-white p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
           <div className="space-y-0.5 min-w-0">
-            <div className="text-xs font-semibold text-zinc-900">Caricamento Lazy degli schemi MCP</div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="text-xs font-semibold text-zinc-900">Caricamento Lazy degli schemi MCP</div>
+              <HelpPopover
+                title="Cos'è il Caricamento Lazy MCP"
+                summary="Se colleghi server MCP con molti strumenti (20–50 tool), inviare tutti gli schemi JSON ad ogni turno spreca migliaia di token sui modelli locali."
+                steps={[
+                  'In modalità Automatico (> 6 tool), OmniLocal manda al modello solo un elenco compatto di 1 riga per tool.',
+                  'Quando il modello decide di usarne uno, legge lo schema esatto solo di quel tool (mcp_get_tool_schema) e poi lo esegue (mcp_call_tool).',
+                  'Risultato: risposte più veloci, meno errori e molto più contesto libero.',
+                ]}
+              />
+            </div>
             <p className="text-[11px] text-zinc-600">
               Con molti tool MCP, passa al modello solo un indice compatto + meta-tool on-demand per risparmiare migliaia di token di contesto.
             </p>
@@ -1535,9 +1547,18 @@ export function SettingsView(props: SettingsViewProps) {
           {/* MOTORE LLM, GPU A RIPOSO & PROVIDER API */}
           <div id="sec-provider" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-                <Server className="h-4 w-4 text-sky-700" />
-                Motore Chat & Fornitori API (GPU / Strata / OpenRouter)
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800 flex-wrap">
+                <Server className="h-4 w-4 text-[var(--ol-accent)]" />
+                Motore Chat &amp; Fornitori API (GPU Locale / Server Locale / Cloud)
+                <HelpPopover
+                  title="Come scegliere il motore LLM"
+                  summary="OmniLocal supporta 3 modalità intercambiabili in qualsiasi momento: GPU integrata, un server locale OpenAI-compatibile esterno, oppure API cloud."
+                  steps={[
+                    'Locale (GPU): OmniLocal carica direttamente i file GGUF con llama.cpp.',
+                    'Server Locale (API): si collega via API HTTP locale (/v1/chat/completions) a motori già accesi sul PC (Ollama, LM Studio, Strata, vLLM, ninfer) liberando la VRAM di OmniLocal.',
+                    'API Cloud: usa provider esterni (OpenRouter, OpenAI, Groq, DeepSeek) con chiave cifrata nel vault locale.',
+                  ]}
+                />
               </div>
               <button
                 type="button"
@@ -1631,9 +1652,9 @@ export function SettingsView(props: SettingsViewProps) {
 
             <div className="grid grid-cols-3 gap-2">
               {[
-                { id: 'local' as const, label: 'Locale (GPU)', sub: 'GGUF su richiesta' },
-                { id: 'strata' as const, label: 'Strata Locale', sub: strataInstances.length ? `${strataInstances.length} attiva` : 'Qwen4 / Custom' },
-                { id: 'api' as const, label: 'API Esterna', sub: 'OpenRouter / Custom' },
+                { id: 'local' as const, label: 'Locale (GPU)', sub: 'GGUF gestiti da OmniLocal' },
+                { id: 'strata' as const, label: 'Server Locale (API)', sub: (localEngines.length || strataInstances.length) ? `${Math.max(localEngines.length, strataInstances.length)} rilevati` : 'Ollama / LM Studio / Strata' },
+                { id: 'api' as const, label: 'API Cloud', sub: 'OpenRouter / OpenAI / Custom' },
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -1643,7 +1664,7 @@ export function SettingsView(props: SettingsViewProps) {
                     setProviderTestMsg(null);
                   }}
                   className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    providerPanel === tab.id ? 'bg-sky-500/15 border-sky-500/50 text-sky-700' : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
+                    providerPanel === tab.id ? 'ol-nav-active border-[var(--ol-accent)]' : 'bg-[#FBFAF7] border-[#ECE9E2] text-zinc-600 hover:text-zinc-800'
                   }`}
                 >
                   <div className="text-xs font-semibold">{tab.label}</div>
@@ -1660,7 +1681,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <button
                   type="button"
                   onClick={() => onActivateProvider('local', { unload_gpu: false })}
-                  className="px-3 py-1.5 rounded-lg bg-[#2563EB]/30 hover:bg-[#2563EB]/50 text-blue-700 text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg ol-btn-primary text-xs font-semibold cursor-pointer"
                 >
                   Usa Locale GPU (su richiesta)
                 </button>
@@ -1668,13 +1689,25 @@ export function SettingsView(props: SettingsViewProps) {
             )}
 
             {providerPanel === 'strata' && (
-              <div className="bg-[#FBFAF7] border border-emerald-500/25 rounded-xl p-3 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-emerald-700">Istanze Strata rilevate automaticamente</span>
+              <div className="bg-[#FBFAF7] border border-[#ECE9E2] rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-zinc-900">Server Locale via API (OpenAI-compatibile)</span>
+                    <HelpPopover
+                      title="Collegare un Server Locale via API"
+                      summary="Qualsiasi motore locale che espone endpoint OpenAI (/v1/models e /v1/chat/completions) — come Ollama, LM Studio, Strata, vLLM o llama-server — può essere usato in locale senza cloud."
+                      steps={[
+                        'Avvia il tuo server locale sul PC (es. Ollama su :11434, LM Studio su :1234, Strata su :18500, vLLM su :8001).',
+                        'Premi "Rileva" per trovarlo automaticamente, oppure inserisci l’URL locale e il nome modello qui sotto.',
+                        'Premi "Salva e Usa Server Locale": OmniLocal libera la propria VRAM così non c’è conflitto di memoria GPU.',
+                      ]}
+                      example={'http://127.0.0.1:18500   # Strata\nhttp://127.0.0.1:11434/v1 # Ollama\nhttp://127.0.0.1:1234/v1  # LM Studio'}
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={onFetchProvidersStatus}
-                    className="text-[11px] px-2 py-1 rounded bg-[#F3F1EA] hover:bg-[#ECE9E2] text-zinc-700 cursor-pointer flex items-center gap-1"
+                    className="text-[11px] px-2.5 py-1 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-zinc-700 cursor-pointer flex items-center gap-1"
                   >
                     <RefreshCw className="h-3 w-3" /> Rileva
                   </button>
@@ -1682,24 +1715,24 @@ export function SettingsView(props: SettingsViewProps) {
                 {strataInstances.length > 0 ? (
                   <div className="space-y-1.5">
                     {strataInstances.map(inst => (
-                      <div key={inst.api_url} className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50/80 border border-emerald-500/25 px-3 py-2">
+                      <div key={inst.api_url} className="flex items-center justify-between gap-2 rounded-lg bg-white border border-[#ECE9E2] px-3 py-2">
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-emerald-700 truncate">{inst.title} ({inst.model_id})</div>
-                          <div className="text-[10px] font-mono text-zinc-600">{inst.api_url} • ctx {Math.round((inst.max_ctx || 65536) / 1024)}K</div>
+                          <div className="text-xs font-semibold text-zinc-900 truncate">{inst.title} ({inst.model_id})</div>
+                          <div className="text-[10px] font-mono text-zinc-500">{inst.api_url} • ctx {Math.round((inst.max_ctx || 65536) / 1024)}K</div>
                         </div>
                         <button
                           type="button"
                           onClick={() => onActivateProvider('strata', { model_id: inst.model_id, unload_gpu: true })}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg ol-btn-primary text-xs font-semibold shrink-0 cursor-pointer"
                         >
-                          Attiva Strata
+                          Attiva
                         </button>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-amber-700">
-                    Nessuna istanza Strata attiva rilevata in automatico: avvia Strata oppure inserisci URL/Token qui sotto.
+                  <p className="text-[11px] text-zinc-600">
+                    Nessun server locale attivo rilevato su questa porta: avvia il motore locale (Strata, Ollama, LM Studio, vLLM) oppure inserisci URL e modello qui sotto.
                   </p>
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
@@ -1707,14 +1740,14 @@ export function SettingsView(props: SettingsViewProps) {
                     type="text"
                     value={settings.strata_url || ''}
                     onChange={e => setSettings({ ...settings, strata_url: e.target.value })}
-                    placeholder="URL Strata (vuoto = auto http://127.0.0.1:18500)"
+                    placeholder="URL Server Locale (es. http://127.0.0.1:18500)"
                     className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
                   />
                   <input
                     type="text"
                     value={settings.strata_model || ''}
                     onChange={e => setSettings({ ...settings, strata_model: e.target.value })}
-                    placeholder="Modello Strata (es. qwen4-35b-a3b-balanced)"
+                    placeholder="Nome modello (opzionale — vuoto = automatico)"
                     className="bg-white border border-[#ECE9E2] rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
                   />
                 </div>
@@ -1723,16 +1756,16 @@ export function SettingsView(props: SettingsViewProps) {
                     type="button"
                     onClick={() => onTestProvider('strata')}
                     disabled={testingProvider}
-                    className="px-3 py-1.5 rounded-lg bg-[#F3F1EA] hover:bg-[#ECE9E2] text-xs text-zinc-800 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-white border border-[#ECE9E2] hover:bg-[#F3F1EA] text-xs text-zinc-800 cursor-pointer"
                   >
-                    {testingProvider ? 'Test in corso...' : 'Testa Connessione Strata'}
+                    {testingProvider ? 'Test in corso...' : 'Testa Connessione'}
                   </button>
                   <button
                     type="button"
                     onClick={() => onActivateProvider('strata', { model_id: settings.strata_model || undefined, unload_gpu: true })}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg ol-btn-primary text-xs font-semibold cursor-pointer"
                   >
-                    Salva e Usa Strata (libera VRAM OmniLocal)
+                    Salva e Usa Server Locale (libera VRAM)
                   </button>
                 </div>
               </div>
@@ -2399,12 +2432,21 @@ export function SettingsView(props: SettingsViewProps) {
             {/* MOTORE MEMORIA V2 IBRIDO (FTS5 + E5 + SUPERSEDE) */}
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#F3F1EA]">
               <div className="space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800 flex-wrap">
                   <Sparkles className="h-3.5 w-3.5 text-[var(--ol-accent)]" />
                   Motore Memoria v2 Ibrido (FTS5 + E5 + Supersede)
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-medium">
                     Consigliato
                   </span>
+                  <HelpPopover
+                    title="Come funziona Memoria v2 e Auto-Compattazione"
+                    summary="La Memoria v2 combina ricerca testuale FTS5 e vettori semantici locali (100% su CPU, 0 MB VRAM) e sostituisce automaticamente i vecchi fatti quando li correggi."
+                    steps={[
+                      'Scrivi in chat "Ricordati che..." oppure tagga un agente (es. "@coach mi alleno 4 volte a settimana"): vedrai comparire una pillola sotto la risposta con Modifica / Annulla in 1 click.',
+                      'I ricordi sono organizzati per ambito (Globale, Progetto, Dominio agente) e richiamati solo quando pertinenti.',
+                      'Se una chat diventa molto lunga, OmniLocal compatta automaticamente i turni più vecchi mantenendo i file discussi e gli ultimi 10 messaggi.',
+                    ]}
+                  />
                 </div>
                 <p className="text-[11px] text-zinc-600">
                   Ricerca semantica calibrata per scope (Globale / Progetto / Agente), correzioni automatiche dei vecchi fatti e pillole trasparenti in chat.
@@ -2533,9 +2575,18 @@ export function SettingsView(props: SettingsViewProps) {
           {/* SUPERVISIONE TASK AUTONOMI (/loop) */}
           <div id="sec-agent" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800 flex-wrap">
                 <RefreshCw className="h-4 w-4 text-[var(--ol-accent)]" />
                 Supervisione Task Autonomi (<code className="font-mono text-[var(--ol-accent)]">/loop</code>)
+                <HelpPopover
+                  title="Come funziona /loop e la Supervisione"
+                  summary="Quando lanci un obiettivo complesso scrivendo /loop in chat, il modello locale lavora gratis sui file e sui comandi; il supervisore interviene solo se rileva uno stallo o alla verifica finale."
+                  steps={[
+                    'Supervisore API automatico: chiama il modello configurato in Impostazioni → API e Provider solo in caso di blocco o review finale.',
+                    'Supervisore CLI / Inbox esterna: scrive la richiesta di aiuto in H1.md e attende la risposta R1.md da un agente CLI esterno (Codex, Claude, Gemini CLI o script).',
+                    'Per assegnare un motore fisso (Locale / API / CLI) a un singolo agente, usa invece la scheda Agenti nella barra laterale.',
+                  ]}
+                />
               </div>
               <span className="text-[10px] font-mono text-zinc-500">
                 Worker locale + Supervisore selettivo

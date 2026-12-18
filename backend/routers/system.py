@@ -224,6 +224,40 @@ def api_get_personas():
     return {"personas": personas_mod.list_personas(), "licensing": licensing.get_licensing_status()}
 
 
+@router.get("/api/system/check-cli")
+def api_check_cli_binary(preset: str = "codex", custom_cmd: str = ""):
+    """Verifica in sola lettura (shutil.which) se il binario CLI scelto è installato nel PATH."""
+    import shlex
+    import shutil
+
+    preset_map = {
+        "agy": ("agy", "Installa Antigravity CLI (`agy`) e accedi una volta da terminale con `agy`."),
+        "codex": ("codex", "Installa OpenAI Codex CLI (`npm i -g @openai/codex`) ed esegui `codex login`."),
+        "claude": ("claude", "Installa Claude Code CLI (`npm i -g @anthropic-ai/claude-code`) ed esegui `claude`."),
+        "gemini": ("gemini", "Installa Gemini CLI (`npm i -g @google/gemini-cli`) ed esegui `gemini`."),
+        "aider": ("aider", "Installa Aider (`pip install aider-chat`) e imposta la chiave API nel terminale."),
+    }
+    p = (preset or "codex").strip().lower()
+    if p == "custom":
+        raw = (custom_cmd or "").strip()
+        if not raw:
+            return {"installed": False, "binary": "", "path": None, "hint": "Inserisci un comando CLI (es. `agy -p {prompt}`)."}
+        try:
+            binary = shlex.split(raw)[0]
+        except Exception:
+            binary = raw.split()[0]
+        hint = f"Assicurati che `{binary}` sia installato e presente nel PATH di sistema."
+    else:
+        binary, hint = preset_map.get(p, (p, f"Installa `{p}` nel PATH di sistema."))
+    found_path = shutil.which(binary)
+    return {
+        "installed": bool(found_path),
+        "binary": binary,
+        "path": found_path,
+        "hint": "" if found_path else hint,
+    }
+
+
 @router.put("/api/personas/{persona_id}")
 def api_update_persona(persona_id: str, req: PersonaUpdateRequest):
     pid = (persona_id or "").strip().lower()

@@ -240,7 +240,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
 
 
 VALID_EXECUTION_MODES = ("auto", "local", "api", "cli")
-VALID_CLI_PRESETS = ("codex", "claude", "gemini", "aider", "custom")
+VALID_CLI_PRESETS = ("agy", "codex", "claude", "gemini", "aider", "custom")
 
 
 def normalize_runtime_config(raw: Any) -> Dict[str, Any]:
@@ -275,6 +275,8 @@ def build_cli_agent_argv(runtime: Dict[str, Any], prompt: str) -> Tuple[Optional
     rt = normalize_runtime_config(runtime)
     preset = rt["cli_preset"]
     custom = rt["cli_command"]
+    if preset == "agy":
+        return ["agy", "-p", prompt], None
     if preset == "codex":
         return ["codex", "exec", prompt], None
     if preset == "claude":

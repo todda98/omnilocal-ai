@@ -14,6 +14,7 @@ import {
   Trash2,
   Webhook,
 } from 'lucide-react';
+import { HelpPopover } from './HelpPopover';
 
 interface Props {
   getApi: (path: string) => string;
@@ -273,9 +274,19 @@ export function ExtensionsPanel({ getApi }: Props) {
       <div className="rounded-3xl border border-[#ECE9E2] bg-white p-5 space-y-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="text-sm font-semibold text-zinc-900 flex items-center gap-2">
+            <h4 className="text-sm font-semibold text-zinc-900 flex items-center gap-2 flex-wrap">
               <Puzzle className="h-4 w-4 text-[var(--ol-accent)]" />
               Ecosistema Plugin, Skills (SKILL.md), Regole e Hooks
+              <HelpPopover
+                title="Plugin, Skills, Regole e Hooks"
+                summary="Estendi OmniLocal con pacchetti modulari attivabili in 1 click, senza appesantire il contesto dei modelli locali."
+                steps={[
+                  'Plugin: un pacchetto unico che raggruppa skill, regole, hooks e server MCP. Attivalo o disattivalo quando vuoi.',
+                  'Skills (SKILL.md): nel prompt entra solo nome + descrizione (~40 token); il modello legge la guida completa solo quando serve.',
+                  'Regole (AGENTS.md): linee guida di stile e sicurezza applicate automaticamente al workspace.',
+                  'Hooks: controlli automatici prima o dopo l’esecuzione di un tool (es. blocca comandi shell distruttivi).',
+                ]}
+              />
             </h4>
             <p className="text-xs text-zinc-500 mt-0.5">
               Caricamento progressivo delle skill (zero spreco di contesto), regole gerarchiche AGENTS.md e guardrails pre/post tool.

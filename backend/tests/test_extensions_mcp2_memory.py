@@ -197,7 +197,14 @@ def test_memory_v2_saved_items_and_history_compaction():
 def test_per_agent_runtime_local_api_cli_and_privacy_lock():
     import personas as personas_mod
 
-    # Normalizzazione e costruzione argv CLI
+    # Normalizzazione e costruzione argv CLI (incluso preset agy)
+    argv_agy, shell_agy = personas_mod.build_cli_agent_argv(
+        {"execution_mode": "cli", "cli_preset": "agy"},
+        "Controlla i test",
+    )
+    assert argv_agy == ["agy", "-p", "Controlla i test"]
+    assert shell_agy is None
+
     argv_codex, shell_codex = personas_mod.build_cli_agent_argv(
         {"execution_mode": "cli", "cli_preset": "codex"},
         "Analizza main.py",

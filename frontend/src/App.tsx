@@ -510,6 +510,59 @@ export default function App() {
     return () => window.removeEventListener('omnilocal-shared-files', onShared);
   }, [getApi]);
 
+  // Auto-sync silenzioso Android Health Connect all'avvio dell'APK (max 1 volta ogni 6 ore)
+  useEffect(() => {
+    const bridge = (window as any).OmniLocalDevice;
+    if (!bridge?.syncHealthConnect || !bridge?.checkHealthConnectStatus) return;
+    try {
+      if (localStorage.getItem('omnilocal_hc_autosync') === 'off') return;
+      const lastTs = Number(localStorage.getItem('omnilocal_hc_last_autosync') || '0');
+      if (Date.now() - lastTs < 6 * 60 * 60 * 1000) return;
+    } catch {
+      return;
+    }
+
+    let triggered = false;
+    const onStatus = (e: any) => {
+      const det = e?.detail || {};
+      const granted = Boolean(det.hasPermissions || (det.grantedCount && det.grantedCount > 0));
+      if (granted && !triggered) {
+        triggered = true;
+        try {
+          localStorage.setItem('omnilocal_hc_last_autosync', String(Date.now()));
+          bridge.syncHealthConnect(7);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    const onData = async (e: any) => {
+      if (!triggered) return;
+      const records = Array.isArray(e?.detail?.records) ? e.detail.records : [];
+      if (records.length === 0) return;
+      try {
+        await fetch(getApi('/api/integrations/health/sync'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: 'health_connect', records }),
+        });
+      } catch {
+        // silent background sync
+      }
+    };
+    window.addEventListener('omnilocal-hc-status', onStatus);
+    window.addEventListener('omnilocal-hc-data', onData as EventListener);
+    try {
+      bridge.checkHealthConnectStatus();
+    } catch {
+      // ignore
+    }
+    return () => {
+      window.removeEventListener('omnilocal-hc-status', onStatus);
+      window.removeEventListener('omnilocal-hc-data', onData as EventListener);
+    };
+  }, [getApi]);
+
   useEffect(() => {
     const active = ['swapping_vram', 'downloading', 'loading_model', 'generating'].includes(mediaJob.status);
     if (!active) return;

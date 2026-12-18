@@ -31,6 +31,7 @@ import { EMPTY_AGENT_FORM, useAgents, type AgentFormState } from '../hooks/useAg
 import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
 import { registerPreviewAudio, stopPreviewAudio, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
+import { HelpPopover } from '../components/HelpPopover';
 import type { CustomAgent, PersonaSpec, VoiceStyleConfig } from '../types';
 
 const DEFAULT_VOICE_STYLE: VoiceStyleConfig = {
@@ -211,16 +212,18 @@ export function AgentsView({
   const DEFAULT_AGENT_RUNTIME = {
     execution_mode: 'auto' as 'auto' | 'local' | 'api' | 'cli',
     runtime_model: '',
-    cli_preset: 'codex' as 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
+    cli_preset: 'agy' as 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
     cli_command: '',
   };
 
   const normalizeUiRuntime = (raw: any) => ({
     execution_mode: (['auto', 'local', 'api', 'cli'].includes(raw?.execution_mode) ? raw.execution_mode : 'auto') as 'auto' | 'local' | 'api' | 'cli',
     runtime_model: String(raw?.runtime_model || ''),
-    cli_preset: (['codex', 'claude', 'gemini', 'aider', 'custom'].includes(raw?.cli_preset) ? raw.cli_preset : 'codex') as 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
+    cli_preset: (['agy', 'codex', 'claude', 'gemini', 'aider', 'custom'].includes(raw?.cli_preset) ? raw.cli_preset : 'agy') as 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
     cli_command: String(raw?.cli_command || ''),
   });
+
+  const [cliCheckState, setCliCheckState] = useState<{ checking: boolean; installed?: boolean; binary?: string; path?: string | null; hint?: string }>({ checking: false });
 
   // Profili personali (Salute, Personal Trainer, Casa, Mail, ecc.)
   const [localPersonas, setLocalPersonas] = useState<PersonaSpec[]>(personas);
@@ -1534,13 +1537,25 @@ export function AgentsView({
 
             {/* MOTORE & ESECUZIONE DEL SINGOLO AGENTE (AUTO / LOCALE / API / CLI) */}
             <div className="p-3.5 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-start justify-between gap-2 flex-wrap">
                 <div>
                   <label className="block text-xs font-semibold text-zinc-800">Motore &amp; Esecuzione dell&apos;Agente</label>
                   <p className="text-[11px] text-zinc-500">
                     Scegli come vive questo agente: segue la chat, usa sempre un modello locale, chiama un&apos;API esterna o esegue un agente CLI locale.
                   </p>
                 </div>
+                <HelpPopover
+                  title="Come funziona il Motore per singolo Agente"
+                  summary="Ogni agente può avere un motore indipendente dagli altri: ad esempio @salute resta 100% locale su GPU, mentre @programmatore può usare una CLI sul PC o un'API esterna."
+                  steps={[
+                    'Auto: usa il modello che hai selezionato nella barra chat.',
+                    'Locale GPU: forza l’esecuzione sul tuo PC (llama.cpp o Server Locale) per privacy massima.',
+                    'API Esterna: usa il provider configurato in Impostazioni → API e Provider (bloccato se Privacy Lock 100% Locale è attivo).',
+                    'Agente CLI: lancia un agente da riga di comando installato sul PC (es. agy, codex, claude, gemini, aider). Prima installa la CLI nel terminale ed effettua il login una volta sola, poi premi "Verifica se installato".',
+                  ]}
+                  example={'# Esempio Antigravity CLI:\nagy -p {prompt}\n# Con permessi di modifica file nel progetto:\nagy -p --mode accept-edits {prompt}'}
+                  note="Quando parli con questo agente in chat (@nome), OmniLocal esegue automaticamente il motore scelto qui."
+                />
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1603,43 +1618,82 @@ export function AgentsView({
               )}
 
               {personaForm.runtime.execution_mode === 'cli' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-700 mb-1">Agente CLI</label>
-                    <select
-                      value={personaForm.runtime.cli_preset}
-                      onChange={e =>
-                        setPersonaForm(prev => ({
-                          ...prev,
-                          runtime: { ...prev.runtime, cli_preset: e.target.value as any },
-                        }))
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 cursor-pointer"
-                    >
-                      <option value="codex">Codex CLI (codex exec)</option>
-                      <option value="claude">Claude Code CLI (claude -p)</option>
-                      <option value="gemini">Gemini CLI (gemini -p)</option>
-                      <option value="aider">Aider CLI (aider --message)</option>
-                      <option value="custom">Comando personalizzato</option>
-                    </select>
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-medium text-zinc-700 mb-1">Agente CLI</label>
+                      <select
+                        value={personaForm.runtime.cli_preset}
+                        onChange={e => {
+                          setCliCheckState({ checking: false });
+                          setPersonaForm(prev => ({
+                            ...prev,
+                            runtime: { ...prev.runtime, cli_preset: e.target.value as any },
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 cursor-pointer"
+                      >
+                        <option value="agy">Antigravity CLI (agy -p)</option>
+                        <option value="codex">Codex CLI (codex exec)</option>
+                        <option value="claude">Claude Code CLI (claude -p)</option>
+                        <option value="gemini">Gemini CLI (gemini -p)</option>
+                        <option value="aider">Aider CLI (aider --message)</option>
+                        <option value="custom">Comando personalizzato</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                        Comando custom (opzionale, usa {'{prompt}'})
+                      </label>
+                      <input
+                        type="text"
+                        disabled={personaForm.runtime.cli_preset !== 'custom'}
+                        value={personaForm.runtime.cli_command}
+                        onChange={e => {
+                          setCliCheckState({ checking: false });
+                          setPersonaForm(prev => ({
+                            ...prev,
+                            runtime: { ...prev.runtime, cli_command: e.target.value },
+                          }));
+                        }}
+                        placeholder="es. agy -p --mode accept-edits {prompt}"
+                        className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 font-mono outline-none disabled:opacity-50"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                      Comando custom (opzionale, usa {'{prompt}'})
-                    </label>
-                    <input
-                      type="text"
-                      disabled={personaForm.runtime.cli_preset !== 'custom'}
-                      value={personaForm.runtime.cli_command}
-                      onChange={e =>
-                        setPersonaForm(prev => ({
-                          ...prev,
-                          runtime: { ...prev.runtime, cli_command: e.target.value },
-                        }))
-                      }
-                      placeholder="es. my-agent --prompt {prompt}"
-                      className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 font-mono outline-none disabled:opacity-50"
-                    />
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                    <button
+                      type="button"
+                      disabled={cliCheckState.checking}
+                      onClick={async () => {
+                        setCliCheckState({ checking: true });
+                        try {
+                          const qs = new URLSearchParams({
+                            preset: personaForm.runtime.cli_preset,
+                            custom_cmd: personaForm.runtime.cli_command,
+                          });
+                          const r = await fetch(getApi(`/api/system/check-cli?${qs.toString()}`));
+                          const d = await r.json().catch(() => ({}));
+                          setCliCheckState({ checking: false, ...d });
+                        } catch {
+                          setCliCheckState({ checking: false, installed: false, hint: 'Impossibile contattare il server per la verifica.' });
+                        }
+                      }}
+                      className="px-3 py-1 rounded-full bg-white hover:bg-[#F3F1EA] border border-[#ECE9E2] text-[11px] font-medium text-zinc-800 cursor-pointer"
+                    >
+                      {cliCheckState.checking ? 'Verifica nel PATH...' : 'Verifica se installato'}
+                    </button>
+                    {cliCheckState.installed !== undefined && (
+                      <span
+                        className={`text-[11px] flex-1 min-w-[180px] ${
+                          cliCheckState.installed ? 'text-emerald-700 font-medium' : 'text-amber-800'
+                        }`}
+                      >
+                        {cliCheckState.installed
+                          ? `✓ Trovato: ${cliCheckState.path}`
+                          : `⚠️ Non trovato nel PATH. ${cliCheckState.hint || ''}`}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
