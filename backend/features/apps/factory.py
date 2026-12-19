@@ -88,6 +88,20 @@ _OMNILOCAL_JS = """// Helper stato condiviso OmniLocal (generato da App Factory)
   const appId = (document.body && document.body.dataset && document.body.dataset.appId) || (_m ? decodeURIComponent(_m[1]) : '');
   const owner = new URLSearchParams(location.search).get('owner_id') || 'default';
   const base = '/api/apps/' + encodeURIComponent(appId) + '/state?owner_id=' + encodeURIComponent(owner);
+  (function bootstrapHashToken() {
+    try {
+      const h = (location.hash || '').replace(/^#/, '');
+      if (!h) return;
+      const hp = new URLSearchParams(h);
+      const ht = hp.get('token');
+      if (ht) {
+        localStorage.setItem('omnilocal_api_token', ht);
+        hp.delete('token');
+        const rest = hp.toString();
+        history.replaceState(null, '', location.pathname + location.search + (rest ? '#' + rest : ''));
+      }
+    } catch (e) {}
+  })();
   function token() { try { return localStorage.getItem('omnilocal_api_token') || ''; } catch (e) { return ''; } }
   async function ensureLocalToken() {
     if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return token();

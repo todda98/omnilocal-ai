@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, Boxes, ChevronRight, ExternalLink, LayoutDashboard, Package, Puzzle, Receipt, Settings, XCircle } from 'lucide-react';
+import { AppWindow, Boxes, ChevronRight, ExternalLink, LayoutDashboard, Package, Puzzle, Receipt, Settings, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
+import { getApiToken } from '../lib/token';
 import { McpAppFrame } from '../components/McpAppFrame';
 
 interface Props {
@@ -20,8 +21,25 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
   const [programs, setPrograms] = useState<any[]>([]);
   const [mcpApps, setMcpApps] = useState<McpAppMeta[]>([]);
   const [activeMcpApp, setActiveMcpApp] = useState<McpAppMeta | null>(null);
-  const [expenseWebApp, setExpenseWebApp] = useState<any>(null);
+  const [activeWebApp, setActiveWebApp] = useState<any>(null);
   const [notice, setNotice] = useState('');
+
+  const buildWebAppUrl = useCallback(
+    (targetUrl: string) => {
+      const resolved = /^https?:\/\//i.test(targetUrl) ? targetUrl : getApi(targetUrl);
+      const tok = getApiToken();
+      if (!tok) return resolved;
+      const [base, hash = ''] = resolved.split('#');
+      const hp = new URLSearchParams(hash);
+      hp.set('token', tok);
+      return `${base}#${hp.toString()}`;
+    },
+    [getApi],
+  );
+
+  const customWebApps = programs.filter(
+    p => p && p.kind === 'webapp' && p.target_url && p.id !== 'builtin-expense-tracker' && p.target_tab !== 'expense-tracker',
+  );
 
   const loadPrograms = useCallback(async () => {
     try {
@@ -55,7 +73,7 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
       return;
     }
     setNotice('');
-    setExpenseWebApp(
+    setActiveWebApp(
       exp || {
         id: 'builtin-expense-tracker',
         name: t('navExpenses'),
@@ -146,6 +164,47 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
             </button>
           ))}
         </div>
+
+        {/* LE TUE APP INTERNE (App Factory) */}
+        {customWebApps.length > 0 && (
+          <div className="rounded-2xl border border-[#ECE9E2] bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-emerald-600" />
+                <div>
+                  <h2 className="text-sm font-semibold text-zinc-900">{L('Le tue App interne', 'Your Internal Apps')}</h2>
+                  <p className="text-xs text-zinc-500">{L('App web create con OmniLocal, sincronizzate con i tuoi agenti.', 'Web apps built with OmniLocal, synced with your agents.')}</p>
+                </div>
+              </div>
+              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-[#F3F1EA] text-zinc-700">
+                {customWebApps.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {customWebApps.map(app => (
+                <button
+                  key={app.id}
+                  type="button"
+                  onClick={() => setActiveWebApp(app)}
+                  className="text-left rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] p-3.5 transition-colors cursor-pointer flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <AppWindow className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-zinc-900 truncate">{app.name}</div>
+                      {app.description && (
+                        <div className="text-xs text-zinc-500 line-clamp-2 mt-0.5">{app.description}</div>
+                      )}
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* SEZIONE MCP APPS (SEP-1865 ui://) */}
         <div className="rounded-2xl border border-[#ECE9E2] bg-white p-4 space-y-3">
@@ -238,14 +297,18 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
         </div>
       )}
 
-      {expenseWebApp && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]" role="dialog" aria-modal="true" aria-label={expenseWebApp.name}>
+      {activeWebApp && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]" role="dialog" aria-modal="true" aria-label={activeWebApp.name}>
           <div className="flex items-center gap-3 border-b border-[#E7E3DA] bg-white px-4 py-2.5">
-            <Receipt className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span className="font-semibold text-zinc-900 text-sm truncate">{expenseWebApp.name}</span>
+            {activeWebApp.id === 'builtin-expense-tracker' ? (
+              <Receipt className="h-4 w-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AppWindow className="h-4 w-4 text-emerald-600 shrink-0" />
+            )}
+            <span className="font-semibold text-zinc-900 text-sm truncate">{activeWebApp.name}</span>
             <span className="hidden sm:inline text-[11px] text-zinc-500">App interna · dati sincronizzati con OmniLocal</span>
             <a
-              href={expenseWebApp.target_url}
+              href={buildWebAppUrl(activeWebApp.target_url)}
               target="_blank"
               rel="noreferrer"
               className="ml-auto inline-flex items-center gap-1.5 rounded-full px-3 min-h-[44px] sm:min-h-[36px] text-xs font-medium bg-[#F3F1EA] text-zinc-700 hover:bg-[#E7E3DA]"
@@ -255,12 +318,12 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-full px-3.5 min-h-[44px] sm:min-h-[36px] text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-700 cursor-pointer"
-              onClick={() => setExpenseWebApp(null)}
+              onClick={() => setActiveWebApp(null)}
             >
               <XCircle className="h-3.5 w-3.5" /> Chiudi
             </button>
           </div>
-          <iframe src={expenseWebApp.target_url} title={expenseWebApp.name} className="flex-1 w-full border-0 bg-white" />
+          <iframe src={buildWebAppUrl(activeWebApp.target_url)} title={activeWebApp.name} className="flex-1 w-full border-0 bg-white" />
         </div>
       )}
     </div>

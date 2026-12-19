@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppWindow, Brain, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
 import { resolveProgramNavigation } from '../lib/navigation';
+import { getApiToken } from '../lib/token';
 import { useI18n } from '../lib/i18n';
 import type { AppTab } from '../types';
 
@@ -442,14 +443,26 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
         </div>
       </div>
 
-      {webApp && (
+      {webApp && (() => {
+        const rawUrl = String(webApp.target_url || '');
+        const resolvedBase = /^https?:\/\//i.test(rawUrl) ? rawUrl : getApi(rawUrl);
+        const tok = getApiToken();
+        const resolvedUrl = tok
+          ? (() => {
+              const [base, hash = ''] = resolvedBase.split('#');
+              const hp = new URLSearchParams(hash);
+              hp.set('token', tok);
+              return `${base}#${hp.toString()}`;
+            })()
+          : resolvedBase;
+        return (
         <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]">
           <div className="flex items-center gap-3 border-b border-[#E7E3DA] bg-white px-4 py-2.5">
             <AppWindow className="h-4 w-4 text-emerald-600" />
             <span className="font-semibold text-zinc-900 text-sm">{webApp.name}</span>
             <span className="text-[11px] text-zinc-500">Programma interno · dati sincronizzati con OmniLocal</span>
             <a
-              href={webApp.target_url}
+              href={resolvedUrl}
               target="_blank"
               rel="noreferrer"
               className={`${BTN_SOFT} ml-auto`}
@@ -462,11 +475,12 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
           </div>
           <iframe
             title={webApp.name}
-            src={webApp.target_url}
+            src={resolvedUrl}
             className="flex-1 w-full border-0 bg-white"
           />
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
