@@ -897,7 +897,22 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             and (not is_worker_role())
             and bool(allowed_pantry_tools)
         )
-        run_with_tools = (agent_enabled and intent_mode in ("pc_agent", "web_live")) or has_domain_connectors or pantry_only_tools
+        profile_has_app_state_tools = bool(
+            profile_allowed_tools is not None
+            and any(t in ("app_state_get", "app_state_set", "app_list") for t in profile_allowed_tools)
+        )
+        app_state_intent = bool(
+            re.search(
+                r"\b(app_state_get|app_state_set|app_list|app\s+interna|scheda|allenamento|sostituisc\w*|programma)\b",
+                effective_prompt or raw_message or "",
+                re.IGNORECASE,
+            )
+        )
+        run_with_tools = (
+            (agent_enabled and (intent_mode in ("pc_agent", "web_live") or profile_has_app_state_tools or app_state_intent))
+            or has_domain_connectors
+            or pantry_only_tools
+        )
         effective_tool_allowlist = profile_allowed_tools
         effective_allow_mcp = True
         if pantry_only_tools and not has_domain_connectors:
