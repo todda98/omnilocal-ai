@@ -647,6 +647,17 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "app_list",
+            "description": "Elenca tutte le app web interne create in OmniLocal (App Factory) con slug, nome, descrizione e URL (/apps/<slug>/). Read-only.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "app_state_get",
             "description": "Legge lo stato salvato di un'app interna (es. 'expense-tracker' o una app creata con App Factory). Read-only.",
             "parameters": {
@@ -656,6 +667,28 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
                     "max_chars": {"type": "integer", "description": "Massimo caratteri JSON restituiti (default 12000)."},
                 },
                 "required": ["app_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "app_state_set",
+            "description": "Salva o aggiorna lo stato JSON condiviso di un'app interna creata con App Factory (/api/apps/<app_id>/state). Usalo per popolare o aggiornare dati nell'app (es. schede allenamento, piani, checklist) così appaiono subito nell'interfaccia dell'app. Con merge=true (default) preserva le altre chiavi già salvate dall'utente (es. massimali o storico).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "app_id": {"type": "string", "description": "Slug dell'app interna (es. trovato con app_list)."},
+                    "state": {
+                        "type": "object",
+                        "description": "Oggetto JSON da salvare o unire nello stato dell'app.",
+                    },
+                    "merge": {
+                        "type": "boolean",
+                        "description": "Se true (default), unisce le chiavi con lo stato esistente senza cancellare altri dati salvati.",
+                    },
+                },
+                "required": ["app_id", "state"],
             },
         },
     },

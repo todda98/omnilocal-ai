@@ -98,6 +98,10 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
             "pantry_update",
             "pantry_low_stock",
             "shopping_add",
+            "app_list",
+            "app_state_get",
+            "app_state_set",
+            "program_factory_read_file",
         ],
         "local_only": True,
         "tier": "free",
@@ -107,14 +111,20 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
             "[PROFILO DOMINIO: PERSONAL TRAINER & COACH]\n"
             "Pianifica allenamenti, progressioni di carico, recupero, nutrizione pratica e obiettivi fisici "
             "tenendo conto del profilo fisico, dei dati di attivita'/sonno/battito (usa `health_get_summary` o `health_query_metrics` se presenti) "
-            "e di eventuali infortuni o limiti segnalati."
+            "e di eventuali infortuni o limiti segnalati. "
+            "Se l'utente ha un'app interna di allenamento (usa `app_list`, `app_state_get` e all'occorrenza `program_factory_read_file` per leggerne lo schema esatto), "
+            "salva o aggiorna la scheda direttamente nello stato dell'app con `app_state_set` (merge=true) così compare subito nell'app."
         ),
     },
     "casa": {
         "label": "🏠 Casa",
         "domain": "home",
         "read_domains": ["global", "profile", "home"],
-        "allowed_tools": ["save_memory", "search_memory", "pantry_list", "pantry_add", "pantry_consume", "pantry_update", "pantry_low_stock", "shopping_add"],
+        "allowed_tools": [
+            "save_memory", "search_memory", "pantry_list", "pantry_add", "pantry_consume",
+            "pantry_update", "pantry_low_stock", "shopping_add",
+            "app_list", "app_state_get", "app_state_set",
+        ],
         "local_only": False,
         "tier": "paid",
         "color": "sky",

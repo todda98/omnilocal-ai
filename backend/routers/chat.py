@@ -424,6 +424,15 @@ def _smart_route_local(message: str, has_images: bool, settings: Dict[str, Any])
         pass
     return smart_router.route_query(message, models=models, has_images=has_images, current_model_id=current)
 
+_APP_FACTORY_INTENT_RE = re.compile(
+    r"(program_factory_create|program_factory_write_files|\bapp\s+factory\b|"
+    r"\b(?:crea|creami|fammi|costruisci|sviluppa|realizza|genera|build|create|make)\s+"
+    r"(?:un['’]?\s*|una\s+|a\s+|an\s+|the\s+)?(?:piccola\s+|nuova\s+|new\s+|internal\s+)?"
+    r"(?:web\s*)?(?:app|applicazione|programma)(?:\s+web|\s+interna)?\b)",
+    re.IGNORECASE,
+)
+
+
 def _resolve_turn_persona(
     raw_message: str,
     effective_prompt: str,
@@ -440,9 +449,10 @@ def _resolve_turn_persona(
         return personas_mod.get_persona_profile(mentioned), f"tag @{mentioned}"
 
     if base_persona_id == "default" and not has_slash and not has_project:
-        # Un compito esplicito di controllo del PC non deve essere dirottato a
-        # uno specialista (es. coach) che non espone computer_control/run_command.
-        if pc_control or pc_agent.wants_computer_control(effective_prompt or raw_message):
+        # Un compito esplicito di controllo del PC o creazione App Factory non deve essere dirottato a
+        # uno specialista (es. coach/casa) che non espone computer_control/program_factory_create.
+        check_txt = effective_prompt or raw_message
+        if pc_control or pc_agent.wants_computer_control(check_txt) or _APP_FACTORY_INTENT_RE.search(check_txt or ""):
             return personas_mod.get_persona_profile("default"), None
         mem_hit = memory_manager.detect_cross_domain_memory_handoff(
             effective_prompt or raw_message,

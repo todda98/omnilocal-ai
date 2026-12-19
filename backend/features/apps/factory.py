@@ -84,7 +84,8 @@ def _write_safe(directory: Path, rel_path: str, content: str) -> Path:
 
 _OMNILOCAL_JS = """// Helper stato condiviso OmniLocal (generato da App Factory).
 (function () {
-  const appId = document.body.dataset.appId;
+  const _m = (location.pathname || '').match(/^\\/apps\\/([^/]+)/);
+  const appId = (document.body && document.body.dataset && document.body.dataset.appId) || (_m ? decodeURIComponent(_m[1]) : '');
   const owner = new URLSearchParams(location.search).get('owner_id') || 'default';
   const base = '/api/apps/' + encodeURIComponent(appId) + '/state?owner_id=' + encodeURIComponent(owner);
   function token() { try { return localStorage.getItem('omnilocal_api_token') || ''; } catch (e) { return ''; } }

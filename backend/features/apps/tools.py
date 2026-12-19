@@ -12,8 +12,12 @@ TOOL_NAMES = {
     "program_factory_create",
     "program_factory_write_files",
     "program_factory_read_file",
+    "app_list",
     "app_state_get",
+    "app_state_set",
 }
+
+_PROTECTED_STATE_APPS = {"expense-tracker"}
 
 
 def _dumps(data: Any) -> str:
@@ -91,6 +95,32 @@ def handle_tool(name: str, args: Dict[str, Any], owner_id: str = "default") -> O
                 str(args.get("path") or ""),
                 int(args.get("max_chars") or 20000),
             ))
+        if name == "app_list":
+            apps_out = []
+            if factory.PROGRAMS_ROOT.is_dir():
+                for child in sorted(factory.PROGRAMS_ROOT.iterdir()):
+                    if not child.is_dir():
+                        continue
+                    slug = child.name
+                    if not factory.SLUG_RE.match(slug):
+                        continue
+                    meta: Dict[str, Any] = {}
+                    manifest = child / "app.json"
+                    if manifest.is_file():
+                        try:
+                            meta = json.loads(manifest.read_text(encoding="utf-8"))
+                        except Exception:
+                            meta = {}
+                    row = service.get_state(owner_id, slug)
+                    apps_out.append({
+                        "slug": slug,
+                        "name": str(meta.get("name") or slug),
+                        "description": str(meta.get("description") or ""),
+                        "url": f"/apps/{slug}/",
+                        "has_state": bool(row and row.get("state") is not None),
+                        "updated_at": row.get("updated_at") if row else None,
+                    })
+            return _dumps({"ok": True, "count": len(apps_out), "apps": apps_out})
         if name == "app_state_get":
             row = service.get_state(owner_id, str(args.get("app_id") or ""))
             if not row:
@@ -106,6 +136,40 @@ def handle_tool(name: str, args: Dict[str, Any], owner_id: str = "default") -> O
             else:
                 out["state"] = row.get("state")
             return _dumps(out)
+        if name == "app_state_set":
+            app_id = str(args.get("app_id") or "").strip().lower()
+            if not app_id or not factory.SLUG_RE.match(app_id):
+                raise ValueError("app_id non valido: usa lo slug dell'app interna (es. 'allenamento').")
+            if app_id in _PROTECTED_STATE_APPS:
+                raise ValueError(f"Lo stato dell'app di sistema '{app_id}' è protetto da sovrascrittura diretta.")
+            raw_state = args.get("state")
+            if isinstance(raw_state, str):
+                try:
+                    raw_state = json.loads(raw_state)
+                except Exception:
+                    raise ValueError("Il parametro 'state' deve essere un oggetto JSON valido.")
+            if not isinstance(raw_state, dict):
+                raise ValueError("Il parametro 'state' deve essere un oggetto JSON (dict).")
+            merge = True if args.get("merge") is None else bool(args.get("merge"))
+            next_state: Dict[str, Any] = dict(raw_state)
+            if merge:
+                existing = service.get_state(owner_id, app_id)
+                cur = existing.get("state") if existing else None
+                if isinstance(cur, dict):
+                    if isinstance(cur.get("state"), dict) and len(cur) == 1:
+                        cur = cur["state"]
+                    next_state = {**cur, **raw_state}
+            saved = service.save_state(owner_id, app_id, next_state)
+            return _dumps({
+                "ok": True,
+                "app_id": app_id,
+                "url": f"/apps/{app_id}/",
+                "merged": merge,
+                "revision": saved.get("revision"),
+                "updated_at": saved.get("updated_at"),
+                "keys": list(next_state.keys())[:30],
+                "message": f"Stato dell'app '{app_id}' aggiornato con successo.",
+            })
     except ValueError as exc:
         return _dumps({"ok": False, "error": str(exc)})
     except Exception as exc:

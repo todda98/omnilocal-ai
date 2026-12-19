@@ -48,6 +48,7 @@ SAFE_TOOL_ALLOWLIST = [
     "program_factory_create",
     "program_factory_write_files",
     "program_factory_read_file",
+    "app_list",
     "app_state_get",
 ]
 

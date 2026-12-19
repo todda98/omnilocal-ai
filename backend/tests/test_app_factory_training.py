@@ -122,6 +122,50 @@ def test_factory_tool_dispatch_reads_file():
         assert res["ok"] is True and "ciao tool" in res["content"]
         res = json.loads(app_tools.handle_tool("program_factory_read_file", {"slug": slug, "path": "../app.json"}, owner))
         assert res["ok"] is False
+
+        # app_list + app_state_set (save + merge + protected system app rejection)
+        listed = json.loads(app_tools.handle_tool("app_list", {}, owner))
+        assert listed["ok"] is True
+        assert any(a["slug"] == slug for a in listed["apps"])
+
+        saved1 = json.loads(app_tools.handle_tool(
+            "app_state_set",
+            {"app_id": slug, "state": {"prs": {"panca": 90}, "days": ["A"]}},
+            owner,
+        ))
+        assert saved1["ok"] is True, saved1
+
+        saved2 = json.loads(app_tools.handle_tool(
+            "app_state_set",
+            {"app_id": slug, "state": {"days": ["A", "B", "C"]}, "merge": True},
+            owner,
+        ))
+        assert saved2["ok"] is True, saved2
+        got = json.loads(app_tools.handle_tool("app_state_get", {"app_id": slug}, owner))
+        assert got["state"]["prs"] == {"panca": 90}
+        assert got["state"]["days"] == ["A", "B", "C"]
+
+        blocked = json.loads(app_tools.handle_tool(
+            "app_state_set",
+            {"app_id": "expense-tracker", "state": {"hacked": True}},
+            owner,
+        ))
+        assert blocked["ok"] is False
+
+        # @coach deve poter leggere/scrivere lo stato delle app interne
+        import personas as personas_mod
+        coach_tools = set(personas_mod.get_persona_profile("coach")["allowed_tools"])
+        assert {"app_list", "app_state_get", "app_state_set", "program_factory_read_file"} <= coach_tools
+
+        # Richiesta "fammi un'app per l'allenamento" non deve essere dirottata a @coach/@casa
+        from routers import chat as chat_router
+        prof, reason = chat_router._resolve_turn_persona(
+            "Fammi un'app per l'allenamento in palestra con timer e massimali",
+            "Fammi un'app per l'allenamento in palestra con timer e massimali",
+            "default",
+        )
+        assert prof["id"] == "default"
+        assert reason is None
     finally:
         shutil.rmtree(app_path, ignore_errors=True)
         _cleanup_owner(owner)
