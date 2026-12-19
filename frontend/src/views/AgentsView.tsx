@@ -189,7 +189,7 @@ function AgentMarkdown({ text }: { text: string }) {
   );
 }
 
-const PRIMARY_PERSONAL_IDS = new Set(['salute', 'coach', 'casa', 'mail']);
+const PRIMARY_PERSONAL_IDS = new Set(['salute', 'coach', 'casa', 'mail', 'maintainer']);
 
 export function AgentsView({
   getApi,
@@ -889,7 +889,7 @@ export function AgentsView({
                 </h2>
                 <p className="text-[11px] text-zinc-500">
                   {L('Puoi modificare cosa fa ciascun agente, migliorare il prompt e gestirne le memorie. In chat puoi taggarli con', 'Customize each agent’s role, prompt, voice, runtime (Local / API / CLI) and memories. Tag them in chat with')}{' '}
-                  <code className="font-mono bg-zinc-100 px-1 rounded">@salute</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@coach</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@casa</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@mail</code> {L('o chiedere liberamente.', 'or ask naturally.')}
+                  <code className="font-mono bg-zinc-100 px-1 rounded">@salute</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@coach</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@casa</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@mail</code>, <code className="font-mono bg-zinc-100 px-1 rounded">@maintainer</code> {L('o chiedere liberamente.', 'or ask naturally.')}
                 </p>
               </div>
               <button
@@ -906,6 +906,7 @@ export function AgentsView({
                 const theme = getPersonaColorTheme(p.color);
                 const enPersona: Record<string, { label: string; desc: string }> = {
                   salute: { label: '🩺 Health', desc: 'Lab results, medical reports, Health Connect / fitness metrics and symptoms (100% local)' },
+                  maintainer: { label: '🛠️ OmniLocal Maintainer', desc: 'Maintain OmniLocal, improve and fix internal apps (App Factory)' },
                   coach: { label: '🏋️ Personal Trainer', desc: 'Workouts, training loads, fitness metrics, recovery and physical goals' },
                   casa: { label: '🏠 Home', desc: 'Smart home automation, devices, rooms and home routines' },
                   mail: { label: '✉️ Mail & Calendar', desc: 'Gmail/IMAP, Google Calendar, deadlines and email drafts (with send approval)' },

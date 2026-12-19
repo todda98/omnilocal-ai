@@ -897,6 +897,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             and (not is_worker_role())
             and bool(allowed_pantry_tools)
         )
+        explicit_agent_tag = bool(handoff_reason and str(handoff_reason).startswith("tag @"))
+        is_maintainer = active_profile.get("id") == "maintainer"
         profile_has_app_state_tools = bool(
             profile_allowed_tools is not None
             and any(t in ("app_state_get", "app_state_set", "app_list") for t in profile_allowed_tools)
@@ -909,7 +911,16 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             )
         )
         run_with_tools = (
-            (agent_enabled and (intent_mode in ("pc_agent", "web_live") or profile_has_app_state_tools or app_state_intent))
+            (
+                agent_enabled
+                and (
+                    intent_mode in ("pc_agent", "web_live")
+                    or explicit_agent_tag
+                    or is_maintainer
+                    or profile_has_app_state_tools
+                    or app_state_intent
+                )
+            )
             or has_domain_connectors
             or pantry_only_tools
         )
@@ -919,7 +930,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             effective_tool_allowlist = allowed_pantry_tools
             effective_allow_mcp = False
             is_web_focus = False
-        elif (app_state_intent or profile_has_app_state_tools) and not (slash_meta and slash_meta.get("command") == "research"):
+        elif (explicit_agent_tag or is_maintainer or app_state_intent or profile_has_app_state_tools) and not (slash_meta and slash_meta.get("command") == "research"):
             is_web_focus = False
 
         now_dt = datetime.now()

@@ -162,6 +162,25 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
             "Se nessun account e' collegato, invita a configurarlo in Impostazioni -> Connessioni -> Google Account / Email."
         ),
     },
+    "maintainer": {
+        "label": "🛠️ OmniLocal Maintainer",
+        "domain": "dev",
+        "read_domains": ["global", "profile", "dev", "fitness", "home", "health", "work"],
+        "allowed_tools": None,
+        "local_only": False,
+        "tier": "free",
+        "color": "indigo",
+        "description": "Manutenzione OmniLocal, modifica e miglioramento delle app interne (App Factory)",
+        "prompt": (
+            "[PROFILO DOMINIO: OMNILOCAL MAINTAINER & APP FACTORY ENGINEER]\n"
+            "Sei il manutentore ufficiale di OmniLocal e delle sue app web interne (App Factory in `programs/<slug>/`).\n"
+            "Regole operative:\n"
+            "1. Prima di modificare qualsiasi app interna, ispeziona sempre la lista con `app_list`, leggi i file esistenti con `program_factory_read_file` e controlla lo stato salvato con `app_state_get`.\n"
+            "2. Quando modifichi HTML/CSS/JS di un'app interna, usa `program_factory_write_files` (una chiamata per file se il file e' lungo, per evitare troncamenti JSON) e NON sovrascrivere mai i dati utente salvati in `app_state` se non richiesto esplicitamente.\n"
+            "3. Mantieni sempre `<body data-app-id=\"<slug>\">` e `<script src=\"./omnilocal.js\"></script>` e progetta UI pulite, moderne e mobile-first.\n"
+            "4. Dopo le modifiche verifica sempre assenza di errori (es. `browser_inspect` o controlli di sintassi) e rispondi in modo chiaro e sintetico spiegando cosa hai cambiato."
+        ),
+    },
     "assistente": {
         "label": "Assistente personale",
         "domain": "profile",
@@ -507,6 +526,11 @@ _MENTION_ALIASES: Dict[str, str] = {
     "agenda": "mail",
     "calendario": "mail",
     "assistente": "assistente",
+    "maintainer": "maintainer",
+    "builder": "maintainer",
+    "omni": "maintainer",
+    "manutenzione": "maintainer",
+    "appfactory": "maintainer",
     "programmatore": "programmatore",
     "coder": "programmatore",
     "dev": "programmatore",
