@@ -314,7 +314,7 @@ def _resolve_custom_agent_target(agent: Dict[str, Any], settings: Dict[str, Any]
         llama_manager,
         require_local_only=bool(agent.get("local_only")),
         requested_model=req_model or None,
-    )["target"]
+    )
 
 
 async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, Any]:
@@ -330,7 +330,16 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
     status = "error"
     try:
         settings = database.get_settings()
-        target = _resolve_custom_agent_target(agent, settings)
+        privacy = _resolve_custom_agent_target(agent, settings)
+        target = privacy["target"]
+        if privacy.get("blocked"):
+            output = str(privacy.get("notice") or "Esecuzione bloccata: agente vincolato a esecuzione solo locale.")
+            status = "error"
+            return {"ok": False, "run_id": run_id, "output": output[:4000]}
+        if not target.get("configured") or not target.get("v1_url"):
+            output = f"Provider '{target.get('provider', 'local')}' non configurato o modello mancante nelle Impostazioni."
+            status = "error"
+            return {"ok": False, "run_id": run_id, "output": output[:4000]}
         allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
         agent_access = (agent.get("access_level") or "standard").strip().lower()
         if agent_access == "full":
@@ -351,6 +360,7 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
             {"role": "user", "content": task_msg},
         ]
         chunks: List[str] = []
+        stream_error: Optional[str] = None
         async for ev in pc_agent.stream_agent_chat(
             server_url=target["v1_url"],
             model_id=target["model_id"],
@@ -366,14 +376,21 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
             extra_headers=target["headers"],
             skip_approval=True,
             tool_allowlist=tool_allowlist,
+            allow_mcp=(tool_allowlist is None),
             agent_id=agent_id,
         ):
             if ev.get("type") == "content" and ev.get("text"):
                 chunks.append(str(ev["text"]))
+            elif ev.get("type") == "error":
+                stream_error = str(ev.get("error") or ev.get("message") or "Errore stream LLM")
             elif ev.get("type") == "agent_done":
                 chunks = [str(ev.get("full_text") or "")]
-        output = "".join(chunks).strip() or "(nessun output)"
-        status = "ok"
+        if stream_error and not "".join(chunks).strip():
+            output = f"Errore esecuzione: {stream_error}"
+            status = "error"
+        else:
+            output = "".join(chunks).strip() or "(nessun output)"
+            status = "ok"
     except Exception as exc:  # noqa: BLE001
         output = f"Errore esecuzione: {exc}"
         logger.exception("Errore run agente %s", agent_id)
@@ -419,7 +436,12 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
     history = database.list_agent_messages(agent_id, limit=_CHAT_HISTORY_LIMIT)
     try:
         settings = database.get_settings()
-        target = _resolve_custom_agent_target(agent, settings)
+        privacy = _resolve_custom_agent_target(agent, settings)
+        target = privacy["target"]
+        if privacy.get("blocked"):
+            return {"ok": False, "error": str(privacy.get("notice") or "Chat bloccata: agente vincolato a esecuzione solo locale.")}
+        if not target.get("configured") or not target.get("v1_url"):
+            return {"ok": False, "error": f"Provider '{target.get('provider', 'local')}' non configurato o modello mancante."}
         allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
         agent_access = (agent.get("access_level") or "standard").strip().lower()
         access_level = "full" if agent_access == "full" else "standard"
@@ -444,6 +466,7 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
             if m.get("role") in ("user", "assistant") and m.get("content"):
                 messages.append({"role": m["role"], "content": m["content"]})
         chunks: List[str] = []
+        stream_error: Optional[str] = None
         async for ev in pc_agent.stream_agent_chat(
             server_url=target["v1_url"],
             model_id=target["model_id"],
@@ -459,12 +482,17 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
             extra_headers=target["headers"],
             skip_approval=True,
             tool_allowlist=chat_allowlist,
+            allow_mcp=False,
             agent_id=agent_id,
         ):
             if ev.get("type") == "content" and ev.get("text"):
                 chunks.append(str(ev["text"]))
+            elif ev.get("type") == "error":
+                stream_error = str(ev.get("error") or ev.get("message") or "Errore stream LLM")
             elif ev.get("type") == "agent_done":
                 chunks = [str(ev.get("full_text") or "")]
+        if stream_error and not "".join(chunks).strip():
+            return {"ok": False, "error": f"Errore chat: {stream_error}"}
         reply = "".join(chunks).strip() or "(nessuna risposta)"
         database.add_agent_message(agent_id, "assistant", reply)
         database.mark_agent_read(agent_id)
@@ -481,10 +509,16 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
 async def _consult_llm(target: Dict[str, Any], message: str) -> str:
     """Chiamata singola (senza tool) all'LLM con l'identità dell'agente target."""
     settings = database.get_settings()
-    resolved = llm_providers.resolve_active_llm_target(settings, llama_manager)
+    privacy = _resolve_custom_agent_target(target, settings)
+    if privacy.get("blocked"):
+        raise RuntimeError(str(privacy.get("notice") or "Consultazione bloccata: agente solo locale."))
+    resolved = privacy["target"]
+    if not resolved.get("configured") or not resolved.get("v1_url"):
+        raise RuntimeError(f"Provider '{resolved.get('provider', 'local')}' non configurato.")
     allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
     sys_msg = build_agent_system_prompt(target, allow_web_search=allow_web, access_level="standard")
     chunks: List[str] = []
+    stream_error: Optional[str] = None
     async for ev in pc_agent.stream_agent_chat(
         server_url=resolved["v1_url"],
         model_id=resolved["model_id"],
@@ -500,11 +534,16 @@ async def _consult_llm(target: Dict[str, Any], message: str) -> str:
         extra_headers=resolved["headers"],
         skip_approval=True,
         tool_allowlist=[],  # nessuna risposta con tool: solo consultazione
+        allow_mcp=False,
     ):
         if ev.get("type") == "content" and ev.get("text"):
             chunks.append(str(ev["text"]))
+        elif ev.get("type") == "error":
+            stream_error = str(ev.get("error") or ev.get("message") or "Errore stream LLM")
         elif ev.get("type") == "agent_done":
             chunks = [str(ev.get("full_text") or "")]
+    if stream_error and not "".join(chunks).strip():
+        raise RuntimeError(stream_error)
     return "".join(chunks).strip() or "(nessuna risposta)"
 
 

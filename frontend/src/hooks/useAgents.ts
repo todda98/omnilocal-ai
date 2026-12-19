@@ -230,6 +230,14 @@ export function useAgents(getApi: ApiUrlResolver, onUnreadChange?: () => void) {
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         setError(typeof data?.detail === 'string' ? data.detail : 'Esecuzione fallita');
+      } else if (data && data.ok === false) {
+        setError(
+          typeof data.output === 'string' && data.output.trim()
+            ? data.output
+            : typeof data.error === 'string' && data.error.trim()
+              ? data.error
+              : 'Esecuzione fallita',
+        );
       }
       await fetchRuns();
       await fetchAgents();

@@ -806,6 +806,7 @@ def search_memories_semantic(
 
 _V2_EMBEDDER = None
 _V2_EMBEDDER_TRIED = False
+_V2_EMBEDDER_LOCK = threading.Lock()
 
 
 def _get_v2_embedder():
@@ -817,20 +818,24 @@ def _get_v2_embedder():
     global _V2_EMBEDDER, _V2_EMBEDDER_TRIED
     if _V2_EMBEDDER is not None or _V2_EMBEDDER_TRIED:
         return _V2_EMBEDDER
-    _V2_EMBEDDER_TRIED = True
-    try:
-        import memory_v2
+    with _V2_EMBEDDER_LOCK:
+        if _V2_EMBEDDER is not None or _V2_EMBEDDER_TRIED:
+            return _V2_EMBEDDER
+        try:
+            import memory_v2
 
-        emb = memory_v2.SentenceTransformerEmbedder(
-            device="cpu", dtype="float32", local_files_only=True,
-            revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
-        )
-        emb.encode_query("test")  # forza il caricamento ora: fail-fast
-        _V2_EMBEDDER = emb
-        logger.info("memory_v2 E5 embedder pronto (cpu, local_only)")
-    except Exception as e:
-        logger.warning("memory_v2 E5 non disponibile, degrado FTS-only: %s", e)
-        _V2_EMBEDDER = None
+            emb = memory_v2.SentenceTransformerEmbedder(
+                device="cpu", dtype="float32", local_files_only=True,
+                revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
+            )
+            emb.encode_query("test")  # forza il caricamento ora: fail-fast
+            _V2_EMBEDDER = emb
+            logger.info("memory_v2 E5 embedder pronto (cpu, local_only)")
+        except Exception as e:
+            logger.warning("memory_v2 E5 non disponibile, degrado FTS-only: %s", e)
+            _V2_EMBEDDER = None
+        finally:
+            _V2_EMBEDDER_TRIED = True
     return _V2_EMBEDDER
 
 

@@ -140,7 +140,9 @@ async def api_v1_chat_completions(request: Request):
     settings = get_settings()
     target = llm_providers.resolve_active_llm_target(settings, llama_manager, requested_model=req.model)
     if target.get("is_local_llama") and not llama_manager.check_health():
-        return _err(503, "Motore LLM locale non pronto (modello in caricamento?). Ripro' tra poco.", "server_error")
+        return _err(503, "Motore LLM locale non pronto (modello in caricamento?). Riprova tra poco.", "server_error")
+    if not target.get("configured") or not str(target.get("v1_url") or "").strip():
+        return _err(503, f"Provider '{target.get('provider', 'local')}' non configurato o modello mancante.", "server_error")
 
     temperature = req.temperature if req.temperature is not None else float(settings.get("temperature", 0.7))
     max_tokens = req.max_tokens if req.max_tokens is not None else int(settings.get("max_tokens", 4096))
@@ -154,12 +156,15 @@ async def api_v1_chat_completions(request: Request):
     if req.stream:
         payload["stream_options"] = {"include_usage": True}
 
-    upstream_url = f"{target['v1_url']}/chat/completions"
+    upstream_url = f"{str(target['v1_url']).rstrip('/')}/chat/completions"
     headers = target.get("headers") or {"Content-Type": "application/json"}
 
     if not req.stream:
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            resp = await client.post(upstream_url, json=payload, headers=headers)
+        try:
+            async with httpx.AsyncClient(timeout=300.0) as client:
+                resp = await client.post(upstream_url, json=payload, headers=headers)
+        except httpx.HTTPError as exc:
+            return _err(502, f"Upstream LLM non raggiungibile: {exc}", "upstream_error")
         if resp.status_code != 200:
             return _err(resp.status_code, f"Upstream error HTTP {resp.status_code}: {resp.text[:500]}", "upstream_error")
         try:
@@ -169,18 +174,22 @@ async def api_v1_chat_completions(request: Request):
 
     # Streaming SSE: pass-through fedele del formato OpenAI upstream.
     async def _stream():
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            async with client.stream("POST", upstream_url, json=payload, headers=headers) as resp:
-                if resp.status_code != 200:
-                    text = (await resp.aread()).decode(errors="replace")[:500]
-                    yield f"data: {json.dumps({'error': {'message': f'Upstream error HTTP {resp.status_code}: {text}', 'type': 'upstream_error'}})}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
-                async for line in resp.aiter_lines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    yield f"{line}\n\n"
+        try:
+            async with httpx.AsyncClient(timeout=300.0) as client:
+                async with client.stream("POST", upstream_url, json=payload, headers=headers) as resp:
+                    if resp.status_code != 200:
+                        text = (await resp.aread()).decode(errors="replace")[:500]
+                        yield f"data: {json.dumps({'error': {'message': f'Upstream error HTTP {resp.status_code}: {text}', 'type': 'upstream_error'}})}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+                    async for line in resp.aiter_lines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        yield f"{line}\n\n"
+        except httpx.HTTPError as exc:
+            yield f"data: {json.dumps({'error': {'message': f'Upstream LLM non raggiungibile: {exc}', 'type': 'upstream_error'}})}\n\n"
+            yield "data: [DONE]\n\n"
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
 

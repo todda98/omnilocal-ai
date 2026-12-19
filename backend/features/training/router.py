@@ -57,8 +57,18 @@ def training_example_delete(example_id: str, owner_id: str = Query("default")) -
 @router.post("/dataset/build")
 def training_build_dataset(body: Optional[Dict[str, Any]] = None, owner_id: str = Query("default")) -> Dict[str, Any]:
     body = body or {}
+    raw_max = body.get("max_examples")
+    if raw_max is None or raw_max == "":
+        max_examples = 500
+    else:
+        try:
+            max_examples = int(raw_max)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="max_examples deve essere un intero positivo")
+        if max_examples < 1 or max_examples > 10000:
+            raise HTTPException(status_code=400, detail="max_examples deve essere compreso tra 1 e 10000")
     try:
-        return service.build_dataset(owner_id, max_examples=int(body.get("max_examples") or 500), trigger="manual")
+        return service.build_dataset(owner_id, max_examples=max_examples, trigger="manual")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -74,8 +84,16 @@ def training_launch(body: Optional[Dict[str, Any]] = None, owner_id: str = Query
 
 @router.post("/activate")
 def training_activate(body: Dict[str, Any], owner_id: str = Query("default")) -> Dict[str, Any]:
+    raw_scale = body.get("scale")
+    if raw_scale is None or raw_scale == "":
+        scale = 1.0
+    else:
+        try:
+            scale = float(raw_scale)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="scale deve essere un numero valido")
     try:
-        return service.activate_adapter(owner_id, str(body.get("adapter_path") or ""), float(body.get("scale") or 1.0))
+        return service.activate_adapter(owner_id, str(body.get("adapter_path") or ""), scale)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -86,5 +104,5 @@ def training_deactivate() -> Dict[str, Any]:
 
 
 @router.get("/runs")
-def training_runs(owner_id: str = Query("default"), limit: int = Query(30)) -> Dict[str, Any]:
+def training_runs(owner_id: str = Query("default"), limit: int = Query(30, ge=1, le=200)) -> Dict[str, Any]:
     return {"runs": service.list_runs(owner_id, limit=limit)}

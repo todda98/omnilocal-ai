@@ -13,6 +13,10 @@ CATEGORIES = [
 DEFAULT_SHELF_LIFE_DAYS = 5
 
 
+class ItemNotFoundError(ValueError):
+    """Articolo non trovato in dispensa (sottoclasse di ValueError per retrocompatibilità)."""
+
+
 def _today() -> date:
     return datetime.now(timezone.utc).date()
 
@@ -152,7 +156,14 @@ def add_item(owner_id: str, data: Dict[str, Any], source: str = "ui") -> Dict[st
     if existing and str(existing.get("unit") or "pz") == unit:
         new_qty = float(existing.get("quantity") or 0) + qty
         patch: Dict[str, Any] = {"quantity": new_qty}
-        for key in ("category", "min_threshold", "expires_on", "note", "location"):
+        cat_val = str(data.get("category") or "").strip()
+        existing_cat = str(existing.get("category") or "").strip()
+        if cat_val and not (cat_val == "Altro" and existing_cat and existing_cat != "Altro"):
+            patch["category"] = cat_val
+        min_th = data.get("min_threshold")
+        if min_th is not None and (float(min_th) > 0 or float(existing.get("min_threshold") or 0) <= 0):
+            patch["min_threshold"] = float(min_th)
+        for key in ("expires_on", "note", "location"):
             if data.get(key) not in (None, ""):
                 patch[key] = data[key]
         item = repo.update_item(existing["id"], owner_id, patch)
@@ -229,10 +240,13 @@ def consume_item(owner_id: str, key: str, quantity: float, unit: str = "", note:
 def patch_item(owner_id: str, item_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
     item = find_item(item_id, owner_id)
     if not item:
-        raise ValueError("Articolo non trovato in dispensa")
+        raise ItemNotFoundError("Articolo non trovato in dispensa")
     patch = dict(fields)
     if patch.get("name") is not None:
-        patch["name"] = str(patch["name"]).strip()
+        clean_name = str(patch["name"]).strip()
+        if not clean_name:
+            raise ValueError("Il nome dell'articolo non può essere vuoto")
+        patch["name"] = clean_name
     if patch.get("quantity") is not None:
         new_qty = float(patch["quantity"])
         delta = new_qty - float(item.get("quantity") or 0)
@@ -253,30 +267,41 @@ def apply_draft(owner_id: str, draft: Any) -> Dict[str, Any]:
     """Anteprima o conferma esplicita di add/consume/update."""
     kind = draft.kind
     if kind == "add":
+        clean_name = str(draft.name or "").strip()
+        if not clean_name:
+            return {"needs_confirmation": False, "ok": False, "error": "Il nome dell'articolo è obbligatorio."}
+        qty_val = float(draft.quantity) if (draft.quantity is not None and draft.quantity > 0) else 1.0
         candidate = {
-            "name": draft.name, "category": draft.category or "Altro",
-            "quantity": draft.quantity if draft.quantity > 0 else 1,
-            "unit": draft.unit or "pz", "min_threshold": draft.min_threshold or 0,
+            "name": clean_name, "category": str(draft.category or "").strip(),
+            "quantity": qty_val,
+            "unit": draft.unit or "pz", "min_threshold": draft.min_threshold,
             "expires_on": draft.expires_on, "note": draft.note, "location": draft.location,
         }
         if not draft.confirmed:
-            existing = repo.find_item_by_name(draft.name, owner_id) if draft.name else None
-            resulting = (float(existing.get("quantity") or 0) if existing else 0) + candidate["quantity"]
+            existing = repo.find_item_by_name(clean_name, owner_id)
+            same_unit = bool(existing and str(existing.get("unit") or "pz") == candidate["unit"])
+            resulting = (float(existing.get("quantity") or 0) if same_unit else 0.0) + candidate["quantity"]
             return {
                 "needs_confirmation": True, "ok": True, "kind": "add",
                 "name": candidate["name"], "quantity": candidate["quantity"],
                 "unit": candidate["unit"], "resulting_quantity": resulting,
-                "existing": bool(existing),
+                "existing": same_unit,
                 "message": f"Confermi di aggiungere {candidate['quantity']:g} {candidate['unit']} di '{candidate['name']}' in dispensa?",
             }
         return {"needs_confirmation": False, "ok": True, "item": add_item(owner_id, candidate, source="draft")}
     if kind == "consume":
+        consume_qty = float(draft.quantity or 0)
+        if consume_qty <= 0:
+            return {"needs_confirmation": False, "ok": False, "error": "La quantità da scalare deve essere maggiore di zero."}
         item = find_item(draft.item_id or draft.name, owner_id)
-        key = item["id"] if item else (draft.item_id or draft.name)
-        preview = consume_item(owner_id, key, draft.quantity, draft.unit, draft.note, confirmed=False)
+        if not item:
+            return preview_consume(owner_id, draft.item_id or draft.name, consume_qty, draft.unit, draft.note)
+        if float(item.get("quantity") or 0) <= 0:
+            return {"needs_confirmation": False, "ok": False, "error": f"'{item['name']}' è già esaurito."}
+        preview = preview_consume(owner_id, item["id"], consume_qty, draft.unit, draft.note)
         if not draft.confirmed or not preview.get("needs_confirmation"):
             return preview
-        return {"needs_confirmation": False, "ok": True, "item": consume_item(owner_id, key, draft.quantity, draft.unit, draft.note, confirmed=True, source="draft")}
+        return {"needs_confirmation": False, "ok": True, "item": consume_item(owner_id, item["id"], consume_qty, draft.unit, draft.note, confirmed=True, source="draft")}
     if kind == "update":
         item = find_item(draft.item_id or draft.name, owner_id)
         if not item:
@@ -284,7 +309,7 @@ def apply_draft(owner_id: str, draft: Any) -> Dict[str, Any]:
         fields: Dict[str, Any] = {}
         if draft.name:
             fields["name"] = draft.name
-        if draft.quantity and draft.quantity > 0:
+        if draft.quantity is not None:
             fields["quantity"] = draft.quantity
         if draft.unit:
             fields["unit"] = draft.unit
@@ -328,7 +353,13 @@ def shopping_add(owner_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def shopping_patch(owner_id: str, item_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    return repo.update_shopping(item_id, owner_id, fields)
+    patch = dict(fields)
+    if "name" in patch and patch["name"] is not None:
+        clean_name = str(patch["name"]).strip()
+        if not clean_name:
+            raise ValueError("Il nome dell'articolo non può essere vuoto")
+        patch["name"] = clean_name
+    return repo.update_shopping(item_id, owner_id, patch)
 
 
 def shopping_delete(owner_id: str, item_id: str) -> bool:
@@ -337,16 +368,29 @@ def shopping_delete(owner_id: str, item_id: str) -> bool:
 
 def shopping_from_low(owner_id: str = "default") -> Dict[str, Any]:
     added = 0
+    existing_unchecked = {
+        str(s.get("name") or "").strip().lower(): s
+        for s in repo.list_shopping(owner_id)
+        if not s.get("checked")
+    }
     for item in list_items(owner_id):
         if item["low"] or item["out_of_stock"]:
             qty = max(1.0, float(item.get("min_threshold") or 0) - float(item.get("quantity") or 0))
             if float(item.get("quantity") or 0) > 0:
                 qty = max(1.0, float(item.get("min_threshold") or 1))
-            shopping_add(owner_id, {
+            key = str(item["name"]).strip().lower()
+            cur = existing_unchecked.get(key)
+            if cur is not None:
+                cur_qty = float(cur.get("quantity") or 0)
+                if qty > cur_qty:
+                    repo.update_shopping(cur["id"], owner_id, {"quantity": qty})
+                continue
+            created = shopping_add(owner_id, {
                 "name": item["name"], "quantity": qty, "unit": item.get("unit") or "pz",
                 "category": item.get("category") or "Altro", "source": "pantry",
                 "note": "Scorta in esaurimento",
             })
+            existing_unchecked[key] = created
             added += 1
     return {"added": added, "shopping_list": repo.list_shopping(owner_id)}
 

@@ -75,6 +75,7 @@ export interface UseVoiceLiveSessionParams {
   agentMode: boolean;
   agentAccessLevel: 'sandbox' | 'standard' | 'full';
   reasoningEffort: string;
+  persona?: string;
   ttsVoice: string;
   voiceLanguage: string;
   voiceEngine: 'pipeline' | 'qwen_omni';
@@ -95,6 +96,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
     agentMode,
     agentAccessLevel,
     reasoningEffort,
+    persona,
     ttsVoice,
     voiceLanguage,
     voiceEngine,
@@ -151,6 +153,17 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
   const omniSpeakerRef = useRef(omniSpeaker || 'edge:it-IT-IsabellaNeural');
   const omniStatusRef = useRef<OmniStatusInfo | null>(null);
   const closedRef = useRef(false);
+  // Keep latest session params in refs so long-lived recorder/VAD/WS closures
+  // never reuse a stale conversationId=null across turns (multi-turn Voice Live).
+  const conversationIdRef = useRef<string | null>(conversationId);
+  const ensureConversationIdRef = useRef(ensureConversationId);
+  const selectedModelRef = useRef(selectedModel);
+  const webSearchRef = useRef(webSearch);
+  const agentModeRef = useRef(agentMode);
+  const agentAccessLevelRef = useRef(agentAccessLevel);
+  const reasoningEffortRef = useRef(reasoningEffort);
+  const personaRef = useRef(persona || 'default');
+  const onTurnCompleteRef = useRef(onTurnComplete);
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -224,6 +237,49 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
   useEffect(() => {
     omniStatusRef.current = omniStatus;
   }, [omniStatus]);
+
+  useEffect(() => {
+    conversationIdRef.current = conversationId;
+  }, [conversationId]);
+
+  useEffect(() => {
+    ensureConversationIdRef.current = ensureConversationId;
+  }, [ensureConversationId]);
+
+  useEffect(() => {
+    selectedModelRef.current = selectedModel;
+  }, [selectedModel]);
+
+  useEffect(() => {
+    webSearchRef.current = webSearch;
+  }, [webSearch]);
+
+  useEffect(() => {
+    agentModeRef.current = agentMode;
+  }, [agentMode]);
+
+  useEffect(() => {
+    agentAccessLevelRef.current = agentAccessLevel;
+  }, [agentAccessLevel]);
+
+  useEffect(() => {
+    reasoningEffortRef.current = reasoningEffort;
+  }, [reasoningEffort]);
+
+  useEffect(() => {
+    personaRef.current = persona || 'default';
+  }, [persona]);
+
+  useEffect(() => {
+    onTurnCompleteRef.current = onTurnComplete;
+  }, [onTurnComplete]);
+
+  const resolveConversationId = async (): Promise<string | null> => {
+    if (conversationIdRef.current) return conversationIdRef.current;
+    const cid = await ensureConversationIdRef.current();
+    if (cid) conversationIdRef.current = cid;
+    return cid;
+  };
 
   useEffect(() => {
     if (!open || voiceEngine !== 'qwen_omni') return;
@@ -404,7 +460,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       if (wav && !spokeLive && !ttsMutedRef.current) {
         ttsQueueRef.current?.enqueueWavBytes(wav, aText);
       }
-      onTurnComplete(res.conversation_id || conversationId || '', {
+      onTurnCompleteRef.current(res.conversation_id || conversationIdRef.current || '', {
         userText: res.user_text || '🎙️ Messaggio vocale (Qwen-Omni)',
         assistantText: aText,
         telemetry: {
@@ -724,7 +780,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       if (wsReadyRef.current && wsStreamedRef.current) {
         updatePhase('thinking');
         setStatusNote(`Qwen-Omni (${omniSpeakerRef.current}) sta ascoltando e generando voce...`);
-        const cid = conversationId || (await ensureConversationId());
+        const cid = await resolveConversationId();
         if (cid) {
           const ws = wsRef.current;
           const turnId = wsRecordingTurnIdRef.current || createVoiceTurnId(++wsTurnSeqRef.current);
@@ -760,7 +816,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       updatePhase('thinking');
       setStatusNote(`Qwen-Omni (${omniSpeakerRef.current}) sta ascoltando e generando voce...`);
       try {
-        const cid = conversationId || (await ensureConversationId());
+        const cid = await resolveConversationId();
         if (!cid || closedRef.current) throw new Error('Impossibile creare la conversazione');
 
         const controller = new AbortController();
@@ -804,7 +860,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
           ttsQueueRef.current?.enqueueWavBytes(base64ToArrayBuffer(data.wav_b64), aText);
         }
 
-        onTurnComplete(cid, {
+        onTurnCompleteRef.current(cid, {
           userText: uText,
           assistantText: aText,
           telemetry: {
@@ -871,7 +927,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       updatePhase('thinking');
       setStatusNote('Elaborazione risposta AI...');
 
-      const cid = conversationId || (await ensureConversationId());
+      const cid = await resolveConversationId();
       if (!cid || closedRef.current) {
         throw new Error('Impossibile creare la conversazione');
       }
@@ -885,11 +941,12 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: spokenText,
-          model: selectedModel,
-          web_search: webSearch,
-          agent_mode: agentMode,
-          agent_access_level: agentAccessLevel,
-          reasoning_effort: reasoningEffort,
+          model: selectedModelRef.current,
+          web_search: webSearchRef.current,
+          agent_mode: agentModeRef.current,
+          agent_access_level: agentAccessLevelRef.current,
+          reasoning_effort: reasoningEffortRef.current,
+          persona: personaRef.current,
           voice_mode: true,
           language: voiceLanguageRef.current,
         }),
@@ -901,6 +958,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       }
 
       let fullReply = '';
+      let streamError = '';
       let ttsEnqueuedCount = 0;
       let serverTtsSeen = false;
       let fullReasoning = '';
@@ -927,6 +985,16 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
           }
         } else if (ev.type === 'status' && ev.message) {
           setStatusNote(ev.message);
+        } else if (ev.type === 'error') {
+          const errText = String((ev as any).error || (ev as any).message || 'Errore elaborazione risposta');
+          streamError = errText;
+          setStatusNote(`Errore: ${errText}`);
+          if (!fullReply.trim()) {
+            setAssistantTranscript(`⚠️ ${errText}`);
+          }
+        } else if (ev.type === 'tool_approval_required') {
+          const toolName = String((ev as any).tool || 'azione');
+          setStatusNote(`Richiesta conferma in chat per: ${toolName}`);
         } else if (ev.type === 'done') {
           if (ev.content) {
             fullReply = ev.content;
@@ -940,7 +1008,7 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       // Safety net: se il server non ha spinto alcun audio (backend vecchio o
       // sintesi fallita), ripiega sulla richiesta TTS classica col testo
       // completo così il telefono non resta in silenzio.
-      if (!serverTtsSeen && !ttsMutedRef.current && ttsEnqueuedCount === 0 && fullReply.trim().length >= 2) {
+      if (!streamError && !serverTtsSeen && !ttsMutedRef.current && ttsEnqueuedCount === 0 && fullReply.trim().length >= 2) {
         try {
           ttsQueueRef.current?.enqueue(fullReply.trim());
           ttsEnqueuedCount += 1;
@@ -950,9 +1018,10 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       }
 
       streamFinishedRef.current = true;
-      onTurnComplete(cid, {
+      const effectiveAssistantText = fullReply.trim() ? fullReply : streamError ? `⚠️ ${streamError}` : '';
+      onTurnCompleteRef.current(cid, {
         userText: spokenText,
-        assistantText: fullReply,
+        assistantText: effectiveAssistantText,
         reasoningText: fullReasoning || undefined,
         telemetry: finalTelemetry,
         toolEvents: finalTools,
@@ -960,6 +1029,9 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
 
       if (ttsMutedRef.current || !ttsQueueRef.current?.isBusy()) {
         resumeListeningIfDone();
+        if (streamError && !fullReply.trim()) {
+          setStatusNote(`Errore: ${streamError}`);
+        }
       } else {
         setStatusNote('In riproduzione vocale (tocca l’orb per interrompere)...');
       }

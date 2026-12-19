@@ -19,12 +19,19 @@ import database
 import memory_manager
 import tool_approval
 
-from pc_agent_intent import classify_intent, is_external_web_query, wants_computer_control  # noqa: F401 (re-export API storica)
+from pc_agent_intent import (  # noqa: F401 (re-export API storica)
+    classify_intent,
+    has_pantry_intent,
+    is_confirmation_reply,
+    is_external_web_query,
+    wants_computer_control,
+)
 from pc_agent_catalog import AGENT_TOOLS, SLASH_COMMANDS, get_slash_commands, resolve_slash_command  # noqa: F401
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
 DEFAULT_CWD = PROJECT_ROOT
+WORKSPACE_ROOT = DEFAULT_CWD
 
 HOST_OS = platform.system()  # "Windows", "Linux", "Darwin"
 IS_WINDOWS = HOST_OS == "Windows"
@@ -1198,7 +1205,7 @@ async def _execute_tool_inner(
     if name == "read_skill":
         import extensions_engine
         sk_name = str(args.get("name", "")).strip()
-        sk = extensions_engine.read_skill_content(sk_name, workspace_dir=str(WORKSPACE_ROOT))
+        sk = extensions_engine.read_skill_content(sk_name, workspace_dir=str(DEFAULT_CWD))
         if not sk:
             return f"ERROR: Skill '{sk_name}' non trovata."
         return f"# Skill: {sk['name']} ({sk['source']})\n\n{sk['body']}"
@@ -1760,6 +1767,7 @@ async def stream_agent_chat(
     auto_approve_tools: bool = False,
     allow_computer_control: bool = True,
     tool_allowlist: Optional[List[str]] = None,
+    allow_mcp: bool = True,
     agent_id: Optional[str] = None,
     owner_id: str = "default",
     domain: str = "global",
@@ -1787,24 +1795,26 @@ async def stream_agent_chat(
     if tool_allowlist is not None:
         allowed_set = set(tool_allowlist)
         active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
-    try:
-        import mcp_client
-        import database as _db_mcp
-        lazy_pref = str((_db_mcp.get_settings() or {}).get("mcp_lazy_tools", "auto")).strip().lower()
-        mcp_tools, mcp_lazy_index = mcp_client.get_mcp_tools_for_agent(
-            domain=domain,
-            owner_id=owner_id,
-            lazy_mode=lazy_pref if lazy_pref in ("auto", "on", "off") else "auto",
-        )
-        if mcp_tools:
-            active_tools = list(active_tools) + mcp_tools
-        if mcp_lazy_index and working_messages and working_messages[0].get("role") == "system":
-            working_messages[0] = {
-                **working_messages[0],
-                "content": f"{working_messages[0].get('content', '')}\n\n{mcp_lazy_index}",
-            }
-    except Exception:
-        pass
+    should_attach_mcp = bool(allow_mcp) and not (tool_allowlist is not None and len(tool_allowlist) == 0)
+    if should_attach_mcp:
+        try:
+            import mcp_client
+            import database as _db_mcp
+            lazy_pref = str((_db_mcp.get_settings() or {}).get("mcp_lazy_tools", "auto")).strip().lower()
+            mcp_tools, mcp_lazy_index = mcp_client.get_mcp_tools_for_agent(
+                domain=domain,
+                owner_id=owner_id,
+                lazy_mode=lazy_pref if lazy_pref in ("auto", "on", "off") else "auto",
+            )
+            if mcp_tools:
+                active_tools = list(active_tools) + mcp_tools
+            if mcp_lazy_index and working_messages and working_messages[0].get("role") == "system":
+                working_messages[0] = {
+                    **working_messages[0],
+                    "content": f"{working_messages[0].get('content', '')}\n\n{mcp_lazy_index}",
+                }
+        except Exception:
+            pass
 
     accumulated_final_text = ""
     accumulated_reasoning = ""

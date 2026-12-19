@@ -5,6 +5,7 @@ il caricamento automatico di Qwen 3.8 27B Vision, lo switch dinamico dei modelli
 la telemetria hardware in tempo reale.
 """
 
+import json
 import os
 import re
 import shlex

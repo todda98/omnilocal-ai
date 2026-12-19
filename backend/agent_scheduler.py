@@ -57,11 +57,18 @@ def is_due(agent: Dict[str, Any], now: datetime) -> bool:
         target_dow = int(agent.get("schedule_day", 0)) % 7
         if now.weekday() != target_dow:
             return False
-    last_raw = agent.get("last_run_at") or ""
+    last_raw = str(agent.get("last_run_at") or "").strip()
+    if last_raw.endswith("Z"):
+        last_raw = last_raw[:-1] + "+00:00"
     try:
         last = datetime.fromisoformat(last_raw)
     except Exception:
         last = None
+    if last is not None:
+        if last.tzinfo is not None and today_at.tzinfo is None:
+            last = last.astimezone().replace(tzinfo=None)
+        elif last.tzinfo is None and today_at.tzinfo is not None:
+            last = last.replace(tzinfo=today_at.tzinfo)
     if last and last >= today_at:
         # già eseguito per questa finestra
         if sched == "daily":
@@ -196,6 +203,8 @@ async def scheduler_loop(interval_s: int = 60) -> None:
             await asyncio.sleep(interval_s)
             now = datetime.now()
             for agent in due_agents(database.list_custom_agents(), now):
+                if agent.get("id") in agent_runner._RUNNING:
+                    continue
                 log.info("Scheduler: avvio agente '%s' (%s)", agent.get("name"), agent.get("id"))
                 asyncio.create_task(agent_runner.run_custom_agent(agent["id"], trigger="schedule"))
             maybe_pantry_digest(log)

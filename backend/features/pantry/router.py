@@ -41,8 +41,10 @@ def pantry_add_item(req: PantryItemIn, owner_id: str = Query("default")) -> Dict
 def pantry_patch_item(item_id: str, req: PantryItemPatch, owner_id: str = Query("default")) -> Dict[str, Any]:
     try:
         return {"item": service.patch_item(owner_id, item_id, req.model_dump(exclude_none=True))}
-    except ValueError as exc:
+    except service.ItemNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.delete("/items/{item_id}")
@@ -101,7 +103,7 @@ def pantry_import_confirm(req: ImportConfirmRequest, owner_id: str = Query("defa
         try:
             item = service.add_item(owner_id, {
                 "name": it.name, "quantity": it.quantity, "unit": it.unit,
-                "category": it.category, "min_threshold": it.min_threshold,
+                "category": it.category, "min_threshold": it.min_threshold if it.min_threshold > 0 else None,
                 "expires_on": it.expires_on, "location": it.location, "note": it.note,
             }, source=source)
             added.append(item)
@@ -133,7 +135,10 @@ def pantry_shopping_add(req: ShoppingItemIn, owner_id: str = Query("default")) -
 
 @router.patch("/shopping/{item_id}")
 def pantry_shopping_patch(item_id: str, req: ShoppingItemPatch, owner_id: str = Query("default")) -> Dict[str, Any]:
-    item = service.shopping_patch(owner_id, item_id, req.model_dump(exclude_none=True))
+    try:
+        item = service.shopping_patch(owner_id, item_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not item:
         raise HTTPException(status_code=404, detail="Voce lista spesa non trovata")
     return {"item": item}

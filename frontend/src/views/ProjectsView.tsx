@@ -273,7 +273,7 @@ export function ProjectsView(props: ProjectsViewProps) {
               projectFilter === 'fav' ? 'bg-amber-600 text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#ECE9E2]'
             }`}
           >
-            <Star className="h-3 w-3 fill-current text-amber-700" />
+            <Star className={`h-3 w-3 fill-current ${projectFilter === 'fav' ? 'text-white' : 'text-amber-600'}`} />
             Preferiti ({projects.filter(p => p.is_favorite).length})
           </button>
           <button
@@ -290,7 +290,7 @@ export function ProjectsView(props: ProjectsViewProps) {
             type="button"
             onClick={() => setProjectFilter('local')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              projectFilter === 'local' ? 'bg-white text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#ECE9E2]'
+              projectFilter === 'local' ? 'bg-zinc-900 text-white shadow-xs' : 'bg-white text-zinc-600 hover:text-zinc-800 border border-[#ECE9E2]'
             }`}
           >
             Locali ({projects.filter(p => p.type === 'local').length})

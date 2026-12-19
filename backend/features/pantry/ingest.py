@@ -16,8 +16,8 @@ from llama_manager import llama_manager
 import llm_providers
 
 CATEGORIES = [
-    "Frigo", "Dispensa", "Freezer", "Frutta e verdura", "Carne e pesce", "Latticini",
-    "Pane e cereali", "Bevande", "Snack", "Surgelati", "Igiene", "Casa", "Altro",
+    "Freschi", "Dispensa", "Frutta e verdura", "Carne e pesce", "Latticini",
+    "Surgelati", "Bevande", "Snack", "Pulizia casa", "Igiene persona", "Altro",
 ]
 UNITS = ["pz", "g", "kg", "ml", "L", "cl", "conf", "bustine", "bottiglie", "vasetti"]
 
@@ -53,7 +53,7 @@ _TEXT_SYSTEM = (
 def _extract_json(text: str) -> Any:
     if not text:
         return None
-    t = text.strip()
+    t = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
     t = re.sub(r"^```(?:json)?\s*", "", t, flags=re.IGNORECASE)
     t = re.sub(r"\s*```$", "", t)
     for candidate in (t,):
@@ -127,9 +127,11 @@ def _normalize_unit(raw: Any) -> str:
 def _normalize_category(raw: Any) -> str:
     s = str(raw or "").strip()
     low = s.lower()
-    if low in ("frigo", "frigorifero", "freschi", "latticini"):
-        return "Latticini" if low == "latticini" else "Frigo"
-    if low in ("dispensa", "secca", "pasta", "riso"):
+    if low == "latticini":
+        return "Latticini"
+    if low in ("frigo", "frigorifero", "freschi"):
+        return "Freschi"
+    if low in ("dispensa", "secca", "pasta", "riso", "pane", "cereali", "pane e cereali"):
         return "Dispensa"
     if low in ("freezer", "surgelati"):
         return "Surgelati"
@@ -137,16 +139,14 @@ def _normalize_category(raw: Any) -> str:
         return "Frutta e verdura"
     if low in ("carne", "pesce", "carne e pesce"):
         return "Carne e pesce"
-    if low in ("pane", "cereali", "pane e cereali"):
-        return "Pane e cereali"
     if low in ("bevande", "acqua", "bibite"):
         return "Bevande"
     if low in ("snack", "sfizi"):
         return "Snack"
-    if low in ("igiene", "bagno", "cura persona"):
-        return "Igiene"
-    if low in ("casa", "pulizia", "detergenti"):
-        return "Casa"
+    if low in ("igiene", "igiene persona", "bagno", "cura persona"):
+        return "Igiene persona"
+    if low in ("casa", "pulizia", "pulizia casa", "detergenti"):
+        return "Pulizia casa"
     for c in CATEGORIES:
         if c.lower() == low:
             return c
@@ -205,8 +205,14 @@ def _call_llm(target: Dict[str, Any], messages: List[Dict[str, Any]], max_tokens
         "temperature": 0.2,
         "max_tokens": max_tokens,
     }
-    with httpx.Client(timeout=timeout) as client:
-        r = client.post(url, json=payload, headers=target.get("headers") or {})
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            r = client.post(url, json=payload, headers=target.get("headers") or {})
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            "Motore LLM non raggiungibile per l'analisi della dispensa. "
+            "Avvia il modello locale o verifica il provider in Impostazioni."
+        ) from exc
     if r.status_code != 200:
         raise RuntimeError(f"LLM HTTP {r.status_code}: {r.text[:300]}")
     data = r.json()

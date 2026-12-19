@@ -151,9 +151,16 @@ def api_list_projects(rescan: bool = False):
                 pass
         else:
             for p in projs:
+                if p.get("type") == "git":
+                    p["exists"] = True
+                    continue
                 p_path = Path(p["path"])
-                p["exists"] = p_path.is_dir() if p["type"] != "git" else True
-                if p_path.is_dir():
+                try:
+                    exists = p_path.is_dir()
+                except OSError:
+                    exists = False
+                p["exists"] = exists
+                if exists:
                     p["git_info"] = projects_manager.get_git_details(p_path)
     network = projects_manager.get_network_device_status()
     return {"projects": projs, "count": len(projs), "network": network}
@@ -161,9 +168,12 @@ def api_list_projects(rescan: bool = False):
 @router.post("/api/projects")
 def api_connect_project(req: ProjectConnectRequest):
     """Registra un nuovo percorso di progetto o repository Git."""
+    raw_target = (req.path_or_url or "").strip()
+    if not raw_target:
+        raise HTTPException(status_code=400, detail="Percorso o URL del progetto obbligatorio.")
     try:
         proj = projects_manager.register_custom_project(
-            path_or_url=req.path_or_url,
+            path_or_url=raw_target,
             custom_name=req.name,
             device_origin=req.device_origin,
             token=req.token
@@ -213,10 +223,10 @@ def api_read_project_file(project_id: str, path: str):
 @router.post("/api/projects/{project_id}/chat")
 def api_start_project_chat(project_id: str):
     """Inizializza una nuova sessione di chat con l'agente di coding, iniettando l'intero contesto del progetto."""
-    context_summary = projects_manager.build_project_context_summary(project_id)
     proj = projects_manager.get_db_project(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Progetto non trovato")
+    context_summary = projects_manager.build_project_context_summary(project_id)
     
     conv_title = f"Progetto: {proj['name']}"
     conv = create_conversation(title=conv_title, project_id=proj["id"])

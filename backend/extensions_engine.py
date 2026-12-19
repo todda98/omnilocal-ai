@@ -34,6 +34,21 @@ def _slugify(raw: str, fallback: str = "item") -> str:
     return (s[:48] or fallback)
 
 
+def _resolve_safe_child(parent: Path, raw_name: str, *, slugify: bool = True) -> Optional[Tuple[str, Path]]:
+    """Risolve un figlio diretto e sicuro di `parent`, bloccando `.` / `..` e path traversal."""
+    val = str(raw_name or "").strip()
+    if not val or val in (".", "..") or "/" in val or "\\" in val:
+        return None
+    clean = _slugify(val, "") if slugify else Path(val).name
+    if not clean or clean in (".", "..") or "/" in clean or "\\" in clean:
+        return None
+    parent_resolved = parent.resolve()
+    target = (parent_resolved / clean).resolve()
+    if target.parent != parent_resolved:
+        return None
+    return clean, target
+
+
 def get_extensions_root() -> Path:
     """Cartella persistente delle estensioni (rispetta OMNILOCAL_DATA_DIR)."""
     env_dir = os.environ.get("OMNILOCAL_DATA_DIR", "").strip()
@@ -709,8 +724,10 @@ def run_hooks(
 # --- Mutations (CRUD per Plugin, Skills, Rules, Hooks) -----------------------
 
 def toggle_plugin(plugin_dir: str, enabled: bool) -> Dict[str, Any]:
-    clean = _slugify(plugin_dir, plugin_dir)
-    target = get_extensions_root() / "plugins" / clean
+    resolved = _resolve_safe_child(get_extensions_root() / "plugins", plugin_dir, slugify=True)
+    if resolved is None:
+        raise FileNotFoundError(f"Plugin '{plugin_dir}' non trovato.")
+    clean, target = resolved
     if not target.is_dir():
         raise FileNotFoundError(f"Plugin '{clean}' non trovato.")
     state = load_extensions_state()
@@ -802,8 +819,10 @@ def create_plugin_bundle(
 
 
 def delete_plugin(plugin_dir: str) -> bool:
-    clean = _slugify(plugin_dir, plugin_dir)
-    target = get_extensions_root() / "plugins" / clean
+    resolved = _resolve_safe_child(get_extensions_root() / "plugins", plugin_dir, slugify=True)
+    if resolved is None:
+        return False
+    clean, target = resolved
     if not target.is_dir():
         return False
     shutil.rmtree(target)
@@ -983,8 +1002,10 @@ def import_skills_from_source(source: str) -> Dict[str, Any]:
 
 
 def delete_global_skill(name: str) -> bool:
-    clean = _slugify(name, name)
-    sdir = get_extensions_root() / "skills" / clean
+    resolved = _resolve_safe_child(get_extensions_root() / "skills", name, slugify=True)
+    if resolved is None:
+        return False
+    _clean, sdir = resolved
     if not sdir.is_dir():
         return False
     shutil.rmtree(sdir)
@@ -1004,8 +1025,10 @@ def save_global_rule(filename: str, body: str, trigger: str = "always_on", descr
 
 
 def delete_global_rule(filename: str) -> bool:
-    clean = Path(filename).name
-    fp = get_extensions_root() / "rules" / clean
+    resolved = _resolve_safe_child(get_extensions_root() / "rules", filename, slugify=False)
+    if resolved is None:
+        return False
+    _clean, fp = resolved
     if not fp.is_file():
         return False
     fp.unlink()

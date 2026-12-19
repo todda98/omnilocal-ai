@@ -436,9 +436,10 @@ export function useChat(deps: {
   };
 
   const ensureActiveConversation = async (): Promise<string | null> => {
-    if (activeConvId) return activeConvId;
+    if (activeConvIdRef.current) return activeConvIdRef.current;
     try {
       const newConv = await createConversationApi(getApi, getEffectiveChatModel());
+      activeConvIdRef.current = newConv.id;
       setActiveConvId(newConv.id);
       setConversations(prev => [newConv, ...prev]);
       onConversationCreated?.(newConv.id);

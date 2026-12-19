@@ -41,7 +41,7 @@ class DraftRequest(BaseModel):
     kind: str = Field(pattern="^(add|consume|update)$")
     item_id: str = ""
     name: str = ""
-    quantity: float = Field(default=0, ge=0)
+    quantity: Optional[float] = Field(default=None, ge=0)
     unit: str = ""
     category: str = ""
     min_threshold: Optional[float] = Field(default=None, ge=0)

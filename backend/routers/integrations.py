@@ -4,6 +4,7 @@ OmniLocal AI - Rotte REST per Connessioni & Integrazioni (Email IMAP/SMTP, MCP, 
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 from typing import Any, Dict, List, Optional
 
@@ -395,18 +396,20 @@ async def api_google_oauth_callback(
     error: str = Query(default=""),
 ):
     if error:
+        safe_err = html.escape(str(error), quote=True)
         return HTMLResponse(
             f"<html><body style='font-family:sans-serif;padding:32px;background:#F7F5F0;color:#222'>"
-            f"<h2>Autorizzazione Google annullata</h2><p>{error}</p>"
+            f"<h2>Autorizzazione Google annullata</h2><p>{safe_err}</p>"
             f"<p>Puoi chiudere questa finestra.</p></body></html>",
             status_code=400,
         )
     try:
         acc = await asyncio.to_thread(google_connector.complete_oauth_with_code, code_or_url=code, state=state)
-        payload = json.dumps({"type": "omnilocal-google-linked", "account": acc})
+        payload = json.dumps({"type": "omnilocal-google-linked", "account": acc}).replace("</", "<\\/")
+        safe_email = html.escape(str(acc.get("email") or ""), quote=True)
         return HTMLResponse(
             "<html><body style='font-family:sans-serif;padding:32px;background:#F7F5F0;color:#111'>"
-            f"<h2>Account Google collegato!</h2><p><strong>{acc.get('email','')}</strong> è pronto su OmniLocal (Gmail + Calendar).</p>"
+            f"<h2>Account Google collegato!</h2><p><strong>{safe_email}</strong> è pronto su OmniLocal (Gmail + Calendar).</p>"
             "<p>Puoi chiudere questa scheda e tornare su OmniLocal.</p>"
             "<script>"
             f"try {{ if (window.opener) window.opener.postMessage({payload}, '*'); }} catch(e) {{}}"
@@ -414,9 +417,10 @@ async def api_google_oauth_callback(
             "</script></body></html>"
         )
     except Exception as exc:
+        safe_exc = html.escape(str(exc), quote=True)
         return HTMLResponse(
             f"<html><body style='font-family:sans-serif;padding:32px;background:#F7F5F0;color:#991b1b'>"
-            f"<h2>Collegamento Google non riuscito</h2><p>{exc}</p>"
+            f"<h2>Collegamento Google non riuscito</h2><p>{safe_exc}</p>"
             f"<p>Torna in OmniLocal -> Impostazioni -> Connessioni e riprova.</p></body></html>",
             status_code=400,
         )

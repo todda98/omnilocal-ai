@@ -141,7 +141,7 @@ async def get_status():
             "unavailable_modules": migration_status["unavailable_modules"],
             "auth_required": bool(get_configured_api_token()),
         }
-    gpu = get_gpu_status()
+    gpu = await asyncio.to_thread(get_gpu_status)
     cfg = get_settings()
     target = llm_providers.resolve_active_llm_target(cfg, llama_manager)
     engine_online = False
@@ -675,16 +675,27 @@ def api_get_system_network():
 
 # --- SEZIONE COMMUNITY MESH RELAY, WORKER ISOLATO & COMPUTE POINTS (PHASE 6 STEP 1) ---
 
-APK_FILE_PATH = Path(__file__).parent.parent / "omnilocal-ai.apk"
-if not APK_FILE_PATH.is_file():
-    APK_FILE_PATH = Path(__file__).parent.parent / "unsloth-phone.apk"
+def _resolve_apk_file_path() -> Path:
+    backend_dir = Path(__file__).parent.parent
+    repo_root = backend_dir.parent
+    primary = [p for p in (repo_root / "omnilocal-ai.apk", backend_dir / "omnilocal-ai.apk") if p.is_file()]
+    if primary:
+        return max(primary, key=lambda p: p.stat().st_mtime)
+    legacy = [p for p in (repo_root / "unsloth-phone.apk", backend_dir / "unsloth-phone.apk") if p.is_file()]
+    if legacy:
+        return max(legacy, key=lambda p: p.stat().st_mtime)
+    return repo_root / "omnilocal-ai.apk"
+
+
+APK_FILE_PATH = _resolve_apk_file_path()
 
 @router.get("/api/download-apk")
 @router.get("/omnilocal-ai.apk")
 def api_download_apk():
-    if APK_FILE_PATH.is_file():
+    apk_path = _resolve_apk_file_path()
+    if apk_path.is_file():
         return FileResponse(
-            str(APK_FILE_PATH),
+            str(apk_path),
             filename="omnilocal-ai.apk",
             media_type="application/vnd.android.package-archive"
         )
@@ -695,11 +706,12 @@ def api_version():
     """Metadati del pacchetto APK servito: il client nativo confronta `apk_mtime`
     con il timestamp di build incorporato nel suo bundle (__APP_BUILD_TS__) per
     rilevare in automatico un aggiornamento, senza download manuale."""
-    if not APK_FILE_PATH.is_file():
+    apk_path = _resolve_apk_file_path()
+    if not apk_path.is_file():
         return {"apk_mtime": 0, "apk_size": 0, "server_time": int(time.time())}
     return {
-        "apk_mtime": int(os.path.getmtime(APK_FILE_PATH)),
-        "apk_size": os.path.getsize(APK_FILE_PATH),
+        "apk_mtime": int(os.path.getmtime(apk_path)),
+        "apk_size": os.path.getsize(apk_path),
         "server_time": int(time.time()),
     }
 

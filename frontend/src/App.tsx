@@ -1291,6 +1291,7 @@ export default function App() {
         agentMode={effectiveChatSettings.agent_mode !== 'off'}
         agentAccessLevel={effectiveChatSettings.agent_access_level || 'full'}
         reasoningEffort={effectiveChatSettings.reasoning_effort || 'medium'}
+        persona={effectiveChatSettings.persona || 'default'}
         ttsVoice={effectiveChatSettings.tts_voice || 'edge:it-IT-IsabellaNeural'}
         onChangeTtsVoice={vid => quickToggleSetting({ tts_voice: vid })}
         voiceLanguage={effectiveChatSettings.voice_language || 'it'}

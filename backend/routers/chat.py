@@ -3,9 +3,11 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -232,21 +234,26 @@ def api_update_memory(memory_id: str, req: MemoryUpdateRequest):
         row = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Ricordo non trovato")
-        new_cat = req.category or row["category"]
-        new_scope = req.scope or row["scope"]
-        new_domain = req.domain or (row["domain"] if "domain" in row.keys() else "global")
+        row_dict = dict(row)
+        new_cat = req.category or row_dict["category"]
+        new_scope = req.scope or row_dict["scope"]
+        new_domain = req.domain or row_dict.get("domain") or "global"
         conn.execute(
-            "UPDATE memories SET content = ?, category = ?, scope = ?, domain = ?, updated_at = datetime('now') WHERE id = ?",
-            (clean, new_cat, new_scope, new_domain, memory_id),
+            "UPDATE memories SET content = ?, category = ?, scope = ?, updated_at = datetime('now') WHERE id = ?",
+            (clean, new_cat, new_scope, memory_id),
         )
         conn.commit()
     try:
         memory_manager._mirror_memory_v2(
-            memory_id,
-            content=clean,
-            category=new_cat,
-            scope=new_scope,
-            project_id=row["project_id"] if "project_id" in row.keys() else None,
+            {
+                "id": memory_id,
+                "content": clean,
+                "category": new_cat,
+                "scope": new_scope,
+                "project_id": row_dict.get("project_id"),
+                "importance": row_dict.get("importance", 3),
+                "source_conv_id": row_dict.get("source_conv_id"),
+            },
             domain=new_domain,
         )
     except Exception:
@@ -264,7 +271,12 @@ def api_compact_conversation(conv_id: str):
     if not info:
         return {"ok": True, "compacted": False, "message": "Conversazione già breve, nessuna compattazione necessaria."}
     try:
-        database.update_conversation_summary(conv_id, info["summary_preview"])
+        database.upsert_conversation_summary(
+            conv_id,
+            info["summary_preview"],
+            title=conv.get("title") or "",
+            project_id=conv.get("project_id"),
+        )
     except Exception:
         pass
     return {"ok": True, "compacted": True, **info}
@@ -715,6 +727,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         saved_memories_this_turn: List[Dict[str, Any]] = []
         compaction_info: Optional[Dict[str, Any]] = None
         response_telemetry: Optional[Dict[str, Any]] = None
+        stream_had_error = False
         stream_start_t = time.perf_counter()
         first_tok_t: Optional[float] = None
         non_agent_tps: Optional[float] = None
@@ -779,6 +792,41 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             ))
 
         recent_had_workspace_tools = any(_is_pc_workspace_msg(m) for m in history_to_include[-4:])
+        _PANTRY_TOOL_NAMES = (
+            "pantry_list",
+            "pantry_low_stock",
+            "pantry_add",
+            "pantry_consume",
+            "pantry_update",
+            "shopping_add",
+        )
+        recent_had_pantry_tools = any(
+            any(
+                isinstance(ev, dict) and (ev.get("name") or ev.get("tool")) in _PANTRY_TOOL_NAMES
+                for ev in (m.get("tool_events") or [])
+            )
+            for m in history_to_include[-4:]
+        )
+        last_assistant_msg = next(
+            (m for m in reversed(history_to_include) if m.get("role") == "assistant"),
+            None,
+        )
+        last_assistant_had_pantry_tools = bool(
+            last_assistant_msg
+            and any(
+                isinstance(ev, dict) and (ev.get("name") or ev.get("tool")) in _PANTRY_TOOL_NAMES
+                for ev in (last_assistant_msg.get("tool_events") or [])
+            )
+        )
+        is_confirm_reply = pc_agent.is_confirmation_reply(effective_prompt)
+        pantry_app_intent = (
+            pc_agent.has_pantry_intent(effective_prompt)
+            or (recent_had_pantry_tools and is_confirm_reply)
+            or (
+                last_assistant_had_pantry_tools
+                and not pc_agent.is_external_web_query(effective_prompt)
+            )
+        )
         intent_mode = pc_agent.classify_intent(
             req.message,
             agent_mode_enabled=agent_enabled,
@@ -790,7 +838,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             intent_mode == "chat_direct"
             and agent_enabled
             and recent_had_workspace_tools
-            and not pc_agent.web_search_mod._SMALLTALK_RE.match(effective_prompt.strip().lower())
+            and (
+                is_confirm_reply
+                or not pc_agent.web_search_mod._SMALLTALK_RE.match(effective_prompt.strip().lower())
+            )
             and not pc_agent.is_external_web_query(effective_prompt)
         ):
             intent_mode = "pc_agent"
@@ -824,7 +875,25 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 has_domain_connectors = has_mcp or has_mail_conn or has_health_conn
             except Exception:
                 has_domain_connectors = False
-        run_with_tools = (agent_enabled and intent_mode in ("pc_agent", "web_live")) or has_domain_connectors
+        profile_allowed_tools = active_profile.get("allowed_tools")
+        allowed_pantry_tools = (
+            [t for t in _PANTRY_TOOL_NAMES if t in set(profile_allowed_tools)]
+            if profile_allowed_tools is not None
+            else list(_PANTRY_TOOL_NAMES)
+        )
+        pantry_only_tools = (
+            (not agent_enabled)
+            and pantry_app_intent
+            and (not is_worker_role())
+            and bool(allowed_pantry_tools)
+        )
+        run_with_tools = (agent_enabled and intent_mode in ("pc_agent", "web_live")) or has_domain_connectors or pantry_only_tools
+        effective_tool_allowlist = profile_allowed_tools
+        effective_allow_mcp = True
+        if pantry_only_tools and not has_domain_connectors:
+            effective_tool_allowlist = allowed_pantry_tools
+            effective_allow_mcp = False
+            is_web_focus = False
 
         now_dt = datetime.now()
         today_label = now_dt.strftime("%Y-%m-%d %H:%M")
@@ -1111,11 +1180,12 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     else enriched_user_message
                 )
                 argv, shell_cmd = personas_mod.build_cli_agent_argv(agent_runtime, cli_prompt)
-                cli_cwd = str(pc_agent.WORKSPACE_ROOT)
+                cli_cwd = str(pc_agent.DEFAULT_CWD)
                 if proj_id:
                     _pm_cli = projects_manager.get_db_project(proj_id)
-                    if _pm_cli and _pm_cli.get("root_path"):
-                        cli_cwd = str(_pm_cli["root_path"])
+                    _cli_proj_path = (_pm_cli or {}).get("path") or (_pm_cli or {}).get("root_path")
+                    if _cli_proj_path and os.path.isdir(str(_cli_proj_path)):
+                        cli_cwd = str(_cli_proj_path)
                 if not argv and not shell_cmd:
                     err_cli = "Comando CLI dell'agente non configurato. Impostalo nella sezione Agenti."
                     collected_content.append(f"⚠️ {err_cli}")
@@ -1163,6 +1233,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "error":
+                        stream_had_error = True
+                        yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore loop'})}\n\n"
                     elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
                         if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
                             collected_plan_steps = ev["steps"]
@@ -1185,7 +1258,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     web_focus=is_web_focus,
                     allow_computer_control=allow_computer_control,
                     extra_headers=llm_target["headers"],
-                    tool_allowlist=active_profile.get("allowed_tools"),
+                    tool_allowlist=effective_tool_allowlist,
+                    allow_mcp=effective_allow_mcp,
                     owner_id=active_owner_id,
                     domain=active_domain,
                     allowed_domains=active_profile.get("read_domains"),
@@ -1200,6 +1274,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "error":
+                        stream_had_error = True
+                        yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore agente'})}\n\n"
                     elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
                         if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
                             collected_plan_steps = ev["steps"]
@@ -1413,6 +1490,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                                 yield f"data: {json.dumps({'type': 'content', 'delta': corrected_text})}\n\n"
 
         except Exception as e:
+            stream_had_error = True
             yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
 
         finally:
@@ -1428,6 +1506,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 non_agent_tps=non_agent_tps,
                 trim_fn=_trim_degenerate_output,
             )
+            if stream_had_error and fallback_notice:
+                full_text = ""
+                fallback_notice = None
             if fallback_notice:
                 yield format_sse({"type": "content", "delta": fallback_notice})
 

@@ -16,18 +16,29 @@ installApiTokenFetch()
 // automaticamente il token API auto-generato (endpoint /api/local-token,
 // visibile solo dal loopback del server). L'APK Capacitor e i client remoti
 // usano QR pairing o inserimento manuale.
-if (
-  !isCapacitorNative() &&
-  !getApiToken() &&
-  typeof window !== 'undefined' &&
-  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-) {
-  fetch('/api/local-token')
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      if (data && typeof data.token === 'string' && data.token) setApiToken(data.token)
-    })
-    .catch(() => {})
+async function bootstrapLocalApiToken(): Promise<void> {
+  if (
+    isCapacitorNative() ||
+    typeof window === 'undefined' ||
+    (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1')
+  ) {
+    return
+  }
+  const ctrl = new AbortController()
+  const timer = window.setTimeout(() => ctrl.abort(), 2500)
+  try {
+    const r = await fetch('/api/local-token', { signal: ctrl.signal })
+    if (r.ok) {
+      const data = await r.json().catch(() => null)
+      if (data && typeof data.token === 'string' && data.token && data.token !== getApiToken()) {
+        setApiToken(data.token)
+      }
+    }
+  } catch {
+    /* server offline o nessun token locale */
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 // PWA: su loopback locale (127.0.0.1 / localhost / OmniLocal.exe WebView2)
@@ -129,12 +140,14 @@ class ErrorBoundary extends Component<Props, State> {
   }
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <I18nProvider>
-        <App />
-      </I18nProvider>
-    </ErrorBoundary>
-  </StrictMode>,
-)
+void bootstrapLocalApiToken().finally(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <I18nProvider>
+          <App />
+        </I18nProvider>
+      </ErrorBoundary>
+    </StrictMode>,
+  )
+})

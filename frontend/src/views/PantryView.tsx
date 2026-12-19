@@ -97,11 +97,17 @@ export function PantryView({ getApi }: Props) {
 
   const addItem = async () => {
     if (!form.name.trim()) return;
+    const rawQty = form.quantity.trim().replace(',', '.');
+    const parsedQty = rawQty === '' ? 1 : Number(rawQty);
+    const qty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1;
+    const rawMin = form.min_threshold.trim().replace(',', '.');
+    const parsedMin = rawMin === '' ? 0 : Number(rawMin);
+    const minThreshold = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : 0;
     const ok = await mutate('/items', 'POST', {
       name: form.name.trim(),
-      quantity: Number(form.quantity.replace(',', '.')) || 1,
+      quantity: qty,
       unit: form.unit.trim() || 'pz',
-      min_threshold: Number(form.min_threshold.replace(',', '.')) || 0,
+      min_threshold: minThreshold,
       expires_on: form.expires_on,
       category: form.category || 'Altro',
     });
@@ -121,9 +127,12 @@ export function PantryView({ getApi }: Props) {
 
   const addShopping = async () => {
     if (!shoppingName.trim()) return;
+    const rawQty = shoppingQty.trim().replace(',', '.');
+    const parsedQty = rawQty === '' ? 1 : Number(rawQty);
+    const qty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1;
     const ok = await mutate('/shopping', 'POST', {
       name: shoppingName.trim(),
-      quantity: Number(shoppingQty.replace(',', '.')) || 1,
+      quantity: qty,
     });
     if (ok) { setShoppingName(''); setShoppingQty('1'); }
   };
@@ -168,8 +177,13 @@ export function PantryView({ getApi }: Props) {
     }
     setScanning(true);
     setError('');
-    const resized = await imageFileToResizedDataUrl(file, 1280, 0.85);
-    await postImport('photo', { image_data_url: resized.dataUrl }, 'photo');
+    try {
+      const resized = await imageFileToResizedDataUrl(file, 1280, 0.85);
+      await postImport('photo', { image_data_url: resized.dataUrl }, 'photo');
+    } catch (e: any) {
+      setScanning(false);
+      setError(e?.message || 'Impossibile leggere l\'immagine selezionata.');
+    }
   };
 
   const handleMicToggle = async () => {
@@ -284,7 +298,9 @@ export function PantryView({ getApi }: Props) {
   }, [items, filter]);
   const alerts: any[] = data?.alerts || [];
   const shopping: any[] = data?.shopping_list || [];
-  const summary = data?.summary || { total: 0, out_of_stock: 0, low: 0, expiring: 0, expired: 0 };
+  const summary = data?.summary || { total_items: 0, out_of_stock: 0, low_stock: 0, expiring: 0, expired: 0 };
+  const totalItems = summary.total_items ?? summary.total ?? 0;
+  const lowStock = summary.low_stock ?? summary.low ?? 0;
   const categories: string[] = data?.categories || [];
   const movements: any[] = data?.movements || [];
 
@@ -360,7 +376,9 @@ export function PantryView({ getApi }: Props) {
               </div>
             )}
             {drafts.length === 0 ? (
-              <div className="text-sm text-zinc-500">Nessun articolo riconosciuto.</div>
+              <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                {draftNote || 'Nessun articolo riconosciuto.'}
+              </div>
             ) : (
               <div className="space-y-2">
                 {drafts.map((d, idx) => {
@@ -408,11 +426,11 @@ export function PantryView({ getApi }: Props) {
           <>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Articoli', value: summary.total, Icon: Package },
-                { label: 'Esauriti', value: summary.out_of_stock, Icon: AlertTriangle, red: summary.out_of_stock > 0 },
-                { label: 'Sotto soglia', value: summary.low, Icon: AlertTriangle, red: summary.low > 0 },
-                { label: 'In scadenza', value: summary.expiring, Icon: CalendarClock, amber: summary.expiring > 0 },
-                { label: 'Scaduti', value: summary.expired, Icon: CalendarClock, red: summary.expired > 0 },
+                { label: 'Articoli', value: totalItems, Icon: Package },
+                { label: 'Esauriti', value: summary.out_of_stock ?? 0, Icon: AlertTriangle, red: (summary.out_of_stock ?? 0) > 0 },
+                { label: 'Sotto soglia', value: lowStock, Icon: AlertTriangle, red: lowStock > 0 },
+                { label: 'In scadenza', value: summary.expiring ?? 0, Icon: CalendarClock, amber: (summary.expiring ?? 0) > 0 },
+                { label: 'Scaduti', value: summary.expired ?? 0, Icon: CalendarClock, red: (summary.expired ?? 0) > 0 },
               ].map(({ label, value, Icon, red, amber }) => (
                 <div key={label} className={`${CARD} p-4`}>
                   <div className={`flex items-center gap-1.5 text-xs ${red ? 'text-red-600' : amber ? 'text-amber-600' : 'text-zinc-500'}`}>
@@ -542,12 +560,21 @@ export function PantryView({ getApi }: Props) {
                     <div className="text-sm text-zinc-500">Nessun movimento.</div>
                   ) : (
                     <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                      {movements.map((m: any) => (
-                        <div key={m.id} className="text-xs text-zinc-600 flex items-center justify-between gap-2">
-                          <span className="truncate">{m.item_name || m.name} · {m.kind} {fmtQty(Number(m.quantity))} {m.unit}</span>
-                          <span className="text-zinc-400 shrink-0">{(m.created_at || '').slice(5, 16).replace('T', ' ')}</span>
-                        </div>
-                      ))}
+                      {movements.map((m: any) => {
+                        const rawDelta = m.delta ?? m.quantity ?? 0;
+                        const numDelta = Number(rawDelta);
+                        const signed = Number.isFinite(numDelta)
+                          ? `${numDelta > 0 ? '+' : ''}${fmtQty(numDelta)}`
+                          : '0';
+                        const kindLabel =
+                          m.kind === 'add' ? 'Carico' : m.kind === 'consume' ? 'Consumo' : m.kind === 'update' ? 'Modifica' : m.kind;
+                        return (
+                          <div key={m.id} className="text-xs text-zinc-600 flex items-center justify-between gap-2">
+                            <span className="truncate">{m.item_name || m.name} · {kindLabel} {signed} {m.unit}</span>
+                            <span className="text-zinc-400 shrink-0">{(m.created_at || '').slice(5, 16).replace('T', ' ')}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

@@ -1,6 +1,7 @@
 """Router: generazione immagini diffusion, galleria, LoRA e prompt enhancement."""
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -55,12 +56,16 @@ class CustomImageModelRequest(BaseModel):
 
 @router.post("/api/media/custom-models")
 def api_register_custom_image_model(req: CustomImageModelRequest):
-    if not req.repo_id or "/" not in req.repo_id:
+    repo_id = (req.repo_id or "").strip()
+    if not re.match(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", repo_id):
         raise HTTPException(status_code=400, detail="Specifica un repository HF valido (es. org/modello).")
+    est_gb = 7.0 if req.est_gb is None else float(req.est_gb)
+    if est_gb <= 0 or est_gb > 500:
+        raise HTTPException(status_code=400, detail="La dimensione stimata (est_gb) deve essere positiva.")
     return register_custom_image_model(
-        repo_id=req.repo_id,
-        est_gb=req.est_gb or 7.0,
-        arch=req.arch or "Diffusers",
+        repo_id=repo_id,
+        est_gb=est_gb,
+        arch=(req.arch or "Diffusers").strip() or "Diffusers",
         is_turbo=bool(req.is_turbo),
     )
 

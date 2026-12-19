@@ -51,6 +51,33 @@ def wants_computer_control(message: str) -> bool:
     ))
 
 
+def has_pantry_intent(message: str) -> bool:
+    """True se la richiesta riguarda la Dispensa di casa o la lista della spesa."""
+    text = (message or "").lower().strip()
+    if not text:
+        return False
+    return bool(re.search(
+        r"\b(dispensa|pantry|frigo|frigorifero|freezer|congelatore|scort[ae]|scadenz[ae]|in scadenza|scadut[oaie]|"
+        r"lista della spesa|lista spesa|shopping list|spesa da fare|da comprare|ricomprare|esaurit[oaie])\b"
+        r"|\b(aggiung\w*|metti|inserisc\w*|caric\w*|registr\w*|consum\w*|scal\w*|togli|rimuov\w*|usat[oa]|finit[oa])\b"
+        r"[^.\n]{0,50}\b(in dispensa|nella dispensa|in frigo|nel frigo|in freezer|nel freezer|alla spesa|lista spesa|lista della spesa)\b",
+        text,
+    ))
+
+
+def is_confirmation_reply(message: str) -> bool:
+    """True se l'utente risponde con una breve conferma/diniego a una bozza o azione del turno precedente."""
+    text = (message or "").lower().strip()
+    if not text or len(text) > 64:
+        return False
+    return bool(re.match(
+        r"^[\s,\.!\?]*(s[ìi]|si|ok|okay|va bene|bene|perfetto|confermo|conferma|esatto|certo|d['’]accordo|"
+        r"vai|procedi|fallo|fatto|yes|confirm|sure|go ahead|do it|annulla|no|non confermo|cancel)"
+        r"([\s,\.!\?]+(confermo|conferma|aggiungi|procedi|vai|pure|grazie|grazie mille|ok|s[ìi]|si|please))*[\s,\.!\?]*$",
+        text,
+    ))
+
+
 def classify_intent(
     message: str,
     agent_mode_enabled: bool,
@@ -59,7 +86,7 @@ def classify_intent(
 ) -> str:
     """
     Router di intento stile Gemini:
-      - 'pc_agent': task locali su PC, file, codice, rete, comandi o slash commands `/`
+      - 'pc_agent': task locali su PC, file, codice, rete, app personali (dispensa/spesa/finanze) o slash commands `/`
       - 'web_live': domande informative/news/prezzi live quando Web e' attivo
       - 'chat_direct': conversazione generale, spiegazioni teoriche, traduzioni, brainstorming (zero overhead tool!)
     """
@@ -70,6 +97,13 @@ def classify_intent(
 
     if web_search_mod._SMALLTALK_RE.match(lower):
         return "chat_direct"
+
+    has_personal_os_keywords = has_pantry_intent(lower) or bool(re.search(
+        r"\b(finanz[ae]|spes[ae] del mese|quanto ho speso|budget mensil|transazion[ei]|estratto conto|expense_tracker)\b",
+        lower,
+    ))
+    if agent_mode_enabled and has_personal_os_keywords:
+        return "pc_agent"
 
     has_pc_keywords = bool(re.search(
         r"(\b(pc|computer|host|sistema|hardware|file|cartell[ae]|directory|leggimi|leggi il|scrivi un file|modifica il|crea il|elimina|esegui|lancia|comando|powershell|bash|terminale|cmd|rete|porta|porte|firewall|tailscale|vram|gpu|cpu|ram|disco|dischi|processi|servizi|log|crash|traceback|errore|repository|repo|git|build|apk|android|adb|telefono collegato|sicurezza della|audit|omnilocal|pc_agent|apri|anteprima|browser|screenshot|ispeziona visivamente|paint|disegn\w*|dipin\w*|mouse|tastiera|desktop|finestra|clicca|digita|luminosit[àa]|blocco note|notepad|calcolatrice|esplora file|wallpaper|tema[^.\n]{0,15}(chiar[oa]|scur[oa]|dark)|modalit[àa][^.\n]{0,15}(chiar[oa]|scur[oa]|dark)|(alza|abbassa|imposta|metti|porta|cambia|muta|silenzi\w*)[^.\n]{0,30}(volume|audio|luminosit[àa]|tema|sfondo))\b|[a-z]:\\|~/|\.(py|tsx?|jsx?|html?|png|jpe?g|webp|svg|json|ya?ml|md|bat|ps1|sh|sql)\b)",

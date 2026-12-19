@@ -71,7 +71,8 @@ def _resolve(value: str) -> Path:
 
 
 def _safe_owner(owner_id: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_.-]+", "_", (owner_id or "default"))[:64] or "default"
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (owner_id or "default")).strip("_-")[:64]
+    return cleaned or "default"
 
 
 # ---------------------------------------------------------------------------

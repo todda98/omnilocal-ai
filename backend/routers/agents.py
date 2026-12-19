@@ -23,6 +23,7 @@ class AgentCreateRequest(BaseModel):
     access_level: str = "standard"
     voice: str = Field("", max_length=80)
     auto_approve: bool = False
+    local_only: bool = False
     runtime: Optional[Dict[str, Any]] = None
 
 
@@ -37,6 +38,7 @@ class AgentUpdateRequest(BaseModel):
     access_level: Optional[str] = None
     voice: Optional[str] = Field(None, max_length=80)
     auto_approve: Optional[bool] = None
+    local_only: Optional[bool] = None
     runtime: Optional[Dict[str, Any]] = None
 
 
@@ -72,12 +74,15 @@ def list_agents() -> List[Dict[str, Any]]:
 
 @router.post("/api/agents")
 def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise HTTPException(400, "il nome dell'agente non può essere vuoto")
     _validate_payload(req)
     _validate_voice(req.voice)
     tasks = [t.strip() for t in req.tasks if t.strip()][:20]
     rt_json = json.dumps(personas_mod.normalize_runtime_config(req.runtime), ensure_ascii=False) if req.runtime is not None else ""
     return database.create_custom_agent(
-        name=req.name.strip(),
+        name=clean_name,
         purpose=req.purpose.strip(),
         tasks=tasks,
         schedule=req.schedule,
@@ -87,6 +92,7 @@ def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
         voice=(req.voice or "").strip(),
         auto_approve=bool(req.auto_approve),
         runtime_config=rt_json,
+        local_only=bool(req.local_only),
     )
 
 
@@ -182,9 +188,14 @@ def update_agent(agent_id: str, req: AgentUpdateRequest) -> Dict[str, Any]:
     if "tasks" in data:
         data["tasks"] = [str(t).strip() for t in (data["tasks"] or []) if str(t).strip()][:20]
     if "name" in data:
-        data["name"] = str(data["name"]).strip()
+        clean_name = str(data["name"]).strip()
+        if not clean_name:
+            raise HTTPException(400, "il nome dell'agente non può essere vuoto")
+        data["name"] = clean_name
     if "enabled" in data:
         data["enabled"] = bool(data["enabled"])
+    if "local_only" in data:
+        data["local_only"] = bool(data["local_only"])
     if "runtime" in data:
         rt_norm = personas_mod.normalize_runtime_config(data.pop("runtime"))
         data["runtime_config"] = json.dumps(rt_norm, ensure_ascii=False)

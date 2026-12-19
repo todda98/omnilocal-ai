@@ -934,6 +934,8 @@ async def api_voice_ws(websocket: WebSocket):
     try:
         first_raw = await asyncio.wait_for(websocket.receive_text(), timeout=15.0)
         first = json.loads(first_raw)
+        if not isinstance(first, dict):
+            raise ValueError("Handshake JSON non valido")
     except Exception:
         await websocket.close(code=1008, reason="Handshake non valido")
         return
@@ -1020,6 +1022,8 @@ async def api_voice_ws(websocket: WebSocket):
             try:
                 ctrl = json.loads(text)
             except Exception:
+                continue
+            if not isinstance(ctrl, dict):
                 continue
             ctype = str(ctrl.get("type") or "")
             if ctype == "start":

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -293,7 +293,22 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
     void fetchHub(kind, '', sort);
   }, [kind, getApi]);
 
+  const downloadPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (downloadPollRef.current !== null) {
+        clearInterval(downloadPollRef.current);
+        downloadPollRef.current = null;
+      }
+    };
+  }, []);
+
   const pollDownloadStatus = () => {
+    if (downloadPollRef.current !== null) {
+      clearInterval(downloadPollRef.current);
+      downloadPollRef.current = null;
+    }
     const poll = setInterval(async () => {
       try {
         const r = await fetch(getApi('/api/models/download/status'));
@@ -302,6 +317,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           setGgufDownload(st);
           if (st.status !== 'downloading') {
             clearInterval(poll);
+            if (downloadPollRef.current === poll) downloadPollRef.current = null;
             setAddingId(null);
             onFetchGgufCatalog();
             onFetchModels();
@@ -312,15 +328,17 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
         }
       } catch {
         clearInterval(poll);
+        if (downloadPollRef.current === poll) downloadPollRef.current = null;
         setAddingId(null);
       }
     }, 1500);
+    downloadPollRef.current = poll;
   };
 
   const handleDownloadCatalogItem = async (itemId: string) => {
     setAddingId(itemId);
     try {
-      await fetch(getApi('/api/models/download'), {
+      const res = await fetch(getApi('/api/models/download'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -328,6 +346,10 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           dest_dir: selectedDownloadDir || undefined,
         }),
       });
+      if (!res.ok) {
+        setAddingId(null);
+        return;
+      }
       pollDownloadStatus();
     } catch {
       setAddingId(null);
@@ -350,7 +372,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
     const chosenVar = inspected?.variants.find(v => v.filename === chosenFile);
     setAddingId(m.id);
     try {
-      await fetch(getApi('/api/models/download'), {
+      const res = await fetch(getApi('/api/models/download'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -363,6 +385,10 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           dest_dir: selectedDownloadDir || undefined,
         }),
       });
+      if (!res.ok) {
+        setAddingId(null);
+        return;
+      }
       pollDownloadStatus();
     } catch {
       setAddingId(null);

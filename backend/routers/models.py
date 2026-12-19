@@ -50,7 +50,6 @@ async def api_get_active_model():
 @router.post("/api/models/load")
 async def api_load_model(req: LoadModelRequest):
     """Carica o commuta dinamicamente un modello nella VRAM della GPU."""
-    save_settings({"llm_provider": "local"})
     qwen_omni_manager.unload_if_active()
     evict_media_for_chat()
     

@@ -27,6 +27,7 @@ interface VoiceLiveModalProps {
   agentMode: boolean;
   agentAccessLevel: 'sandbox' | 'standard' | 'full';
   reasoningEffort: string;
+  persona?: string;
   ttsVoice: string;
   onChangeTtsVoice: (voiceId: string) => void;
   voiceLanguage: string;

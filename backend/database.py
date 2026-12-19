@@ -1612,6 +1612,8 @@ def _hydrate_custom_agent(d: Dict[str, Any]) -> Dict[str, Any]:
         d["tasks"] = json.loads(d.get("tasks") or "[]")
     except Exception:
         d["tasks"] = []
+    if "local_only" in d:
+        d["local_only"] = bool(d.get("local_only"))
     try:
         import personas as _personas_mod
         d["runtime"] = _personas_mod.normalize_runtime_config(d.get("runtime_config"))
@@ -1663,19 +1665,20 @@ def get_custom_agent(agent_id: str) -> Optional[Dict[str, Any]]:
 def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str,
                         schedule_time: str, schedule_day: int, access_level: str,
                         voice: str = "", auto_approve: bool = False,
-                        runtime_config: str = "") -> Dict[str, Any]:
+                        runtime_config: str = "", local_only: bool = False) -> Dict[str, Any]:
     agent_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         conn.execute(
             """
             INSERT INTO custom_agents (id, name, purpose, tasks, schedule, schedule_time,
-                                       schedule_day, enabled, access_level, voice, auto_approve, runtime_config, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                                       schedule_day, enabled, access_level, voice, auto_approve, runtime_config, local_only, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
             """,
             (agent_id, name, purpose, json.dumps(tasks or [], ensure_ascii=False),
              schedule, schedule_time, int(schedule_day), access_level,
-             (voice or "").strip(), 1 if auto_approve else 0, (runtime_config or "").strip(), now),
+             (voice or "").strip(), 1 if auto_approve else 0, (runtime_config or "").strip(),
+             1 if local_only else 0, now),
         )
         conn.commit()
     return get_custom_agent(agent_id) or {}
@@ -1683,14 +1686,14 @@ def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str
 
 def update_custom_agent(agent_id: str, fields: Dict[str, Any]) -> bool:
     allowed = {"name", "purpose", "tasks", "schedule", "schedule_time", "schedule_day",
-               "enabled", "access_level", "last_run_at", "last_read_at", "voice", "auto_approve", "runtime_config"}
+               "enabled", "access_level", "last_run_at", "last_read_at", "voice", "auto_approve", "runtime_config", "local_only"}
     sets, params = [], []
     for k, v in fields.items():
         if k not in allowed:
             continue
         if k == "tasks":
             v = json.dumps(v or [], ensure_ascii=False)
-        if k in ("enabled", "auto_approve"):
+        if k in ("enabled", "auto_approve", "local_only"):
             v = 1 if str(v) in ("1", "on", "true", "True") else 0
         sets.append(f"{k} = ?")
         params.append(v)
