@@ -1715,7 +1715,7 @@ def start_agent_run(agent_id: str, trigger: str) -> str:
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO agent_runs (id, agent_id, status, trigger, started_at) VALUES (?, ?, 'running', ?, ?)",
-            (run_id, agent_id, trigger, datetime.utcnow().isoformat()),
+            (run_id, agent_id, trigger, datetime.now().isoformat()),
         )
         conn.commit()
     return run_id
@@ -1725,9 +1725,26 @@ def finish_agent_run(run_id: str, status: str, output: str) -> None:
     with get_connection() as conn:
         conn.execute(
             "UPDATE agent_runs SET status = ?, finished_at = ?, output = ? WHERE id = ?",
-            (status, datetime.utcnow().isoformat(), (output or "")[:8000], run_id),
+            (status, datetime.now().isoformat(), (output or "")[:8000], run_id),
         )
         conn.commit()
+
+
+def delete_agent_run(run_id: str) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM agent_runs WHERE id = ?", (run_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def clear_agent_runs(agent_id: Optional[str] = None) -> int:
+    with get_connection() as conn:
+        if agent_id:
+            cur = conn.execute("DELETE FROM agent_runs WHERE agent_id = ?", (agent_id,))
+        else:
+            cur = conn.execute("DELETE FROM agent_runs")
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def list_agent_runs(agent_id: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
@@ -1786,8 +1803,8 @@ def mark_agent_read(agent_id: str) -> None:
 def fail_stale_agent_runs(max_age_minutes: int = 15) -> int:
     """Chiude eventuali run rimasti in stato 'running' dopo un riavvio del server."""
     from datetime import timedelta
-    cutoff = (datetime.utcnow() - timedelta(minutes=max(1, int(max_age_minutes)))).isoformat()
-    now = datetime.utcnow().isoformat()
+    cutoff = (datetime.now() - timedelta(minutes=max(1, int(max_age_minutes)))).isoformat()
+    now = datetime.now().isoformat()
     with get_connection() as conn:
         cur = conn.execute(
             """

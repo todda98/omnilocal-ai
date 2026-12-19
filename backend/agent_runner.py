@@ -339,15 +339,16 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
         else:
             access_level = "standard" if trigger == "schedule" else agent_access
             tool_allowlist = SAFE_TOOL_ALLOWLIST if trigger == "schedule" else None
+        task_msg = _tasks_to_message(agent)
         sys_msg = build_agent_system_prompt(
             agent,
             allow_web_search=allow_web,
             access_level=access_level,
-            extra_context=user_message,
+            extra_context=task_msg,
         )
         messages = [
             {"role": "system", "content": sys_msg},
-            {"role": "user", "content": _tasks_to_message(agent)},
+            {"role": "user", "content": task_msg},
         ]
         chunks: List[str] = []
         async for ev in pc_agent.stream_agent_chat(

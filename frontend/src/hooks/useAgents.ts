@@ -318,6 +318,28 @@ export function useAgents(getApi: ApiUrlResolver, onUnreadChange?: () => void) {
     }
   };
 
+  const deleteRun = async (runId: string) => {
+    try {
+      const res = await fetch(getApi(`/api/agents/runs/${runId}`), { method: 'DELETE' });
+      if (res.ok) {
+        setRuns(prev => prev.filter(r => r.id !== runId));
+      }
+    } catch (e) {
+      console.error('Errore eliminazione esecuzione:', e);
+    }
+  };
+
+  const clearRuns = async () => {
+    try {
+      const res = await fetch(getApi('/api/agents/runs'), { method: 'DELETE' });
+      if (res.ok) {
+        setRuns([]);
+      }
+    } catch (e) {
+      console.error('Errore svuotamento storico esecuzioni:', e);
+    }
+  };
+
   return {
     agents,
     runs,
@@ -338,6 +360,8 @@ export function useAgents(getApi: ApiUrlResolver, onUnreadChange?: () => void) {
     closeChat,
     sendChat,
     clearChat,
+    deleteRun,
+    clearRuns,
     interactions,
     fetchInteractions,
     voiceOptions,

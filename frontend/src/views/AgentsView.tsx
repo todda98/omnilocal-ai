@@ -241,6 +241,8 @@ export function AgentsView({
     closeChat,
     sendChat,
     clearChat,
+    deleteRun,
+    clearRuns,
     interactions,
     voiceOptions,
     fetchVoices,
@@ -1184,9 +1186,22 @@ export function AgentsView({
 
         {/* Storico esecuzioni */}
         <div className="mt-8">
-          <h2 className="text-sm font-semibold text-zinc-700 mb-3">Storico esecuzioni</h2>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-sm font-semibold text-zinc-700">{L('Storico esecuzioni', 'Execution history')}</h2>
+            {runs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void clearRuns()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-zinc-200 text-zinc-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors cursor-pointer"
+                title={L('Elimina tutto lo storico esecuzioni', 'Clear all execution history')}
+              >
+                <Trash2 className="h-3 w-3" />
+                {L('Svuota storico', 'Clear history')}
+              </button>
+            )}
+          </div>
           {runs.length === 0 ? (
-            <p className="text-xs text-zinc-500">Nessuna esecuzione registrata.</p>
+            <p className="text-xs text-zinc-500">{L('Nessuna esecuzione registrata.', 'No executions recorded.')}</p>
           ) : (
             <div className="space-y-2">
               {runs.map(run => {
@@ -1194,36 +1209,47 @@ export function AgentsView({
                 const expanded = expandedRunId === run.id;
                 return (
                   <div key={run.id} className="rounded-xl border border-zinc-200 bg-white">
-                    <button
-                      onClick={() => setExpandedRunId(expanded ? null : run.id)}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 text-left cursor-pointer"
-                    >
-                      {expanded ? (
-                        <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
-                      )}
-                      <span className="text-sm font-medium text-zinc-800 truncate">
-                        {agent?.name ?? run.agent_id.slice(0, 8)}
-                      </span>
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                          run.status === 'ok'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : run.status === 'error'
-                              ? 'bg-red-50 text-red-700'
-                              : 'bg-amber-50 text-amber-700'
-                        }`}
+                    <div className="flex items-center gap-2 pr-2">
+                      <button
+                        onClick={() => setExpandedRunId(expanded ? null : run.id)}
+                        className="flex-1 min-w-0 flex items-center gap-3 px-4 py-2.5 text-left cursor-pointer"
                       >
-                        {run.status === 'ok' ? 'completato' : run.status === 'error' ? 'errore' : 'in corso'}
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-500">
-                        {run.trigger === 'schedule' ? 'pianificato' : 'manuale'}
-                      </span>
-                      <span className="text-[11px] text-zinc-400 ml-auto shrink-0">
-                        {formatDateTime(run.started_at)}
-                      </span>
-                    </button>
+                        {expanded ? (
+                          <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                        )}
+                        <span className="text-sm font-medium text-zinc-800 truncate">
+                          {agent?.name ?? run.agent_id.slice(0, 8)}
+                        </span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                            run.status === 'ok'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : run.status === 'error'
+                                ? 'bg-red-50 text-red-700'
+                                : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {run.status === 'ok' ? 'completato' : run.status === 'error' ? 'errore' : 'in corso'}
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-500">
+                          {run.trigger === 'schedule' ? 'pianificato' : 'manuale'}
+                        </span>
+                        <span className="text-[11px] text-zinc-400 ml-auto shrink-0">
+                          {formatDateTime(run.started_at)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteRun(run.id)}
+                        className="p-1.5 rounded-full text-zinc-400 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer shrink-0"
+                        title={L('Elimina questa esecuzione', 'Delete this execution')}
+                        aria-label={L('Elimina esecuzione', 'Delete execution')}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                     {expanded && (
                       <div className="px-4 pb-3">
                         <div className="text-xs text-zinc-700 bg-zinc-50 rounded-lg p-3 max-h-80 overflow-y-auto">

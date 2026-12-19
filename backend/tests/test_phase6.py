@@ -450,3 +450,36 @@ def test_agent_unread_count_and_notifications_endpoint(tmp_db, client, auth):
     assert "total_unread" in body
     assert "unread_by_agent" in body
     assert "recent_runs" in body
+
+
+def test_run_custom_agent_and_delete_runs(tmp_db, client, auth, monkeypatch):
+    import asyncio
+
+    import agent_runner
+    import pc_agent
+
+    a = tmp_db.create_custom_agent("RunnerTest", "report veloce", ["task 1"], "daily", "10:00", 1, "standard")
+
+    async def fake_stream(**kwargs):
+        yield {"type": "agent_done", "full_text": "Report OK: +42 USD"}
+
+    monkeypatch.setattr(pc_agent, "stream_agent_chat", fake_stream)
+    res = asyncio.run(agent_runner.run_custom_agent(a["id"], trigger="manual"))
+    assert res["ok"] is True
+    assert "Report OK: +42 USD" in res["output"]
+    run_id = res["run_id"]
+
+    # Deve consegnare il report anche nella chat dell'agente con unread_count == 1
+    assert tmp_db.get_custom_agent(a["id"])["unread_count"] == 1
+
+    # Cancellazione singola e totale dello storico esecuzioni
+    assert tmp_db.delete_agent_run(run_id) is True
+    assert tmp_db.list_agent_runs(agent_id=a["id"]) == []
+
+    r1 = tmp_db.start_agent_run(a["id"], "manual")
+    r2 = tmp_db.start_agent_run(a["id"], "schedule")
+    assert len(tmp_db.list_agent_runs(agent_id=a["id"])) == 2
+    assert tmp_db.clear_agent_runs(agent_id=a["id"]) == 2
+    assert tmp_db.list_agent_runs(agent_id=a["id"]) == []
+    assert r1 != r2
+

@@ -96,6 +96,19 @@ def list_runs(agent_id: Optional[str] = None, limit: int = 30) -> List[Dict[str,
     return database.list_agent_runs(agent_id=agent_id, limit=limit)
 
 
+@router.delete("/api/agents/runs/{run_id}")
+def delete_run(run_id: str) -> Dict[str, Any]:
+    if not database.delete_agent_run(run_id):
+        raise HTTPException(404, "esecuzione non trovata")
+    return {"ok": True}
+
+
+@router.delete("/api/agents/runs")
+def clear_runs(agent_id: Optional[str] = None) -> Dict[str, Any]:
+    deleted = database.clear_agent_runs(agent_id=agent_id)
+    return {"ok": True, "deleted": deleted}
+
+
 @router.get("/api/agents/interactions")
 def list_interactions(agent_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
     """Storico delle consultazioni tra agenti (da_agent -> a_agent)."""
