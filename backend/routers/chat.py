@@ -426,8 +426,8 @@ def _smart_route_local(message: str, has_images: bool, settings: Dict[str, Any])
 
 _APP_FACTORY_INTENT_RE = re.compile(
     r"(program_factory_create|program_factory_write_files|\bapp\s+factory\b|"
-    r"\b(?:crea|creami|fammi|costruisci|sviluppa|realizza|genera|build|create|make)\s+"
-    r"(?:un['’]?\s*|una\s+|a\s+|an\s+|the\s+)?(?:piccola\s+|nuova\s+|new\s+|internal\s+)?"
+    r"\b(?:crea|creami|fammi|costruisci|sviluppa|realizza|genera|riprogetta|ridisegna|migliora|modifica|aggiorna|riscrivi|build|create|make|redesign|improve|update|rewrite)\s+"
+    r"(?:un['’]?\s*|una\s+|l['’]\s*|la\s+|a\s+|an\s+|the\s+)?(?:piccola\s+|nuova\s+|new\s+|internal\s+|ui\s+dell['’]\s*)?"
     r"(?:web\s*)?(?:app|applicazione|programma)(?:\s+web|\s+interna)?\b)",
     re.IGNORECASE,
 )
