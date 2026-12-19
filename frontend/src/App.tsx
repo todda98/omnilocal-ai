@@ -271,18 +271,32 @@ export default function App() {
 
   const effectiveChatSettings = getChatSettings(activeConvId);
 
-  // Click su un agente (sidebar/Agenti): apre una chat NUOVA e vuota con lui
-  // attivo (riusa la corrente solo se gia' vuota, per non riempire la
-  // cronologia di chat vuote). Prima cambiava solo l'impostazione persona
-  // restando nella chat gia' aperta.
+  // Click su un agente (sidebar/Agenti): riprende la chat piu' recente gia'
+  // esistente con quel persona (cosi' non perdi la cronologia precedente),
+  // oppure ne crea una nuova solo se non ne esiste ancora nessuna.
   const handleOpenPersonaInChat = async (personaId: string) => {
     chatState.clearLastTurnAgentMeta();
-    if (messages.length === 0 && activeConvId) {
+    const personaSpec = (status?.personas || []).find(p => p.id === personaId);
+    const labelClean = (personaSpec?.label || '').replace(/^[^\p{L}\p{N}]+/u, '').trim().toLowerCase();
+    const mentionTag = `@${personaId.toLowerCase()}`;
+    const existing = conversations.find(c => {
+      if (!c?.id) return false;
+      const ovPersona = getChatSettings(c.id).persona;
+      if (ovPersona === personaId) return true;
+      const titleLow = String(c.title || '').toLowerCase();
+      if (titleLow.includes(mentionTag)) return true;
+      if (labelClean && labelClean.length >= 4 && titleLow.includes(labelClean)) return true;
+      return false;
+    });
+    if (existing) {
+      await loadConversation(existing.id);
+      setChatOverride(existing.id, { persona: personaId });
+      setActiveTab('chat');
+    } else if (messages.length === 0 && activeConvId) {
       setChatOverride(activeConvId, { persona: personaId });
       setActiveTab('chat');
     } else {
-      const label = (status?.personas || []).find(p => p.id === personaId)?.label;
-      const created = await handleNewChatForPersona(personaId, label);
+      const created = await handleNewChatForPersona(personaId, personaSpec?.label);
       setChatOverride(created?.id ?? null, { persona: personaId });
       setActiveTab('chat');
     }

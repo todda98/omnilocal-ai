@@ -210,7 +210,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setDetailOpen(v => !v)}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium leading-none text-zinc-800 transition-colors cursor-pointer shrink-0 max-w-[165px] sm:max-w-none"
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full bg-[#F3F1EA] hover:bg-[#ECE9E2] border border-[#ECE9E2] text-xs font-medium leading-none text-zinc-800 transition-colors cursor-pointer shrink-0 max-w-[120px] sm:max-w-none"
               title="Mostra dettagli GPU, modello e connessione"
               aria-label={`Stato: ${syntheticStatus}`}
               aria-expanded={detailOpen}
@@ -246,7 +246,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={() => setDark(toggleTheme() === 'dark')}
-              className="inline-flex items-center justify-center h-9 w-9 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
+              className="hidden sm:inline-flex items-center justify-center h-9 w-9 rounded-full text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA] transition-colors cursor-pointer shrink-0"
               title={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
               aria-label={dark ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
             >

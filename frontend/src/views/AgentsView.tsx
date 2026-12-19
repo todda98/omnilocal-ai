@@ -1046,13 +1046,13 @@ export function AgentsView({
                 title="Apri la chat con questo agente"
                 className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(16,16,16,0.04)] hover:border-zinc-300 transition-colors cursor-pointer"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-zinc-900">{agent.name}</span>
                       {(agent.unread_count || 0) > 0 && (
                         <span
-                          className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-600 text-white font-semibold"
+                          className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-600 text-white font-semibold whitespace-nowrap"
                           title={L('Nuovi report o messaggi non letti', 'Unread reports or messages')}
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-white" />
@@ -1060,19 +1060,19 @@ export function AgentsView({
                         </span>
                       )}
                       {!agent.enabled && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-medium">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-medium whitespace-nowrap">
                           in pausa
                         </span>
                       )}
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium flex items-center gap-1">
-                        <CalendarClock className="h-3 w-3" />
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium inline-flex items-center gap-1 whitespace-nowrap">
+                        <CalendarClock className="h-3 w-3 shrink-0" />
                         {scheduleLabel(agent)}
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-500 flex items-center gap-1">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-500 inline-flex items-center gap-1 whitespace-nowrap">
                         {agent.access_level === 'full' ? (
-                          <ShieldAlert className="h-3 w-3 text-amber-600" />
+                          <ShieldAlert className="h-3 w-3 shrink-0 text-amber-600" />
                         ) : (
-                          <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                          <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600" />
                         )}
                         {ACCESS_LABELS[agent.access_level] ?? agent.access_level}
                       </span>
@@ -1109,7 +1109,7 @@ export function AgentsView({
                       Ultima esecuzione: {formatDateTime(agent.last_run_at)}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 flex-wrap shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-zinc-100">
                     <button
                       onClick={() => void openChat(agent.id)}
                       className="relative flex items-center gap-1 px-3 py-1.5 rounded-full border border-emerald-200 text-emerald-700 text-xs font-medium hover:bg-emerald-50 transition-colors cursor-pointer"
