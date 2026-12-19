@@ -1606,7 +1606,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <div>
                   <span className="text-xs font-semibold text-zinc-800">{L('Motori Locali Rilevati (Auto-Discovery)', 'Detected Local Engines (Auto-Discovery)')}</span>
                   <p className="text-[10px] text-zinc-500">
-                    {L('Scansiona Strata (:18500), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) e vLLM (:8001).', 'Scans Strata (:18500), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) and vLLM (:8001).')}
+                    {L('Scansiona Strata (:18500), Magnitude (:10100), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) e vLLM (:8001).', 'Scans Strata (:18500), Magnitude (:10100), Ollama (:11434), LM Studio (:1234), ninfer-v100 (:8080) and vLLM (:8001).')}
                   </p>
                 </div>
                 <button
@@ -1658,7 +1658,7 @@ export function SettingsView(props: SettingsViewProps) {
                 </div>
               ) : (
                 <p className="text-[11px] text-zinc-500">
-                  {L('Nessun motore esterno rilevato sulle porte standard. Avvia Strata, Ollama, LM Studio o ninfer-v100 e premi Rileva.', 'No external local engines detected on standard ports. Start Ollama, LM Studio, Strata or vLLM and click Detect.')}
+                  {L('Nessun motore esterno rilevato sulle porte standard. Avvia Strata, Magnitude, Ollama, LM Studio o ninfer-v100 e premi Rileva.', 'No external local engines detected on standard ports. Start Magnitude, Ollama, LM Studio, Strata or vLLM and click Detect.')}
                 </p>
               )}
             </div>
@@ -1708,13 +1708,13 @@ export function SettingsView(props: SettingsViewProps) {
                     <span className="text-xs font-semibold text-zinc-900">Server Locale via API (OpenAI-compatibile)</span>
                     <HelpPopover
                       title="Collegare un Server Locale via API"
-                      summary="Qualsiasi motore locale che espone endpoint OpenAI (/v1/models e /v1/chat/completions) — come Ollama, LM Studio, Strata, vLLM o llama-server — può essere usato in locale senza cloud."
+                      summary="Qualsiasi motore locale che espone endpoint OpenAI (/v1/models e /v1/chat/completions) — come Magnitude, Ollama, LM Studio, Strata, vLLM o llama-server — può essere usato in locale senza cloud."
                       steps={[
-                        'Avvia il tuo server locale sul PC (es. Ollama su :11434, LM Studio su :1234, Strata su :18500, vLLM su :8001).',
+                        'Avvia il tuo server locale sul PC (es. Magnitude su :10100, Ollama su :11434, LM Studio su :1234, Strata su :18500, vLLM su :8001).',
                         'Premi "Rileva" per trovarlo automaticamente, oppure inserisci l’URL locale e il nome modello qui sotto.',
                         'Premi "Salva e Usa Server Locale": OmniLocal libera la propria VRAM così non c’è conflitto di memoria GPU.',
                       ]}
-                      example={'http://127.0.0.1:18500   # Strata\nhttp://127.0.0.1:11434/v1 # Ollama\nhttp://127.0.0.1:1234/v1  # LM Studio'}
+                      example={'http://127.0.0.1:10100/v1 # Magnitude\nhttp://127.0.0.1:18500    # Strata\nhttp://127.0.0.1:11434/v1 # Ollama\nhttp://127.0.0.1:1234/v1  # LM Studio'}
                     />
                   </div>
                   <button

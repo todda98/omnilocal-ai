@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 import database
 import llm_providers
 import pc_agent
+import personas as personas_mod
 from llama_manager import llama_manager
 
 logger = logging.getLogger("omnilocal.agents")
@@ -69,18 +73,166 @@ def parse_mentions(text: str, agents: List[Dict[str, Any]]) -> List[Dict[str, An
     return found
 
 
-def build_agent_system_prompt(agent: Dict[str, Any], allow_web_search: bool, access_level: str) -> str:
+_IGNORED_PROJECT_DIRS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", ".next", ".mypy_cache", ".pytest_cache",
+}
+_DATA_SUBDIR_NAMES = {
+    "data", "db", "database", "logs", "log", "storage", "output", "outputs",
+    "reports", "state", "var", "records", "exports", "metrics", "ledgers",
+}
+_DATA_FILE_EXTS = {
+    ".json", ".jsonl", ".csv", ".tsv", ".db", ".sqlite", ".sqlite3", ".parquet", ".log", ".xlsx",
+}
+
+
+def _human_size(n: int) -> str:
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f}MB"
+    if n >= 1024:
+        return f"{n / 1024:.0f}KB"
+    return f"{n}B"
+
+
+def _pattern_key_for_file(filename: str) -> str:
+    """Raggruppa file simili (es. `orders_2026_01.json`, `hl_ledger_p23.jsonl`) in un pattern leggibile."""
+    p = Path(filename)
+    stem, ext = p.stem, p.suffix.lower()
+    tokens = re.split(r"[_-]+", stem)
+    if len(tokens) >= 3:
+        sep = "_" if "_" in stem else "-"
+        return f"{tokens[0]}{sep}{tokens[1]}{sep}*{ext}"
+    if len(tokens) == 2 and len(tokens[0]) >= 2:
+        sep = "_" if "_" in stem else "-"
+        return f"{tokens[0]}{sep}*{ext}"
+    return filename
+
+
+def _summarize_project_data_files(project_path: str, max_entries: int = 18) -> str:
+    """Scansione rapida (<10ms) e 100% generica dei file dati/log di un progetto registrato."""
+    root = Path(project_path)
+    if not root.is_dir():
+        return ""
+    lines: List[str] = []
+    try:
+        top_dirs = sorted(
+            d.name for d in root.iterdir()
+            if d.is_dir() and d.name not in _IGNORED_PROJECT_DIRS and not d.name.startswith(".")
+        )
+        if top_dirs:
+            lines.append(f"  Cartelle: {', '.join(top_dirs[:12])}")
+    except Exception:
+        return ""
+
+    dirs_to_scan: List[tuple[str, Path]] = [(".", root)]
+    for dname in top_dirs:
+        if dname.lower() in _DATA_SUBDIR_NAMES:
+            dirs_to_scan.append((dname, root / dname))
+
+    grouped: Dict[str, List[tuple[str, float, int]]] = {}
+    for rel_dir, dpath in dirs_to_scan[:5]:
+        try:
+            scanned = 0
+            with os.scandir(dpath) as it:
+                for entry in it:
+                    scanned += 1
+                    if scanned > 600:
+                        break
+                    if not entry.is_file():
+                        continue
+                    ext = Path(entry.name).suffix.lower()
+                    if ext not in _DATA_FILE_EXTS:
+                        continue
+                    try:
+                        st = entry.stat()
+                    except OSError:
+                        continue
+                    pat = _pattern_key_for_file(entry.name)
+                    prefix = "" if rel_dir == "." else f"{rel_dir}/"
+                    grouped.setdefault(f"{prefix}{pat}", []).append((entry.name, st.st_mtime, st.st_size))
+        except Exception:
+            continue
+
+    if not grouped:
+        return "\n".join(lines)
+
+    # Ordina privilegiando gruppi di file multipli (es. config/ledger/report per entita') + file modificati di recente.
+    summary_items: List[tuple[bool, float, str]] = []
+    for pat_key, items in grouped.items():
+        latest_mtime = max(x[1] for x in items)
+        ts_str = datetime.fromtimestamp(latest_mtime).strftime("%Y-%m-%d %H:%M")
+        if len(items) == 1:
+            fname, _, fsize = items[0]
+            rel_prefix = pat_key.rsplit("/", 1)[0] + "/" if "/" in pat_key else ""
+            summary_items.append((False, latest_mtime, f"  - {rel_prefix}{fname} ({_human_size(fsize)}, agg. {ts_str})"))
+        else:
+            max_sz = max(x[2] for x in items)
+            examples = ", ".join(sorted(x[0] for x in items)[:3])
+            summary_items.append(
+                (len(items) >= 3, latest_mtime, f"  - {pat_key} ({len(items)} file, fino a {_human_size(max_sz)}, agg. {ts_str}; es: {examples})")
+            )
+
+    summary_items.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    lines.append("  File dati/log rilevati:")
+    for _, _, line in summary_items[:max_entries]:
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _build_matched_projects_snapshot(context_text: str, projects: List[Dict[str, Any]]) -> str:
+    low_ctx = (context_text or "").lower()
+    if not low_ctx or not projects:
+        return ""
+    matched: List[Dict[str, Any]] = []
+    seen_paths: Set[str] = set()
+    for p in projects:
+        pname = str(p.get("name") or "").strip()
+        ppath = str(p.get("path") or "").strip()
+        if len(pname) < 3 or not ppath or ppath in seen_paths:
+            continue
+        if pname.lower() in low_ctx:
+            seen_paths.add(ppath)
+            matched.append(p)
+        if len(matched) >= 3:
+            break
+    if not matched:
+        return ""
+    blocks: List[str] = []
+    for p in matched:
+        snap = _summarize_project_data_files(str(p["path"]))
+        if snap:
+            blocks.append(f"MAPPA DATI DEL PROGETTO '{p['name']}' ({p['path']}):\n{snap}")
+    return "\n".join(blocks)
+
+
+def build_agent_system_prompt(
+    agent: Dict[str, Any],
+    allow_web_search: bool,
+    access_level: str,
+    extra_context: str = "",
+) -> str:
     name = (agent.get("name") or "Agente").strip() or "Agente"
     purpose = (agent.get("purpose") or "").strip()
+    now_local = datetime.now().strftime("%Y-%m-%d %H:%M")
     base = (
         f"Sei '{name}', un agente personale di OmniLocal AI con piena operatività sui propri compiti.\n"
+        f"DATA E ORA LOCALE ATTUALE: {now_local}.\n"
     )
     if purpose:
         base += f"SCOPO (descrizione permanente): {purpose}\n"
     base += (
         "Esegui i task dell'utente in autonomia, usando gli strumenti necessari, e concludi "
-        "sempre con un report breve e concreto di ciò che hai fatto e dei risultati osservati."
+        "sempre con un report chiaro, concreto e leggibile basato su dati reali.\n"
+        "STRATEGIA OPERATIVA AUTOMATICA:\n"
+        "- Non chiedere all'utente percorsi, elenchi o nomi file se esistono nella mappa dati del progetto: scoprili da solo.\n"
+        "- Non sprecare step a leggere codice sorgente (.py/.ts/.js) quando i file dati/stato (.json, .jsonl, .csv, .db, .log) sono già disponibili nella mappa del progetto.\n"
+        "- Se mancano dati solo per un sotto-caso, calcola comunque tutto ciò che è disponibile e segnala in 1 riga ciò che manca.\n"
     )
+    if access_level == "full":
+        base += (
+            "- CALCOLO IN 1-2 STEP: per report con numeri, saldi, guadagni/perdite, medie o filtri temporali (es. ultime 24h) "
+            "su file multipli o grandi (.jsonl, .json, .csv, .db), prima ispeziona rapidamente lo schema di 1-2 file campione, "
+            "poi esegui UN SOLO comando `python -c` con `run_command` per filtrare, aggregare e stampare i numeri esatti di tutti i file pertinenti.\n"
+        )
     base += pc_agent.build_agent_system_addition(
         allow_web_search=allow_web_search, access_level=access_level
     )
@@ -92,6 +244,27 @@ def build_agent_system_prompt(agent: Dict[str, Any], allow_web_search: bool, acc
             "avere accesso a internet o alle previsioni: la ricerca web e' disponibile, "
             "cercala di tua iniziativa quando non sai o hai dubbi.\n"
         )
+    # Progetti registrati sul PC + mappa automatica dei file dati per i progetti citati.
+    try:
+        projects = database.list_db_projects()
+        if projects:
+            ctx_blob = " ".join([
+                name,
+                purpose,
+                " ".join(str(t) for t in (agent.get("tasks") or [])),
+                extra_context or "",
+            ])
+            matched_snapshot = _build_matched_projects_snapshot(ctx_blob, projects)
+            if matched_snapshot:
+                base += f"\n{matched_snapshot}\n"
+            base += "PROGETTI REGISTRATI SUL PC:\n"
+            for p in projects[:20]:
+                pname = str(p.get("name") or "").strip()
+                ppath = str(p.get("path") or "").strip()
+                if pname and ppath:
+                    base += f"- {pname}: {ppath}\n"
+    except Exception:  # noqa: BLE001
+        pass
     # Elenco degli altri agenti personali: consente consultazioni incrociate (ask_agent).
     try:
         others = [
@@ -126,6 +299,24 @@ def _tasks_to_message(agent: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _resolve_custom_agent_target(agent: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
+    effective_settings, req_model, _explicit_gguf = personas_mod.apply_agent_runtime_to_settings(
+        agent.get("runtime") or agent.get("runtime_config"),
+        settings,
+        local_only=bool(agent.get("local_only")),
+    )
+    raw_target = llm_providers.resolve_active_llm_target(
+        effective_settings, llama_manager, requested_model=req_model or None
+    )
+    return llm_providers.enforce_local_only_target(
+        raw_target,
+        effective_settings,
+        llama_manager,
+        require_local_only=bool(agent.get("local_only")),
+        requested_model=req_model or None,
+    )["target"]
+
+
 async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, Any]:
     """Esegue (o tenta) un agente personalizzato; registra il run in agent_runs."""
     agent = database.get_custom_agent(agent_id)
@@ -139,11 +330,21 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
     status = "error"
     try:
         settings = database.get_settings()
-        target = llm_providers.resolve_active_llm_target(settings, llama_manager)
+        target = _resolve_custom_agent_target(agent, settings)
         allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
-        access_level = "standard" if trigger == "schedule" else (agent.get("access_level") or "standard")
-        tool_allowlist = SAFE_TOOL_ALLOWLIST if trigger == "schedule" else None
-        sys_msg = build_agent_system_prompt(agent, allow_web_search=allow_web, access_level=access_level)
+        agent_access = (agent.get("access_level") or "standard").strip().lower()
+        if agent_access == "full":
+            access_level = "full"
+            tool_allowlist = (SAFE_TOOL_ALLOWLIST + ["run_command"]) if trigger == "schedule" else None
+        else:
+            access_level = "standard" if trigger == "schedule" else agent_access
+            tool_allowlist = SAFE_TOOL_ALLOWLIST if trigger == "schedule" else None
+        sys_msg = build_agent_system_prompt(
+            agent,
+            allow_web_search=allow_web,
+            access_level=access_level,
+            extra_context=user_message,
+        )
         messages = [
             {"role": "system", "content": sys_msg},
             {"role": "user", "content": _tasks_to_message(agent)},
@@ -154,12 +355,12 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
             model_id=target["model_id"],
             messages=messages,
             temperature=0.4,
-            max_tokens=2048,
+            max_tokens=4096,
             reasoning_effort=None,
             allow_web_search=allow_web,
             access_level=access_level,
             context_window=int(settings.get("context_window") or 51200),
-            max_steps=10,
+            max_steps=18,
             allow_subagents=False,
             extra_headers=target["headers"],
             skip_approval=True,
@@ -178,7 +379,18 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
     finally:
         _RUNNING.discard(agent_id)
         database.finish_agent_run(run_id, status, output)
-        database.update_custom_agent(agent_id, {"last_run_at": datetime.utcnow().isoformat()})
+        # Ora locale coerente con agent_scheduler.is_due(now=datetime.now())
+        database.update_custom_agent(agent_id, {"last_run_at": datetime.now().isoformat()})
+        try:
+            ts_label = datetime.now().strftime("%d/%m %H:%M")
+            header = (
+                f"**Report automatico** · {ts_label}\n\n"
+                if trigger == "schedule"
+                else f"**Report manuale** · {ts_label}\n\n"
+            )
+            database.add_agent_message(agent_id, "assistant", f"{header}{output[:8000]}")
+        except Exception:  # noqa: BLE001
+            logger.debug("Impossibile scrivere il report in agent_messages per %s", agent_id)
     return {"ok": status == "ok", "run_id": run_id, "output": output[:4000]}
 
 
@@ -206,10 +418,17 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
     history = database.list_agent_messages(agent_id, limit=_CHAT_HISTORY_LIMIT)
     try:
         settings = database.get_settings()
-        target = llm_providers.resolve_active_llm_target(settings, llama_manager)
+        target = _resolve_custom_agent_target(agent, settings)
         allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
-        access_level = "standard"
-        sys_msg = build_agent_system_prompt(agent, allow_web_search=allow_web, access_level=access_level)
+        agent_access = (agent.get("access_level") or "standard").strip().lower()
+        access_level = "full" if agent_access == "full" else "standard"
+        chat_allowlist = (SAFE_TOOL_ALLOWLIST + ["run_command"]) if access_level == "full" else SAFE_TOOL_ALLOWLIST
+        sys_msg = build_agent_system_prompt(
+            agent,
+            allow_web_search=allow_web,
+            access_level=access_level,
+            extra_context=user_message,
+        )
         # @menzioni ad altri agenti: suggerisci la consultazione incrociata.
         mentioned = parse_mentions(user_message, database.list_custom_agents())
         mentioned = [m for m in mentioned if m.get("id") != agent_id]
@@ -220,7 +439,7 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
                 "memoria, usa lo strumento ask_agent per consultarli prima di rispondere."
             )
         messages: List[Dict[str, Any]] = [{"role": "system", "content": sys_msg}]
-        for m in history[:-1]:  # l'ultimo è il messaggio appena salvato
+        for m in history:
             if m.get("role") in ("user", "assistant") and m.get("content"):
                 messages.append({"role": m["role"], "content": m["content"]})
         chunks: List[str] = []
@@ -229,16 +448,16 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
             model_id=target["model_id"],
             messages=messages,
             temperature=0.4,
-            max_tokens=2048,
+            max_tokens=4096,
             reasoning_effort=None,
             allow_web_search=allow_web,
             access_level=access_level,
             context_window=int(settings.get("context_window") or 51200),
-            max_steps=8,
+            max_steps=16,
             allow_subagents=False,
             extra_headers=target["headers"],
             skip_approval=True,
-            tool_allowlist=SAFE_TOOL_ALLOWLIST,
+            tool_allowlist=chat_allowlist,
             agent_id=agent_id,
         ):
             if ev.get("type") == "content" and ev.get("text"):
@@ -247,6 +466,7 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
                 chunks = [str(ev.get("full_text") or "")]
         reply = "".join(chunks).strip() or "(nessuna risposta)"
         database.add_agent_message(agent_id, "assistant", reply)
+        database.mark_agent_read(agent_id)
         return {"ok": True, "reply": reply[:8000]}
     except Exception as exc:  # noqa: BLE001
         logger.exception("Errore chat agente %s", agent_id)

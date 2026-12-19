@@ -70,6 +70,8 @@ interface SidebarProps {
   onOpenExpenseTracker?: () => void;
   onNavigationWarning?: (message: string) => void;
   onOpenSearch?: () => void;
+  agentUnreadCount?: number;
+  unreadConvIds?: Set<string>;
 }
 
 export function Sidebar({
@@ -100,6 +102,8 @@ export function Sidebar({
   onOpenExpenseTracker,
   onNavigationWarning,
   onOpenSearch,
+  agentUnreadCount = 0,
+  unreadConvIds,
 }: SidebarProps) {
   const { t, lang, setLang, L } = useI18n();
   // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
@@ -278,6 +282,15 @@ export function Sidebar({
               >
                 <Bot className="h-4 w-4 shrink-0" />
                 <span className="truncate">{t('navAgents')}</span>
+                {agentUnreadCount > 0 && (
+                  <span
+                    className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-semibold leading-none shrink-0"
+                    title={L(`${agentUnreadCount} nuovi messaggi dagli agenti`, `${agentUnreadCount} unread agent messages`)}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    {agentUnreadCount > 99 ? '99+' : agentUnreadCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -410,17 +423,27 @@ export function Sidebar({
                 plain.push(conv);
               }
             }
-            const renderConv = (conv: Conversation) => (
+            const renderConv = (conv: Conversation) => {
+              const isUnread = Boolean(unreadConvIds?.has(conv.id) && activeConvId !== conv.id);
+              return (
               <div
                 key={conv.id}
                 onClick={() => onLoadConversation(conv.id)}
                 className={`group relative flex items-center justify-between rounded-xl px-3 py-2.5 text-sm cursor-pointer transition-colors ${
                   activeConvId === conv.id
                     ? 'bg-[#F3F1EA] text-zinc-900 font-semibold'
-                    : 'text-zinc-600 hover:bg-[#F3F1EA]/70 hover:text-zinc-900'
+                    : isUnread
+                      ? 'text-zinc-900 font-semibold hover:bg-[#F3F1EA]/70'
+                      : 'text-zinc-600 hover:bg-[#F3F1EA]/70 hover:text-zinc-900'
                 }`}
               >
                 <div className="flex items-center gap-2 overflow-hidden pr-6">
+                  {isUnread && (
+                    <span
+                      className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
+                      title={L('Nuovo messaggio non letto', 'Unread message')}
+                    />
+                  )}
                   {conv.project_id
                     ? <FolderGit2 className="h-4 w-4 shrink-0 text-zinc-400" />
                     : <MessageSquare className="h-4 w-4 shrink-0 text-zinc-400 group-hover:text-zinc-700" />}
@@ -469,7 +492,8 @@ export function Sidebar({
                   </button>
                 </div>
               </div>
-            );
+              );
+            };
             return (
               <>
                 {groups.length > 0 && (

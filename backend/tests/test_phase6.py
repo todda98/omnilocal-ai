@@ -433,3 +433,20 @@ def test_api_interactions_endpoint(client, auth):
     r = client.get("/api/agents/interactions", headers=auth)
     assert r.status_code == 200
     assert isinstance(r.json(), list)
+
+
+def test_agent_unread_count_and_notifications_endpoint(tmp_db, client, auth):
+    a = tmp_db.create_custom_agent("Reporter", "report giornaliero", [], "daily", "10:00", 1, "standard")
+    assert a["unread_count"] == 0
+    tmp_db.add_agent_message(a["id"], "assistant", "**Report automatico**\nTutto OK")
+    refreshed = tmp_db.get_custom_agent(a["id"])
+    assert refreshed["unread_count"] == 1
+    tmp_db.mark_agent_read(a["id"])
+    assert tmp_db.get_custom_agent(a["id"])["unread_count"] == 0
+
+    r_notif = client.get("/api/agents/notifications", headers=auth)
+    assert r_notif.status_code == 200
+    body = r_notif.json()
+    assert "total_unread" in body
+    assert "unread_by_agent" in body
+    assert "recent_runs" in body

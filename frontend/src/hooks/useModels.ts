@@ -69,6 +69,7 @@ export function useModels(deps: {
     { id: 'together', name: 'Together AI', base_url: 'https://api.together.xyz/v1', sample_model: 'Qwen/Qwen2.5-72B-Instruct-Turbo' },
     { id: 'ollama', name: 'Ollama Locale', base_url: 'http://127.0.0.1:11434/v1', sample_model: 'qwen2.5:14b' },
     { id: 'lmstudio', name: 'LM Studio Locale', base_url: 'http://127.0.0.1:1234/v1', sample_model: 'local-model' },
+    { id: 'magnitude', name: 'Magnitude (GPU+RAM+SSD / :10100)', base_url: 'http://127.0.0.1:10100/v1', sample_model: 'qwen3.8-flash-next' },
     { id: 'ninfer_v100', name: 'ninfer-v100 (CUDA sm_70 / :8080)', base_url: 'http://127.0.0.1:8080/v1', sample_model: 'qwen4-35b-a3b' },
     { id: 'vllm', name: 'vLLM / SGLang Locale (:8001)', base_url: 'http://127.0.0.1:8001/v1', sample_model: 'Qwen/Qwen3-32B' },
     { id: 'custom', name: 'Endpoint Custom (OpenAI API)', base_url: '', sample_model: '' },

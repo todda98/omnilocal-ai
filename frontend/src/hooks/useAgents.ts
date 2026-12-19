@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentInteraction, AgentMessage, AgentRun, CustomAgent } from '../types';
+import type { AgentInteraction, AgentMessage, AgentRun, AgentRuntimeConfig, CustomAgent } from '../types';
 import type { ApiUrlResolver } from '../lib/api';
+import { ensureNotificationPermission } from '../lib/notifications';
 import { stripMarkdownForSpeech, unlockSharedAudioSync } from '../lib/ttsPlayer';
 
 export interface AgentFormState {
@@ -12,6 +13,7 @@ export interface AgentFormState {
   schedule_day: number;
   access_level: 'sandbox' | 'standard' | 'full';
   voice: string;
+  runtime: AgentRuntimeConfig;
 }
 
 export interface AgentVoiceOption {
@@ -31,9 +33,10 @@ export const EMPTY_AGENT_FORM: AgentFormState = {
   schedule_day: 1,
   access_level: 'standard',
   voice: '',
+  runtime: { execution_mode: 'auto', runtime_model: '', cli_preset: 'agy', cli_command: '' },
 };
 
-export function useAgents(getApi: ApiUrlResolver) {
+export function useAgents(getApi: ApiUrlResolver, onUnreadChange?: () => void) {
   const [agents, setAgents] = useState<CustomAgent[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [loading, setLoading] = useState(false);
@@ -162,6 +165,7 @@ export function useAgents(getApi: ApiUrlResolver) {
       schedule_day: form.schedule_day,
       access_level: form.access_level,
       voice: form.voice,
+      runtime: form.runtime,
     };
     try {
       const res = await fetch(
@@ -178,6 +182,9 @@ export function useAgents(getApi: ApiUrlResolver) {
         return false;
       }
       await fetchAgents();
+      if (form.schedule !== 'off') {
+        void ensureNotificationPermission();
+      }
       return true;
     } catch (e) {
       console.error('Errore salvataggio agente:', e);
@@ -227,6 +234,7 @@ export function useAgents(getApi: ApiUrlResolver) {
       await fetchRuns();
       await fetchAgents();
       await fetchInteractions();
+      onUnreadChange?.();
     } catch (e) {
       console.error('Errore esecuzione agente:', e);
       setError('Errore di rete');
@@ -240,13 +248,15 @@ export function useAgents(getApi: ApiUrlResolver) {
   const openChat = useCallback(async (agentId: string) => {
     setChatAgentId(agentId);
     setChatMessages([]);
+    setAgents(prev => prev.map(a => (a.id === agentId ? { ...a, unread_count: 0 } : a)));
     try {
       const res = await fetch(getApi(`/api/agents/${agentId}/messages?limit=200`));
       if (res.ok) setChatMessages(await res.json());
+      onUnreadChange?.();
     } catch (e) {
       console.error('Errore fetch chat agente:', e);
     }
-  }, [getApi]);
+  }, [getApi, onUnreadChange]);
 
   const closeChat = useCallback(() => {
     setChatAgentId(null);

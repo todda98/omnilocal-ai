@@ -315,6 +315,8 @@ def _init_db_on_connection(
             "ALTER TABLE custom_agents ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE custom_agents ADD COLUMN allowed_tools TEXT DEFAULT ''",
             "ALTER TABLE custom_agents ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE custom_agents ADD COLUMN runtime_config TEXT DEFAULT ''",
+            "ALTER TABLE custom_agents ADD COLUMN last_read_at TEXT DEFAULT ''",
         ):
             try:
                 cursor.execute(col_sql)
@@ -1605,16 +1607,37 @@ def list_recent_conversation_summaries(
 
 # --- Fase 6: agenti personalizzati -------------------------------------------
 
+def _hydrate_custom_agent(d: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        d["tasks"] = json.loads(d.get("tasks") or "[]")
+    except Exception:
+        d["tasks"] = []
+    try:
+        import personas as _personas_mod
+        d["runtime"] = _personas_mod.normalize_runtime_config(d.get("runtime_config"))
+    except Exception:
+        d["runtime"] = {"execution_mode": "auto", "runtime_model": "", "cli_preset": "agy", "cli_command": ""}
+    return d
+
+
 def list_custom_agents() -> List[Dict[str, Any]]:
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM custom_agents ORDER BY created_at").fetchall()
+        unread_rows = conn.execute(
+            """
+            SELECT m.agent_id, COUNT(*) AS cnt
+            FROM agent_messages m
+            JOIN custom_agents a ON a.id = m.agent_id
+            WHERE m.role = 'assistant'
+              AND m.created_at > COALESCE(a.last_read_at, '')
+            GROUP BY m.agent_id
+            """
+        ).fetchall()
+        unread_map = {str(r["agent_id"]): int(r["cnt"]) for r in unread_rows}
         out = []
         for r in rows:
-            d = dict(r)
-            try:
-                d["tasks"] = json.loads(d.get("tasks") or "[]")
-            except Exception:
-                d["tasks"] = []
+            d = _hydrate_custom_agent(dict(r))
+            d["unread_count"] = unread_map.get(str(d["id"]), 0)
             out.append(d)
         return out
 
@@ -1624,29 +1647,35 @@ def get_custom_agent(agent_id: str) -> Optional[Dict[str, Any]]:
         r = conn.execute("SELECT * FROM custom_agents WHERE id = ?", (agent_id,)).fetchone()
         if not r:
             return None
-        d = dict(r)
-        try:
-            d["tasks"] = json.loads(d.get("tasks") or "[]")
-        except Exception:
-            d["tasks"] = []
+        d = _hydrate_custom_agent(dict(r))
+        cnt_row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM agent_messages
+            WHERE agent_id = ? AND role = 'assistant' AND created_at > ?
+            """,
+            (agent_id, d.get("last_read_at") or ""),
+        ).fetchone()
+        d["unread_count"] = int(cnt_row["cnt"]) if cnt_row else 0
         return d
 
 
 def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str,
                         schedule_time: str, schedule_day: int, access_level: str,
-                        voice: str = "", auto_approve: bool = False) -> Dict[str, Any]:
+                        voice: str = "", auto_approve: bool = False,
+                        runtime_config: str = "") -> Dict[str, Any]:
     agent_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         conn.execute(
             """
             INSERT INTO custom_agents (id, name, purpose, tasks, schedule, schedule_time,
-                                       schedule_day, enabled, access_level, voice, auto_approve, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                                       schedule_day, enabled, access_level, voice, auto_approve, runtime_config, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
             """,
             (agent_id, name, purpose, json.dumps(tasks or [], ensure_ascii=False),
              schedule, schedule_time, int(schedule_day), access_level,
-             (voice or "").strip(), 1 if auto_approve else 0, now),
+             (voice or "").strip(), 1 if auto_approve else 0, (runtime_config or "").strip(), now),
         )
         conn.commit()
     return get_custom_agent(agent_id) or {}
@@ -1654,7 +1683,7 @@ def create_custom_agent(name: str, purpose: str, tasks: List[str], schedule: str
 
 def update_custom_agent(agent_id: str, fields: Dict[str, Any]) -> bool:
     allowed = {"name", "purpose", "tasks", "schedule", "schedule_time", "schedule_day",
-               "enabled", "access_level", "last_run_at", "voice", "auto_approve"}
+               "enabled", "access_level", "last_run_at", "last_read_at", "voice", "auto_approve", "runtime_config"}
     sets, params = [], []
     for k, v in fields.items():
         if k not in allowed:
@@ -1745,6 +1774,33 @@ def clear_agent_messages(agent_id: str) -> None:
     with get_connection() as conn:
         conn.execute("DELETE FROM agent_messages WHERE agent_id = ?", (agent_id,))
         conn.commit()
+
+
+def mark_agent_read(agent_id: str) -> None:
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        conn.execute("UPDATE custom_agents SET last_read_at = ? WHERE id = ?", (now, agent_id))
+        conn.commit()
+
+
+def fail_stale_agent_runs(max_age_minutes: int = 15) -> int:
+    """Chiude eventuali run rimasti in stato 'running' dopo un riavvio del server."""
+    from datetime import timedelta
+    cutoff = (datetime.utcnow() - timedelta(minutes=max(1, int(max_age_minutes)))).isoformat()
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            UPDATE agent_runs
+            SET status = 'error',
+                finished_at = ?,
+                output = CASE WHEN COALESCE(output, '') = '' THEN 'Esecuzione interrotta (riavvio server o timeout).' ELSE output END
+            WHERE status = 'running' AND started_at < ?
+            """,
+            (now, cutoff),
+        )
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 # ---------------------------------------------------------------------------

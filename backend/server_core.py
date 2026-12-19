@@ -46,20 +46,51 @@ ALLOWED_CONFIG_KEYS = {
 }
 
 
-def ensure_llama_server() -> bool:
-    """Verifica se il modello LLM è attivo su GPU; se necessario avvia il modello flagship."""
+def _resolve_gguf_model_path(model_ref: Optional[str]) -> Optional[str]:
+    """Risolve un percorso o nome GGUF in un file esistente su disco."""
+    ref = (model_ref or "").strip()
+    if not ref:
+        return None
+    if os.path.isfile(ref):
+        return ref
+    try:
+        from system_scanner import scan_discovered_models
+        scanned = scan_discovered_models()
+        ref_lower = ref.lower()
+        for m in scanned.get("llm_models", []):
+            p = str(m.get("path") or "")
+            n = str(m.get("name") or "")
+            if ref == p or ref == n or ref_lower == p.lower() or ref_lower == n.lower() or ref_lower in p.lower():
+                if os.path.isfile(p):
+                    return p
+    except Exception:
+        pass
+    return None
+
+
+def ensure_llama_server(model_path: Optional[str] = None) -> bool:
+    """Verifica se il modello LLM è attivo su GPU; se necessario avvia il modello richiesto o flagship."""
     from media_engine import current_job
     if current_job.get("status") in ["swapping_vram", "downloading", "loading_model", "generating"]:
         return False
 
-    if llama_manager.check_health():
-        return True
+    resolved_target = _resolve_gguf_model_path(model_path) if model_path else None
+    is_healthy = llama_manager.check_health()
+    if is_healthy:
+        if not resolved_target:
+            return True
+        cur_path = str((llama_manager.current_model_info or {}).get("path") or "")
+        if cur_path and (
+            os.path.normcase(os.path.abspath(cur_path)) == os.path.normcase(os.path.abspath(resolved_target))
+            or Path(cur_path).name.lower() == Path(resolved_target).name.lower()
+        ):
+            return True
 
     qwen_omni_manager.unload_if_active()
     evict_media_for_chat()
-    if llama_manager.status != "loading":
+    if llama_manager.status != "loading" or resolved_target:
         configured_ctx = int(get_settings().get("context_window", 51200) or 51200)
-        started = llama_manager.start_model(ctx_size=configured_ctx)
+        started = llama_manager.start_model(model_path=resolved_target, ctx_size=configured_ctx)
         if not started:
             return False
 

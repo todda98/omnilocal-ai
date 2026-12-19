@@ -671,18 +671,14 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     # Override runtime per-agente (Locale / API / CLI configurato nel profilo dell'agente)
     agent_runtime = personas_mod.normalize_runtime_config(active_profile.get("runtime"))
     agent_exec_mode = agent_runtime["execution_mode"]
-    effective_settings_for_target = dict(global_settings)
-    if agent_exec_mode == "local":
-        # Se il server globale usa gia' Strata locale, manteniamolo; altrimenti forza llama.cpp locale
-        if active_provider_name not in ("local", "strata"):
-            effective_settings_for_target["llm_provider"] = "local"
-        if agent_runtime["runtime_model"]:
-            req_model_for_target = agent_runtime["runtime_model"]
-    elif agent_exec_mode == "api" and not active_profile.get("local_only"):
-        effective_settings_for_target["llm_provider"] = "api"
-        if agent_runtime["runtime_model"]:
-            effective_settings_for_target["api_model"] = agent_runtime["runtime_model"]
-            req_model_for_target = agent_runtime["runtime_model"]
+    effective_settings_for_target, req_model_for_target, explicit_gguf_model = (
+        personas_mod.apply_agent_runtime_to_settings(
+            agent_runtime,
+            global_settings,
+            req_model=req_model_for_target,
+            local_only=bool(active_profile.get("local_only")),
+        )
+    )
 
     raw_llm_target = llm_providers.resolve_active_llm_target(effective_settings_for_target, llama_manager, requested_model=req_model_for_target)
     privacy_check = llm_providers.enforce_local_only_target(
@@ -728,10 +724,22 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
 
         # Se usiamo llama.cpp locale lo avvia su richiesta; per Strata/OpenRouter/API non tocca la GPU!
         if llm_target["is_local_llama"]:
-            if not llama_manager.check_health():
+            cur_loaded_path = str((llama_manager.current_model_info or {}).get("path") or "")
+            needs_model_switch = bool(
+                explicit_gguf_model
+                and (
+                    not llama_manager.check_health()
+                    or not cur_loaded_path
+                    or (
+                        os.path.normcase(cur_loaded_path) != os.path.normcase(explicit_gguf_model)
+                        and Path(cur_loaded_path).name.lower() != Path(explicit_gguf_model).name.lower()
+                    )
+                )
+            )
+            if not llama_manager.check_health() or needs_model_switch:
                 gpu_label = get_gpu_status().get("name", "GPU host")
                 yield f"data: {json.dumps({'type': 'status', 'message': f'Caricamento modello locale su {gpu_label} in corso...'})}\n\n"
-                ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server))
+                ensure_task = asyncio.create_task(asyncio.to_thread(ensure_llama_server, explicit_gguf_model))
                 last_msg = ""
                 while not ensure_task.done():
                     msg = llama_manager.status_message or "Caricamento modello LLM in VRAM..."

@@ -273,3 +273,59 @@ def test_skill_import_local_repo_and_references(tmp_path):
     assert copied_ref.is_file()
     assert extensions_engine.delete_global_skill("demo-reverse") is True
 
+
+def test_apply_agent_runtime_model_routing():
+    import personas as personas_mod
+
+    base = {"llm_provider": "api", "api_model": "openai/gpt-4o-mini", "strata_model": ""}
+
+    # 1. Local GGUF long path (>160 chars preserved & forces local llama.cpp)
+    long_gguf = r"G:\Models\huggingface\hub\models--ExampleOrg--Very-Long-Model-Name-Uncensored-GGUF\snapshots\0123456789abcdef0123456789abcdef\ExampleOrg-Very-Long-Model-Name-IQ4_XS-00001-of-00002.gguf"
+    assert len(long_gguf) > 160
+    eff, req_m, explicit = personas_mod.apply_agent_runtime_to_settings(
+        {"execution_mode": "local", "runtime_model": long_gguf},
+        base,
+    )
+    assert eff["llm_provider"] == "local"
+    assert req_m == long_gguf
+    assert explicit == long_gguf
+
+    # 2. Local Strata model prefix
+    eff2, req_m2, explicit2 = personas_mod.apply_agent_runtime_to_settings(
+        {"execution_mode": "local", "runtime_model": "strata::qwen4-35b-a3b-balanced"},
+        {"llm_provider": "local"},
+    )
+    assert eff2["llm_provider"] == "strata"
+    assert eff2["strata_model"] == "qwen4-35b-a3b-balanced"
+    assert req_m2 == "qwen4-35b-a3b-balanced"
+    assert explicit2 is None
+
+    # 3. Local loopback API engine (Ollama / LM Studio)
+    eff3, req_m3, explicit3 = personas_mod.apply_agent_runtime_to_settings(
+        {"execution_mode": "local", "runtime_model": "local_api::http://127.0.0.1:11434/v1::qwen2.5:14b"},
+        {"llm_provider": "local"},
+    )
+    assert eff3["llm_provider"] == "api"
+    assert eff3["api_base_url"] == "http://127.0.0.1:11434/v1"
+    assert eff3["api_model"] == "qwen2.5:14b"
+    assert req_m3 == "qwen2.5:14b"
+    assert explicit3 is None
+
+    # 4. External API model override + privacy lock enforcement
+    eff4, req_m4, _ = personas_mod.apply_agent_runtime_to_settings(
+        {"execution_mode": "api", "runtime_model": "anthropic/claude-3.7-sonnet"},
+        {"llm_provider": "local"},
+        local_only=False,
+    )
+    assert eff4["llm_provider"] == "api"
+    assert eff4["api_model"] == "anthropic/claude-3.7-sonnet"
+    assert req_m4 == "anthropic/claude-3.7-sonnet"
+
+    eff5, _, _ = personas_mod.apply_agent_runtime_to_settings(
+        {"execution_mode": "api", "runtime_model": "anthropic/claude-3.7-sonnet"},
+        {"llm_provider": "api"},
+        local_only=True,
+    )
+    assert eff5["llm_provider"] == "local"
+
+

@@ -431,11 +431,12 @@ async def api_improve_persona_prompt(req: ImprovePromptRequest):
         }
 
     meta_system = (
-        "Sei un esperto prompt engineer per assistenti AI personali. "
-        "Trasforma le note grezze dell'utente in un system prompt chiaro, ordinato ed efficace in italiano.\n"
+        "Sei un esperto prompt engineer per agenti AI operativi locali. "
+        "Trasforma la richiesta semplice dell'utente in un prompt breve, chiaro e subito eseguibile nella stessa lingua dell'utente.\n"
         "Regole:\n"
-        "- Mantieni esattamente l'intento, il dominio e i vincoli indicati dall'utente senza inventare capacità false.\n"
-        "- Includi 3-5 regole operative concise (es. fedelta' ai ricordi/documenti, non inventare dati mancanti, formato risposta).\n"
+        "- Mantieni intatto l'obiettivo pratico dell'utente senza burocrazia inutile (massimo 10-15 righe).\n"
+        "- Istruisci l'agente a usare proattivamente i propri tool per trovare e leggere i dati reali sul PC/progetti prima di rispondere, senza bloccare il report chiedendo elenchi o prerequisiti che puo' scoprire da solo.\n"
+        "- Chiedi un output concreto e ben formattato (riepilogo breve, tabella numeri reali se pertinente, eventuali note critiche) senza inventare cifre.\n"
         "- Restituisci SOLO il testo del prompt migliorato, senza preamboli o virgolette."
     )
     user_brief = (

@@ -185,6 +185,12 @@ async def scheduler_loop(interval_s: int = 60) -> None:
     import database
 
     log = logging.getLogger("omnilocal.agents.scheduler")
+    try:
+        stale = database.fail_stale_agent_runs(max_age_minutes=15)
+        if stale:
+            log.info("Scheduler: chiusi %d run rimasti appesi da avvii precedenti", stale)
+    except Exception:
+        pass
     while True:
         try:
             await asyncio.sleep(interval_s)

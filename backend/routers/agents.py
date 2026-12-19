@@ -1,4 +1,5 @@
 """Router Fase 6: agenti personalizzati (CRUD, esecuzione on-demand, storico)."""
+import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -6,6 +7,7 @@ from pydantic import BaseModel, Field
 
 import agent_runner
 import database
+import personas as personas_mod
 from agent_scheduler import VALID_SCHEDULES
 
 router = APIRouter()
@@ -21,6 +23,7 @@ class AgentCreateRequest(BaseModel):
     access_level: str = "standard"
     voice: str = Field("", max_length=80)
     auto_approve: bool = False
+    runtime: Optional[Dict[str, Any]] = None
 
 
 class AgentUpdateRequest(BaseModel):
@@ -34,6 +37,7 @@ class AgentUpdateRequest(BaseModel):
     access_level: Optional[str] = None
     voice: Optional[str] = Field(None, max_length=80)
     auto_approve: Optional[bool] = None
+    runtime: Optional[Dict[str, Any]] = None
 
 
 def _validate_voice(voice: str) -> None:
@@ -71,6 +75,7 @@ def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
     _validate_payload(req)
     _validate_voice(req.voice)
     tasks = [t.strip() for t in req.tasks if t.strip()][:20]
+    rt_json = json.dumps(personas_mod.normalize_runtime_config(req.runtime), ensure_ascii=False) if req.runtime is not None else ""
     return database.create_custom_agent(
         name=req.name.strip(),
         purpose=req.purpose.strip(),
@@ -81,6 +86,7 @@ def create_agent(req: AgentCreateRequest) -> Dict[str, Any]:
         access_level=req.access_level,
         voice=(req.voice or "").strip(),
         auto_approve=bool(req.auto_approve),
+        runtime_config=rt_json,
     )
 
 
@@ -95,6 +101,39 @@ def list_interactions(agent_id: Optional[str] = None, limit: int = 50) -> List[D
     """Storico delle consultazioni tra agenti (da_agent -> a_agent)."""
     limit = max(1, min(int(limit), 100))
     return database.list_agent_interactions(agent_id=agent_id, limit=limit)
+
+
+@router.get("/api/agents/notifications")
+def get_agent_notifications() -> Dict[str, Any]:
+    """Riepilogo leggero per pallini non letti e notifiche push/locali di fine run."""
+    agents = database.list_custom_agents()
+    name_by_id = {str(a["id"]): str(a.get("name") or "Agente") for a in agents}
+    unread_by_agent = {
+        str(a["id"]): int(a.get("unread_count") or 0)
+        for a in agents
+        if int(a.get("unread_count") or 0) > 0
+    }
+    runs = database.list_agent_runs(limit=15)
+    recent_runs = []
+    for r in runs:
+        if r.get("status") not in ("ok", "error") or not r.get("finished_at"):
+            continue
+        raw_out = str(r.get("output") or "").replace("#", "").replace("*", "").strip()
+        preview = " ".join(raw_out.split())[:180]
+        recent_runs.append({
+            "id": r["id"],
+            "agent_id": r["agent_id"],
+            "agent_name": name_by_id.get(str(r["agent_id"]), "Agente"),
+            "status": r["status"],
+            "trigger": r.get("trigger") or "manual",
+            "finished_at": r["finished_at"],
+            "preview": preview,
+        })
+    return {
+        "total_unread": sum(unread_by_agent.values()),
+        "unread_by_agent": unread_by_agent,
+        "recent_runs": recent_runs,
+    }
 
 
 @router.get("/api/agents/{agent_id}")
@@ -133,6 +172,9 @@ def update_agent(agent_id: str, req: AgentUpdateRequest) -> Dict[str, Any]:
         data["name"] = str(data["name"]).strip()
     if "enabled" in data:
         data["enabled"] = bool(data["enabled"])
+    if "runtime" in data:
+        rt_norm = personas_mod.normalize_runtime_config(data.pop("runtime"))
+        data["runtime_config"] = json.dumps(rt_norm, ensure_ascii=False)
     if data:
         database.update_custom_agent(agent_id, data)
     updated = database.get_custom_agent(agent_id)
@@ -168,7 +210,16 @@ class AgentChatRequest(BaseModel):
 def list_agent_messages(agent_id: str, limit: int = 100) -> List[Dict[str, Any]]:
     if not database.get_custom_agent(agent_id):
         raise HTTPException(404, "agente non trovato")
+    database.mark_agent_read(agent_id)
     return database.list_agent_messages(agent_id, limit=max(1, min(int(limit), 200)))
+
+
+@router.post("/api/agents/{agent_id}/read")
+def mark_agent_read(agent_id: str) -> Dict[str, Any]:
+    if not database.get_custom_agent(agent_id):
+        raise HTTPException(404, "agente non trovato")
+    database.mark_agent_read(agent_id)
+    return {"ok": True}
 
 
 @router.post("/api/agents/{agent_id}/chat")

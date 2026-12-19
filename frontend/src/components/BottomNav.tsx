@@ -23,9 +23,13 @@ const ICON_BY_KEY: Record<NavIconKey, typeof MessageSquare> = {
 export function BottomNav({
   activeTab,
   setActiveTab,
+  agentUnreadCount = 0,
+  chatUnreadCount = 0,
 }: {
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
+  agentUnreadCount?: number;
+  chatUnreadCount?: number;
 }) {
   const { t } = useI18n();
   return (
@@ -38,6 +42,9 @@ export function BottomNav({
         {BOTTOM_NAV_ENTRIES.map(({ id, labelKey, iconKey }) => {
           const Icon = ICON_BY_KEY[iconKey];
           const active = isBottomNavActive(id, activeTab);
+          const hasBadge =
+            (id === 'agents' && agentUnreadCount > 0) ||
+            (id === 'chat' && chatUnreadCount > 0);
           return (
             <button
               key={id}
@@ -49,11 +56,17 @@ export function BottomNav({
               aria-current={active ? 'page' : undefined}
             >
               <span
-                className={`px-3 py-0.5 rounded-full transition-colors ${
+                className={`relative px-3 py-0.5 rounded-full transition-colors ${
                   active ? 'ol-nav-active' : ''
                 }`}
               >
                 <Icon className="h-[18px] w-[18px]" />
+                {hasBadge && (
+                  <span
+                    className="absolute top-0 right-1.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white"
+                    aria-label="Messaggi non letti"
+                  />
+                )}
               </span>
               <span className="text-[11px] font-medium truncate max-w-full px-1">{t(labelKey)}</span>
             </button>

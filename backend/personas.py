@@ -264,10 +264,83 @@ def normalize_runtime_config(raw: Any) -> Dict[str, Any]:
         cli_preset = "codex"
     return {
         "execution_mode": mode,
-        "runtime_model": str(parsed.get("runtime_model") or "").strip()[:160],
+        "runtime_model": str(parsed.get("runtime_model") or "").strip()[:512],
         "cli_preset": cli_preset,
         "cli_command": str(parsed.get("cli_command") or "").strip()[:400],
     }
+
+
+def apply_agent_runtime_to_settings(
+    raw_runtime: Any,
+    global_settings: Dict[str, Any],
+    *,
+    req_model: str = "",
+    local_only: bool = False,
+) -> Tuple[Dict[str, Any], str, Optional[str]]:
+    """Applica il runtime per-agente (`auto` / `local` / `api` / `cli`) a una copia delle impostazioni globali.
+
+    Ritorna `(effective_settings, effective_req_model, explicit_gguf_model)`.
+    Supporta prefissi espliciti salvati dal selettore modelli:
+      - `strata::<model_id>` -> forza provider `strata` con quel modello locale
+      - `local_api::<loopback_v1_url>::<model_id>` -> forza server locale OpenAI-compatibile (Ollama/LM Studio/ninfer/vLLM)
+      - percorso o nome `.gguf` -> forza `local` (llama.cpp) con quel file
+    """
+    import llm_providers
+
+    rt = normalize_runtime_config(raw_runtime)
+    mode = rt["execution_mode"]
+    rmodel = rt["runtime_model"]
+    if local_only and mode == "api":
+        mode = "local"
+
+    effective_settings = dict(global_settings or {})
+    active_provider = (effective_settings.get("llm_provider") or "local").strip().lower()
+    out_req_model = req_model
+    explicit_gguf: Optional[str] = None
+
+    if mode == "local":
+        if rmodel.startswith("strata::"):
+            strata_m = rmodel[len("strata::"):].strip()
+            effective_settings["llm_provider"] = "strata"
+            if strata_m:
+                effective_settings["strata_model"] = strata_m
+                out_req_model = strata_m
+        elif rmodel.startswith("local_api::"):
+            rest = rmodel[len("local_api::"):]
+            parts = rest.split("::", 1)
+            base_url = parts[0].strip() if parts else ""
+            model_id = parts[1].strip() if len(parts) > 1 else ""
+            if llm_providers._is_loopback_v1_url(base_url):
+                effective_settings["llm_provider"] = "api"
+                effective_settings["api_provider_preset"] = "local-api"
+                effective_settings["api_base_url"] = base_url
+                effective_settings["api_key"] = ""
+                if model_id:
+                    effective_settings["api_model"] = model_id
+                    out_req_model = model_id
+            elif active_provider not in ("local", "strata"):
+                effective_settings["llm_provider"] = "local"
+        elif rmodel:
+            if llm_providers._is_local_gguf_id(rmodel):
+                effective_settings["llm_provider"] = "local"
+                out_req_model = rmodel
+                explicit_gguf = rmodel
+            else:
+                if active_provider not in ("local", "strata"):
+                    effective_settings["llm_provider"] = "local"
+                if effective_settings.get("llm_provider") == "strata":
+                    effective_settings["strata_model"] = rmodel
+                out_req_model = rmodel
+        else:
+            if active_provider not in ("local", "strata"):
+                effective_settings["llm_provider"] = "local"
+    elif mode == "api" and not local_only:
+        effective_settings["llm_provider"] = "api"
+        if rmodel:
+            effective_settings["api_model"] = rmodel
+            out_req_model = rmodel
+
+    return effective_settings, out_req_model, explicit_gguf
 
 
 def build_cli_agent_argv(runtime: Dict[str, Any], prompt: str) -> Tuple[Optional[List[str]], Optional[str]]:

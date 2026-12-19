@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   Bot,
   Brain,
@@ -32,8 +34,9 @@ import { getPersonaColorTheme, PERSONA_COLOR_LIST } from '../lib/personaColors';
 import { registerPreviewAudio, stopPreviewAudio, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { HelpPopover } from '../components/HelpPopover';
+import { AgentModelPicker, formatAgentModelBadge, type ProviderModelEntry } from '../components/AgentModelPicker';
 import { useI18n } from '../lib/i18n';
-import type { CustomAgent, PersonaSpec, VoiceStyleConfig } from '../types';
+import type { CustomAgent, LocalEngineItem, ModelItem, PersonaSpec, StrataInstance, VoiceStyleConfig } from '../types';
 
 const DEFAULT_VOICE_STYLE: VoiceStyleConfig = {
   preset: 'naturale',
@@ -158,6 +161,34 @@ interface AgentMemoryEntry {
   updated_at: string;
 }
 
+function stripMdPreview(text: string): string {
+  return (text || '')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function AgentMarkdown({ text }: { text: string }) {
+  return (
+    <div className="prose prose-sm max-w-none prose-zinc prose-headings:my-2 prose-headings:font-semibold prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-hr:my-2.5 prose-table:my-2 prose-th:px-2.5 prose-th:py-1.5 prose-th:bg-zinc-100 prose-th:text-left prose-th:text-xs prose-td:px-2.5 prose-td:py-1.5 prose-td:text-xs prose-td:border-t prose-td:border-zinc-200 break-words leading-relaxed">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          table: ({ children }) => (
+            <div className="my-2 overflow-x-auto rounded-lg border border-zinc-200">
+              <table className="min-w-full border-collapse text-xs">{children}</table>
+            </div>
+          ),
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 const PRIMARY_PERSONAL_IDS = new Set(['salute', 'coach', 'casa', 'mail']);
 
 export function AgentsView({
@@ -168,6 +199,13 @@ export function AgentsView({
   onOpenConnections,
   editorRequestId = null,
   onEditorRequestHandled,
+  models = [],
+  strataInstances = [],
+  localEngines = [],
+  providerModelsList = [],
+  apiModelDefault = '',
+  apiProviderPreset = '',
+  onUnreadChange,
 }: {
   getApi: ApiUrlResolver;
   personas?: PersonaSpec[];
@@ -176,6 +214,13 @@ export function AgentsView({
   onOpenConnections?: () => void;
   editorRequestId?: string | null;
   onEditorRequestHandled?: () => void;
+  models?: ModelItem[];
+  strataInstances?: StrataInstance[];
+  localEngines?: LocalEngineItem[];
+  providerModelsList?: ProviderModelEntry[];
+  apiModelDefault?: string;
+  apiProviderPreset?: string;
+  onUnreadChange?: () => void;
 }) {
   const { L, lang } = useI18n();
   const {
@@ -201,7 +246,7 @@ export function AgentsView({
     fetchVoices,
     speakingMsgId,
     speakMessage,
-  } = useAgents(getApi);
+  } = useAgents(getApi, onUnreadChange);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -770,6 +815,7 @@ export function AgentsView({
       schedule_day: agent.schedule_day,
       access_level: agent.access_level,
       voice: agent.voice || '',
+      runtime: normalizeUiRuntime(agent.runtime),
     });
     setEditingId(agent.id);
     setFormOpen(true);
@@ -903,14 +949,14 @@ export function AgentsView({
                           )}
                           {p.runtime?.execution_mode && p.runtime.execution_mode !== 'auto' && (
                             <span
-                              className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-semibold"
-                              title={`${L('Motore dedicato:', 'Dedicated runtime:')} ${p.runtime.execution_mode}`}
+                              className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-semibold max-w-[180px] truncate"
+                              title={`${L('Motore dedicato:', 'Dedicated runtime:')} ${p.runtime.execution_mode}${p.runtime.runtime_model ? ` · ${formatAgentModelBadge(p.runtime.runtime_model, models)}` : ''}`}
                             >
                               {p.runtime.execution_mode === 'cli'
                                 ? `CLI · ${p.runtime.cli_preset || 'custom'}`
                                 : p.runtime.execution_mode === 'api'
-                                  ? 'API'
-                                  : L('Locale GPU', 'Local GPU')}
+                                  ? `API${p.runtime.runtime_model ? ` · ${formatAgentModelBadge(p.runtime.runtime_model, models)}` : ''}`
+                                  : `${L('Locale', 'Local')}${p.runtime.runtime_model ? ` · ${formatAgentModelBadge(p.runtime.runtime_model, models)}` : ' GPU'}`}
                             </span>
                           )}
                           {p.customized && (
@@ -1002,6 +1048,15 @@ export function AgentsView({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-zinc-900">{agent.name}</span>
+                      {(agent.unread_count || 0) > 0 && (
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-600 text-white font-semibold"
+                          title={L('Nuovi report o messaggi non letti', 'Unread reports or messages')}
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          {agent.unread_count} {L((agent.unread_count || 0) === 1 ? 'nuovo' : 'nuovi', 'new')}
+                        </span>
+                      )}
                       {!agent.enabled && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-medium">
                           in pausa
@@ -1025,9 +1080,19 @@ export function AgentsView({
                           {voiceOptions.find(v => v.id === agent.voice)?.label || agent.voice}
                         </span>
                       )}
+                      {agent.runtime?.execution_mode && agent.runtime.execution_mode !== 'auto' && (
+                        <span
+                          className="text-[10px] px-2 py-0.5 rounded-full bg-[#F3F1EA] text-[var(--ol-accent)] border border-[#ECE9E2] font-semibold max-w-[180px] truncate"
+                          title={`${L('Motore dedicato:', 'Dedicated runtime:')} ${agent.runtime.execution_mode}${agent.runtime.runtime_model ? ` · ${formatAgentModelBadge(agent.runtime.runtime_model, models)}` : ''}`}
+                        >
+                          {agent.runtime.execution_mode === 'api'
+                            ? `API${agent.runtime.runtime_model ? ` · ${formatAgentModelBadge(agent.runtime.runtime_model, models)}` : ''}`
+                            : `${L('Locale', 'Local')}${agent.runtime.runtime_model ? ` · ${formatAgentModelBadge(agent.runtime.runtime_model, models)}` : ' GPU'}`}
+                        </span>
+                      )}
                     </div>
                     {agent.purpose && (
-                      <p className="text-sm text-zinc-600 mt-1.5">{agent.purpose}</p>
+                      <p className="text-sm text-zinc-600 mt-1.5 line-clamp-2">{stripMdPreview(agent.purpose)}</p>
                     )}
                     {agent.tasks && agent.tasks.length > 0 && (
                       <ul className="mt-2 space-y-0.5">
@@ -1045,11 +1110,14 @@ export function AgentsView({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => void openChat(agent.id)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-emerald-200 text-emerald-700 text-xs font-medium hover:bg-emerald-50 transition-colors cursor-pointer"
+                      className="relative flex items-center gap-1 px-3 py-1.5 rounded-full border border-emerald-200 text-emerald-700 text-xs font-medium hover:bg-emerald-50 transition-colors cursor-pointer"
                       title="Apri la chat con questo agente"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       Chat
+                      {(agent.unread_count || 0) > 0 && (
+                        <span className="h-2 w-2 rounded-full bg-emerald-500 ml-0.5" />
+                      )}
                     </button>
                     <button
                       onClick={e => { e.stopPropagation(); void runAgent(agent.id); }}
@@ -1158,9 +1226,9 @@ export function AgentsView({
                     </button>
                     {expanded && (
                       <div className="px-4 pb-3">
-                        <pre className="text-xs text-zinc-600 whitespace-pre-wrap bg-zinc-50 rounded-lg p-3 max-h-64 overflow-y-auto">
-                          {run.output || '(nessun output)'}
-                        </pre>
+                        <div className="text-xs text-zinc-700 bg-zinc-50 rounded-lg p-3 max-h-80 overflow-y-auto">
+                          {run.output ? <AgentMarkdown text={run.output} /> : <span className="text-zinc-400">(nessun output)</span>}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1329,7 +1397,7 @@ export function AgentsView({
                   <option value="full">Completo (fidato)</option>
                 </select>
                 <p className="text-[11px] text-zinc-400 mt-1">
-                  Le esecuzioni pianificate usano sempre solo strumenti sicuri (lettura + web + memoria).
+                  Sandbox e Standard usano solo strumenti sicuri in sola lettura; Completo (fidato) abilita anche comandi/script di analisi (es. aggregazioni Python su log/portafogli).
                 </p>
               </div>
               <div>
@@ -1350,6 +1418,66 @@ export function AgentsView({
                 <p className="text-[11px] text-zinc-400 mt-1">
                   Voce usata quando ascolti i messaggi di questo agente nella chat.
                 </p>
+              </div>
+              <div className="p-3 rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] space-y-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-800">
+                    {L('Motore & Modello dell\'Agente', 'Agent Engine & Model')}
+                  </label>
+                  <p className="text-[11px] text-zinc-500">
+                    {L('Assegna un modello specifico o lascia Auto per seguire il motore attivo.', 'Assign a specific model or leave Auto to follow the active engine.')}
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'auto', title: 'Auto', sub: L('Segue la chat', 'Follows chat') },
+                      { id: 'local', title: L('Locale GPU', 'Local GPU'), sub: 'GGUF / Local API' },
+                      { id: 'api', title: L('API Esterna', 'External API'), sub: 'OpenRouter / API' },
+                    ] as const
+                  ).map(opt => {
+                    const active = (form.runtime?.execution_mode || 'auto') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setForm(f => ({
+                            ...f,
+                            runtime: { ...(f.runtime || DEFAULT_AGENT_RUNTIME), execution_mode: opt.id, runtime_model: '' },
+                          }))
+                        }
+                        className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'ol-nav-active border-[var(--ol-accent)]'
+                            : 'bg-white border-[#ECE9E2] text-zinc-700 hover:bg-[#F3F1EA]'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{opt.title}</div>
+                        <div className="text-[10px] opacity-75 mt-0.5 truncate">{opt.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {(form.runtime?.execution_mode === 'local' || form.runtime?.execution_mode === 'api') && (
+                  <AgentModelPicker
+                    getApi={getApi}
+                    executionMode={form.runtime.execution_mode}
+                    value={form.runtime.runtime_model || ''}
+                    onChange={nextModel =>
+                      setForm(f => ({
+                        ...f,
+                        runtime: { ...(f.runtime || DEFAULT_AGENT_RUNTIME), runtime_model: nextModel },
+                      }))
+                    }
+                    localModels={models}
+                    strataInstances={strataInstances}
+                    localEngines={localEngines}
+                    providerModels={providerModelsList}
+                    apiModelDefault={apiModelDefault}
+                    apiProviderPreset={apiProviderPreset}
+                  />
+                )}
               </div>
             </div>
 
@@ -1589,7 +1717,11 @@ export function AgentsView({
                       onClick={() =>
                         setPersonaForm(prev => ({
                           ...prev,
-                          runtime: { ...prev.runtime, execution_mode: opt.id },
+                          runtime: {
+                            ...prev.runtime,
+                            execution_mode: opt.id,
+                            runtime_model: prev.runtime.execution_mode === opt.id ? prev.runtime.runtime_model : '',
+                          },
                         }))
                       }
                       className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -1606,27 +1738,23 @@ export function AgentsView({
               </div>
 
               {(personaForm.runtime.execution_mode === 'local' || personaForm.runtime.execution_mode === 'api') && (
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                    Modello specifico per questo agente (opzionale)
-                  </label>
-                  <input
-                    type="text"
-                    value={personaForm.runtime.runtime_model}
-                    onChange={e =>
-                      setPersonaForm(prev => ({
-                        ...prev,
-                        runtime: { ...prev.runtime, runtime_model: e.target.value },
-                      }))
-                    }
-                    placeholder={
-                      personaForm.runtime.execution_mode === 'api'
-                        ? 'Lascia vuoto per il modello API predefinito (es. openai/gpt-4o-mini, deepseek/...)'
-                        : 'Lascia vuoto per il modello locale attivo in GPU/Strata'
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-[#ECE9E2] bg-white text-xs text-zinc-900 font-mono outline-none"
-                  />
-                </div>
+                <AgentModelPicker
+                  getApi={getApi}
+                  executionMode={personaForm.runtime.execution_mode}
+                  value={personaForm.runtime.runtime_model}
+                  onChange={nextModel =>
+                    setPersonaForm(prev => ({
+                      ...prev,
+                      runtime: { ...prev.runtime, runtime_model: nextModel },
+                    }))
+                  }
+                  localModels={models}
+                  strataInstances={strataInstances}
+                  localEngines={localEngines}
+                  providerModels={providerModelsList}
+                  apiModelDefault={apiModelDefault}
+                  apiProviderPreset={apiProviderPreset}
+                />
               )}
 
               {personaForm.runtime.execution_mode === 'cli' && (
@@ -2294,7 +2422,7 @@ export function AgentsView({
       {/* Chat personale dell'agente */}
       {chatAgentId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg h-[80vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden">
+          <div className="w-full max-w-2xl h-[82vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-zinc-900 flex items-center gap-2">
@@ -2302,7 +2430,7 @@ export function AgentsView({
                   {agents.find(a => a.id === chatAgentId)?.name ?? 'Chat agente'}
                 </h2>
                 <p className="text-[11px] text-zinc-500 truncate">
-                  {agents.find(a => a.id === chatAgentId)?.purpose || 'Chat personale con memoria'}
+                  {stripMdPreview(agents.find(a => a.id === chatAgentId)?.purpose || '') || 'Chat personale con memoria'}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -2336,13 +2464,13 @@ export function AgentsView({
                     className={`flex items-end gap-1.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm whitespace-pre-wrap ${
+                      className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm ${
                         m.role === 'user'
-                          ? 'bg-emerald-600 text-white'
+                          ? 'bg-emerald-600 text-white whitespace-pre-wrap'
                           : 'bg-white border border-zinc-200 text-zinc-800'
                       }`}
                     >
-                      {m.content}
+                      {m.role === 'user' ? m.content : <AgentMarkdown text={m.content} />}
                     </div>
                     {m.role === 'assistant' && !m.id.startsWith('tmp-') && (
                       <button

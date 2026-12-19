@@ -185,6 +185,7 @@ export interface StrataInstance {
   max_ctx: number;
   supports_vision?: boolean;
   alive: boolean;
+  models?: string[];
 }
 
 export interface AgentRuntimeConfig {
@@ -471,6 +472,8 @@ export interface CustomAgent {
   enabled: number;
   access_level: 'sandbox' | 'standard' | 'full';
   voice?: string;
+  runtime?: AgentRuntimeConfig;
+  unread_count?: number;
   last_run_at: string | null;
   created_at: string;
 }

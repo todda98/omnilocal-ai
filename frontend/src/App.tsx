@@ -1,5 +1,6 @@
-import { useCallback, useState, useEffect, useRef } from 'react';
+import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { detectClientHardware } from './lib/webllm';
+import { notifyCompletion } from './lib/notifications';
 import { canOpenModelPicker, getNavBackTarget, isAppTab, validateTabNavigation } from './lib/navigation';
 import { VoiceLiveModal } from './components/VoiceLiveModal';
 import type { StreamingTtsQueue } from './lib/ttsPlayer';
@@ -44,6 +45,16 @@ export default function App() {
   const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
   const [autoOpenExpense, setAutoOpenExpense] = useState(false);
   const [settingsInitialCategory, setSettingsInitialCategory] = useState<string>('tutto');
+  const [agentUnreadCount, setAgentUnreadCount] = useState<number>(0);
+  const notifiedAgentRunsRef = useRef<Set<string> | null>(null);
+  const [convReadMap, setConvReadMap] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('omnilocal_conv_read_ts');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
   const activeTabRef = useRef<AppTab>('chat');
   activeTabRef.current = activeTab;
 
@@ -588,6 +599,121 @@ export default function App() {
     };
   }, [mediaJob.status, mediaJob.job_id, getApi]);
 
+  const pollAgentNotifications = useCallback(async () => {
+    if (!serverOnline) return;
+    try {
+      const res = await fetch(getApi('/api/agents/notifications'));
+      if (!res.ok) return;
+      const data = await res.json();
+      setAgentUnreadCount(Number(data?.total_unread || 0));
+      const recentRuns: Array<{
+        id: string;
+        agent_name: string;
+        status: string;
+        trigger: string;
+        finished_at: string;
+        preview: string;
+      }> = Array.isArray(data?.recent_runs) ? data.recent_runs : [];
+
+      if (notifiedAgentRunsRef.current === null) {
+        const seeded = new Set<string>();
+        try {
+          const saved = JSON.parse(localStorage.getItem('omnilocal_notified_agent_runs') || '[]');
+          if (Array.isArray(saved)) saved.forEach((id: string) => seeded.add(String(id)));
+        } catch {}
+        // Al primo caricamento della sessione segna come gia' visti i run storici per evitare spam.
+        recentRuns.forEach(r => seeded.add(r.id));
+        notifiedAgentRunsRef.current = seeded;
+        try {
+          localStorage.setItem('omnilocal_notified_agent_runs', JSON.stringify(Array.from(seeded).slice(-100)));
+        } catch {}
+        return;
+      }
+
+      let changed = false;
+      for (const r of recentRuns) {
+        if (!notifiedAgentRunsRef.current.has(r.id)) {
+          notifiedAgentRunsRef.current.add(r.id);
+          changed = true;
+          const title = `${r.agent_name} · ${r.status === 'ok' ? 'Report pronto' : 'Errore esecuzione'}`;
+          const body = r.preview || 'Apri la chat dell’agente per leggere il report completo.';
+          void notifyCompletion(title, body);
+        }
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(
+            'omnilocal_notified_agent_runs',
+            JSON.stringify(Array.from(notifiedAgentRunsRef.current).slice(-100)),
+          );
+        } catch {}
+      }
+    } catch {
+      // silent background polling
+    }
+  }, [getApi, serverOnline]);
+
+  useEffect(() => {
+    if (!serverOnline) return;
+    void pollAgentNotifications();
+    const id = window.setInterval(() => {
+      void pollAgentNotifications();
+    }, 25000);
+    return () => window.clearInterval(id);
+  }, [pollAgentNotifications, serverOnline]);
+
+  // Traccia lettura conversazioni principali (pallino non letto per nuove chat / digest in background)
+  const convReadInitRef = useRef(false);
+  useEffect(() => {
+    if (!conversations.length) return;
+    if (!convReadInitRef.current) {
+      convReadInitRef.current = true;
+      setConvReadMap(prev => {
+        const next = { ...prev };
+        let mutated = false;
+        for (const c of conversations) {
+          if (!next[c.id]) {
+            next[c.id] = c.updated_at || new Date().toISOString();
+            mutated = true;
+          }
+        }
+        if (mutated) {
+          try {
+            localStorage.setItem('omnilocal_conv_read_ts', JSON.stringify(next));
+          } catch {}
+          return next;
+        }
+        return prev;
+      });
+    }
+  }, [conversations]);
+
+  useEffect(() => {
+    if (!activeConvId) return;
+    const conv = conversations.find(c => c.id === activeConvId);
+    const ts = conv?.updated_at || new Date().toISOString();
+    setConvReadMap(prev => {
+      if (prev[activeConvId] && prev[activeConvId] >= ts) return prev;
+      const next = { ...prev, [activeConvId]: ts };
+      try {
+        localStorage.setItem('omnilocal_conv_read_ts', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [activeConvId, conversations, messages.length]);
+
+  const unreadConvIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const c of conversations) {
+      if (c.id === activeConvId) continue;
+      const seenTs = convReadMap[c.id];
+      if (seenTs && c.updated_at && c.updated_at > seenTs) {
+        s.add(c.id);
+      }
+    }
+    return s;
+  }, [conversations, activeConvId, convReadMap]);
+
   useEffect(() => {
     const handleBack = (e?: Event) => {
       if (modelSheetOpen) {
@@ -695,6 +821,8 @@ export default function App() {
           void fetchProjects(false);
           setSearchPaletteOpen(true);
         }}
+        agentUnreadCount={agentUnreadCount}
+        unreadConvIds={unreadConvIds}
       />
 
       <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#FBFAF7] relative pb-14 md:pb-0">
@@ -1000,6 +1128,13 @@ export default function App() {
             }}
             editorRequestId={agentsEditorRequest}
             onEditorRequestHandled={() => setAgentsEditorRequest(null)}
+            models={models}
+            strataInstances={strataInstances}
+            localEngines={localEngines}
+            providerModelsList={providerModelsList}
+            apiModelDefault={settings.api_model}
+            apiProviderPreset={settings.api_provider_preset}
+            onUnreadChange={() => { void pollAgentNotifications(); }}
           />
         )}
 
@@ -1229,7 +1364,12 @@ export default function App() {
         }}
       />
 
-      <BottomNav activeTab={activeTab} setActiveTab={navigateToTab} />
+      <BottomNav
+        activeTab={activeTab}
+        setActiveTab={navigateToTab}
+        agentUnreadCount={agentUnreadCount}
+        chatUnreadCount={unreadConvIds.size}
+      />
     </div>
   );
 }

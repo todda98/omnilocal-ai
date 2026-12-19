@@ -144,10 +144,13 @@ def test_catalog_contains_qwen4_uncensored_and_expands_files():
 
 def test_provider_presets_and_local_engine_discovery():
     preset_ids = {p["id"] for p in llm_providers.API_PROVIDER_PRESETS}
+    assert "magnitude" in preset_ids
     assert "ninfer_v100" in preset_ids
     assert "vllm" in preset_ids
 
     async def fake_probe(v1_url, api_key="", timeout_s=0.45):
+        if ":10100" in v1_url:
+            return {"online": True, "models": [{"id": "qwen3.8-flash-next"}], "error": None}
         if ":8080" in v1_url:
             return {"online": True, "models": [{"id": "qwen4-35b-a3b"}], "error": None}
         return {"online": False, "models": [], "error": "down"}
@@ -156,9 +159,10 @@ def test_provider_presets_and_local_engine_discovery():
          patch.object(llm_providers, "probe_provider_models", side_effect=fake_probe):
         engines = asyncio.run(llm_providers.detect_local_llm_servers())
 
-    assert len(engines) == 1
-    assert engines[0]["preset_id"] == "ninfer_v100"
-    assert engines[0]["models"] == ["qwen4-35b-a3b"]
+    by_preset = {e["preset_id"]: e for e in engines}
+    assert set(by_preset.keys()) == {"magnitude", "ninfer_v100"}
+    assert by_preset["magnitude"]["models"] == ["qwen3.8-flash-next"]
+    assert by_preset["ninfer_v100"]["models"] == ["qwen4-35b-a3b"]
 
 
 def test_vram_warning_attached_when_other_engine_occupies_gpu():

@@ -26,6 +26,7 @@ API_PROVIDER_PRESETS: List[Dict[str, str]] = [
     {"id": "gemini_openai", "name": "Google Gemini (OpenAI Compat)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "sample_model": "gemini-2.5-flash"},
     {"id": "ollama", "name": "Ollama Locale", "base_url": "http://127.0.0.1:11434/v1", "sample_model": "qwen2.5:14b"},
     {"id": "lmstudio", "name": "LM Studio Locale", "base_url": "http://127.0.0.1:1234/v1", "sample_model": "local-model"},
+    {"id": "magnitude", "name": "Magnitude (GPU+RAM+SSD / :10100)", "base_url": "http://127.0.0.1:10100/v1", "sample_model": "qwen3.8-flash-next"},
     {"id": "ninfer_v100", "name": "ninfer-v100 (CUDA sm_70 / :8080)", "base_url": "http://127.0.0.1:8080/v1", "sample_model": "qwen4-35b-a3b"},
     {"id": "vllm", "name": "vLLM / SGLang Locale (:8001)", "base_url": "http://127.0.0.1:8001/v1", "sample_model": "Qwen/Qwen3-32B"},
     {"id": "custom", "name": "Endpoint Custom (OpenAI API)", "base_url": "", "sample_model": ""},
@@ -355,7 +356,7 @@ async def probe_provider_models(v1_url: str, api_key: str = "", timeout_s: float
             if raw_list is None and isinstance(data, list):
                 raw_list = data
             models: List[Dict[str, Any]] = []
-            for item in (raw_list or [])[:150]:
+            for item in (raw_list or [])[:500]:
                 if isinstance(item, dict) and item.get("id"):
                     models.append({
                         "id": str(item["id"]),
@@ -370,6 +371,7 @@ async def probe_provider_models(v1_url: str, api_key: str = "", timeout_s: float
 _LOCAL_ENGINE_CANDIDATES: List[Tuple[str, str, str, str, int, str]] = [
     ("ollama", "Ollama Locale", "ollama", "http://127.0.0.1:11434/v1", 11434, "Server Ollama locale (:11434)"),
     ("lmstudio", "LM Studio Locale", "lmstudio", "http://127.0.0.1:1234/v1", 1234, "Server LM Studio locale (:1234)"),
+    ("magnitude", "Magnitude (:10100)", "magnitude", "http://127.0.0.1:10100/v1", 10100, "Motore locale GPU+RAM+SSD Magnitude (:10100)"),
     ("ninfer_v100", "ninfer-v100 / Server (:8080)", "ninfer_v100", "http://127.0.0.1:8080/v1", 8080, "Motore CUDA V100 (ninfer) o server OpenAI su :8080"),
     ("vllm", "vLLM / SGLang (:8001)", "vllm", "http://127.0.0.1:8001/v1", 8001, "Server OpenAI-compatibile su :8001"),
 ]
