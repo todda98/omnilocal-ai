@@ -89,16 +89,44 @@ _OMNILOCAL_JS = """// Helper stato condiviso OmniLocal (generato da App Factory)
   const owner = new URLSearchParams(location.search).get('owner_id') || 'default';
   const base = '/api/apps/' + encodeURIComponent(appId) + '/state?owner_id=' + encodeURIComponent(owner);
   function token() { try { return localStorage.getItem('omnilocal_api_token') || ''; } catch (e) { return ''; } }
-  function headers(extra) {
+  async function ensureLocalToken() {
+    if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return token();
+    try {
+      const r = await fetch('/api/local-token');
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.token) {
+          try { localStorage.setItem('omnilocal_api_token', d.token); } catch (e) {}
+          return d.token;
+        }
+      }
+    } catch (e) {}
+    return token();
+  }
+  function headers(extra, overrideTok) {
     const h = Object.assign({}, extra || {});
-    const t = token();
+    const t = overrideTok !== undefined ? overrideTok : token();
     if (t) h['X-OmniLocal-Token'] = t;
     return h;
+  }
+  async function apiFetch(url, opts) {
+    let tok = token();
+    if (!tok) tok = await ensureLocalToken();
+    const o1 = Object.assign({}, opts || {}, { headers: headers((opts && opts.headers) || {}, tok) });
+    let res = await fetch(url, o1);
+    if (res.status === 401) {
+      tok = await ensureLocalToken();
+      if (tok) {
+        const o2 = Object.assign({}, opts || {}, { headers: headers((opts && opts.headers) || {}, tok) });
+        res = await fetch(url, o2);
+      }
+    }
+    return res;
   }
   let timer = null;
   let pending = null;
   async function load() {
-    const res = await fetch(base, { headers: headers() });
+    const res = await apiFetch(base);
     if (!res.ok) throw new Error('Caricamento stato fallito (' + res.status + ')');
     const data = await res.json();
     if (!data || data.state == null) return {};
@@ -106,9 +134,9 @@ _OMNILOCAL_JS = """// Helper stato condiviso OmniLocal (generato da App Factory)
     return (s && typeof s === 'object' && s.state && typeof s.state === 'object') ? s.state : s;
   }
   async function saveNow(state) {
-    const res = await fetch(base, {
+    const res = await apiFetch(base, {
       method: 'PUT',
-      headers: headers({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state: state || {} }),
     });
     if (!res.ok) throw new Error('Salvataggio stato fallito (' + res.status + ')');
