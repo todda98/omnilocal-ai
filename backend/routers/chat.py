@@ -919,6 +919,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             effective_tool_allowlist = allowed_pantry_tools
             effective_allow_mcp = False
             is_web_focus = False
+        elif (app_state_intent or profile_has_app_state_tools) and not (slash_meta and slash_meta.get("command") == "research"):
+            is_web_focus = False
 
         now_dt = datetime.now()
         today_label = now_dt.strftime("%Y-%m-%d %H:%M")
