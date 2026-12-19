@@ -166,7 +166,7 @@ _OMNILOCAL_JS = """// Helper stato condiviso OmniLocal (generato da App Factory)
     if (timer) { clearTimeout(timer); timer = null; }
     if (pending != null) { const s = pending; pending = null; return saveNow(s); }
   }
-  window.OmniApp = { appId: appId, owner: owner, load: load, save: save, flush: flush, apiBase: '/api/apps/' + encodeURIComponent(appId) };
+  window.OmniApp = { appId: appId, owner: owner, load: load, save: save, flush: flush, apiFetch: apiFetch, apiBase: '/api/apps/' + encodeURIComponent(appId) };
 })();
 """
 
