@@ -44,6 +44,7 @@ export default function App() {
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
   const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
   const [autoOpenExpense, setAutoOpenExpense] = useState(false);
+  const [autoOpenWebApp, setAutoOpenWebApp] = useState<any>(null);
   const [settingsInitialCategory, setSettingsInitialCategory] = useState<string>('tutto');
   const [agentUnreadCount, setAgentUnreadCount] = useState<number>(0);
   const notifiedAgentRunsRef = useRef<Set<string> | null>(null);
@@ -830,6 +831,10 @@ export default function App() {
           setAutoOpenExpense(true);
           navigateToTab('apps');
         }}
+        onOpenWebApp={prog => {
+          setAutoOpenWebApp(prog);
+          navigateToTab('apps');
+        }}
         onNavigationWarning={msg => setNavNotice(msg)}
         onOpenSearch={() => {
           void fetchProjects(false);
@@ -1013,6 +1018,8 @@ export default function App() {
             onOpenTab={navigateToTab}
             autoOpenExpense={autoOpenExpense}
             onAutoOpenConsumed={() => setAutoOpenExpense(false)}
+            autoOpenWebApp={autoOpenWebApp}
+            onAutoOpenWebAppConsumed={() => setAutoOpenWebApp(null)}
           />
         )}
 

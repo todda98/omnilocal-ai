@@ -10,13 +10,15 @@ interface Props {
   onOpenTab: (tab: AppTab) => void;
   autoOpenExpense?: boolean;
   onAutoOpenConsumed?: () => void;
+  autoOpenWebApp?: any;
+  onAutoOpenWebAppConsumed?: () => void;
 }
 
 /**
  * Vista "App" (OL-15): raccoglie Dashboard, Spese (app web integrata),
  * Dispensa, Programmi e gli accessi rapidi a Modelli e Impostazioni.
  */
-export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsumed }: Props) {
+export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsumed, autoOpenWebApp, onAutoOpenWebAppConsumed }: Props) {
   const { t, L } = useI18n();
   const [programs, setPrograms] = useState<any[]>([]);
   const [mcpApps, setMcpApps] = useState<McpAppMeta[]>([]);
@@ -88,6 +90,14 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
       onAutoOpenConsumed?.();
     }
   }, [autoOpenExpense, openExpenseTracker, onAutoOpenConsumed]);
+
+  useEffect(() => {
+    if (autoOpenWebApp && autoOpenWebApp.target_url) {
+      setNotice('');
+      setActiveWebApp(autoOpenWebApp);
+      onAutoOpenWebAppConsumed?.();
+    }
+  }, [autoOpenWebApp, onAutoOpenWebAppConsumed]);
 
   const tiles: Array<{
     id: string;

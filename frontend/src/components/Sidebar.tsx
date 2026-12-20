@@ -68,6 +68,7 @@ interface SidebarProps {
   onOpenSettingsModal?: () => void;
   onManagePersona?: (personaId: string) => void;
   onOpenExpenseTracker?: () => void;
+  onOpenWebApp?: (prog: any) => void;
   onNavigationWarning?: (message: string) => void;
   onOpenSearch?: () => void;
   agentUnreadCount?: number;
@@ -100,6 +101,7 @@ export function Sidebar({
   onOpenSettingsModal,
   onManagePersona,
   onOpenExpenseTracker,
+  onOpenWebApp,
   onNavigationWarning,
   onOpenSearch,
   agentUnreadCount = 0,
@@ -138,7 +140,10 @@ export function Sidebar({
     const resolved = resolveProgramNavigation(p);
     if (resolved.type === 'internal') {
       setActiveTab(resolved.tab);
-    } else if (resolved.type === 'webapp' || resolved.type === 'action') {
+    } else if (resolved.type === 'webapp') {
+      if (onOpenWebApp) onOpenWebApp(p);
+      else setActiveTab('programs');
+    } else if (resolved.type === 'action') {
       setActiveTab('programs');
     } else {
       onNavigationWarning?.(resolved.message);
