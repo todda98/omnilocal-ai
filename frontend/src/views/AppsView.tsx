@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Boxes, ChevronRight, LayoutDashboard, Package, Puzzle, Receipt, Settings, Sparkles, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Boxes, ChevronRight, LayoutDashboard, Package, Pencil, Puzzle, Receipt, Settings, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getApiToken } from '../lib/token';
@@ -12,13 +12,14 @@ interface Props {
   onAutoOpenConsumed?: () => void;
   autoOpenWebApp?: any;
   onAutoOpenWebAppConsumed?: () => void;
+  onEditWithJarvis?: (program: any) => void;
 }
 
 /**
  * Vista "App" (OL-15): raccoglie Dashboard, Spese (app web integrata),
  * Dispensa, Programmi e gli accessi rapidi a Modelli e Impostazioni.
  */
-export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsumed, autoOpenWebApp, onAutoOpenWebAppConsumed }: Props) {
+export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsumed, autoOpenWebApp, onAutoOpenWebAppConsumed, onEditWithJarvis }: Props) {
   const { t, L } = useI18n();
   const [programs, setPrograms] = useState<any[]>([]);
   const [mcpApps, setMcpApps] = useState<McpAppMeta[]>([]);
@@ -192,13 +193,15 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {customWebApps.map(app => (
-                <button
+                <div
                   key={app.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setActiveWebApp(app)}
-                  className="text-left rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] p-3.5 transition-colors cursor-pointer flex items-center justify-between gap-3"
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveWebApp(app); } }}
+                  className="text-left rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] p-3.5 transition-colors cursor-pointer flex items-center justify-between gap-2"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
                       <AppWindow className="h-4 w-4" />
                     </span>
@@ -209,8 +212,19 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
                       )}
                     </div>
                   </div>
+                  {onEditWithJarvis && (
+                    <button
+                      type="button"
+                      onClick={e => { e.stopPropagation(); onEditWithJarvis(app); }}
+                      title={L('Modifica con Jarvis in chat', 'Edit with Jarvis in chat')}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 h-8 text-[11px] font-medium bg-white border border-[#ECE9E2] text-zinc-700 hover:bg-zinc-100 shrink-0 cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      {L('Modifica', 'Edit')}
+                    </button>
+                  )}
                   <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
-                </button>
+                </div>
               ))}
             </div>
           </div>

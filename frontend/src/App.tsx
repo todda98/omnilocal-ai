@@ -304,6 +304,32 @@ export default function App() {
     setTimeout(() => chatInputRef.current?.focus(), 80);
   };
 
+  const handleEditProgramWithJarvis = async (prog: any) => {
+    chatState.clearLastTurnAgentMeta();
+    const progName = String(prog?.name || prog?.id || 'Programma').trim();
+    const urlMatch = String(prog?.target_url || '').match(/\/apps\/([^/]+)/);
+    const slug = urlMatch ? decodeURIComponent(urlMatch[1]) : String(prog?.target_tab || '').trim();
+    const ctxTag = slug
+      ? `@jarvis [App: ${progName} · slug=${slug}] `
+      : `@jarvis [Programma: ${progName} · id=${String(prog?.id || '')}] `;
+    if (messages.length === 0 && activeConvId) {
+      setChatOverride(activeConvId, { persona: 'jarvis' });
+      setActiveTab('chat');
+    } else {
+      const created = await handleNewChatForPersona('jarvis', `Modifica: ${progName}`);
+      setChatOverride(created?.id ?? null, { persona: 'jarvis' });
+      setActiveTab('chat');
+    }
+    setInputText(ctxTag);
+    setTimeout(() => {
+      const el = chatInputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(ctxTag.length, ctxTag.length);
+      }
+    }, 90);
+  };
+
   const voiceState = useVoice({
     getApi,
     settings,
@@ -1020,6 +1046,7 @@ export default function App() {
             onAutoOpenConsumed={() => setAutoOpenExpense(false)}
             autoOpenWebApp={autoOpenWebApp}
             onAutoOpenWebAppConsumed={() => setAutoOpenWebApp(null)}
+            onEditWithJarvis={prog => { void handleEditProgramWithJarvis(prog); }}
           />
         )}
 
@@ -1192,7 +1219,13 @@ export default function App() {
 
         {activeTab === 'dashboard' && <DashboardView getApi={getApi} />}
 
-        {activeTab === 'programs' && <ProgramsView getApi={getApi} onOpenTab={navigateToTab} />}
+        {activeTab === 'programs' && (
+          <ProgramsView
+            getApi={getApi}
+            onOpenTab={navigateToTab}
+            onEditWithJarvis={prog => { void handleEditProgramWithJarvis(prog); }}
+          />
+        )}
 
         {!isAppTab(activeTab) && (
           <div className="flex-1 flex items-center justify-center p-6">

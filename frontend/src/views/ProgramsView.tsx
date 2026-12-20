@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Brain, CheckCircle2, ExternalLink, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Brain, CheckCircle2, ExternalLink, Pencil, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
 import { resolveProgramNavigation } from '../lib/navigation';
 import { getApiToken } from '../lib/token';
 import { useI18n } from '../lib/i18n';
@@ -8,6 +8,7 @@ import type { AppTab } from '../types';
 interface Props {
   getApi: (path: string) => string;
   onOpenTab: (tab: AppTab) => void;
+  onEditWithJarvis?: (program: any) => void;
 }
 
 const CARD = 'bg-white border border-[#E7E3DA] rounded-2xl';
@@ -16,7 +17,7 @@ const BTN = 'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs f
 const BTN_DARK = `${BTN} bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-50`;
 const BTN_SOFT = `${BTN} bg-[#F3F1EA] text-zinc-700 hover:bg-[#E7E3DA] disabled:opacity-50`;
 
-export function ProgramsView({ getApi, onOpenTab }: Props) {
+export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
   const { L, lang } = useI18n();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -321,6 +322,17 @@ export function ProgramsView({ getApi, onOpenTab }: Props) {
                     {p.kind === 'internal' || p.kind === 'webapp' ? <ExternalLink className="h-3.5 w-3.5" /> : p.kind === 'mcp' ? <RefreshCw className={`h-3.5 w-3.5 ${busyId === p.id ? 'animate-spin' : ''}`} /> : <Play className="h-3.5 w-3.5" />}
                     {p.kind === 'internal' || p.kind === 'webapp' ? L('Apri', 'Open') : p.kind === 'mcp' ? L('Scopri strumenti', 'Discover tools') : L('Esegui', 'Run')}
                   </button>
+                  {onEditWithJarvis && (
+                    <button
+                      type="button"
+                      className={BTN_SOFT}
+                      onClick={() => onEditWithJarvis(p)}
+                      title={L('Modifica con Jarvis in chat', 'Edit with Jarvis in chat')}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {L('Modifica', 'Edit')}
+                    </button>
+                  )}
                   {!p.builtin && (
                     <button type="button" className={`${BTN_SOFT} text-red-600`} onClick={() => void remove(p)} title={L('Elimina', 'Delete')}><Trash2 className="h-3.5 w-3.5" /></button>
                   )}
