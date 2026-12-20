@@ -265,7 +265,7 @@ async def serve_internal_app(slug: str, subpath: str = ""):
         except ValueError:
             raise HTTPException(status_code=404, detail="File non trovato.")
         if target.is_file():
-            headers = {"Cache-Control": "no-store"} if target.suffix.lower() in (".html", ".json") else None
+            headers = {"Cache-Control": "no-store, no-cache, must-revalidate"} if target.suffix.lower() in (".html", ".json", ".js", ".css", ".mjs") else None
             return FileResponse(str(target), headers=headers)
         if target.is_dir():
             index = target / "index.html"
