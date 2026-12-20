@@ -898,7 +898,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             and bool(allowed_pantry_tools)
         )
         explicit_agent_tag = bool(handoff_reason and str(handoff_reason).startswith("tag @"))
-        is_maintainer = active_profile.get("id") == "maintainer"
+        is_maintainer = active_profile.get("id") in ("jarvis", "maintainer")
         profile_has_app_state_tools = bool(
             profile_allowed_tools is not None
             and any(t in ("app_state_get", "app_state_set", "app_list") for t in profile_allowed_tools)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, Boxes, ChevronRight, ExternalLink, LayoutDashboard, Package, Puzzle, Receipt, Settings, Sparkles, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Boxes, ChevronRight, LayoutDashboard, Package, Puzzle, Receipt, Settings, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getApiToken } from '../lib/token';
@@ -308,32 +308,18 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
       )}
 
       {activeWebApp && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#FBFAF7]" role="dialog" aria-modal="true" aria-label={activeWebApp.name}>
-          <div className="flex items-center gap-3 border-b border-[#E7E3DA] bg-white px-4 py-2.5">
-            {activeWebApp.id === 'builtin-expense-tracker' ? (
-              <Receipt className="h-4 w-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AppWindow className="h-4 w-4 text-emerald-600 shrink-0" />
-            )}
-            <span className="font-semibold text-zinc-900 text-sm truncate">{activeWebApp.name}</span>
-            <span className="hidden sm:inline text-[11px] text-zinc-500">App interna · dati sincronizzati con OmniLocal</span>
-            <a
-              href={buildWebAppUrl(activeWebApp.target_url)}
-              target="_blank"
-              rel="noreferrer"
-              className="ml-auto inline-flex items-center gap-1.5 rounded-full px-3 min-h-[44px] sm:min-h-[36px] text-xs font-medium bg-[#F3F1EA] text-zinc-700 hover:bg-[#E7E3DA]"
-            >
-              <ExternalLink className="h-3.5 w-3.5" /> Nuova scheda
-            </a>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 min-h-[44px] sm:min-h-[36px] text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-700 cursor-pointer"
-              onClick={() => setActiveWebApp(null)}
-            >
-              <XCircle className="h-3.5 w-3.5" /> Chiudi
-            </button>
-          </div>
-          <iframe src={buildWebAppUrl(activeWebApp.target_url)} title={activeWebApp.name} className="flex-1 w-full border-0 bg-white" />
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#090D16]" role="dialog" aria-modal="true" aria-label={activeWebApp.name}>
+          <button
+            type="button"
+            className="fixed top-3 left-3 z-[60] inline-flex items-center gap-1.5 rounded-full px-3 h-9 text-xs font-semibold bg-zinc-950/75 text-white/90 border border-white/15 backdrop-blur-md shadow-lg hover:bg-zinc-900 hover:text-white transition-all cursor-pointer"
+            onClick={() => setActiveWebApp(null)}
+            title={L('Torna indietro', 'Go back')}
+            aria-label={L('Torna indietro', 'Go back')}
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">{L('Indietro', 'Back')}</span>
+          </button>
+          <iframe src={buildWebAppUrl(activeWebApp.target_url)} title={activeWebApp.name} className="flex-1 w-full h-full border-0 bg-[#090D16]" />
         </div>
       )}
     </div>
