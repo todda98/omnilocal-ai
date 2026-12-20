@@ -28,6 +28,7 @@ import httpx
 from PIL import Image, ImageGrab
 
 import pc_action_gate
+import pc_noca_layer
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
@@ -146,6 +147,7 @@ _ACTIVE_RUN_LOCK = threading.Lock()
 _ACTIVE_RUN: Optional[Dict[str, Any]] = None
 _ESC_STATE = {"was_down": False, "last_press": 0.0, "count": 0}
 _UIA_CACHE = {"title": None, "hints": []}
+_UIA_TREE_CACHE = pc_noca_layer.SemanticUITreeCache(ttl_sec=2.0)
 
 LAUNCH_APPS: Dict[str, List[str]] = {
     "paint": ["mspaint.exe"],
@@ -519,49 +521,17 @@ def _foreground_window_title() -> str:
 
 
 def _collect_uia_hints(max_elements: int = 35) -> List[Tuple[str, int, int]]:
-    """Ancore UI tramite Windows UI Automation, se il pacchetto opzionale
-    `uiautomation` e' installato. Fail-open: senza pacchetto restituisce []."""
-    if not IS_WINDOWS:
-        return []
-    try:
-        import uiautomation as auto
-    except Exception:
-        return []
-    hints: List[Tuple[str, int, int]] = []
-    try:
-        root = auto.GetForegroundControl()
-        queue: List[Tuple[Any, int]] = [(root, 0)]
-        seen = 0
-        while queue and len(hints) < max_elements and seen < 120:
-            ctrl, depth = queue.pop(0)
-            seen += 1
-            try:
-                name = str(getattr(ctrl, "Name", "") or "").strip()
-                rect = ctrl.BoundingRectangle
-                if name and rect and rect.width() > 4 and rect.height() > 4:
-                    cx = int((rect.left + rect.right) // 2)
-                    cy = int((rect.top + rect.bottom) // 2)
-                    hints.append((name[:36], cx, cy))
-            except Exception:
-                pass
-            if depth < 4:
-                try:
-                    for child in list(ctrl.GetChildren())[:18]:
-                        queue.append((child, depth + 1))
-                except Exception:
-                    pass
-    except Exception:
-        return []
-    return hints
+    """Ancore UI semantiche tramite Windows UI Automation (fast-path `uiautomation`
+    oppure fallback zero-dipendenze .NET UIAutomationClient stile NOCA)."""
+    els = pc_noca_layer.collect_semantic_ui_tree(max_elements=max_elements)
+    return [e.as_legacy_tuple() for e in els]
 
 
 def _uia_hints_for_step(title: str) -> List[Tuple[str, int, int]]:
     if not title:
         return []
-    if _UIA_CACHE["title"] == title:
-        cached = _UIA_CACHE["hints"]
-        return list(cached) if isinstance(cached, list) else []
-    hints = _collect_uia_hints()
+    els = _UIA_TREE_CACHE.get_or_collect(title, max_elements=35)
+    hints = [e.as_legacy_tuple() for e in els]
     _UIA_CACHE["title"] = title
     _UIA_CACHE["hints"] = hints
     return hints
@@ -579,7 +549,7 @@ def _format_uia_hints(
     sx = mod_w / max(1, orig_w)
     sy = mod_h / max(1, orig_h)
     parts = []
-    for name, cx, cy in hints[:25]:
+    for name, cx, cy in hints[:28]:
         mx = int(round(cx * sx))
         my = int(round(cy * sy))
         parts.append(f"{name}@({mx},{my})")
@@ -587,6 +557,8 @@ def _format_uia_hints(
 
 
 def _looks_like_uia_available() -> bool:
+    if IS_WINDOWS:
+        return True
     try:
         import importlib.util
 
@@ -2617,6 +2589,7 @@ def run_computer_task(
         effective_max_steps = 0
         metrics["exec_sec"] += time.time() - start_t
 
+    assessor = pc_noca_layer.StepAssessor()
     for step in range(1, effective_max_steps + 1):
         if _is_stop_requested():
             stopped_reason = "STOP richiesto dall'utente"
@@ -2671,13 +2644,31 @@ def run_computer_task(
         window_title = _foreground_window_title()
         uia_txt = ""
         uia_hints: List[Any] = []
+        uia_elements: List[pc_noca_layer.UIElement] = []
         if uia_available:
             try:
-                hints = _uia_hints_for_step(window_title)
-                uia_hints = list(hints or [])
-                uia_txt = _format_uia_hints(uia_hints, orig_w, orig_h, mod_w, mod_h)
+                _UIA_TREE_CACHE.invalidate()
+                uia_elements = _UIA_TREE_CACHE.get_or_collect(window_title, max_elements=35)
+                uia_hints = [e.as_legacy_tuple() for e in uia_elements]
+                _UIA_CACHE["title"] = window_title
+                _UIA_CACHE["hints"] = uia_hints
+                uia_txt = pc_noca_layer.format_semantic_ui_tree(uia_elements, orig_w, orig_h, mod_w, mod_h)
             except Exception:
                 uia_txt = ""
+
+        # Assessor deterministico stile NOCA: verifica finestra, albero UI e firma visiva
+        try:
+            assess_res = assessor.assess(
+                window_title=window_title,
+                screen_changed=screen_changed,
+                ui_elements=uia_elements,
+                last_action_summary=last_result,
+            )
+            assess_note = str(assess_res.get("note") or "").strip()
+            if assess_note:
+                warning = f"{warning} {assess_note}".strip() if warning else assess_note
+        except Exception:
+            pass
 
         prompt = _build_instructions(
             goal=goal,

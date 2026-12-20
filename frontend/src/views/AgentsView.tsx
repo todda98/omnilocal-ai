@@ -261,14 +261,14 @@ export function AgentsView({
   const DEFAULT_AGENT_RUNTIME = {
     execution_mode: 'auto' as 'auto' | 'local' | 'api' | 'cli',
     runtime_model: '',
-    cli_preset: 'agy' as 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
+    cli_preset: 'agy' as 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'noca' | 'custom',
     cli_command: '',
   };
 
   const normalizeUiRuntime = (raw: any) => ({
     execution_mode: (['auto', 'local', 'api', 'cli'].includes(raw?.execution_mode) ? raw.execution_mode : 'auto') as 'auto' | 'local' | 'api' | 'cli',
     runtime_model: String(raw?.runtime_model || ''),
-    cli_preset: (['agy', 'codex', 'claude', 'gemini', 'aider', 'custom'].includes(raw?.cli_preset) ? raw.cli_preset : 'agy') as 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'custom',
+    cli_preset: (['agy', 'codex', 'claude', 'gemini', 'aider', 'noca', 'custom'].includes(raw?.cli_preset) ? raw.cli_preset : 'agy') as 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'noca' | 'custom',
     cli_command: String(raw?.cli_command || ''),
   });
 
@@ -1718,7 +1718,7 @@ export function AgentsView({
                     'Auto: usa il modello che hai selezionato nella barra chat.',
                     'Locale GPU: forza l’esecuzione sul tuo PC (llama.cpp o Server Locale) per privacy massima.',
                     'API Esterna: usa il provider configurato in Impostazioni → API e Provider (bloccato se Privacy Lock 100% Locale è attivo).',
-                    'Agente CLI: lancia un agente da riga di comando installato sul PC (es. agy, codex, claude, gemini, aider). Prima installa la CLI nel terminale ed effettua il login una volta sola, poi premi "Verifica se installato".',
+                    'Agente CLI: lancia un agente da riga di comando installato sul PC (es. agy, codex, claude, gemini, aider, noca). Prima installa la CLI nel terminale ed effettua il login una volta sola, poi premi "Verifica se installato".',
                   ]}
                   example={'# Esempio Antigravity CLI:\nagy -p {prompt}\n# Con permessi di modifica file nel progetto:\nagy -p --mode accept-edits {prompt}'}
                   note="Quando parli con questo agente in chat (@nome), OmniLocal esegue automaticamente il motore scelto qui."
@@ -1805,6 +1805,7 @@ export function AgentsView({
                         <option value="claude">Claude Code CLI (claude -p)</option>
                         <option value="gemini">Gemini CLI (gemini -p)</option>
                         <option value="aider">Aider CLI (aider --message)</option>
+                        <option value="noca">NVIDIA NOCA (OpenShell Sandbox · noca run)</option>
                         <option value="custom">Comando personalizzato</option>
                       </select>
                     </div>

@@ -222,9 +222,12 @@ def _run_shell_sync(
     work_dir = str(cwd if cwd.exists() else DEFAULT_CWD)
     cmd_argv = _build_shell_argv(command)
 
+    import pc_noca_layer
+
     proc = subprocess.run(
         cmd_argv,
         cwd=work_dir,
+        env=pc_noca_layer.scrub_subprocess_env(),
         capture_output=True,
         text=True,
         encoding="utf-8",

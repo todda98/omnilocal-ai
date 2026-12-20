@@ -269,7 +269,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
 
 
 VALID_EXECUTION_MODES = ("auto", "local", "api", "cli")
-VALID_CLI_PRESETS = ("agy", "codex", "claude", "gemini", "aider", "custom")
+VALID_CLI_PRESETS = ("agy", "codex", "claude", "gemini", "aider", "noca", "custom")
 
 
 def normalize_runtime_config(raw: Any) -> Dict[str, Any]:
@@ -387,6 +387,8 @@ def build_cli_agent_argv(runtime: Dict[str, Any], prompt: str) -> Tuple[Optional
         return ["gemini", "-p", prompt], None
     if preset == "aider":
         return ["aider", "--message", prompt, "--yes-always", "--no-git"], None
+    if preset == "noca":
+        return ["noca", "run", prompt], None
     if custom:
         import shlex
         if "{prompt}" in custom:

@@ -244,6 +244,7 @@ def api_check_cli_binary(preset: str = "codex", custom_cmd: str = ""):
         "claude": ("claude", "Installa Claude Code CLI (`npm i -g @anthropic-ai/claude-code`) ed esegui `claude`."),
         "gemini": ("gemini", "Installa Gemini CLI (`npm i -g @google/gemini-cli`) ed esegui `gemini`."),
         "aider": ("aider", "Installa Aider (`pip install aider-chat`) e imposta la chiave API nel terminale."),
+        "noca": ("noca", "Installa NVIDIA NOCA (Apache 2.0, github.com/NVIDIA/NOCA) con OpenShell + Docker su Linux/WSL2."),
     }
     p = (preset or "codex").strip().lower()
     if p == "custom":

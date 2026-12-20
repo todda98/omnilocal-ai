@@ -191,7 +191,7 @@ export interface StrataInstance {
 export interface AgentRuntimeConfig {
   execution_mode: 'auto' | 'local' | 'api' | 'cli';
   runtime_model?: string;
-  cli_preset?: 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'custom';
+  cli_preset?: 'agy' | 'codex' | 'claude' | 'gemini' | 'aider' | 'noca' | 'custom';
   cli_command?: string;
 }
 
