@@ -1078,16 +1078,33 @@ export function useChat(deps: {
   };
 
   const deleteMessagesFromServer = useCallback(async (msgId: string): Promise<boolean> => {
-    if (msgId.startsWith('optimistic-')) {
-      const idx = messages.findIndex(m => m.id === msgId);
+    const idx = messages.findIndex(m => m.id === msgId);
+    let targetId = msgId;
+    if (msgId.startsWith('optimistic-') && activeConvId) {
+      try {
+        const convRes = await fetch(getApi(`/api/conversations/${activeConvId}`));
+        if (convRes.ok) {
+          const convData = await convRes.json();
+          const serverMsgs: any[] = Array.isArray(convData?.messages) ? convData.messages : [];
+          const localMsg = idx >= 0 ? messages[idx] : null;
+          const matched =
+            (idx >= 0 && serverMsgs[idx] && serverMsgs[idx].role === localMsg?.role && serverMsgs[idx].content === localMsg?.content
+              ? serverMsgs[idx]
+              : [...serverMsgs].reverse().find(m => m.role === localMsg?.role && m.content === localMsg?.content)) || null;
+          if (matched?.id) targetId = String(matched.id);
+        }
+      } catch {
+        /* fallback locale se offline */
+      }
+    }
+    if (targetId.startsWith('optimistic-')) {
       if (idx >= 0) setMessages(prev => prev.slice(0, idx));
       return true;
     }
     if (!activeConvId) return false;
     try {
-      const res = await fetch(getApi(`/api/conversations/${activeConvId}/messages/${msgId}`), { method: 'DELETE' });
+      const res = await fetch(getApi(`/api/conversations/${activeConvId}/messages/${targetId}`), { method: 'DELETE' });
       if (!res.ok) return false;
-      const idx = messages.findIndex(m => m.id === msgId);
       if (idx >= 0) setMessages(prev => prev.slice(0, idx));
       fetchConversations();
       return true;

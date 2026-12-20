@@ -443,7 +443,12 @@ def detect_cross_domain_memory_handoff(
         import memory_v2
         import personas as personas_mod
 
-        q_tokens = _tokenize_query(q)
+        _GENERIC_HANDOFF_STOPWORDS = {
+            "codice", "code", "app", "file", "html", "css", "js", "errore", "error",
+            "completo", "incompleto", "completa", "modifica", "modificare", "funziona",
+            "prova", "test", "nuovo", "nuova", "problema", "sistema", "pagina",
+        }
+        q_tokens = _tokenize_query(q) - _GENERIC_HANDOFF_STOPWORDS
         emb = _V2_EMBEDDER  # usa solo se gia' caldo in memoria per latenza < 5ms
         with database.get_connection() as conn:
             memory_v2.ensure_memory_v2_schema(conn)
@@ -511,10 +516,9 @@ def detect_cross_domain_memory_handoff(
             overlap = len(q_tokens & txt_toks) if q_tokens else 0
             adm = h.get("admission") or {}
             coverage = float(adm.get("coverage") or 0.0)
-            # Cancello di pertinenza per il cambio profilo: serve evidenza
-            # lessica forte (>=2 token in comune o meta' della query), non un
-            # singolo token condiviso o una similarita' vettoriale debole.
-            if overlap < 2 and coverage < 0.5:
+            # Cancello di pertinenza per il cambio profilo: serve sempre almeno 2 token
+            # significativi in comune (evita falsi positivi su frasi brevi di 1-2 parole).
+            if overlap < 2:
                 continue
             w = float(h.get("score") or 0.0) + (overlap * 0.45) + (coverage * 0.5)
             domain_scores[dom] = domain_scores.get(dom, 0.0) + w
