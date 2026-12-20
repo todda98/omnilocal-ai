@@ -426,7 +426,7 @@ def _smart_route_local(message: str, has_images: bool, settings: Dict[str, Any])
 
 _APP_FACTORY_INTENT_RE = re.compile(
     r"(program_factory_create|program_factory_write_files|\bapp\s+factory\b|"
-    r"\b(?:crea|creami|fammi|costruisci|sviluppa|realizza|genera|riprogetta|ridisegna|migliora|modifica|aggiorna|riscrivi|build|create|make|redesign|improve|update|rewrite)\s+"
+    r"\b(?:crea|creami|creare|fammi|fare|fai|costruisci|costruire|sviluppa|sviluppare|realizza|realizzare|genera|generare|riprogetta|ridisegna|migliora|modifica|aggiorna|riscrivi|build|create|make|redesign|improve|update|rewrite)\s+"
     r"(?:un['’]?\s*|una\s+|l['’]\s*|la\s+|a\s+|an\s+|the\s+)?(?:piccola\s+|nuova\s+|new\s+|internal\s+|ui\s+dell['’]\s*)?"
     r"(?:web\s*)?(?:app|applicazione|programma)(?:\s+web|\s+interna)?\b)",
     re.IGNORECASE,
@@ -910,6 +910,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 re.IGNORECASE,
             )
         )
+        app_factory_intent = bool(_APP_FACTORY_INTENT_RE.search(effective_prompt or raw_message or ""))
         run_with_tools = (
             (
                 agent_enabled
@@ -919,6 +920,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     or is_maintainer
                     or profile_has_app_state_tools
                     or app_state_intent
+                    or app_factory_intent
                 )
             )
             or has_domain_connectors
@@ -930,7 +932,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             effective_tool_allowlist = allowed_pantry_tools
             effective_allow_mcp = False
             is_web_focus = False
-        elif (explicit_agent_tag or is_maintainer or app_state_intent or profile_has_app_state_tools) and not (slash_meta and slash_meta.get("command") == "research"):
+        elif (explicit_agent_tag or is_maintainer or app_state_intent or app_factory_intent or profile_has_app_state_tools) and not (slash_meta and slash_meta.get("command") == "research"):
             is_web_focus = False
 
         now_dt = datetime.now()
