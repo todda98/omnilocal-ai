@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -429,6 +430,80 @@ def _write_manifest(directory: Path, manifest: Dict[str, Any]) -> None:
     (directory / "app.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+_MOJIBAKE_RE = re.compile(r"\ufffd|Ã—|â€”|â€“|Ã¨|Ã |Ã¹|Ã²|Ã¬")
+
+
+def _inspect_written_files(directory: Path, written: List[str]) -> Dict[str, List[str]]:
+    """Assessor deterministico post-scrittura per App Factory:
+    verifica sintassi JS (`node --check`), encoding/mojibake e integrita' HTML."""
+    import shutil
+    import subprocess
+
+    warnings: List[str] = []
+    syntax_errors: List[str] = []
+    node_bin = shutil.which("node")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    for rel in written:
+        fpath = directory / rel
+        if not fpath.is_file():
+            continue
+        try:
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+
+        if _MOJIBAKE_RE.search(text):
+            warnings.append(
+                f"{rel}: rilevati caratteri UTF-8 corrotti o mojibake (es. U+FFFD / 'Ã—' / 'â€”'). "
+                "Riscrivi il file in UTF-8 pulito."
+            )
+
+        low = rel.lower()
+        if low.endswith((".js", ".mjs")) and node_bin:
+            try:
+                res = subprocess.run(
+                    [node_bin, "--check", str(fpath)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    creationflags=creationflags,
+                )
+                if res.returncode != 0:
+                    err = (res.stderr or res.stdout or "Errore sintassi JS").strip()[:400]
+                    syntax_errors.append(f"{rel}: {err}")
+            except Exception:
+                pass
+        elif low == "index.html":
+            if "omnilocal.js" not in text:
+                warnings.append("index.html: manca '<script src=\"./omnilocal.js\"></script>' (sync stato rotta).")
+            if "data-app-id" not in text:
+                warnings.append("index.html: consigliato mantenere data-app-id=\"<slug>\" su <body>.")
+
+    return {"warnings": warnings, "syntax_errors": syntax_errors}
+
+
+def _bump_index_cache_bust(directory: Path, written: List[str]) -> None:
+    """Aggiorna ?v=<ts> su ./app.js e ./styles.css in index.html per evitare cache stale in WebView2/mobile."""
+    if not any(w.lower().endswith((".js", ".css", ".mjs")) for w in written):
+        return
+    index = directory / "index.html"
+    if not index.is_file():
+        return
+    try:
+        html = index.read_text(encoding="utf-8", errors="replace")
+        ver = str(int(time.time()))
+        updated = re.sub(
+            r'(\./(?:app|styles|omnilocal)\.(?:js|css))(?:\?v=\d+)?',
+            rf"\1?v={ver}",
+            html,
+        )
+        if updated != html:
+            index.write_text(updated, encoding="utf-8")
+    except Exception:
+        pass
+
+
 def write_files(owner_id: str, slug: str, files: Dict[str, str]) -> Dict[str, Any]:
     slug = _check_slug(slug)
     directory = app_dir(slug)
@@ -454,6 +529,8 @@ def write_files(owner_id: str, slug: str, files: Dict[str, str]) -> Dict[str, An
     for rel, content in validated:
         _write_safe(directory, rel, content)
         written.append(str(rel).replace("\\", "/"))
+    _bump_index_cache_bust(directory, written)
+    qa = _inspect_written_files(directory, written)
     # Aggiorna last_status del programma registrato, se esiste.
     pid = _program_id(slug, owner_id)
     try:
@@ -461,7 +538,17 @@ def write_files(owner_id: str, slug: str, files: Dict[str, str]) -> Dict[str, An
             programs_repo.update_program(pid, owner_id, {"last_status": "aggiornato"})
     except Exception:
         pass
-    return {"ok": True, "slug": slug, "written": written, "target_url": f"/apps/{slug}/"}
+    out: Dict[str, Any] = {
+        "ok": len(qa["syntax_errors"]) == 0,
+        "slug": slug,
+        "written": written,
+        "target_url": f"/apps/{slug}/",
+    }
+    if qa["syntax_errors"]:
+        out["syntax_errors"] = qa["syntax_errors"]
+    if qa["warnings"]:
+        out["warnings"] = qa["warnings"]
+    return out
 
 
 def read_file(slug: str, rel_path: str, max_chars: int = 20000) -> Dict[str, Any]:
