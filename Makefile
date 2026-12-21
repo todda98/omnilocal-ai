@@ -1,6 +1,9 @@
 PYTHON ?= python
 
-.PHONY: test test-backend test-frontend test-expense lint build build-expense coverage e2e audit
+.PHONY: test test-backend test-frontend test-expense lint build build-expense coverage e2e audit versions
+
+versions:
+	$(PYTHON) scripts/check_versions.py
 
 test-backend: build-expense
 	cd backend && $(PYTHON) -m pytest -q

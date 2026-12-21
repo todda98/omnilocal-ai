@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 import database
 from database import get_settings, init_db
 from llama_manager import llama_manager  # noqa: F401 (richiesto dal bootstrap/health)
+from version import PRODUCT_VERSION
 import memory_manager
 import projects_manager
 from media_tickets import verify_media_ticket
@@ -123,7 +124,7 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="OmniLocal AI Server", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="OmniLocal AI Server", version=PRODUCT_VERSION, lifespan=lifespan)
 
 # --- CORS ---------------------------------------------------------------------
 # Default: wildcard. Il frontend web è same-origin, ma l'app nativa Capacitor

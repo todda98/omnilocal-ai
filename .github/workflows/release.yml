@@ -53,6 +53,15 @@ jobs:
             backend/requirements.txt
             desktop/requirements-desktop.txt
 
+      - name: Verifica versione e tag
+        if: ${{ steps.meta.outputs.publish_tag != '' }}
+        shell: pwsh
+        env:
+          PUBLISH_TAG: ${{ steps.meta.outputs.publish_tag }}
+        run: |
+          python scripts/check_versions.py --tag "$env:PUBLISH_TAG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"

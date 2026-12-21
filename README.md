@@ -47,4 +47,5 @@ Il modello resta sul tuo computer quando usi un target locale; vedi [enforcement
 - [Funzionalità](docs/FEATURES.md) · [Architettura](docs/ARCHITECTURE.md) · [Privacy enforcement](docs/PRIVACY_ENFORCEMENT.md) · [Ciclo di vita dei dati](docs/DATA_LIFECYCLE.md) · [Modalità di errore](docs/FAILURE_MODES.md)
 - [Sicurezza](SECURITY.md) · [Modello di sicurezza](docs/SECURITY_MODEL.md) · [MCP](docs/MCP.md) · [App Factory](docs/APP_FACTORY_SECURITY.md)
 - [Installazione Windows](docs/INSTALL_WINDOWS.md) · [App desktop Windows](docs/DESKTOP.md) · [Docker](docs/DOCKER.md) · [Android](docs/ANDROID_BUILD.md)
+- [Versioning](docs/VERSIONING.md) · [Migrazioni](docs/MIGRATION.md) · [Release](docs/RELEASING.md)
 - [Test](docs/TESTING.md) · [Licenza](docs/LICENSING.md) · [CLA](CLA.md) · [Roadmap](docs/ROADMAP.md) · [Contributi](CONTRIBUTING.md)

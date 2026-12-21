@@ -202,13 +202,12 @@ locale; la pipeline di rilascio va verificata con i secret configurati.
 
 ### Versioni interne
 
-La versione del pacchetto desktop è indipendente dalle versioni interne del
-backend e del frontend: al momento `backend/main.py` espone `2.0.0`,
-`backend/config.example.json` riporta `2.5.0`, `CHANGELOG.md` arriva a
-`2.7.10`, il client Android è `2.8.6` e l'ultimo tag disponibile è `v2.6.30`.
-L'allineamento di queste versioni è tracciato separatamente (P2-15); fino ad
-allora usare `--version` dell'exe e il tag della release come riferimento del
-desktop.
+La versione di prodotto è unica in `backend/version.py` (`PRODUCT_VERSION`) e
+viene ereditata da backend, frontend, configurazione e Android; l'allineamento
+è verificato da `scripts/check_versions.py` secondo [`VERSIONING.md`](VERSIONING.md).
+La versione dell'eseguibile desktop viene dal tag di release passato a
+`build_exe.ps1 -Version`; in sviluppo il fallback è `0.0.0-dev`. Per una
+release usa il tag e `--version` dell'exe come riferimento.
 
 ## Aggiornamenti
 

@@ -14,6 +14,8 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
+from version import PRODUCT_VERSION
+
 logger = logging.getLogger("omnilocal.config")
 
 BASE_DIR = Path(__file__).parent.resolve()
@@ -126,7 +128,7 @@ def _detect_llama_server() -> Optional[str]:
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "app_name": "OmniLocal AI",
-    "version": "2.0.0",
+    "version": PRODUCT_VERSION,
     "server_host": "0.0.0.0",
     "server_port": 8000,
     "llama_server_url": os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080"),
@@ -158,6 +160,9 @@ def load_config() -> Dict[str, Any]:
             config["api_token"] = secrets.token_urlsafe(32)
             logger.info("Nessun config.json: generato token API automatico per la prima installazione.")
         save_config(config)
+    # La versione di prodotto non deve restare bloccata a un valore salvato da
+    # una configurazione precedente.
+    config["version"] = PRODUCT_VERSION
     return config
 
 def save_config(config: Dict[str, Any]) -> bool:

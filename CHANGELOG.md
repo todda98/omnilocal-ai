@@ -5,6 +5,16 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 
 ---
 
+## [Unreleased]
+### Aggiunto
+- **Versioning unico e migrazioni:** `backend/version.py` come fonte unica della versione di prodotto, `scripts/check_versions.py` per changelog, package frontend, Android e backend; policy SemVer in `docs/VERSIONING.md`, guida a backup/migrazioni/rollback in `docs/MIGRATION.md` e checklist di release in `docs/RELEASING.md`.
+- **Release e firma:** build release desktop Windows/Linux e Android; APK release firmato solo su tag `v*` con verifica `apksigner` e `SHA256SUMS`, build desktop firmata e controllo WebView2.
+- **Documentazione operativa:** guide separate per ciclo di vita dei dati, modalità di errore, testing, licenza, MCP e build Android.
+
+### Cambiato
+- **Hardening P0/P1:** chiusura dei gap di sicurezza desktop/MCP/CLI/app interne, enforcement `local_only` su tutti i canali chat, consenso e validazione stato App Factory, backup con rifiuto di manifest o schema futuri.
+- **Qualità e CI:** marker pytest, coverage gate, lockfile con hash, audit dipendenze, Dependabot, action GitHub con SHA fissi e Makefile con test/audit.
+
 ## [2.7.10] - 2026-12-18
 ### Hardening, Architettura UI, Packaging e Contratti
 - **Sicurezza, Sandbox & Packaging (`OL-01`–`OL-13`):** hardening path sandbox e limiti UTF-8 su state sync (`413 state_too_large`), packaging Docker multi-stage (`OMNILOCAL_PROFILE=full|slim`, `OMNILOCAL_DATA_DIR=/data`), guardia bundle `dist/` per `/apps/<slug>/`.

@@ -176,12 +176,14 @@ In CI il job `apk-release` esegue `apksigner verify --print-certs`, genera
 ## Versioni e release
 
 - `frontend/android/app/build.gradle` contiene `versionCode 20` e
-  `versionName "2.8.6"`.
+  `versionName "2.8.6"`, allineati a `PRODUCT_VERSION` in `backend/version.py`.
 - Il `versionCode` deve essere incrementato a ogni release e non può mai
-  diminuire; `versionName` va allineato alla versione del prodotto con P2-15.
+  diminuire; `versionName` va allineato alla versione di prodotto secondo
+  [`VERSIONING.md`](VERSIONING.md).
 - Il workflow non modifica `versionCode`/`versionName`: un tag `v*` pubblica
-  ciò che è nel repository. Prima di un tag stabile verificare che
-  `versionName` corrisponda al tag.
+  ciò che è nel repository. Il job release verifica il tag con
+  `python3 scripts/check_versions.py --tag "$GITHUB_REF_NAME"` e fallisce se
+  `versionName`/versione prodotto non corrispondono.
 - Il job `apk` (debug) gira su push `main`, pull request e dispatch; è escluso
   sui tag. Il job `apk-release` gira solo su tag `v*`, richiede i secret e
   carica solo APK release firmato e `SHA256SUMS`.
