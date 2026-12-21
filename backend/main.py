@@ -17,6 +17,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -42,6 +43,99 @@ from features.apps.router import router as apps_router
 from features.training.router import router as training_router
 
 logger = logging.getLogger("omnilocal")
+
+APP_DESCRIPTION = (
+    "API REST, SSE e WebSocket di OmniLocal AI Server. "
+    "La documentazione utente (autenticazione, esempi curl/PowerShell, gateway OpenAI, "
+    "limiti ed errori) è in docs/API.md. "
+    "Le rotte /api/* e /v1/* richiedono il token OmniLocal quando configurato."
+)
+
+# Rotte esenti dal token API nel middleware di main.py (oltre a /docs, /redoc e /openapi.json).
+PUBLIC_API_PATHS = {
+    "/api/status",
+    "/api/download-apk",
+    "/api/version",
+    "/api/mesh/status",
+    "/api/local-token",
+    "/api/integrations/google/callback",
+}
+
+OPENAPI_TAGS = [
+    {"name": "Sistema", "description": "Stato, configurazione, impostazioni, provider e aggiornamenti."},
+    {"name": "Modelli", "description": "Scoperta, download e caricamento di modelli LLM e immagine."},
+    {"name": "Chat", "description": "Conversazioni, memoria, streaming SSE e chat di progetto."},
+    {"name": "Media", "description": "Generazione immagini, galleria, LoRA e ticket per file multimediali."},
+    {"name": "Voce", "description": "Sintesi vocale, clonazione, STT e WebSocket voce live."},
+    {"name": "Progetti", "description": "Workspace di progetto, file e chat associata."},
+    {"name": "Agenti", "description": "Agenti di dominio, run, notifiche e interazioni."},
+    {"name": "Loop agente", "description": "Loop agente, task, controllo computer e approvazioni."},
+    {"name": "Estensioni", "description": "Plugin, skill, regole, hook ed estensione browser."},
+    {"name": "Integrazioni", "description": "Email, Google, health, MCP e import/export."},
+    {"name": "Mesh", "description": "Worker, relay e peer della rete mesh."},
+    {"name": "Backup", "description": "Export e ripristino di dati e configurazione."},
+    {"name": "Personal OS", "description": "Pantry, Finance, Expense Tracker e programmi pianificati."},
+    {"name": "Formazione", "description": "Esempi, dataset e run di training/adattamento."},
+    {"name": "App", "description": "App Factory e stato sincronizzato delle micro-app."},
+    {"name": "OpenAI Gateway", "description": "Endpoint OpenAI-compatibili: modelli, chat e immagini."},
+    {"name": "Diagnostica", "description": "Diagnostica richieste del server."},
+]
+
+
+def _apply_openapi_security(schema: dict) -> None:
+    """Dichiara gli schemi di sicurezza e le rotte protette senza toccare l'auth runtime."""
+    components = schema.setdefault("components", {})
+    schemes = components.setdefault("securitySchemes", {})
+    schemes.update({
+        "BearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "token API OmniLocal",
+            "description": "Token OmniLocal inviato come `Authorization: Bearer <token>`.",
+        },
+        "OmniLocalToken": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-OmniLocal-Token",
+            "description": "Token OmniLocal inviato nell'header `X-OmniLocal-Token`.",
+        },
+        "MediaTicket": {
+            "type": "apiKey",
+            "in": "query",
+            "name": "ticket",
+            "description": "Ticket HMAC breve per `/api/media/file/{filename}`, alternativo al token.",
+        },
+    })
+    for path, methods in schema.get("paths", {}).items():
+        if path in PUBLIC_API_PATHS or not path.startswith(("/api/", "/v1/")):
+            continue
+        for operation in methods.values():
+            if not isinstance(operation, dict):
+                continue
+            if path.startswith("/api/media/file/"):
+                operation["security"] = [
+                    {"BearerAuth": []},
+                    {"OmniLocalToken": []},
+                    {"MediaTicket": []},
+                ]
+            else:
+                operation["security"] = [{"BearerAuth": []}, {"OmniLocalToken": []}]
+
+
+def custom_openapi() -> dict:
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        openapi_version=app.openapi_version,
+        description=app.description,
+        routes=app.routes,
+        tags=OPENAPI_TAGS,
+    )
+    _apply_openapi_security(schema)
+    app.openapi_schema = schema
+    return schema
 
 
 # --- Lifespan (startup/shutdown moderno, al posto dei deprecated on_event) ----
@@ -124,7 +218,14 @@ async def lifespan(_app: FastAPI):
             pass
 
 
-app = FastAPI(title="OmniLocal AI Server", version=PRODUCT_VERSION, lifespan=lifespan)
+app = FastAPI(
+    title="OmniLocal AI Server",
+    version=PRODUCT_VERSION,
+    description=APP_DESCRIPTION,
+    openapi_tags=OPENAPI_TAGS,
+    lifespan=lifespan,
+)
+app.openapi = custom_openapi  # type: ignore[method-assign]
 
 # --- CORS ---------------------------------------------------------------------
 # Default: wildcard. Il frontend web è same-origin, ma l'app nativa Capacitor
@@ -154,7 +255,7 @@ async def api_token_auth_middleware(request: Request, call_next):
     if not is_route_allowed_in_worker_mode(path):
         return JSONResponse(status_code=403, content={"detail": "Endpoint disabilitato in modalita worker isolata (OMNILOCAL_ROLE=worker)."})
     token = get_configured_api_token()
-    if token and path.startswith("/api/") and path not in ("/api/status", "/api/download-apk", "/api/version", "/api/mesh/status", "/api/local-token", "/api/integrations/google/callback"):
+    if token and path.startswith("/api/") and path not in PUBLIC_API_PATHS:
         if request.method == "OPTIONS":
             return await call_next(request)
         auth_header = request.headers.get("Authorization", "")
@@ -213,7 +314,7 @@ async def request_diag_middleware(request: Request, call_next):
     return response
 
 
-@app.get("/api/diag/requests")
+@app.get("/api/diag/requests", tags=["Diagnostica"])
 async def diag_requests():
     return {"requests": list(_REQ_DIAG)}
 
@@ -223,25 +324,25 @@ if not is_worker_role():
 
 
 # --- Router (per dominio) -------------------------------------------------------
-app.include_router(system.router)
-app.include_router(models.router)
-app.include_router(chat.router)
-app.include_router(media.router)
-app.include_router(projects.router)
-app.include_router(voice.router)
-app.include_router(agent.router)
-app.include_router(mesh.router)
-app.include_router(backup.router)
-app.include_router(openai_gateway.router)
-app.include_router(agents.router)
-app.include_router(extensions.router)
-app.include_router(integrations.router)
-app.include_router(pantry_router)
-app.include_router(stats_router)
-app.include_router(programs_router)
-app.include_router(finance_router)
-app.include_router(apps_router)
-app.include_router(training_router)
+app.include_router(system.router, tags=["Sistema"])
+app.include_router(models.router, tags=["Modelli"])
+app.include_router(chat.router, tags=["Chat"])
+app.include_router(media.router, tags=["Media"])
+app.include_router(projects.router, tags=["Progetti"])
+app.include_router(voice.router, tags=["Voce"])
+app.include_router(agent.router, tags=["Loop agente"])
+app.include_router(mesh.router, tags=["Mesh"])
+app.include_router(backup.router, tags=["Backup"])
+app.include_router(openai_gateway.router, tags=["OpenAI Gateway"])
+app.include_router(agents.router, tags=["Agenti"])
+app.include_router(extensions.router, tags=["Estensioni"])
+app.include_router(integrations.router, tags=["Integrazioni"])
+app.include_router(pantry_router, tags=["Personal OS"])
+app.include_router(stats_router, tags=["Sistema"])
+app.include_router(programs_router, tags=["Personal OS"])
+app.include_router(finance_router, tags=["Personal OS"])
+app.include_router(apps_router, tags=["App"])
+app.include_router(training_router, tags=["Formazione"])
 
 
 # --- Frontend statico (SPA) ------------------------------------------------------
@@ -274,8 +375,8 @@ def _internal_app_headers(ext: str = "") -> dict[str, str]:
     return headers
 
 
-@app.get("/apps/{slug}")
-@app.get("/apps/{slug}/{subpath:path}")
+@app.get("/apps/{slug}", include_in_schema=False)
+@app.get("/apps/{slug}/{subpath:path}", include_in_schema=False)
 async def serve_internal_app(slug: str, subpath: str = ""):
     root = app_root_for(slug)
     if not root:
@@ -302,14 +403,14 @@ async def serve_internal_app(slug: str, subpath: str = ""):
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
 
-    @app.get("/")
+    @app.get("/", include_in_schema=False)
     async def serve_root():
         return FileResponse(
             str(FRONTEND_DIST / "index.html"),
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
-    @app.get("/{full_path:path}")
+    @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):
         clean = full_path.lstrip("/")
         if clean.startswith("api/") or clean == "api":
