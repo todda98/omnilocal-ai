@@ -737,7 +737,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={onUnloadGpuAll}
+              onClick={() => void onUnloadGpuAll()}
               className="px-3 py-1.5 rounded-xl bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 text-amber-900 text-xs font-semibold shrink-0 cursor-pointer"
             >
               Libera VRAM

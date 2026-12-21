@@ -614,9 +614,10 @@ export function useModels(deps: {
     } catch {}
   };
 
-  const handleUnloadGpuAll = async () => {
+  const handleUnloadGpuAll = async (includeExternal = true) => {
     try {
-      await fetch(getApi('/api/models/unload'), { method: 'POST' });
+      await fetch(getApi(`/api/models/unload?include_external=${includeExternal ? 'true' : 'false'}`), { method: 'POST' });
+      await new Promise(r => setTimeout(r, 450));
       fetchStatus();
       fetchModels();
     } catch {}

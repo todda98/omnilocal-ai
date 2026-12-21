@@ -95,8 +95,64 @@ async def api_load_model(req: LoadModelRequest):
         "model_path": target_path
     }
 
+_EXTERNAL_GPU_ENGINE_NAMES = {
+    "strata.exe",
+    "llama-server.exe",
+    "ollama.exe",
+    "ollama_llama_server.exe",
+    "ninfer.exe",
+    "ninfer-v100.exe",
+}
+
+
+def _stop_external_gpu_engines() -> list[str]:
+    """Termina solo processi motore LLM esterni noti che occupano VRAM (mai processi di sistema)."""
+    import os
+    import subprocess
+
+    freed: list[str] = []
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        res = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=pid,process_name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=creationflags,
+        )
+        if res.returncode != 0:
+            return freed
+        own_pid = os.getpid()
+        seen_pids: set[int] = set()
+        for line in (res.stdout or "").splitlines():
+            parts = [p.strip() for p in line.split(",", 1)]
+            if len(parts) != 2 or not parts[0].isdigit():
+                continue
+            pid = int(parts[0])
+            pname = parts[1]
+            if pid == own_pid or pid in seen_pids:
+                continue
+            seen_pids.add(pid)
+            base = os.path.basename(pname).lower()
+            if base in _EXTERNAL_GPU_ENGINE_NAMES:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/F"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        creationflags=creationflags,
+                    )
+                    freed.append(f"{os.path.basename(pname)} (PID {pid})")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return freed
+
+
 @router.post("/api/models/unload")
-async def api_unload_model():
+async def api_unload_model(include_external: bool = False):
     llama_manager.stop_model()
     qwen_omni_manager.unload_if_active()
     try:
@@ -104,7 +160,13 @@ async def api_unload_model():
         qwen3_tts_manager.unload()
     except Exception:
         pass
-    return {"success": True, "message": "Tutti i modelli OmniLocal scaricati dalla VRAM della GPU"}
+    freed_external = _stop_external_gpu_engines() if include_external else []
+    msg = (
+        f"VRAM liberata (chiusi anche motori esterni: {', '.join(freed_external)})"
+        if freed_external
+        else "Tutti i modelli OmniLocal scaricati dalla VRAM della GPU"
+    )
+    return {"success": True, "freed_external": freed_external, "message": msg}
 
 
 @router.get("/api/models")
