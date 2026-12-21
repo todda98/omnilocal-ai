@@ -274,5 +274,5 @@ Chiudi OmniLocal, poi elimina la cartella di installazione (default
 dal menu tray. Se hai spostato i dati con `OMNILOCAL_DATA_DIR`, elimina anche
 quella cartella solo dopo averne fatto backup.
 
-Vedi anche [`DOCKER.md`](DOCKER.md), [`PRIVACY_ENFORCEMENT.md`](PRIVACY_ENFORCEMENT.md)
-e [`TESTING.md`](TESTING.md).
+Vedi anche [`DOCKER.md`](DOCKER.md), [`PRIVACY_ENFORCEMENT.md`](PRIVACY_ENFORCEMENT.md),
+[`TESTING.md`](TESTING.md) e [`FAILURE_MODES.md`](FAILURE_MODES.md).

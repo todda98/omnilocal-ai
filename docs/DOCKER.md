@@ -135,5 +135,6 @@ docker build --build-arg OMNILOCAL_PROFILE=slim -t omnilocal-ai:slim .
 - L'immagine non viene pubblicata automaticamente su un registry dal workflow
   di release; costruiscila localmente o con la tua pipeline.
 
-Vedi anche [`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md) e
-[`PRIVACY_ENFORCEMENT.md`](PRIVACY_ENFORCEMENT.md).
+Vedi anche [`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md),
+[`PRIVACY_ENFORCEMENT.md`](PRIVACY_ENFORCEMENT.md) e
+[`FAILURE_MODES.md`](FAILURE_MODES.md).
