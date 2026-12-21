@@ -108,7 +108,11 @@ fi
 
 echo "==> Installo le dipendenze Python da $REQUIREMENTS"
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r "$REQUIREMENTS"
+if [ "$REQUIREMENTS" = "backend/requirements.lock" ]; then
+  .venv/bin/python -m pip install --require-hashes -r "$REQUIREMENTS"
+else
+  .venv/bin/python -m pip install -r "$REQUIREMENTS"
+fi
 
 echo "==> Compilo il frontend"
 if [ -f frontend/package-lock.json ]; then

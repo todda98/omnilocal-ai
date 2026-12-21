@@ -21,7 +21,7 @@ Il modello resta sul tuo computer quando usi un target locale; vedi [enforcement
 - **Windows**: scarica l'ultima [release](https://github.com/todda98/omnilocal-ai/releases), verifica `SHA256SUMS` e installa con `powershell -ExecutionPolicy Bypass -File .\install.ps1`; guida completa in [INSTALL_WINDOWS](docs/INSTALL_WINDOWS.md).
 - **Linux / Docker**: `install.sh` (anche `--docker`) oppure `echo "OMNILOCAL_API_TOKEN=..." > .env` e `docker compose up -d --build`; dettagli in [DOCKER](docs/DOCKER.md).
 - **Android**: PWA via HTTPS/Tailscale oppure APK Capacitor; vedi [ANDROID_BUILD](docs/ANDROID_BUILD.md).
-- **Da sorgente**: `pip install -r backend/requirements.txt`, `npm ci && npm run build` in `frontend/`, poi `backend/run_server.py --host 127.0.0.1 --port 8000`.
+- **Da sorgente**: `pip install --require-hashes -r backend/requirements.lock`, `npm ci && npm run build` in `frontend/`, poi `backend/run_server.py --host 127.0.0.1 --port 8000` (per aggiornare le dipendenze vedi [CONTRIBUTING](CONTRIBUTING.md)).
 
 ## Stato funzionalità
 

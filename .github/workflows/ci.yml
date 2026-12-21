@@ -14,32 +14,36 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
+            backend/requirements.lock
             backend/requirements-audio.txt
+            backend/requirements-audio.lock
             backend/requirements-dev.txt
+            backend/requirements-dev.lock
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: programs/expense-tracker/package-lock.json
 
-      # The test suite installs the runtime deps (requirements.txt), the audio
-      # decoding profile (requirements-audio.txt -> PyAV) actually exercised by
-      # voice tests, and pytest (requirements-dev.txt). Heavy ML packages
-      # (torch, diffusers, sentence-transformers) are imported lazily inside
-      # worker/engine functions and are NOT needed here.
+      # The test suite installs the runtime deps, the audio decoding profile
+      # (PyAV) actually exercised by voice tests, and pytest. All three come
+      # from generated lock files with hashes; the .txt files remain the
+      # pip-compile inputs. Heavy ML packages (torch, diffusers,
+      # sentence-transformers) are imported lazily inside worker/engine
+      # functions and are NOT needed here.
       - name: Install backend dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-audio.txt -r requirements-dev.txt
+          pip install --require-hashes -r requirements.lock -r requirements-audio.lock -r requirements-dev.lock
 
       # Backend tests exercise /apps/expense-tracker/ against the real Vite
       # build (programs/expense-tracker/dist), so build it before pytest.
@@ -78,7 +82,7 @@ jobs:
 
       - name: Upload backend coverage
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: backend-coverage
           path: backend/coverage.xml
@@ -90,20 +94,22 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
+            backend/requirements.lock
             backend/requirements-dev.txt
+            backend/requirements-dev.lock
 
       - name: Install minimal backend dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
+          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 
       - name: Run Windows path validation tests
         run: pytest tests/test_engine_profiles.py -k "download_dirs"
@@ -115,9 +121,9 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
@@ -142,9 +148,9 @@ jobs:
       run:
         working-directory: programs/expense-tracker
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
@@ -161,3 +167,48 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - name: Install audit tooling from lockfile
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r backend/requirements-dev.lock
+
+      - name: Audit Python dependencies
+        run: |
+          pip-audit -r backend/requirements.lock
+          pip-audit -r backend/requirements-audio.lock
+          pip-audit -r backend/requirements-dev.lock
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            programs/expense-tracker/package-lock.json
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+      # Known exception documented in docs/SECURITY_AUDIT.md: xlsx 0.18.5
+      # (unmaintained on npm, high-severity prototype pollution/ReDoS) has no
+      # fix available on the npm registry. Keep this step non-blocking only
+      # for that documented finding; remove continue-on-error once xlsx is
+      # replaced or migrated to a fixed release from the vendor CDN.
+      - name: Audit expense-tracker dependencies (documented xlsx exception)
+        working-directory: programs/expense-tracker
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high

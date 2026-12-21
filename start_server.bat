@@ -15,7 +15,7 @@ if exist "..\venv\Scripts\python.exe" set "PY_EXE=..\venv\Scripts\python.exe"
 
 if "%PY_EXE%"=="python" (
     echo [Setup] Creazione ambiente .venv locale e installazione dipendenze server...
-    python -m venv "..\.venv" && "..\.venv\Scripts\python.exe" -m pip install -r requirements.txt && set "PY_EXE=..\.venv\Scripts\python.exe"
+    python -m venv "..\.venv" && (if exist "requirements.lock" ("..\.venv\Scripts\python.exe" -m pip install --require-hashes -r requirements.lock) else ("..\.venv\Scripts\python.exe" -m pip install -r requirements.txt)) && set "PY_EXE=..\.venv\Scripts\python.exe"
 )
 
 echo [1/2] Rilevamento ambiente Python... (%PY_EXE%)

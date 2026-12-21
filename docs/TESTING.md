@@ -1,8 +1,10 @@
 # Test e verifiche
 
-La CI in `.github/workflows/ci.yml` esegue quattro job: backend con coverage,
-validazione percorsi Windows, build/lint/test frontend ed Expense Tracker. Un
-cambio è considerato verificato quando la CI è verde sul commit.
+La CI in `.github/workflows/ci.yml` esegue cinque job: backend con coverage,
+validazione percorsi Windows, build/lint/test frontend, Expense Tracker e audit
+dipendenze (`pip-audit` e `npm audit`; l'eccezione documentata `xlsx` è in
+[docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md)). Un cambio è considerato verificato
+quando la CI è verde sul commit.
 
 ## Preparare l'ambiente da zero
 
@@ -10,7 +12,7 @@ Serve Python 3.12 e Node 24. Dalla radice del repository, in PowerShell:
 
 ```powershell
 py -3.12 -m venv .venv
-..\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r backend\requirements-audio.txt -r backend\requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r backend\requirements.lock -r backend\requirements-audio.lock -r backend\requirements-dev.lock
 cd programs\expense-tracker; npm.cmd ci; npm.cmd run build; cd ..\..
 cd frontend; npm.cmd ci; cd ..
 ```
@@ -19,7 +21,7 @@ Su Linux/macOS/Git Bash:
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt -r backend/requirements-audio.txt -r backend/requirements-dev.txt
+.venv/bin/python -m pip install --require-hashes -r backend/requirements.lock -r backend/requirements-audio.lock -r backend/requirements-dev.lock
 (cd programs/expense-tracker && npm ci && npm run build)
 (cd frontend && npm ci)
 ```

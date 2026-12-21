@@ -74,7 +74,7 @@ Copy-Item .\OmniLocal.exe "$env:LOCALAPPDATA\OmniLocal\OmniLocal.exe"
 
 cd "$env:LOCALAPPDATA\OmniLocal"
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend\requirements.lock
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r backend\requirements.lock
 # se requirements.lock non esiste: -r backend\requirements.txt
 ```
 
@@ -247,7 +247,7 @@ Get-AuthenticodeSignature .\OmniLocal.exe | Format-List Status, StatusMessage, S
 git clone https://github.com/todda98/omnilocal-ai.git
 cd omnilocal-ai
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r backend\requirements.lock
 
 cd frontend
 npm.cmd ci

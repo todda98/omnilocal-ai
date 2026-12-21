@@ -1,11 +1,11 @@
-# OmniLocal AI — immagine server API (multi-stage).
+# OmniLocal AI — immagine server API (multi-stage con lockfile).
 # Nota: i worker ML pesanti GPU/Windows e il desktop PC Agent restano sull'host;
 # il container espone API, SPA principale e app web interne compilate.
 # Build full: docker build -t omnilocal-ai .
 # Build slim (senza bundle Spese): docker build --build-arg OMNILOCAL_PROFILE=slim -t omnilocal-ai:slim .
 # Run: docker run -p 8000:8000 -e OMNILOCAL_API_TOKEN=... -v omnilocal-data:/data -v omnilocal-models:/models omnilocal-ai
 
-FROM node:24-slim AS web-builder
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS web-builder
 ARG OMNILOCAL_PROFILE=full
 WORKDIR /build
 
@@ -21,7 +21,7 @@ RUN mkdir -p /out/expense-tracker \
          cd programs/expense-tracker && npm ci --no-audit --no-fund && npm run build && cp -r dist /out/expense-tracker/dist; \
        fi
 
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 ARG OMNILOCAL_UID=1000
 ARG OMNILOCAL_GID=1000
@@ -38,8 +38,8 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY backend/requirements.txt backend/requirements.txt
-RUN pip install --no-cache-dir -r backend/requirements.txt
+COPY backend/requirements.lock backend/requirements.lock
+RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock
 
 COPY backend backend
 COPY --from=web-builder /build/frontend/dist frontend/dist

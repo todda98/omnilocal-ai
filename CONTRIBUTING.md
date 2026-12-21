@@ -19,8 +19,27 @@ tests, and the conventions we follow.
    ```powershell
    python -m venv .venv
    .venv\Scripts\Activate.ps1   # Windows (use `source .venv/bin/activate` on Linux/macOS)
-   pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+   pip install --require-hashes -r backend/requirements.lock -r backend/requirements-dev.lock
    ```
+
+   `backend/requirements.lock`, `requirements-audio.lock` and
+   `requirements-dev.lock` are generated with `pip-compile` (hashes included)
+   from the corresponding `.txt` inputs. After changing a `.txt` file, or after
+   merging a Dependabot Python PR, regenerate the lock from `backend/`:
+
+   ```powershell
+   python -m piptools compile --generate-hashes --output-file requirements.lock requirements.txt
+   python -m piptools compile --generate-hashes --output-file requirements-audio.lock requirements-audio.txt
+   python -m piptools compile --allow-unsafe --generate-hashes --output-file requirements-dev.lock requirements-dev.txt
+   ```
+
+   Do not edit `requirements*.lock` by hand; CI installs with
+   `--require-hashes`. The `backend/requirements.txt` and
+   `requirements-audio.txt` files stay as lower-bound inputs.
+   `requirements.txt` include `pywin32; sys_platform == "win32"` (transitivo
+   di `mcp`) così il lock generato su Windows resta installabile su Linux,
+   Docker e CI Ubuntu. `requirements-dev.lock` va generato con
+   `--allow-unsafe` per pinare `pip` e `setuptools` richiesti da `pip-tools`.
 
 3. **Frontend (Node.js 20+)**
 

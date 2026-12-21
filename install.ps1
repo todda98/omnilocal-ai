@@ -200,7 +200,11 @@ try {
         Write-Host "Installo le dipendenze Python (richiede connessione a PyPI)..."
         & $venvPython -m pip install --upgrade pip
         if ($LASTEXITCODE -ne 0) { throw "Aggiornamento di pip fallito." }
-        & $venvPython -m pip install -r $requirements
+        if ($requirements -like "*requirements.lock") {
+            & $venvPython -m pip install --require-hashes -r $requirements
+        } else {
+            & $venvPython -m pip install -r $requirements
+        }
         if ($LASTEXITCODE -ne 0) { throw "Installazione delle dipendenze Python fallita." }
 
         $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
