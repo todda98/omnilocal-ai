@@ -1,0 +1,23 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "security: test di sicurezza (CSP, CLI, desktop, MCP, privacy)",
+    "e2e: smoke test end-to-end con server e provider finto",
+    "slow: test lenti, eseguibili a parte con -m slow",
+    "windows: test che verificano percorsi o comportamenti Windows",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore:.*httpx2.*:DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["."]
+omit = [
+    "tests/*",
+    ".venv/*",
+]
+
+[tool.coverage.report]
+skip_covered = true

@@ -53,6 +53,29 @@ jobs:
         run: |
           pytest --cov=. --cov-report=term-missing --cov-report=xml --cov-fail-under=48
 
+      - name: Coverage report per area
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Coverage backend per area"
+            echo ""
+            echo "| Area | Coverage |"
+            echo "|---|---:|"
+            for spec in \
+              "routers|routers/*" \
+              "features/apps|features/*" \
+              "security|server_core.py,worker_security.py,mcp_client.py,secrets_vault.py,tool_approval.py,pc_action_gate.py" \
+              "agent|agent_*.py"; do
+              label="${spec%%|*}"
+              pattern="${spec#*|}"
+              pct=$(python -m coverage report --include="$pattern" --format=total --precision=1 2>/dev/null || true)
+              echo "| $label | ${pct:-n/d}% |"
+            done
+            total=$(python -m coverage report --format=total --precision=1 2>/dev/null || true)
+            echo "| **Totale** | ${total:-n/d}% |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload backend coverage
         if: always()
         uses: actions/upload-artifact@v7

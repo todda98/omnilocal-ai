@@ -16,6 +16,8 @@ import pc_agent
 import qwen3_tts_engine
 import voice_engine
 
+pytestmark = pytest.mark.security
+
 
 @pytest.fixture()
 def isolated_db(tmp_path, monkeypatch):

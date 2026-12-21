@@ -2,7 +2,11 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import pytest
+
 import mcp_client
+
+pytestmark = pytest.mark.security
 
 
 class _DummySession:

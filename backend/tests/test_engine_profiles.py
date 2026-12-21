@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from config import scan_discovered_models
 from llama_bootstrap import LLM_GGUF_CATALOG, _expand_gguf_download_files
 from llama_manager import LlamaServerManager
@@ -267,6 +269,7 @@ def test_describe_quant_and_hub_detail_endpoint(client, auth):
     assert r_ok.json()["readme"] == "# Scheda"
 
 
+@pytest.mark.windows
 def test_download_dirs_validation_and_cancel_endpoint(client, auth, tmp_path):
     import os
     import config

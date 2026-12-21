@@ -1,5 +1,9 @@
 """I comandi CLI degli agenti non passano da una shell e non accettano metacaratteri."""
+import pytest
+
 import personas
+
+pytestmark = pytest.mark.security
 
 
 def _runtime(command: str) -> dict:

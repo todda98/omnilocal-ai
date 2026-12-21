@@ -3,6 +3,10 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.security
+
 ROOT = Path(__file__).resolve().parents[3]
 DESKTOP_DIR = ROOT / "desktop"
 if str(DESKTOP_DIR) not in sys.path:

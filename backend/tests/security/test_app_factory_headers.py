@@ -1,5 +1,9 @@
 """Le app same-origin hanno una CSP che limita exfiltration e framing."""
+import pytest
+
 import main
+
+pytestmark = pytest.mark.security
 
 
 def _assert_csp(resp):
