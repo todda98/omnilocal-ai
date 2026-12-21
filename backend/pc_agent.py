@@ -207,6 +207,13 @@ def _requires_human_approval(name: str, args: Dict[str, Any], skip_approval: boo
         return not _is_scratch_path(target)
     try:
         import mcp_client
+        if name == "mcp_call_tool":
+            # In modalita' lazy il tool MCP reale e' dentro gli argomenti del wrapper:
+            # l'approvazione deve seguire il tool invocato, non il wrapper.
+            inner = args.get("tool_name") if isinstance(args, dict) else ""
+            if isinstance(inner, str) and inner.strip():
+                return mcp_client.requires_approval_for_mcp_tool(inner.strip(), owner_id=owner_id)
+            return False
         if mcp_client.is_mcp_tool_name(name):
             return mcp_client.requires_approval_for_mcp_tool(name, owner_id=owner_id)
     except Exception:

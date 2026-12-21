@@ -261,11 +261,18 @@ def test_real_stdio_mcp_server_discovery_and_execution(client, auth, tmp_path):
         # In modalita read_only=True il tool mutativo deve essere bloccato
         res_write_blocked = asyncio.run(pc_agent.execute_tool(write_name, {"text": "x"}, owner_id=owner, domain="home"))
         assert "Sola Lettura" in res_write_blocked
+        lazy_write_args = {"tool_name": write_name, "arguments": {"text": "x"}}
+        assert pc_agent._requires_human_approval("mcp_call_tool", lazy_write_args, owner_id=owner) is False
 
         # Sbloccando read_only=False il tool mutativo richiede approvazione umana
         client.patch(f"/api/integrations/mcp/servers/{srv_id}", headers=auth, json={"read_only": False})
         assert pc_agent._requires_human_approval(write_name, {"text": "x"}, owner_id=owner) is True
         assert pc_agent._requires_human_approval(ping_name, {"name": "x"}, owner_id=owner) is False
+        # Anche in modalita lazy il wrapper eredita l'approvazione del tool interno
+        assert pc_agent._requires_human_approval("mcp_call_tool", lazy_write_args, owner_id=owner) is True
+        assert pc_agent._requires_human_approval(
+            "mcp_call_tool", {"tool_name": ping_name, "arguments": {"name": "x"}}, owner_id=owner
+        ) is False
     finally:
         client.delete(f"/api/integrations/mcp/servers/{srv_id}", headers=auth)
 
