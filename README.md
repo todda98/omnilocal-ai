@@ -16,6 +16,20 @@ Il modello resta sul tuo computer quando usi un target locale; vedi [enforcement
 - **Personal OS e App Factory**: Pantry, Finance, Expense Tracker e micro-app interne in `programs/` con stato SQLite condiviso. Vedi [App Factory](docs/APP_FACTORY_SECURITY.md).
 - **Desktop e mobile**: app Windows WebView2, web UI, PWA/Capacitor Android su LAN o Tailscale.
 
+## Screenshot e GIF
+
+Demo registrate su un'installazione pulita con dati di esempio (provider compatibile OpenAI finto, nessun dato personale):
+
+![Chat locale con streaming della risposta](docs/media/chat-locale.gif)
+
+![Agenti e App Factory: elenco agenti, programmi e creazione di un nuovo programma](docs/media/agenti-app-factory.gif)
+
+| Home (tema scuro) | Home (tema chiaro) | API e provider |
+|---|---|---|
+| ![Home con tema scuro](docs/screenshots/01-home-dark-ocean.png) | ![Home con tema chiaro](docs/screenshots/02-home-light-forest.png) | ![Impostazioni API e provider](docs/screenshots/03-settings-providers.png) |
+| **Plugin e skill** | **Agenti** | **Programmi e App Factory** |
+| ![Impostazioni plugin e skill](docs/screenshots/04-plugins-skills.png) | ![Agenti di dominio](docs/screenshots/05-agents-studio.png) | ![Programmi e App Factory](docs/screenshots/06-programs-app-factory.png) |
+
 ## Avvio rapido
 
 - **Windows**: scarica l'ultima [release](https://github.com/todda98/omnilocal-ai/releases), verifica `SHA256SUMS` e installa con `powershell -ExecutionPolicy Bypass -File .\install.ps1`; guida completa in [INSTALL_WINDOWS](docs/INSTALL_WINDOWS.md).
