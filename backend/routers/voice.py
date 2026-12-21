@@ -275,6 +275,7 @@ class Qwen3CloneSizeRequest(BaseModel):
 
 @router.get("/api/voice/manage")
 def api_manage_voices():
+    from lux_tts_engine import luxtts_manager
     from qwen3_tts_engine import qwen3_tts_manager
     cfg = get_settings()
     return {
@@ -282,7 +283,26 @@ def api_manage_voices():
         "hidden_ids": sorted(voice_engine.get_hidden_voice_ids()),
         "qwen3_status": qwen3_tts_manager.get_status(),
         "qwen3_clone_size": str(cfg.get("qwen3_clone_size") or "1.7B"),
+        "luxtts_status": luxtts_manager.get_status(),
     }
+
+
+@router.get("/api/voice/luxtts/status")
+def api_luxtts_status():
+    from lux_tts_engine import luxtts_manager
+    return luxtts_manager.get_status()
+
+
+@router.post("/api/voice/luxtts/install")
+def api_luxtts_install():
+    from lux_tts_engine import luxtts_manager
+    return luxtts_manager.start_install()
+
+
+@router.post("/api/voice/luxtts/unload")
+def api_luxtts_unload():
+    from lux_tts_engine import luxtts_manager
+    return luxtts_manager.unload()
 
 
 @router.post("/api/voice/visibility")

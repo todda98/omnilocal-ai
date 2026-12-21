@@ -38,6 +38,14 @@ interface Qwen3VoiceStatus {
   clone_model_id?: string;
 }
 
+interface LuxTTSStatus {
+  installed?: boolean;
+  installing?: boolean;
+  status?: string;
+  error?: string;
+  vram_est_gb?: number;
+}
+
 export function VoiceManagerModal({
   open,
   onClose,
@@ -51,6 +59,7 @@ export function VoiceManagerModal({
 }) {
   const [voices, setVoices] = useState<ManagedVoiceItem[]>([]);
   const [qwenStatus, setQwenStatus] = useState<Qwen3VoiceStatus>({});
+  const [luxStatus, setLuxStatus] = useState<LuxTTSStatus>({});
   const [cloneSize, setCloneSize] = useState<'1.7B' | '0.6B'>('1.7B');
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<'all' | 'custom' | 'it' | 'qwen3' | 'hidden'>('all');
@@ -70,6 +79,7 @@ export function VoiceManagerModal({
       if (!res.ok || !data) throw new Error(data?.detail || `HTTP ${res.status}`);
       setVoices(Array.isArray(data.voices) ? data.voices : []);
       setQwenStatus(data.qwen3_status || {});
+      setLuxStatus(data.luxtts_status || {});
       setCloneSize(String(data.qwen3_clone_size || '1.7B').toUpperCase() === '0.6B' ? '0.6B' : '1.7B');
     } catch (e: any) {
       setNotice(e?.message || 'Errore caricamento catalogo voci.');
@@ -251,6 +261,27 @@ export function VoiceManagerModal({
     }
   };
 
+  const handleInstallLuxTTS = async () => {
+    setBusyId('luxtts-install');
+    try {
+      const res = await fetch(getApi('/api/voice/luxtts/install'), { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.detail || `HTTP ${res.status}`);
+      setLuxStatus(data);
+      setNotice(
+        data.installed
+          ? 'LuxTTS è già pronto (<1 GB VRAM, 150x EN)!'
+          : 'Installazione LuxTTS avviata in background (engines/luxtts_venv)...',
+      );
+      await loadVoices();
+      onVoicesUpdated?.();
+    } catch (e: any) {
+      setNotice(e?.message || 'Errore installazione LuxTTS.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDeleteCustom = async (v: ManagedVoiceItem) => {
     setBusyId(`del:${v.id}`);
     try {
@@ -360,6 +391,26 @@ export function VoiceManagerModal({
                 0.6B Base {qwenStatus.clone_06b_downloaded ? '✓' : '(leggero)'}
               </button>
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+            <div className="flex items-center gap-1.5 text-zinc-700">
+              <Volume2 className="h-3.5 w-3.5 text-emerald-600" />
+              <span className="font-medium">LuxTTS (150× EN · &lt;1 GB VRAM · Apache 2.0):</span>
+              <span className="text-zinc-500">
+                {luxStatus.installed ? 'Pronto ✓' : luxStatus.installing ? 'Installazione…' : 'Opzionale (fallback Edge EN)'}
+              </span>
+            </div>
+            {!luxStatus.installed && (
+              <button
+                type="button"
+                onClick={() => void handleInstallLuxTTS()}
+                disabled={busyId === 'luxtts-install' || Boolean(luxStatus.installing)}
+                className="px-2.5 py-0.5 rounded-full font-medium bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {luxStatus.installing ? 'Installo…' : 'Installa LuxTTS'}
+              </button>
+            )}
           </div>
 
           {notice && (

@@ -103,6 +103,11 @@ PIPER_VOICES_CATALOG: List[Dict[str, str]] = [
     {"id": "piper:it_IT-riccardo-x_low", "name": "Riccardo · Piper", "label": "Riccardo · Piper Offline (CPU)", "gender": "M", "lang": "it", "engine": "piper", "quality": "offline"},
 ]
 
+LUXTTS_VOICES_CATALOG: List[Dict[str, str]] = [
+    {"id": "luxtts:auto", "name": "Auto Ultra-Fast (LuxTTS EN / Neural IT)", "label": "Auto Ultra-Fast · LuxTTS EN / Neural IT", "gender": "N", "lang": "all", "engine": "luxtts", "quality": "studio"},
+    {"id": "luxtts:en-studio", "name": "LuxTTS · 150x 48kHz (EN)", "label": "LuxTTS · 150x 48kHz (<1 GB VRAM, EN)", "gender": "N", "lang": "en", "engine": "luxtts", "quality": "studio"},
+]
+
 # Preset "TARS" (stile robotico da assistente di astronave): RIMOSSO dal
 # catalogo su richiesta utente 2026-12-14 (resa audio scarsa: mescolava
 # inglese/italiano e ometteva parole). Il motore di sintesi resta pronto
@@ -177,6 +182,17 @@ def list_available_voices(language: Optional[str] = None, include_hidden: bool =
 
     for item in QWEN3_VOICES_CATALOG:
         out.append({**item, "downloaded": qwen3_installed, "is_custom": False})
+
+    lux_installed = False
+    try:
+        from lux_tts_engine import luxtts_manager
+        lux_installed = luxtts_manager.is_installed()
+    except Exception:
+        pass
+    for item in LUXTTS_VOICES_CATALOG:
+        if lang and item["lang"] not in ("all", lang):
+            continue
+        out.append({**item, "downloaded": lux_installed, "is_custom": False})
 
     for item in PIPER_VOICES_CATALOG:
         if lang and item["lang"] != lang:
@@ -338,7 +354,7 @@ def warmup_stt():
 
 def warmup_tts(voice: Optional[str] = None):
     chosen = (voice or "").strip()
-    if chosen.startswith("edge:"):
+    if chosen.startswith(("edge:", "luxtts:")):
         return
     if chosen.startswith(("qwen3:", "tars:")):
         try:
@@ -968,6 +984,23 @@ def synthesize_speech(
     style_cfg = normalize_voice_style(voice_style) if has_style else None
     eff_speed = style_cfg["speed"] if style_cfg else float(speed or 1.05)
     eff_fx = style_cfg["audio_fx"] if style_cfg else "none"
+
+    if chosen.startswith("luxtts:"):
+        # Auto-routing intelligente: LuxTTS e' nativo inglese (150x, <1 GB VRAM).
+        # Con `luxtts:auto` su italiano/altre lingue instrada subito sul motore
+        # multilingua naturale; su inglese usa LuxTTS con fallback fail-open Edge EN.
+        if chosen == "luxtts:auto" and lang_code != "en":
+            chosen = get_default_voice_for_language(lang_code)
+        else:
+            try:
+                from lux_tts_engine import luxtts_manager
+                if luxtts_manager.is_installed():
+                    wav = luxtts_manager.synthesize(clean[:1800], speed=eff_speed)
+                    if wav:
+                        return _apply_voice_style_fx(wav, speed=1.0, audio_fx=eff_fx)
+            except Exception as e:
+                logger.warning(f"LuxTTS non pronto o errore ({e}); fallback Edge Neural EN...")
+            chosen = get_default_voice_for_language("en" if chosen == "luxtts:en-studio" else lang_code)
 
     if chosen.startswith("tars:"):
         # Preset stile TARS: Qwen3 con instruct piatto + filtro intercom pulito,
