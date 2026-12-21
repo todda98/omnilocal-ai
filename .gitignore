@@ -77,6 +77,10 @@ scratch/
 *.log
 *.err
 backend/uvicorn_debug.log
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 backend/download_qwen38.py
 .vscode/
 .idea/

@@ -14,9 +14,9 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -24,6 +24,12 @@ jobs:
             backend/requirements.txt
             backend/requirements-audio.txt
             backend/requirements-dev.txt
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: programs/expense-tracker/package-lock.json
 
       # The test suite installs the runtime deps (requirements.txt), the audio
       # decoding profile (requirements-audio.txt -> PyAV) actually exercised by
@@ -35,8 +41,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-audio.txt -r requirements-dev.txt
 
-      - name: Run tests
-        run: pytest
+      # Backend tests exercise /apps/expense-tracker/ against the real Vite
+      # build (programs/expense-tracker/dist), so build it before pytest.
+      - name: Build expense-tracker for backend integration tests
+        working-directory: programs/expense-tracker
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run tests with coverage
+        run: |
+          pytest --cov=. --cov-report=term-missing --cov-report=xml --cov-fail-under=48
+
+      - name: Upload backend coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
 
   backend-windows-paths:
     name: Backend Windows path validation
@@ -45,9 +67,9 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -70,9 +92,9 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -97,9 +119,9 @@ jobs:
       run:
         working-directory: programs/expense-tracker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm

@@ -5,6 +5,8 @@
 <h1 align="center">OmniLocal AI</h1>
 
 <p align="center">
+  <a href="https://github.com/todda98/omnilocal-ai/actions/workflows/ci.yml"><img src="https://github.com/todda98/omnilocal-ai/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/todda98/omnilocal-ai/releases"><img src="https://img.shields.io/github/v/release/todda98/omnilocal-ai" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/License-AGPL%20v3%20%2B%20Commercial-blue.svg" alt="License AGPL-3.0 + Commercial">
   <img src="https://img.shields.io/badge/Windows-Desktop%20.exe-0078D4.svg" alt="Windows Desktop App">
   <img src="https://img.shields.io/badge/Android-Capacitor%208%20APK-3DDC84.svg" alt="Capacitor Android">
@@ -166,7 +168,7 @@ The debug APK is generated at `frontend/android/app/build/outputs/apk/debug/app-
 ## 🧪 Verification Commands
 
 ```powershell
-# Backend suite (311+ unit/API/contract tests using isolated TestClient + synthetic fixtures)
+# Backend suite (pytest; coverage e soglia sono verificate in CI)
 cd backend
 ..\.venv\Scripts\python.exe -m pytest -q
 

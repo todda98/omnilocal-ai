@@ -4,9 +4,20 @@ Nessun test esegue mouse/tastiera reali ne' chiama modelli esterni."""
 import inspect
 import json
 
+import pytest
+
 import pc_action_gate
 import pc_agent
 import pc_computer_agent
+
+
+@pytest.fixture(autouse=True)
+def _isolated_stop_state(monkeypatch, tmp_path):
+    """Isola i test dallo stato STOP locale (file scratch o evento in memoria)."""
+    pc_computer_agent._STOP_EVENT.clear()
+    monkeypatch.setattr(pc_computer_agent, "STOP_FILE", tmp_path / "STOP")
+    yield
+    pc_computer_agent._STOP_EVENT.clear()
 
 
 # --------------------------------------------------------------- safety gate
