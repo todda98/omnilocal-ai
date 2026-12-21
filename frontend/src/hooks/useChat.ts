@@ -1068,9 +1068,13 @@ export function useChat(deps: {
   }, []);
 
   const handleStopStreaming = () => {
-    // Ferma anche l'eventuale task computer_control lato server: l'abort del
-    // fetch da solo non interrompe il loop autonomo gia' avviato.
+    // Ferma esplicitamente sia l'eventuale task computer_control sia la generazione
+    // attiva lato server: in questo modo una disconnessione di rete (es. 4G/Tailscale)
+    // non tronca la risposta, mentre il tasto Stop la interrompe subito.
     void fetch(getApi('/api/agent/computer/stop'), { method: 'POST' }).catch(() => {});
+    if (activeConvIdRef.current) {
+      void fetch(getApi(`/api/conversations/${activeConvIdRef.current}/stop`), { method: 'POST' }).catch(() => {});
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       setIsStreaming(false);

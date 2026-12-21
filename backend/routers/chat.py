@@ -261,6 +261,25 @@ def api_update_memory(memory_id: str, req: MemoryUpdateRequest):
     return {"success": True, "id": memory_id, "content": clean, "category": new_cat, "scope": new_scope, "domain": new_domain}
 
 
+_ACTIVE_CHAT_TASKS: Dict[str, asyncio.Task] = {}
+
+
+@router.post("/api/conversations/{conv_id}/stop")
+async def api_stop_conversation_stream(conv_id: str):
+    """Interrompe esplicitamente la generazione attiva per questa conversazione (pulsante Stop)."""
+    try:
+        import pc_computer_agent
+        pc_computer_agent.request_stop()
+    except Exception:
+        pass
+    task = _ACTIVE_CHAT_TASKS.get(conv_id)
+    cancelled = False
+    if task is not None and not task.done():
+        task.cancel()
+        cancelled = True
+    return {"ok": True, "cancelled": cancelled}
+
+
 @router.post("/api/conversations/{conv_id}/compact")
 def api_compact_conversation(conv_id: str):
     conv = get_conversation(conv_id)
@@ -1277,11 +1296,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         stream_had_error = True
                         yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore loop'})}\n\n"
                     elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
+                        if ev_type in ("tool_call", "tool_result"):
+                            collected_tool_events.append(ev)
                         if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
                             collected_plan_steps = ev["steps"]
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
-                        collected_tool_events = ev.get("tool_events") or []
+                        collected_tool_events = ev.get("tool_events") or collected_tool_events
                         response_telemetry = ev.get("telemetry")
             elif run_with_tools:
                 async for ev in pc_agent.stream_agent_chat(
@@ -1318,11 +1339,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         stream_had_error = True
                         yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore agente'})}\n\n"
                     elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
+                        if ev_type in ("tool_call", "tool_result"):
+                            collected_tool_events.append(ev)
                         if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
                             collected_plan_steps = ev["steps"]
                         yield f"data: {json.dumps(ev)}\n\n"
                     elif ev_type == "agent_done":
-                        collected_tool_events = ev.get("tool_events") or []
+                        collected_tool_events = ev.get("tool_events") or collected_tool_events
                         response_telemetry = ev.get("telemetry")
             else:
                 payload: Dict[str, Any] = {
@@ -1609,36 +1632,41 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     )
                 )
 
-    async def _watch_disconnect(stream_task, state):
-        while not state["done"]:
-            try:
-                if await request.is_disconnected():
-                    # Il client ha chiuso lo stream (es. pulsante Stop): ferma
-                    # subito l'eventuale task computer_control in corso.
-                    try:
-                        import pc_computer_agent
-                        pc_computer_agent.request_stop()
-                    except Exception:
-                        pass
-                    if stream_task is not None:
-                        stream_task.cancel()
-                    return
-            except asyncio.CancelledError:
-                return
-            except Exception:
-                return
-            await asyncio.sleep(0.4)
-
     async def _guarded_event_generator():
-        state = {"done": False}
-        stream_task = asyncio.current_task()
-        watcher = asyncio.create_task(_watch_disconnect(stream_task, state))
-        try:
-            async for chunk in event_generator():
-                yield chunk
-        finally:
-            state["done"] = True
-            watcher.cancel()
+        # Esegue la generazione in un task separato che alimenta una coda:
+        # se la connessione HTTP/SSE cade (es. rete 4G+ mobile o Tailscale),
+        # lo stream verso il client si chiude ma la generazione prosegue fino
+        # al salvataggio completo su DB. Solo il pulsante Stop (/stop) cancella il task.
+        queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+
+        async def _pump_events():
+            try:
+                async for chunk in event_generator():
+                    await queue.put(chunk)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                if _ACTIVE_CHAT_TASKS.get(conv_id) is gen_task:
+                    _ACTIVE_CHAT_TASKS.pop(conv_id, None)
+                await queue.put(None)
+
+        prev_task = _ACTIVE_CHAT_TASKS.get(conv_id)
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
+
+        gen_task = asyncio.create_task(_pump_events())
+        _ACTIVE_CHAT_TASKS[conv_id] = gen_task
+
+        while True:
+            try:
+                chunk = await asyncio.wait_for(queue.get(), timeout=0.4)
+            except asyncio.TimeoutError:
+                if await request.is_disconnected():
+                    return
+                continue
+            if chunk is None:
+                return
+            yield chunk
 
     return StreamingResponse(_guarded_event_generator(), media_type="text/event-stream")
 
