@@ -97,5 +97,15 @@ If you suspect a token was committed, revoke it immediately.
 
 ## Licensing & Contributor Agreement
 
-OmniLocal AI is dual-licensed under **GNU AGPL-3.0** and an optional **Commercial License** (see [LICENSE](LICENSE)).
-By submitting a Pull Request or patch to this repository, you agree that your contribution may be distributed under both the GNU AGPL-3.0 license and the project's commercial dual-licensing terms.
+OmniLocal AI is dual-licensed under **GNU AGPL-3.0** and an optional
+**Commercial License**. See [LICENSE](LICENSE) for the AGPL text,
+[docs/LICENSING.md](docs/LICENSING.md) for the FAQ and [NOTICE](NOTICE) for
+the dual-licensing notice.
+
+**Before opening a Pull Request, sign the CLA** ([CLA.md](CLA.md)): the
+project needs sufficient rights to distribute your contribution under both
+the AGPL-3.0 and the commercial license. Contributions without a signed CLA
+cannot be merged while the project remains dual-licensed. Follow the signature instructions in
+`CLA.md` and tick the CLA checklist item in the pull request template. If you
+contribute on behalf of an employer or client, use the corporate section.
+The CLA text should be reviewed by a lawyer before it is enforced.

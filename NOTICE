@@ -1,0 +1,13 @@
+OmniLocal AI
+Copyright (c) 2026 OmniLocal AI Contributors (todda98)
+
+This project is dual-licensed:
+1. Open Source License: GNU Affero General Public License v3.0 (AGPL-3.0), full text in LICENSE.
+   You are free to self-host, inspect, modify, and use OmniLocal AI under the terms of AGPL-3.0.
+2. Commercial License: If you wish to embed, rebrand, white-label, or offer OmniLocal AI
+   (or derivative works) as a proprietary or hosted commercial service without AGPL-3.0
+   source-disclosure obligations, contact the repository maintainer via GitHub
+   (https://github.com/todda98/omnilocal-ai) to obtain a commercial license.
+
+See docs/LICENSING.md for frequently asked questions and for the note about
+third-party components. This NOTICE is not legal advice.
