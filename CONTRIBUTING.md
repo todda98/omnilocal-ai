@@ -19,7 +19,7 @@ tests, and the conventions we follow.
    ```powershell
    python -m venv .venv
    .venv\Scripts\Activate.ps1   # Windows (use `source .venv/bin/activate` on Linux/macOS)
-   pip install --require-hashes -r backend/requirements.lock -r backend/requirements-dev.lock
+   pip install --require-hashes -r backend/requirements.lock -r backend/requirements-audio.lock -r backend/requirements-dev.lock
    ```
 
    `backend/requirements.lock`, `requirements-audio.lock` and
@@ -41,11 +41,11 @@ tests, and the conventions we follow.
    Docker e CI Ubuntu. `requirements-dev.lock` va generato con
    `--allow-unsafe` per pinare `pip` e `setuptools` richiesti da `pip-tools`.
 
-3. **Frontend (Node.js 20+)**
+3. **Frontend (Node.js 24, come in CI)**
 
    ```powershell
    cd frontend
-   npm install
+   npm ci
    cd ..
    ```
 
@@ -55,11 +55,15 @@ Run the backend test suite with pytest from the `backend/` directory:
 
 ```powershell
 cd backend
-pytest
+..\.venv\Scripts\python.exe -m pytest -q
 ```
 
 The tests use FastAPI's `TestClient` and set a throwaway API token via the
 `OMNILOCAL_API_TOKEN` environment variable, so no real configuration is needed.
+Per la guida completa a prerequisiti, marker, test frontend/Expense Tracker,
+coverage, E2E, verifiche manuali e troubleshooting vedi
+[docs/TESTING.md](docs/TESTING.md); i comandi della CI sono riprodotti in
+[Comandi CI](docs/TESTING.md#comandi-ci).
 
 ## Building the frontend
 

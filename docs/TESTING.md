@@ -1,14 +1,23 @@
 # Test e verifiche
 
-La CI in `.github/workflows/ci.yml` esegue cinque job: backend con coverage,
-validazione percorsi Windows, build/lint/test frontend, Expense Tracker e audit
-dipendenze (`pip-audit` e `npm audit`; l'eccezione documentata `xlsx` è in
-[docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md)). Un cambio è considerato verificato
-quando la CI è verde sul commit.
+La CI in `.github/workflows/ci.yml` esegue sei job:
+
+| Job CI | Cosa verifica |
+|---|---|
+| `versions` | Allineamento versione prodotto, frontend, Android, config e changelog (`scripts/check_versions.py`) |
+| `backend` | Build di `expense-tracker` + pytest con coverage e soglia 48% |
+| `backend-windows-paths` | Test dei percorsi Windows (`test_engine_profiles.py -k download_dirs`) |
+| `frontend` | `npm ci`, lint, test unitari e build Vite |
+| `expense-tracker` | `npm ci`, typecheck/lint, test e build |
+| `audit` | `pip-audit` sui lockfile e `npm audit` sui progetti Node (l'eccezione documentata `xlsx` è in [docs/SECURITY_AUDIT.md](SECURITY_AUDIT.md)) |
+
+Un cambio è considerato verificato quando la CI è verde sul commit. I comandi
+locali equivalenti sono elencati in [Comandi CI](#comandi-ci).
 
 ## Preparare l'ambiente da zero
 
-Serve Python 3.12 e Node 24. Dalla radice del repository, in PowerShell:
+Servono Python 3.12 e Node 24 (come in CI). Dalla radice del repository, in
+PowerShell:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -27,8 +36,12 @@ python3.12 -m venv .venv
 ```
 
 Il virtualenv non è obbligatorio se usi un Python 3.12 con le stesse
-dipendenze, ma è consigliato. Su Windows `npm` può essere bloccato dalla policy
-di esecuzione degli script PowerShell (`npm.ps1`): in tal caso usa `npm.cmd`.
+dipendenze, ma è consigliato. `requirements-audio.lock` serve ai test vocali
+(PyAV) e non va omesso. Su Windows `npm` può essere bloccato dalla policy di
+esecuzione degli script PowerShell (`npm.ps1`): in tal caso usa `npm.cmd`. Il
+comando `npm ci` è consigliato rispetto a `npm install` perché rispetta il
+lockfile; se `node_modules` è già allineato al lock, `npm test` funziona senza
+reinstallare.
 
 ## Makefile
 
@@ -45,7 +58,11 @@ make build           # build expense-tracker + frontend
 make coverage        # pytest con coverage e soglia 48%
 make e2e             # solo smoke API end-to-end (pytest -m e2e)
 make audit           # npm audit sui due progetti Node (richiede rete)
+make versions        # controllo versioni allineate (niente pytest)
 ```
+
+`make test` non esegue lint, build o audit: per la verifica completa usa i
+comandi CI sotto o esegui `make lint build` dopo `make test`.
 
 `PYTHON` è sovrascrivibile; per usare il virtualenv senza attivarlo:
 
@@ -65,6 +82,27 @@ Equivalenti PowerShell, da `backend/`:
 ..\.venv\Scripts\python.exe -m pytest -m security -q
 ..\.venv\Scripts\python.exe -m pytest -m e2e -q
 ```
+
+### Comandi CI
+
+Tutti i comandi eseguiti dalla CI, riproducibili in locale. Salvo diversa
+indicazione, da `backend/` usa l'interprete del virtualenv
+(`..\.venv\Scripts\python.exe` su Windows, `.venv/bin/python` su
+Linux/macOS). I comandi `npm` vanno eseguiti nelle rispettive cartelle e su
+Windows come `npm.cmd`.
+
+| Job | Comando |
+|---|---|
+| `versions` | `python scripts/check_versions.py` (dalla radice) |
+| `backend` | `cd programs/expense-tracker && npm ci && npm run build`, poi da `backend/`: `pytest --cov=. --cov-report=term-missing --cov-report=xml --cov-fail-under=48` |
+| `backend-windows-paths` | da `backend/`: `pytest tests/test_engine_profiles.py -k "download_dirs"` |
+| `frontend` | da `frontend/`: `npm ci`, `npm run lint`, `npm test`, `npm run build` |
+| `expense-tracker` | da `programs/expense-tracker/`: `npm ci`, `npm run lint`, `npm test`, `npm run build` |
+| `audit` | `pip-audit -r backend/requirements.lock`, `pip-audit -r backend/requirements-audio.lock`, `pip-audit -r backend/requirements-dev.lock`; da `frontend/`: `npm audit --omit=dev --audit-level=high`; da `programs/expense-tracker/`: `npm audit --omit=dev --audit-level=high` (non bloccante per l'eccezione `xlsx` documentata) |
+
+L'audit richiede rete: in un ambiente offline può fallire per assenza del
+registro, non per un difetto del codice. La suite pytest, al contrario, non
+deve richiedere rete (vedi [Test senza rete](#test-senza-rete)).
 
 ## Marker pytest
 
@@ -103,6 +141,48 @@ Da `backend/`:
 Opzioni utili: `-x` (si ferma al primo errore), `--lf` (riesegue gli ultimi
 falliti), `--collect-only -q` (mostra la selezione senza eseguire).
 
+## Organizzazione dei test backend
+
+- `backend/tests/test_*.py`: test per area o regressione (`test_auth.py`,
+  `test_api.py`, `test_backup.py`, `test_openai_gateway.py`, `test_openapi.py`,
+  `test_engine_profiles.py`, `test_media_jobs.py`, ...).
+- `backend/tests/security/`: test di sicurezza marcati `security`
+  (`test_app_factory_headers.py`, `test_cli_execution.py`,
+  `test_mcp_env_scrub.py`, `test_desktop_launch.py`).
+- `backend/tests/e2e/test_smoke.py`: unico smoke API end-to-end marcato `e2e`,
+  con processo `uvicorn` reale su loopback e DB temporaneo.
+- `backend/tests/conftest.py`: token di test, fixture `client`, `auth` e utility
+  condivise.
+
+### Mappa test → funzionalità
+
+La tabella collega le funzioni di [`FEATURES.md`](FEATURES.md) ai test
+principali; i file frontend sono in `frontend/tests/`.
+
+| Funzione / area | Test backend | Test frontend o altri |
+|---|---|---|
+| API, auth, OpenAPI | `test_auth.py`, `test_api.py`, `test_phase2.py`, `test_openapi.py`, `test_phase14_security.py` | — |
+| Privacy Lock e sicurezza | `test_privacy_enforcement.py`, `test_worker_security.py`, `test_sandbox.py`, `tests/security/` | — |
+| Chat e streaming SSE | `test_chat_sse_contract.py`, `test_chat_empty_reasoning.py`, `test_audit_regressions.py` | `chatSseContract.test.ts`, `chatRouting.test.ts` |
+| Provider e modelli locali | `test_personal_domains.py`, `test_engine_profiles.py` | — |
+| Memoria persistente e v2 | `test_memory_ops.py`, `test_memory_v2_mirror.py`, `test_memory_v2_permissions.py`, `test_memory_v2_export_import.py`, `test_memory_v2_rerank_shadow.py`, `test_memory_metrics_integration.py` | `extensionsMcp2Memory.test.ts` |
+| Voce, Live Voice, TTS | `test_voice_live_turns.py`, `test_voice_loop_guard.py`, `test_luxtts_routing.py` | `voiceLiveState.test.ts` |
+| Media e generazione immagini | `test_media_jobs.py` (worker mockato) | `mediaStudioState.test.ts` |
+| Gateway OpenAI-compatible | `test_openai_gateway.py` | — |
+| Backup, migrazioni, dati | `test_backup.py`, `test_database_pragma.py`, `test_data_lifecycle.py` | — |
+| Personal OS (Pantry/Finance) | `test_personal_os.py`, `test_pantry_import.py`, `test_finance_ai.py` | — |
+| Estensioni, integrazioni, MCP | `test_extensions_mcp2_memory.py`, `test_integrations.py` | `extensionsMcp2Memory.test.ts` |
+| Agenti, PC control, ricerca | `test_agent_safety.py`, `test_pc_improvements.py`, `test_pc_noca_layer.py`, `test_web_trigger.py`, `test_search_query_alias.py` | — |
+| App Factory e formazione | `test_app_factory_training.py`, `test_apps_sync.py`, `tests/security/test_app_factory_headers.py` | `appFactoryConsent.test.ts` |
+| Docker e packaging | `test_docker_packaging.py` | — |
+| Navigazione e UI | — | `navigation.test.ts`, `settingsRegistry.test.ts`, `searchPalette.test.ts`, `themeAppearance.test.ts`, `webllmStream.test.ts` |
+| Smoke E2E API | `tests/e2e/test_smoke.py` | — |
+| Expense Tracker | — | `programs/expense-tracker/tests/omnilocal.test.ts` |
+
+Le funzioni **Sperimentale** o non testabili in CI (motori vocali reali, GPU,
+WebView2, dispositivo Android, LLM reale) richiedono le verifiche manuali
+elencate sotto; l'assenza di un test automatico non equivale a una verifica.
+
 ## Fixture e isolamento
 
 - `backend/tests/conftest.py` imposta `OMNILOCAL_API_TOKEN=test-token-123` se
@@ -123,6 +203,32 @@ falliti), `--collect-only -q` (mostra la selezione senza eseguire).
   restore del backup.
 - `tests/test_engine_profiles.py::test_download_dirs_validation_and_cancel_endpoint`
   è marcato `windows` e viene eseguito anche nel job Windows della CI.
+
+## Aggiungere un test
+
+Convenzioni per nuovi test backend/frontend:
+
+1. Scegli il file per area (`test_<dominio>.py`), `tests/security/` per la
+   sicurezza o `tests/e2e/` per lo smoke con processo reale. Se il test copre
+   una funzione di `FEATURES.md`, aggiungi la riga nella mappa test →
+   funzionalità.
+2. Isola lo stato: `tmp_path`/`tmp_path_factory` per DB, backup, config e file;
+   `OMNILOCAL_DATA_DIR` temporaneo prima di importare `main` se il test avvia
+   un processo; nessuna scrittura in `backend/config.json`, nel DB dell'utente o
+   in `scratch/computer_agent/STOP`.
+3. Nessuna rete reale: mocka HTTP/subprocess o usa un server finto su
+   `127.0.0.1`; imposta `HF_HUB_OFFLINE=1` e
+   `OMNILOCAL_MEMORY_V2_EMBEDDINGS=off` quando serve. I test che richiedono
+   Internet, GPU o un motore reale non vanno nella suite ordinaria: vanno
+   documentati come verifica manuale o in un job separato.
+4. Chiudi server, processi, thread e client nel teardown; non usare `sleep`
+   arbitrari e non occupare la porta `8000` (usa una porta loopback libera).
+5. Usa un marker solo se aggiunge selezione utile (`security`, `e2e`, `slow`,
+   `windows`), non per saltare test. Non mascherare fallimenti con
+   `skip`/`xfail`.
+6. Verifica con il file singolo (`pytest tests/test_x.py -q`), poi con
+   `pytest -q` e, per la sicurezza, `pytest -m security -q`; per il frontend
+   `npm test` (e `npm run lint`).
 
 ## Aggiungere un test di sicurezza
 
@@ -165,22 +271,72 @@ e processi esterni sono simulati nei test. In pratica:
 
 ## Frontend ed Expense Tracker
 
-CI esegue, nelle rispettive cartelle:
+I test frontend usano il test runner nativo di Node (`node --test`) con
+TypeScript; non c'è Vitest o Jest. Dalla cartella `frontend/` (su Windows usa
+`npm.cmd` se `npm` è bloccato):
 
-```bash
-npm ci
-npm run lint
-npm test
-npm run build
+```powershell
+npm.cmd ci
+npm.cmd run lint          # oxlint
+npm.cmd test              # node --test tests/*.test.ts
+npm.cmd run build         # tsc -b && vite build
+node --test tests/chatSseContract.test.ts   # un solo file
 ```
 
-La build del frontend serve anche al backend per la SPA.
+I file di test sono in `frontend/tests/`:
+`mediaStudioState.test.ts`, `voiceLiveState.test.ts`, `chatRouting.test.ts`,
+`webllmStream.test.ts`, `navigation.test.ts`, `settingsRegistry.test.ts`,
+`searchPalette.test.ts`, `extensionsMcp2Memory.test.ts`,
+`themeAppearance.test.ts`, `chatSseContract.test.ts`,
+`appFactoryConsent.test.ts`. La build del frontend (`frontend/dist/`) serve
+anche al backend per la SPA.
+
+Per `programs/expense-tracker/`:
+
+```powershell
+npm.cmd ci
+npm.cmd run lint          # tsc -b --noEmit
+npm.cmd test              # node --test tests/*.test.ts
+npm.cmd run build         # dist/ usata dai test backend
+```
+
+La build di `expense-tracker` (`programs/expense-tracker/dist/`) deve esistere
+prima di pytest: in CI viene eseguita nel job `backend`, e in locale con
+`make test-backend` o `npm run build` nella cartella.
 
 Non è presente un test E2E browser automatico con Playwright: l'installazione
-dei browser è troppo pesante per i quattro job attuali. La verifica
+dei browser è troppo pesante per i sei job attuali. La verifica
 dell'interfaccia resta nella smoke manuale qui sotto; se in futuro servirà un
 E2E browser, va aggiunto in `e2e/` con `@playwright/test` e un job notturno o
-manuale (`workflow_dispatch`), non nei job di ogni push.
+manuale (`workflow_dispatch`), non nei job di ogni push. Lo smoke API
+end-to-end esistente è `backend/tests/e2e/test_smoke.py` (`pytest -m e2e`,
+oppure `make e2e`).
+
+## Build e artefatti
+
+Dalla radice, i passi che la CI esegue prima dei test o per verificare la build:
+
+```powershell
+# Versione allineata su backend, frontend, Android, config e changelog
+.\.venv\Scripts\python.exe scripts\check_versions.py
+
+# Build Expense Tracker (serve al backend e all'app interna)
+cd programs\expense-tracker; npm.cmd ci; npm.cmd run build; cd ..\..
+
+# Build frontend (SPA servita dal backend, asset in frontend\dist)
+cd frontend; npm.cmd ci; npm.cmd run build; cd ..
+
+# Test frontend ed Expense Tracker
+cd frontend; npm.cmd run lint; npm.cmd test; cd ..
+cd programs\expense-tracker; npm.cmd run lint; npm.cmd test; cd ..\..
+```
+
+La build del desktop Windows (`desktop\build_exe.ps1`) e quella Android
+(`frontend\android` con Gradle wrapper) non fanno parte della suite automatica
+di ogni push: per i requisiti e i comandi verificabili vedi
+[`DESKTOP.md`](DESKTOP.md), [`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md) e
+[`ANDROID_BUILD.md`](ANDROID_BUILD.md). Se modifichi questi percorsi, esegui
+almeno una build locale o documenta chiaramente cosa non è stato verificato.
 
 ## Verifiche manuali non automatizzabili in CI
 
@@ -197,6 +353,26 @@ test manuale prima di una release:
 
 Quando una verifica manuale non è stata eseguita, dichiaralo nel report del
 cambiamento invece di dedurla dai test automatici.
+
+## Troubleshooting
+
+| Sintomo | Causa probabile e rimedio |
+|---|---|
+| `ModuleNotFoundError` per PyAV/audio o winget in CI | Manca `requirements-audio.lock`: reinstalla con `pip install --require-hashes -r backend/requirements.lock -r backend/requirements-audio.lock -r backend/requirements-dev.lock` |
+| Test backend che servono `/apps/expense-tracker/` falliscono | Manca `programs/expense-tracker/dist`: esegui `npm ci && npm run build` in quella cartella oppure `make test-backend` |
+| `npm` non riconosciuto o bloccato dalla policy PowerShell | Su Windows usa `npm.cmd` (o `npx.cmd`); non cambiare la policy di sistema |
+| Test frontend falliscono per sintassi TypeScript o test runner | Serve Node 24 come in CI; verifica `node --version` e reinstalla con `npm ci` |
+| `make` non disponibile su Windows | Esegui i comandi PowerShell equivalenti o usa Git Bash/WSL; `make` non è richiesto dalla suite |
+| `pytest` non trova test o usa un DB sbagliato | Esegui da `backend/`; imposta `OMNILOCAL_DATA_DIR` temporaneo prima dell'import per i test con processo reale; non lanciare contro il server live su `8000` |
+| `pytest -m e2e` fallisce in avvio del server | La porta loopback è occupata o un firewall/antivirus blocca `python.exe`/`uvicorn`; libera la porta, consenti l'eseguibile o riprova senza servizi concorrenti. Non terminare il server di sviluppo dell'utente |
+| Un test PC/agent segnala `STOP` o uno stato residuo | I test devono usare `tmp_path`; controlla di non avere file `STOP` scritti nel percorso reale e non cancellare dati dell'utente |
+| `pip-audit` o `npm audit` falliscono offline | L'audit richiede il registro; esegui quando c'è rete. Un errore di rete non è un finding di sicurezza |
+| Coverage sotto 48% o inferiore al previsto | Esegui la suite completa da `backend/` con `--cov=.`; aggiungi test per il codice nuovo invece di abbassare la soglia |
+| Test Windows di `download_dirs` falliscono solo in locale | Ricontrolla con `pytest tests/test_engine_profiles.py -k "download_dirs" -vv`; sul runner Windows della CI deve passare |
+| Un test è lento o lascia processi | Usa `-m "not slow"` durante lo sviluppo e verifica il teardown; `-m slow` va eseguito prima della PR |
+
+Se un test fallisce, non aggiungere `skip`/`xfail` per farlo passare: correggi
+la causa o documenta il limite noto in una Issue e nel report della PR.
 
 ## Coverage
 
