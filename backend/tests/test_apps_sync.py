@@ -321,3 +321,127 @@ def test_state_byte_limit_ascii_accents_and_emoji(client, auth, monkeypatch):
     assert final_row["revision"] == rev
     assert final_row["state"] == accent_ok
 
+
+# --- P1-7: validazione identificativi e policy di isolamento stato ---
+
+
+def test_state_owner_and_app_id_validation_rejects_malformed_values(client, auth):
+    bad_owners = ["", "..", "../etc", "bad/id", "bad id", "a" * 65, "café", "user..name"]
+    for owner in bad_owners:
+        r_get = client.get("/api/apps/expense-tracker/state", params={"owner_id": owner}, headers=auth)
+        assert r_get.status_code == 400, (owner, r_get.text)
+        assert "owner_id" in r_get.json()["detail"]
+        r_put = client.put(
+            "/api/apps/expense-tracker/state",
+            params={"owner_id": owner},
+            headers=auth,
+            json={"state": {"x": 1}},
+        )
+        assert r_put.status_code == 400, (owner, r_put.text)
+        assert "owner_id" in r_put.json()["detail"]
+
+        r_summary = client.get(
+            "/api/apps/expense-tracker/summary",
+            params={"owner_id": owner},
+            headers=auth,
+        )
+        assert r_summary.status_code == 400, (owner, r_summary.text)
+
+    for app_id in ["bad..id", "bad id", "a" * 129]:
+        r_get = client.get(
+            f"/api/apps/{app_id}/state",
+            params={"owner_id": "default"},
+            headers=auth,
+        )
+        assert r_get.status_code == 400, (app_id, r_get.text)
+        assert "app_id" in r_get.json()["detail"]
+
+    # Formati legittimi (email-like, punti, underscore, trattini) restano accettati.
+    good_owner = "user.name_1@example-local"
+    r = client.put(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": good_owner},
+        headers=auth,
+        json={"state": {"ok": True}},
+    )
+    assert r.status_code == 200, r.text
+    r = client.get(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": good_owner},
+        headers=auth,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == {"ok": True}
+
+
+def test_state_owner_policy_same_token_and_no_scope_bypass(client, auth):
+    """Policy P1-7: un solo utente fidato, token unico.
+
+    Con lo stesso token è possibile leggere/scrivere più `owner_id` (non è
+    autenticazione per-owner), ma ogni owner resta una partizione separata e
+    nessun header/parametro può leggere lo stato di un altro owner oltre a
+    quello dichiarato nella richiesta.
+    """
+    owner1 = _owner("policy-1")
+    owner2 = _owner("policy-2")
+
+    r = client.put(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner1},
+        headers=auth,
+        json={"state": {"owner": "one"}, "expected_revision": 0},
+    )
+    assert r.status_code == 200, r.text
+    r2 = client.put(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner2},
+        headers=auth,
+        json={"state": {"owner": "two"}, "expected_revision": 0},
+    )
+    assert r2.status_code == 200, r2.text
+
+    # Un header forgiato non cambia la partizione: vince solo owner_id in query.
+    got1 = client.get(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner1},
+        headers={**auth, "X-Owner-Id": owner2},
+    )
+    got2 = client.get(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner2},
+        headers={**auth, "X-Owner-Id": owner1},
+    )
+    assert got1.status_code == 200 and got1.json()["state"] == {"owner": "one"}
+    assert got2.status_code == 200 and got2.json()["state"] == {"owner": "two"}
+
+    # Scrivere owner2 non tocca owner1 né la sua revisione.
+    rev1 = got1.json()["revision"]
+    upd = client.put(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner2},
+        headers=auth,
+        json={"state": {"owner": "two-updated"}, "expected_revision": got2.json()["revision"]},
+    )
+    assert upd.status_code == 200, upd.text
+    got1_after = client.get(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner1},
+        headers=auth,
+    )
+    assert got1_after.status_code == 200
+    assert got1_after.json()["state"] == {"owner": "one"}
+    assert got1_after.json()["revision"] == rev1
+
+    # Senza token o con token errato lo stato non è raggiungibile (401).
+    no_auth = client.get(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner1},
+    )
+    assert no_auth.status_code == 401
+    wrong_auth = client.get(
+        "/api/apps/expense-tracker/state",
+        params={"owner_id": owner1},
+        headers={"X-OmniLocal-Token": "wrong-token"},
+    )
+    assert wrong_auth.status_code == 401
+

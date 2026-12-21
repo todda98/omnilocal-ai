@@ -147,6 +147,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionSpec[] = [
     synonyms: 'permessi agente sandbox full access controllo pc mouse tastiera cord supervisor approvazione',
   },
   {
+    id: 'sec-appfactory',
+    group: 'dati_permessi',
+    label: 'App Factory: consenso e sicurezza delle app web generate',
+    synonyms: 'app factory webapp consenso sicurezza same-origin sandbox token api app generate permesso avviso',
+  },
+  {
     id: 'sec-backup',
     group: 'dati_permessi',
     label: 'Backup e ripristino dati',
@@ -208,6 +214,7 @@ export const SETTINGS_CENSUS: readonly SettingCensusEntry[] = [
   { key: 'omni_speaker', label: 'Voce parlante Omni/Qwen3', group: 'voce', scope: 'global', defaultValue: 'edge:it-IT-IsabellaNeural', persistence: 'sqlite_settings', control: 'select', synonyms: ['speaker'] },
   // Dati e permessi
   { key: 'memory_enabled', label: 'Memoria persistente attiva', group: 'dati_permessi', scope: 'global', defaultValue: 'on', persistence: 'sqlite_settings', control: 'toggle', synonyms: ['memoria', 'ricordi', 'privacy'] },
+  { key: 'appFactoryConsent', label: 'Consenti App Factory (app web generate)', group: 'dati_permessi', scope: 'global', defaultValue: 'off', persistence: 'local_storage', control: 'toggle', synonyms: ['app factory', 'webapp', 'consenso', 'same-origin', 'sandbox'] },
   { key: 'web_search', label: 'Ricerca Web in tempo reale', group: 'dati_permessi', scope: 'chat', defaultValue: 'off', persistence: 'conversation_override', control: 'toggle', synonyms: ['web', 'internet', 'ricerca'] },
   { key: 'agent_mode', label: 'Agente PC (tool workspace)', group: 'dati_permessi', scope: 'chat', defaultValue: 'on', persistence: 'conversation_override', control: 'toggle', synonyms: ['agente', 'tool', 'file'] },
   { key: 'agent_access_level', label: 'Livello accesso agente', group: 'dati_permessi', scope: 'chat', defaultValue: 'full', persistence: 'conversation_override', control: 'segmented', synonyms: ['permessi', 'sandbox', 'full'] },

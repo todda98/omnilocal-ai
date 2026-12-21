@@ -8,6 +8,7 @@ movimenti, così l'agente può consigliare e produrre report sui dati reali.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from datetime import date
 from typing import Any, Dict, List, Optional
@@ -20,6 +21,27 @@ EXPENSE_TRACKER_ID = "expense-tracker"
 # `app_states.state_json` (non al framing HTTP della richiesta).
 MAX_STATE_BYTES = 20 * 1024 * 1024  # 20 MiB: abbondante per anni di movimenti
 TRANSFER_ID = "transfer"
+
+# `owner_id` è una chiave di partizione, NON un'autenticazione: questi limiti
+# impediscono solo valori malformati o tentativi di traversal verso DB/log.
+OWNER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
+APP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+
+
+def validate_owner_id(owner_id: str) -> str:
+    if not isinstance(owner_id, str) or ".." in owner_id or not OWNER_ID_RE.match(owner_id):
+        raise ValueError(
+            "owner_id non valido: usa 1-64 caratteri tra lettere, numeri, punto, trattino, underscore o @"
+        )
+    return owner_id
+
+
+def validate_app_id(app_id: str) -> str:
+    if not isinstance(app_id, str) or ".." in app_id or not APP_ID_RE.match(app_id):
+        raise ValueError(
+            "app_id non valido: usa 1-128 caratteri tra lettere, numeri, punto, trattino e underscore"
+        )
+    return app_id
 
 
 class StateTooLargeError(ValueError):
@@ -39,6 +61,8 @@ def serialize_state(state: Any) -> str:
 
 
 def get_state(owner_id: str = "default", app_id: str = EXPENSE_TRACKER_ID) -> Optional[Dict[str, Any]]:
+    owner_id = validate_owner_id(owner_id)
+    app_id = validate_app_id(app_id)
     return repo.get_app_state(owner_id, app_id)
 
 
@@ -49,6 +73,8 @@ def save_state(
     *,
     expected_revision: Optional[int] = None,
 ) -> Dict[str, Any]:
+    owner_id = validate_owner_id(owner_id)
+    app_id = validate_app_id(app_id)
     if not isinstance(state, (dict, list)):
         raise ValueError("Lo stato dell'app deve essere un oggetto JSON")
     if expected_revision is not None and (not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0):
@@ -82,6 +108,7 @@ def _unwrap_state(stored: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _load(owner_id: str) -> tuple[Dict[str, Any], Optional[str]]:
+    owner_id = validate_owner_id(owner_id)
     row = repo.get_app_state(owner_id, EXPENSE_TRACKER_ID)
     if not row:
         return {}, None

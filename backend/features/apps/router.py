@@ -46,12 +46,18 @@ def factory_write_files(slug: str, req: FactoryFilesIn, owner_id: str = Query("d
 
 @router.get("/factory/apps")
 def factory_list(owner_id: str = Query("default")) -> Dict[str, Any]:
-    return {"apps": factory.list_generated(owner_id)}
+    try:
+        return {"apps": factory.list_generated(owner_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/{app_id}/state")
 def app_state_get(app_id: str, owner_id: str = Query("default")) -> Dict[str, Any]:
-    row = service.get_state(owner_id, app_id)
+    try:
+        row = service.get_state(owner_id, app_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not row:
         return {"state": None, "updated_at": None, "revision": 0}
     return row
@@ -114,4 +120,7 @@ def expense_tracker_summary(
     owner_id: str = Query("default"),
     period: str = Query("current"),
 ) -> Dict[str, Any]:
-    return service.finance_summary(owner_id, period)
+    try:
+        return service.finance_summary(owner_id, period)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

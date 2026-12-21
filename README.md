@@ -29,14 +29,14 @@ Il modello resta sul tuo computer quando usi un target locale; vedi [enforcement
 |---|---|---|
 | Chat locale, provider, Personal OS, backup | Stabile | [FEATURES](docs/FEATURES.md) |
 | Privacy Lock, agenti, estensioni, MCP, voce, media | Beta | Test automatici e limiti in [FEATURES](docs/FEATURES.md) |
-| App Factory, PC control, Live Voice, worker, WebGPU | Sperimentale | Copertura parziale; verifica manuale |
+| App Factory, PC control, Live Voice, worker, WebGPU | Beta/Sperimentale | App Factory beta con consenso e limiti documentati; il resto copertura parziale e verifica manuale |
 | Android nativo e build firmate | Non supportato in CI | Solo istruzioni e build locale |
 
 ## Limiti noti
 
 - `local_only` è un lock applicativo del backend, non un firewall: download/aggiornamenti, gateway OpenAI-compatible, estrazione memorie e alcuni chiamanti TTS restano fuori.
 - I download di modelli/runtime e gli aggiornamenti usano la rete anche con `local_only` attivo.
-- App Factory gira same-origin senza consenso per-app; considera fidato il codice delle app.
+- App Factory esegue codice same-origin: c'è un avviso di consenso locale al browser prima di aprire le app generate, ma non un sandbox o un'origine separata; considera fidato il codice delle app (vedi [APP_FACTORY_SECURITY](docs/APP_FACTORY_SECURITY.md)).
 - CLI agent, server MCP e controllo PC usano processi/permessi dell'utente e non sono sandboxati.
 - Live Voice, WebGPU, PC control e worker sono sperimentali e non testati su hardware reale in CI.
 - SQLite è pensato per un singolo utente/installazione; LAN/Tailscale senza TLS configurabile non è protetta da intercettazione.

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Boxes, ChevronRight, LayoutDashboard, Package, Pencil, Puzzle, Receipt, Settings, Sparkles, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Boxes, ChevronRight, LayoutDashboard, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getApiToken } from '../lib/token';
+import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
 import { McpAppFrame } from '../components/McpAppFrame';
+import { AppFactoryConsentDialog } from '../components/AppFactoryConsentDialog';
 
 interface Props {
   getApi: (path: string) => string;
@@ -25,6 +27,8 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
   const [mcpApps, setMcpApps] = useState<McpAppMeta[]>([]);
   const [activeMcpApp, setActiveMcpApp] = useState<McpAppMeta | null>(null);
   const [activeWebApp, setActiveWebApp] = useState<any>(null);
+  const [pendingWebApp, setPendingWebApp] = useState<any>(null);
+  const [allowAppFactory, setAllowAppFactory] = useAppFactoryConsent();
   const [notice, setNotice] = useState('');
 
   const buildWebAppUrl = useCallback(
@@ -43,6 +47,15 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
   const customWebApps = programs.filter(
     p => p && p.kind === 'webapp' && p.target_url && p.id !== 'builtin-expense-tracker' && p.target_tab !== 'expense-tracker',
   );
+
+  const requestOpenWebApp = useCallback((app: any) => {
+    setNotice('');
+    if (allowAppFactory) {
+      setActiveWebApp(app);
+      return;
+    }
+    setPendingWebApp(app);
+  }, [allowAppFactory]);
 
   const loadPrograms = useCallback(async () => {
     try {
@@ -94,11 +107,10 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
 
   useEffect(() => {
     if (autoOpenWebApp && autoOpenWebApp.target_url) {
-      setNotice('');
-      setActiveWebApp(autoOpenWebApp);
+      requestOpenWebApp(autoOpenWebApp);
       onAutoOpenWebAppConsumed?.();
     }
-  }, [autoOpenWebApp, onAutoOpenWebAppConsumed]);
+  }, [autoOpenWebApp, onAutoOpenWebAppConsumed, requestOpenWebApp]);
 
   const tiles: Array<{
     id: string;
@@ -191,14 +203,37 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
                 {customWebApps.length}
               </span>
             </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 space-y-2">
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+                <div>
+                  <div className="font-semibold">{L('App Factory: codice same-origin', 'App Factory: same-origin code')}</div>
+                  <p className="mt-0.5 text-[11px] text-amber-800">
+                    {L(
+                      "Le app generate eseguono HTML/JS nel tuo browser con l'origine di OmniLocal e possono leggere il token API locale. Non sono un sandbox: aprile solo se ti fidi del codice. Dettagli in docs/APP_FACTORY_SECURITY.md.",
+                      "Generated apps run HTML/JS in your browser with OmniLocal's origin and can read the local API token. They are not a sandbox: open them only if you trust the code. Details in docs/APP_FACTORY_SECURITY.md.",
+                    )}
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowAppFactory}
+                  onChange={e => setAllowAppFactory(e.target.checked)}
+                  className="accent-emerald-600"
+                />
+                {L('Consenti App Factory (apri senza chiedere)', 'Allow App Factory (open without asking)')}
+              </label>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {customWebApps.map(app => (
                 <div
                   key={app.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setActiveWebApp(app)}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveWebApp(app); } }}
+                  onClick={() => requestOpenWebApp(app)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); requestOpenWebApp(app); } }}
                   className="text-left rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] hover:bg-[#F3F1EA] p-3.5 transition-colors cursor-pointer flex items-center justify-between gap-2"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -333,8 +368,27 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
             <ArrowLeft className="h-4 w-4" />
             <span className="hidden sm:inline">{L('Indietro', 'Back')}</span>
           </button>
-          <iframe src={buildWebAppUrl(activeWebApp.target_url)} title={activeWebApp.name} className="flex-1 w-full h-full border-0 bg-[#090D16]" />
+          {/* sandbox senza isolamento d'origine: serve a window.OmniApp e allo stato via API.
+              Non è un confine di sicurezza: vedi docs/APP_FACTORY_SECURITY.md. */}
+          <iframe
+            src={buildWebAppUrl(activeWebApp.target_url)}
+            title={activeWebApp.name}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+            className="flex-1 w-full h-full border-0 bg-[#090D16]"
+          />
         </div>
+      )}
+
+      {pendingWebApp && (
+        <AppFactoryConsentDialog
+          appName={pendingWebApp.name || pendingWebApp.id || L('App generata', 'Generated app')}
+          onCancel={() => setPendingWebApp(null)}
+          onConfirm={remember => {
+            if (remember) setAllowAppFactory(true);
+            setActiveWebApp(pendingWebApp);
+            setPendingWebApp(null);
+          }}
+        />
       )}
     </div>
   );

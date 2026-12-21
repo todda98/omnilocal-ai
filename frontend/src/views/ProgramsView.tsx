@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Brain, CheckCircle2, ExternalLink, Pencil, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Brain, CheckCircle2, ExternalLink, Pencil, Play, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
 import { resolveProgramNavigation } from '../lib/navigation';
 import { getApiToken } from '../lib/token';
 import { useI18n } from '../lib/i18n';
+import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
+import { AppFactoryConsentDialog } from '../components/AppFactoryConsentDialog';
 import type { AppTab } from '../types';
 
 interface Props {
@@ -25,6 +27,8 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
   const [busyId, setBusyId] = useState('');
   const [runResult, setRunResult] = useState<any>(null);
   const [webApp, setWebApp] = useState<any>(null);
+  const [pendingWebApp, setPendingWebApp] = useState<any>(null);
+  const [allowAppFactory, setAllowAppFactory] = useAppFactoryConsent();
   const [showForm, setShowForm] = useState(false);
   const [training, setTraining] = useState<any>(null);
   const [trainingBusy, setTrainingBusy] = useState('');
@@ -78,6 +82,14 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
     }
   };
 
+  const requestOpenWebApp = (prog: any) => {
+    if (prog?.builtin || allowAppFactory) {
+      setWebApp(prog);
+      return;
+    }
+    setPendingWebApp(prog);
+  };
+
   const run = async (prog: any) => {
     const resolved = resolveProgramNavigation(prog);
     if (resolved.type === 'internal') {
@@ -85,7 +97,7 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
       return;
     }
     if (resolved.type === 'webapp') {
-      setWebApp(prog);
+      requestOpenWebApp(prog);
       return;
     }
     if (resolved.type === 'invalid') {
@@ -148,7 +160,7 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
         setForm({ ...form, name: '', description: '', command: '', args: '', mcp_server_id: '' });
         await load();
         if (json?.program) {
-          setWebApp(json.program);
+          requestOpenWebApp(json.program);
         }
         return;
       }
@@ -199,6 +211,30 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
             <button type="button" onClick={() => setError('')} className="cursor-pointer"><XCircle className="h-4 w-4" /></button>
           </div>
         )}
+
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 space-y-2">
+          <div className="flex items-start gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+            <div>
+              <div className="font-semibold">{L('App Factory: codice same-origin', 'App Factory: same-origin code')}</div>
+              <p className="mt-0.5 text-[11px] text-amber-800">
+                {L(
+                  "Le app create con App Factory eseguono HTML/JS nel browser con l'origine di OmniLocal e possono leggere il token API locale. Non sono un sandbox: aprile solo se ti fidi del codice. Dettagli in docs/APP_FACTORY_SECURITY.md.",
+                  "Apps created with App Factory run HTML/JS in the browser with OmniLocal's origin and can read the local API token. They are not a sandbox: open them only if you trust the code. Details in docs/APP_FACTORY_SECURITY.md.",
+                )}
+              </p>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 font-medium cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allowAppFactory}
+              onChange={e => setAllowAppFactory(e.target.checked)}
+              className="accent-emerald-600"
+            />
+            {L('Consenti App Factory (apri senza chiedere)', 'Allow App Factory (open without asking)')}
+          </label>
+        </div>
 
         {showForm && (
           <div className={`${CARD} p-4 space-y-3`}>
@@ -479,14 +515,29 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
             <ArrowLeft className="h-4 w-4" />
             <span className="hidden sm:inline">{L('Indietro', 'Back')}</span>
           </button>
+          {/* sandbox senza isolamento d'origine: serve a window.OmniApp e allo stato via API.
+              Non è un confine di sicurezza: vedi docs/APP_FACTORY_SECURITY.md. */}
           <iframe
             title={webApp.name}
             src={resolvedUrl}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
             className="flex-1 w-full h-full border-0 bg-[#090D16]"
           />
         </div>
         );
       })()}
+
+      {pendingWebApp && (
+        <AppFactoryConsentDialog
+          appName={pendingWebApp.name || pendingWebApp.id || L('App generata', 'Generated app')}
+          onCancel={() => setPendingWebApp(null)}
+          onConfirm={remember => {
+            if (remember) setAllowAppFactory(true);
+            setWebApp(pendingWebApp);
+            setPendingWebApp(null);
+          }}
+        />
+      )}
     </div>
   );
 }

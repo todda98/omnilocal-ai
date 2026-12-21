@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Optional
 from features.programs import repository as programs_repo
 from features.programs import service as programs_service
 
+from . import service as apps_service
+
 ROOT = Path(__file__).resolve().parents[3]
 PROGRAMS_ROOT = (ROOT / "programs").resolve()
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
@@ -58,6 +60,7 @@ def app_dir(slug: str) -> Path:
 
 
 def _program_id(slug: str, owner_id: str) -> str:
+    owner_id = apps_service.validate_owner_id(owner_id)
     pid = f"app-{slug}"
     if owner_id and owner_id != "default":
         pid = f"{pid}--{owner_id[:32]}"
@@ -590,6 +593,7 @@ def app_root_for(slug: str) -> Optional[Path]:
 
 def list_generated(owner_id: str = "default") -> List[Dict[str, Any]]:
     """App web registrate che puntano a cartelle dentro programs/."""
+    owner_id = apps_service.validate_owner_id(owner_id)
     out: List[Dict[str, Any]] = []
     for prog in programs_service.list_programs(owner_id):
         if prog.get("kind") != "webapp":

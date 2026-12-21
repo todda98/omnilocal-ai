@@ -104,13 +104,24 @@ Test: `backend/tests/security/test_cli_execution.py` e
   limitare exfiltration e framing; **non** impedisce a un'app same-origin di
   chiamare le API locali con il token in `localStorage`. `'unsafe-inline'`
   resta necessario finché le app generate usano script inline.
-- Gli iframe delle app interne non hanno `sandbox`: aggiungerlo senza
-  `allow-same-origin` romperebbe `window.OmniApp` e l'accesso allo state.
-  L'isolamento su origine separata con token scoped è un lavoro successivo
-  (P1-7 del piano).
-- Non esiste ancora un consenso esplicito per apertura app né un interruttore
-  per disabilitare App Factory su LAN/Tailscale: restano limiti noti (vedi
-  Known Limitations nel README).
+- Gli iframe delle app generate hanno
+  `sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"`:
+  è un irrobustimento, non un confine di sicurezza, perché `allow-same-origin`
+  è necessario per `window.OmniApp`, `localStorage` e l'accesso allo state.
+  L'isolamento su origine separata con token scoped è un lavoro successivo.
+- Prima di aprire un'app generata l'interfaccia mostra un avviso bloccante di
+  consenso; il consenso è locale al browser (`localStorage`,
+  `omnilocal_allow_app_factory`) e si gestisce da Impostazioni → App Factory o
+  dal banner in App/Programs. Non è un controllo lato server.
+- `owner_id` e `app_id` sono validati sugli endpoint di stato (rifiuto con
+  HTTP 400 di valori malformati o con path traversal), ma `owner_id` resta una
+  chiave di partizione, non un'autenticazione: lo stesso token accede a tutte
+  le partizioni.
+- Le pagine e gli asset `/apps/*` sono serviti senza token; `/api/apps/*` è
+  dietro il middleware del token quando `OMNILOCAL_API_TOKEN` è impostato.
+- Dettagli, capacità di un'app malevola e mitigazioni in
+  [`APP_FACTORY_SECURITY.md`](APP_FACTORY_SECURITY.md). Resta limite noto
+  l'assenza di un interruttore per disabilitare App Factory su LAN/Tailscale.
 
 ## 7. Dati in uscita e `local_only`
 

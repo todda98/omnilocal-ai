@@ -25,6 +25,7 @@ import {
   RefreshCw,
   Search,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Sliders,
   Smartphone,
@@ -54,6 +55,7 @@ import { VoiceManagerModal } from '../components/VoiceManagerModal';
 import { ConnectionsSection } from '../components/ConnectionsSection';
 import { ExtensionsPanel } from '../components/ExtensionsPanel';
 import { HelpPopover } from '../components/HelpPopover';
+import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
 import { useI18n } from '../lib/i18n';
 import { SettingsAppearanceCard } from '../components/settings/SettingsAppearanceCard';
 import { SettingsConnectionGroup } from '../components/settings/SettingsConnectionGroup';
@@ -283,6 +285,7 @@ export function SettingsView(props: SettingsViewProps) {
 
   // --- Sottomenu Impostazioni stile Unsloth (raggruppati per ambito, vista singola pulita) ---
   const { L } = useI18n();
+  const [allowAppFactory, setAllowAppFactory] = useAppFactoryConsent();
   type SettingsSubmenuId =
     | 'aspetto'
     | 'sistema'
@@ -297,6 +300,7 @@ export function SettingsView(props: SettingsViewProps) {
     | 'llama'
     | 'media'
     | 'memoria'
+    | 'appfactory'
     | 'backup';
 
   interface SettingsSubmenuSpec {
@@ -322,6 +326,7 @@ export function SettingsView(props: SettingsViewProps) {
     { id: 'llama', group: 'Modelli e motori', label: L('Motore llama.cpp', 'llama.cpp Engine'), subtitle: L('Bootstrapper binario, Flash Attention, KV cache e PLE/MTP.', 'Binary bootstrapper, Flash Attention, KV cache and PLE/MTP.'), icon: Zap, sections: ['sec-llama'] },
     { id: 'media', group: 'Modelli e motori', label: L('Motore Media', 'Media Engine'), subtitle: L('Runtime Diffusers e PyTorch CUDA per Studio Immagini.', 'Diffusers & PyTorch CUDA runtime for Image Studio.'), icon: ImageIcon, sections: ['sec-media'] },
     { id: 'memoria', group: 'Dati e accesso', label: L('Memoria', 'Memory'), subtitle: L('Memoria persistente globale, embeddings locali e indicizzazione progetti.', 'Persistent global memory, local embeddings and project indexing.'), icon: Sparkles, sections: ['sec-memoria'] },
+    { id: 'appfactory', group: 'Dati e accesso', label: L('App Factory', 'App Factory'), subtitle: L('Consenso e confini di sicurezza delle app web generate.', 'Consent and security boundaries for generated web apps.'), icon: ShieldAlert, sections: ['sec-appfactory'] },
     { id: 'backup', group: 'Dati e accesso', label: L('Backup e archivio', 'Backup & Archive'), subtitle: L('Esportazione e ripristino archivio .zip di database e configurazione.', 'Export and restore .zip archive of database and configuration.'), icon: DatabaseBackup, sections: ['sec-backup'] },
   ];
 
@@ -2765,6 +2770,52 @@ export function SettingsView(props: SettingsViewProps) {
           />
           </div>
           </div>
+            </div>
+          )}
+
+          {showSec('sec-appfactory') && (
+            <div className="space-y-4">
+              <div id="sec-appfactory" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                  <ShieldAlert className="h-4 w-4 text-amber-700" />
+                  {L('App Factory — consenso e sicurezza', 'App Factory — consent and security')}
+                </div>
+                <p className="text-[11px] text-zinc-600">
+                  {L(
+                    "Le app generate eseguono HTML/JS nel tuo browser con la stessa origine di OmniLocal. Possono leggere il token API locale, chiamare le API e accedere allo stato condiviso: non sono un sandbox separato. Aprile solo se ti fidi del codice.",
+                    "Generated apps run HTML/JS in your browser with the same origin as OmniLocal. They can read the local API token, call APIs and access shared state: they are not a separate sandbox. Open them only if you trust the code.",
+                  )}
+                </p>
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] px-3 py-2.5">
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-800">
+                      {L('Consenti App Factory', 'Allow App Factory')}
+                    </div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5">
+                      {L(
+                        "Se disattivato, prima di aprire un'app generata compare un avviso con richiesta di consenso.",
+                        "When off, a warning asks for consent before opening a generated app.",
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAllowAppFactory(!allowAppFactory)}
+                    aria-pressed={allowAppFactory}
+                    className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                      allowAppFactory
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300'
+                    }`}
+                  >
+                    {allowAppFactory ? L('Attivo', 'On') : L('Disattivato', 'Off')}
+                  </button>
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  {L('Dettagli tecnici e limiti noti in ', 'Technical details and known limits in ')}
+                  <code className="font-mono">docs/APP_FACTORY_SECURITY.md</code>.
+                </p>
+              </div>
             </div>
           )}
 
