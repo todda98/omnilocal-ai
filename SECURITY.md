@@ -48,7 +48,9 @@ Sono fuori scope, salvo impatto concreto su OmniLocal: vulnerabilità di modelli
 LLM o server esterni (llama.cpp, Ollama, vLLM, ecc.), configurazioni Docker
 volutamente esposte su Internet senza TLS/token, estensioni del browser.
 I rischi accettati e i limiti attuali sono descritti in
-[`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
+[`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md). Posizione dei dati, backup,
+cifratura e cancellazione sono documentati in
+[`docs/DATA_LIFECYCLE.md`](docs/DATA_LIFECYCLE.md).
 
 ## Bug bounty e safe harbor
 
