@@ -6,6 +6,7 @@ dominio memoria, whitelist tool consentiti, vincolo `local_only`, colore UI e
 tier open-core, con supporto a personalizzazione salvata su DB.
 """
 import re
+import shlex
 from typing import Any, Dict, List, Optional, Tuple
 
 import licensing
@@ -394,7 +395,11 @@ def apply_agent_runtime_to_settings(
 
 
 def build_cli_agent_argv(runtime: Dict[str, Any], prompt: str) -> Tuple[Optional[List[str]], Optional[str]]:
-    """Costruisce `(argv, shell_cmd)` per eseguire un agente CLI locale in sicurezza."""
+    """Costruisce `(argv, shell_cmd)` per eseguire un agente CLI locale.
+
+    `argv` è sempre una lista di argomenti eseguita con `shell=False`; il secondo
+    elemento resta `None` per compatibilità e non viene mai interpretato da una shell.
+    """
     rt = normalize_runtime_config(runtime)
     preset = rt["cli_preset"]
     custom = rt["cli_command"]
@@ -411,16 +416,27 @@ def build_cli_agent_argv(runtime: Dict[str, Any], prompt: str) -> Tuple[Optional
     if preset == "noca":
         return ["noca", "run", prompt], None
     if custom:
-        import shlex
-        if "{prompt}" in custom:
-            # Sostituzione sicura via token: se l'utente usa {prompt}, passiamo shell_cmd solo con quote sicure
-            safe_p = prompt.replace('"', '\\"')
-            return None, custom.replace("{prompt}", f'"{safe_p}"')
         try:
             parts = shlex.split(custom)
-            return parts + [prompt], None
-        except Exception:
-            return None, f'{custom} "{prompt.replace(chr(34), chr(39))}"'
+        except ValueError:
+            return None, None
+        if not parts:
+            return None, None
+        # I comandi custom non passano da una shell: rifiutiamo comunque i
+        # metacaratteri per evitare ambiguità e configurazioni pericolose.
+        if any(any(ch in token for ch in ";&|<>`\n\r") for token in parts):
+            return None, None
+        if "{prompt}" in custom:
+            out: List[str] = []
+            replaced = False
+            for token in parts:
+                if "{prompt}" in token:
+                    out.append(token.replace("{prompt}", prompt))
+                    replaced = True
+                else:
+                    out.append(token)
+            return (out, None) if replaced else (parts + [prompt], None)
+        return parts + [prompt], None
     return None, None
 
 

@@ -131,6 +131,39 @@ def resolve_backend_python(project_root: Path) -> Optional[Path]:
     return Path(found) if found else None
 
 
+def build_backend_launch(
+    project_root: Path,
+    port: int,
+    api_token: str = "",
+) -> Optional[Tuple[List[str], Dict[str, str]]]:
+    """Costruisce comando e ambiente per il backend locale, sicuro by default.
+
+    Senza token API il backend resta su loopback; l'override insicuro non viene
+    mai impostato automaticamente dal desktop.
+    """
+    py = resolve_backend_python(project_root)
+    if not py:
+        return None
+    cfg = load_backend_config(project_root)
+    env_token = str(os.environ.get("OMNILOCAL_API_TOKEN") or "").strip()
+    cfg_token = str(cfg.get("api_token") or "").strip()
+    has_token = bool(env_token or cfg_token or str(api_token or "").strip())
+    configured_host = str(cfg.get("server_host") or "").strip()
+    if has_token:
+        host = configured_host or "0.0.0.0"
+    else:
+        host = "127.0.0.1"
+    run_server = project_root / "backend" / "run_server.py"
+    if run_server.is_file():
+        cmd = [str(py), str(run_server), "--host", host, "--port", str(port)]
+    else:
+        cmd = [str(py), "-m", "uvicorn", "main:app", "--host", host, "--port", str(port)]
+    env = dict(os.environ)
+    env.pop("OMNILOCAL_INSECURE_LAN", None)
+    env["PYTHONUNBUFFERED"] = "1"
+    return cmd, env
+
+
 def is_server_alive(base_url: str, timeout: float = 1.2) -> bool:
     try:
         req = urllib.request.Request(f"{base_url.rstrip('/')}/api/status", method="GET")
@@ -285,19 +318,10 @@ class BackendManager:
             self.owned_by_desktop = False
             return True, "Connesso al server OmniLocal già attivo."
 
-        py = resolve_backend_python(self.project_root)
-        if not py:
+        launch = build_backend_launch(self.project_root, self.port, self.api_token)
+        if not launch:
             return False, "Python backend (.venv) non trovato nella cartella di OmniLocal."
-
-        run_server = self.project_root / "backend" / "run_server.py"
-        cmd = [str(py), str(run_server)] if run_server.is_file() else [
-            str(py), "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(self.port)
-        ]
-
-        env = dict(os.environ)
-        if not self.api_token:
-            env.setdefault("OMNILOCAL_INSECURE_LAN", "1")
-        env["PYTHONUNBUFFERED"] = "1"
+        cmd, env = launch
 
         log_dir = _desktop_prefs_path().parent
         log_file = open(log_dir / "backend_desktop.log", "a", encoding="utf-8", errors="replace")

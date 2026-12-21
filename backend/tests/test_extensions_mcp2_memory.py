@@ -216,8 +216,8 @@ def test_per_agent_runtime_local_api_cli_and_privacy_lock():
         {"execution_mode": "cli", "cli_preset": "custom", "cli_command": "mycli --ask {prompt}"},
         "ciao",
     )
-    assert argv_custom is None
-    assert 'mycli --ask "ciao"' in (shell_custom or "")
+    assert argv_custom == ["mycli", "--ask", "ciao"]
+    assert shell_custom is None
 
     # Persistenza runtime_config su persona non-local_only (programmatore -> cli)
     prev_coder = database.list_persona_overrides().get("programmatore")

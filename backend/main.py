@@ -250,6 +250,29 @@ FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
 # bisogno di mount statici hardcoded, cosi' App Factory pubblicha subito nuove app.
 from features.apps.factory import app_root_for  # noqa: E402
 
+# Mitigazione dei rischi same-origin delle app generate (vedi docs/SECURITY_MODEL.md).
+# Non impedisce le chiamate alle API locali, ma blocca fetch/XHR verso domini esterni,
+# frame e form; 'unsafe-inline' resta finché le app generate usano script inline.
+INTERNAL_APP_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-src 'none'; "
+    "form-action 'none'; "
+    "base-uri 'none'; "
+    "object-src 'none'"
+)
+
+
+def _internal_app_headers(ext: str = "") -> dict[str, str]:
+    headers = {"Content-Security-Policy": INTERNAL_APP_CSP}
+    if ext.lower() in (".html", ".json", ".js", ".css", ".mjs"):
+        headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return headers
+
+
 @app.get("/apps/{slug}")
 @app.get("/apps/{slug}/{subpath:path}")
 async def serve_internal_app(slug: str, subpath: str = ""):
@@ -265,15 +288,14 @@ async def serve_internal_app(slug: str, subpath: str = ""):
         except ValueError:
             raise HTTPException(status_code=404, detail="File non trovato.")
         if target.is_file():
-            headers = {"Cache-Control": "no-store, no-cache, must-revalidate"} if target.suffix.lower() in (".html", ".json", ".js", ".css", ".mjs") else None
-            return FileResponse(str(target), headers=headers)
+            return FileResponse(str(target), headers=_internal_app_headers(target.suffix))
         if target.is_dir():
             index = target / "index.html"
             if index.is_file():
-                return FileResponse(str(index), headers={"Cache-Control": "no-store"})
+                return FileResponse(str(index), headers=_internal_app_headers(".html"))
     index_file = root_resolved / "index.html"
     if index_file.is_file():
-        return FileResponse(str(index_file), headers={"Cache-Control": "no-store"})
+        return FileResponse(str(index_file), headers=_internal_app_headers(".html"))
     raise HTTPException(status_code=404, detail="File non trovato.")
 
 if FRONTEND_DIST.exists():

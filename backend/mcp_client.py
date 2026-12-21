@@ -21,6 +21,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 import database
+import pc_noca_layer
 import secrets_vault
 
 MCP_TIMEOUT_SEC = 25.0
@@ -167,7 +168,9 @@ async def _with_mcp_session(srv: Dict[str, Any], fn):
             raise ValueError("Comando stdio mancante.")
         args = [str(a) for a in (srv.get("args") or [])]
         custom_env = secrets_vault.decrypt_json(str(srv.get("env_enc") or ""), default={})
-        merged_env = dict(os.environ)
+        # Non ereditare credenziali del processo: solo l'env esplicito del server MCP
+        # viene aggiunto all'ambiente ripulito.
+        merged_env = pc_noca_layer.scrub_subprocess_env()
         for k, v in custom_env.items():
             merged_env[str(k)] = str(v)
         params = StdioServerParameters(command=cmd, args=args, env=merged_env)

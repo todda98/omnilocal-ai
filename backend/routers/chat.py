@@ -19,6 +19,7 @@ import database
 import llm_providers
 import memory_manager
 import pc_agent
+import pc_noca_layer
 import personas as personas_mod
 import projects_manager
 import rag
@@ -1239,21 +1240,30 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     else enriched_user_message
                 )
                 argv, shell_cmd = personas_mod.build_cli_agent_argv(agent_runtime, cli_prompt)
+                if shell_cmd:
+                    # Difesa in profondità: nessun comando CLI viene mai eseguito tramite shell.
+                    argv = None
                 cli_cwd = str(pc_agent.DEFAULT_CWD)
                 if proj_id:
                     _pm_cli = projects_manager.get_db_project(proj_id)
                     _cli_proj_path = (_pm_cli or {}).get("path") or (_pm_cli or {}).get("root_path")
                     if _cli_proj_path and os.path.isdir(str(_cli_proj_path)):
                         cli_cwd = str(_cli_proj_path)
-                if not argv and not shell_cmd:
-                    err_cli = "Comando CLI dell'agente non configurato. Impostalo nella sezione Agenti."
+                if not argv:
+                    err_cli = "Comando CLI dell'agente non configurato o non valido. Impostalo nella sezione Agenti."
                     collected_content.append(f"⚠️ {err_cli}")
                     yield format_sse({"type": "content", "delta": f"⚠️ {err_cli}"})
                 else:
                     def _run_cli_sync():
-                        if argv:
-                            return _sp.run(argv, cwd=cli_cwd, capture_output=True, text=True, timeout=180)
-                        return _sp.run(shell_cmd, cwd=cli_cwd, shell=True, capture_output=True, text=True, timeout=180)
+                        return _sp.run(
+                            argv,
+                            cwd=cli_cwd,
+                            env=pc_noca_layer.scrub_subprocess_env(),
+                            shell=False,
+                            capture_output=True,
+                            text=True,
+                            timeout=180,
+                        )
 
                     try:
                         proc = await asyncio.to_thread(_run_cli_sync)
@@ -1261,7 +1271,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         err_text = (proc.stderr or "").strip()
                         final_cli = out_text or (f"⚠️ CLI terminato con codice {proc.returncode}:\n```\n{err_text[:2000]}\n```" if err_text else "(nessun output dal comando CLI)")
                     except FileNotFoundError:
-                        bin_name = argv[0] if argv else (shell_cmd or "cli").split()[0]
+                        bin_name = argv[0]
                         final_cli = f"⚠️ CLI `{bin_name}` non trovato nel PATH di sistema. Installalo o scegli un altro comando nella scheda Agenti."
                     except Exception as cli_exc:
                         final_cli = f"⚠️ Errore esecuzione agente CLI: {cli_exc}"
