@@ -66,6 +66,9 @@ frontend/.vite/
 # Android & Build Artifacts
 *.apk
 *.aab
+*.jks
+*.keystore
+keystore.properties
 .gradle/
 frontend/android/.gradle/
 frontend/android/app/build/

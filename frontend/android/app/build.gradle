@@ -1,6 +1,17 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.trim()
+def releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.trim()
+def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+def releaseSigningConfigured = [
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+].every { it != null && it.trim() }
+
 android {
     namespace = "ai.omnilocal.phone"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -17,8 +28,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
+            // R8/shrinking resta disattivato finché non viene verificato su release.
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -29,6 +54,21 @@ android {
     }
     kotlinOptions {
         jvmTarget = '17'
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def releaseRequested = graph.allTasks.any {
+        it.name == 'assembleRelease' || it.name == 'bundleRelease' || it.name == 'packageRelease'
+    }
+    if (releaseRequested && !releaseSigningConfigured) {
+        throw new GradleException(
+            "Release signing non configurato: imposta ANDROID_KEYSTORE_PATH, " +
+            "ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD."
+        )
+    }
+    if (releaseRequested && !file(releaseKeystorePath).exists()) {
+        throw new GradleException("ANDROID_KEYSTORE_PATH non trovato: ${releaseKeystorePath}")
     }
 }
 
