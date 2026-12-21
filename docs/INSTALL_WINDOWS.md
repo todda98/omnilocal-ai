@@ -4,6 +4,10 @@ OmniLocal AI supporta Windows 10/11 x64. L'app desktop usa Edge WebView2, avvia
 il backend locale e resta in tray. Il backend può essere eseguito anche da
 sorgente o in Docker (vedi [`DOCKER.md`](DOCKER.md)).
 
+Architettura desktop, porte/host/token, avvio automatico, percorsi di log,
+disinstallazione, firma, aggiornamenti manuali e troubleshooting sono descritti
+in [`DESKTOP.md`](DESKTOP.md).
+
 ## Prerequisiti
 
 - **Windows 10 o Windows 11 x64**.
@@ -101,6 +105,7 @@ Le release sono **non firmate** finché il repository non ha i secret
 `WINDOWS_CERT_PFX` (certificato PFX in base64) e `WINDOWS_CERT_PASSWORD`
 configurati. In quel caso il workflow di release firma `OmniLocal.exe` con
 `signtool` e timestamp; nessun certificato è committato nel repository.
+Dettagli su build, firma e verifica in [`DESKTOP.md`](DESKTOP.md#build-e-firma-delleseguibile).
 
 Con eseguibile non firmato SmartScreen può mostrare *Windows protected your PC*:
 
@@ -161,11 +166,13 @@ Get-AuthenticodeSignature .\OmniLocal.exe | Format-List Status, StatusMessage, S
 
 - **Verifica**: l'installer controlla le chiavi
   `HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
-  e il pacchetto `Microsoft.Win32WebView2`; in alternativa esegui `install.ps1`
-  e leggi il messaggio.
+  e il pacchetto `Microsoft.Win32WebView2`; anche il desktop controlla il
+  registro all'avvio e mostra un messaggio nativo con il link al download. In
+  alternativa esegui `install.ps1` e leggi il messaggio.
 - **Rimedio**: installa il bootstrapper Evergreen da
   <https://developer.microsoft.com/microsoft-edge/webview2/> e rilancia
-  `install.ps1` o l'eseguibile. Non serve Chromium.
+  `install.ps1` o l'eseguibile. Non serve Chromium. Dettagli in
+  [`DESKTOP.md`](DESKTOP.md#webview2-runtime-non-trovato).
 
 ### Porta 8000 occupata
 

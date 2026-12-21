@@ -13,6 +13,8 @@ App desktop nativa per Windows 10/11 costruita su **Microsoft Edge WebView2** (g
   - *Esci da OmniLocal* (chiude pulitamente anche il server se avviato dall'app)
 - **Scorciatoia globale `Alt + Spazio`:** richiama o nasconde la finestra di OmniLocal da qualunque programma Windows.
 - **Single-instance:** un secondo doppio click su `OmniLocal.exe` porta in primo piano la finestra già aperta.
+- **WebView2 check:** all'avvio verifica il runtime WebView2 e, se manca, mostra un messaggio nativo con il link al bootstrapper Evergreen.
+- **Nessun updater automatico:** gli aggiornamenti sono manuali tramite release GitHub; dettagli, architettura, percorsi, firma e troubleshooting in [`docs/DESKTOP.md`](../docs/DESKTOP.md).
 
 ## Compilare l'`.exe`
 
@@ -20,8 +22,14 @@ Fai doppio click su [`build-desktop-exe.bat`](./build-desktop-exe.bat) oppure es
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1
+
+# versione esplicita (default: ultimo tag Git)
+powershell -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1 -Version 2.9.0
+
+# build senza firma anche con i secret presenti
+powershell -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1 -SkipSign
 ```
 
-Il file risultante viene copiato automaticamente nella cartella principale come `OmniLocal.exe`.
+Il file risultante viene copiato automaticamente nella cartella principale come `OmniLocal.exe`. Se i secret `WINDOWS_CERT_PFX` e `WINDOWS_CERT_PASSWORD` sono configurati, lo script firma l'exe con `signtool` e verifica la firma; senza certificato l'eseguibile è unsigned (vedi [`DESKTOP.md`](../docs/DESKTOP.md#firma-del-codice)). `OmniLocal.exe --version` stampa la versione incorporata.
 
 > Se sposti `OmniLocal.exe` sul Desktop o in un'altra cartella (invece di creare un collegamento), crea un file `omnilocal_root.txt` accanto all'`.exe` contenente il percorso completo della cartella `omnilocal.ai`.

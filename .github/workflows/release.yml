@@ -78,34 +78,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
-      - name: Compila OmniLocal.exe
+      - name: Compila e firma OmniLocal.exe
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1 -Version "${{ steps.meta.outputs.version }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Firma OmniLocal.exe (se il certificato è configurato)
-        if: env.WINDOWS_CERT_PFX != '' && env.WINDOWS_CERT_PASSWORD != ''
-        shell: pwsh
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'omnilocal-codesign.pfx'
-          try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
-            $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -match '\\x64\\' } |
-              Sort-Object FullName -Descending |
-              Select-Object -First 1
-            if (-not $signtool) { throw 'signtool.exe non trovato (serve Windows SDK sul runner)' }
-            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 .\OmniLocal.exe
-            if ($LASTEXITCODE -ne 0) { throw "signtool ha fallito (exit $LASTEXITCODE)" }
-          } finally {
-            if (Test-Path $pfx) { Remove-Item -Force $pfx }
-          }
-
-      - name: Verifica eseguibile e firma
+      - name: Verifica eseguibile, versione e firma
         shell: pwsh
         run: |
           if (-not (Test-Path .\OmniLocal.exe)) { throw 'OmniLocal.exe non prodotto dalla build' }
+          $expected = "${{ steps.meta.outputs.version }}"
+          $info = (Get-Item .\OmniLocal.exe).VersionInfo
+          Write-Host "Versione attesa: $expected | FileVersion: $($info.FileVersion) | ProductVersion: $($info.ProductVersion)"
+          if ($info.FileVersion -ne $expected -and $info.ProductVersion -ne $expected) {
+            throw "Versione exe non corrispondente: attesa '$expected', trovata FileVersion='$($info.FileVersion)' ProductVersion='$($info.ProductVersion)'"
+          }
           $sig = Get-AuthenticodeSignature .\OmniLocal.exe
           Write-Host "Stato firma: $($sig.Status)"
           if ($env:WINDOWS_CERT_PFX -and $env:WINDOWS_CERT_PASSWORD -and $sig.Status -ne 'Valid') {

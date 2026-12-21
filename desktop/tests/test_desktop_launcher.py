@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -58,3 +60,17 @@ def test_splash_html_and_icon_generation():
     img = generate_icon.build_logo_image(64)
     assert img.size == (64, 64)
     assert img.mode == "RGBA"
+
+
+def test_cli_version_reports_version_without_gui():
+    env = os.environ.copy()
+    env["OMNILOCAL_DESKTOP_VERSION"] = "9.8.7-test"
+    result = subprocess.run(
+        [sys.executable, str(DESKTOP_DIR / "omnilocal_desktop.py"), "--version"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        env=env,
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == "OmniLocal AI 9.8.7-test"

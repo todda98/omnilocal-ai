@@ -278,7 +278,7 @@ powershell -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1
 
 **Verifica.** L'exe si apre, compare la splash e poi la UI; `backend_desktop.log` non contiene errori di avvio; il backend risponde su `/api/status`.
 
-**Da verificare.** Il messaggio "amichevole" mostrato dal desktop quando WebView2 manca e il comportamento di un crash nativo di PyInstaller con `console=False` non sono stati riprodotti dal vivo: **`DA VERIFICARE NEL REPO`** in `desktop/omnilocal_desktop.py`, `desktop/OmniLocal.spec` e `install.ps1` (il messaggio esplicito è nell'installer, non necessariamente nel desktop già avviato). Se il problema è un crash di WebView2, la sezione potrebbe richiedere una gestione dedicata (vedi P1-13).
+**Da verificare.** Il controllo runtime del WebView2 è ora implementato in `desktop/omnilocal_desktop.py` (`is_webview2_installed` / `show_webview2_missing_message`): se il runtime manca il desktop mostra un messaggio nativo con il link al bootstrapper Evergreen ed esce senza crash; la logica del registro è coperta da test con registro simulato. La prova su una VM Windows pulita senza WebView2 e il comportamento di un crash nativo di PyInstaller con `console=False` restano **`DA VERIFICARE NEL REPO`** su VM (vedi [`DESKTOP.md`](DESKTOP.md#webview2-runtime-non-trovato)).
 
 ---
 

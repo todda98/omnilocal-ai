@@ -33,6 +33,13 @@ MUTEX_NAME = "Global\\OmniLocalDesktopSingleInstanceMutex_v1"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_VALUE = "OmniLocalDesktop"
 
+# Versione desktop: il build script genera `version.txt` e lo incorpora nell'exe.
+# In sviluppo o senza file version.txt si usa questo fallback.
+DESKTOP_VERSION = "0.0.0-dev"
+VERSION_FILE_NAME = "version.txt"
+WEBVIEW2_CLIENT_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+WEBVIEW2_DOWNLOAD_URL = "https://developer.microsoft.com/microsoft-edge/webview2/"
+
 
 # --- 1. Discovery cartella progetto & configurazione -------------------------
 
@@ -492,7 +499,114 @@ def _start_global_hotkey_thread(on_toggle, stop_event: threading.Event) -> None:
     threading.Thread(target=_loop, daemon=True, name="omnilocal-hotkey").start()
 
 
-# --- 7. Main Desktop App (WebView2 + System Tray) ----------------------------
+# --- 7. Versione, WebView2 e Main Desktop App --------------------------------
+
+def _read_bundled_version() -> str:
+    candidates = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / VERSION_FILE_NAME)
+        try:
+            candidates.append(Path(sys.executable).resolve().parent / VERSION_FILE_NAME)
+        except Exception:
+            pass
+    candidates.append(Path(__file__).resolve().parent / VERSION_FILE_NAME)
+    for path in candidates:
+        try:
+            if path.is_file():
+                value = path.read_text(encoding="utf-8-sig").strip()
+                if value:
+                    return value
+        except OSError:
+            continue
+    return ""
+
+
+def get_app_version() -> str:
+    """Restituisce la versione dell'exe (file `version.txt`) o il fallback di sviluppo."""
+    env_version = os.environ.get("OMNILOCAL_DESKTOP_VERSION", "").strip()
+    if env_version:
+        return env_version
+    return _read_bundled_version() or DESKTOP_VERSION
+
+
+def _webview2_registry_locations(winreg):
+    guid = WEBVIEW2_CLIENT_GUID
+    return [
+        (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{guid}"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{guid}"),
+        (winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\EdgeUpdate\Clients\{guid}"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState\{guid}"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\Microsoft\EdgeUpdate\ClientState\{guid}"),
+        (winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\EdgeUpdate\ClientState\{guid}"),
+    ]
+
+
+def is_webview2_installed() -> bool:
+    """Verifica il runtime WebView2 tramite registro Windows (stessa chiave di install.ps1)."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import winreg
+    except ImportError:
+        return False
+    for root, subkey in _webview2_registry_locations(winreg):
+        try:
+            with winreg.OpenKey(root, subkey, 0, winreg.KEY_READ) as key:
+                version, _ = winreg.QueryValueEx(key, "pv")
+                version = str(version or "").strip()
+                if version and version != "0.0.0.0":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def show_webview2_missing_message() -> None:
+    """Mostra un messaggio nativo con link al bootstrapper Evergreen, senza crash."""
+    text = (
+        "OmniLocal AI richiede Microsoft Edge WebView2 Runtime.\n\n"
+        "Installalo dal bootstrapper Evergreen:\n"
+        f"{WEBVIEW2_DOWNLOAD_URL}\n\n"
+        "Dopo l'installazione, riavvia OmniLocal AI.\n\n"
+        "Vuoi aprire la pagina di download ora?"
+    )
+    if sys.platform == "win32":
+        try:
+            result = ctypes.windll.user32.MessageBoxW(0, text, APP_NAME, 0x04 | 0x40)
+            if result == 6:  # IDYES
+                webbrowser.open(WEBVIEW2_DOWNLOAD_URL)
+            return
+        except Exception:
+            logger.exception("Impossibile mostrare il messaggio WebView2 mancante")
+    logger.error("WebView2 Runtime non trovato: %s", WEBVIEW2_DOWNLOAD_URL)
+    try:
+        print(text, file=sys.stderr)
+    except Exception:
+        pass
+
+
+def _print_version_and_exit() -> int:
+    line = f"OmniLocal AI {get_app_version()}\n"
+    try:
+        if sys.stdout is not None:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            return 0
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.kernel32.AttachConsole(-1)
+            with open("CONOUT$", "w", encoding="utf-8") as out:
+                out.write(line)
+        except Exception:
+            pass
+    return 0
+
+
+# --- 8. Main Desktop App (WebView2 + System Tray) ----------------------------
 
 def _load_tray_icon_image():
     from PIL import Image
@@ -512,6 +626,13 @@ def _load_tray_icon_image():
 
 
 def run_desktop_app() -> int:
+    if "--version" in sys.argv:
+        return _print_version_and_exit()
+
+    if not is_webview2_installed():
+        show_webview2_missing_message()
+        return 1
+
     start_minimized = "--minimized" in sys.argv
     mutex = _acquire_single_instance_mutex()
     if mutex is None:
