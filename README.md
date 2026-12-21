@@ -18,10 +18,10 @@ Il modello resta sul tuo computer quando usi un target locale; vedi [enforcement
 
 ## Avvio rapido
 
-- **Windows**: `powershell -ExecutionPolicy Bypass -File .\desktop\build_exe.ps1`, poi `.\avvia-server.bat`; guida completa in [INSTALL_WINDOWS](docs/INSTALL_WINDOWS.md).
-- **Docker**: `docker compose up -d --build` dopo aver impostato `OMNILOCAL_API_TOKEN`; dettagli e profili in [DOCKER](docs/DOCKER.md).
+- **Windows**: scarica l'ultima [release](https://github.com/todda98/omnilocal-ai/releases), verifica `SHA256SUMS` e installa con `powershell -ExecutionPolicy Bypass -File .\install.ps1`; guida completa in [INSTALL_WINDOWS](docs/INSTALL_WINDOWS.md).
+- **Linux / Docker**: `install.sh` (anche `--docker`) oppure `echo "OMNILOCAL_API_TOKEN=..." > .env` e `docker compose up -d --build`; dettagli in [DOCKER](docs/DOCKER.md).
 - **Android**: PWA via HTTPS/Tailscale oppure APK Capacitor; vedi [ANDROID_BUILD](docs/ANDROID_BUILD.md).
-- **Sviluppo**: `pip install -r backend/requirements.txt`, `npm ci && npm run build` in `frontend/`, poi `backend/run_server.py --host 127.0.0.1 --port 8000`.
+- **Da sorgente**: `pip install -r backend/requirements.txt`, `npm ci && npm run build` in `frontend/`, poi `backend/run_server.py --host 127.0.0.1 --port 8000`.
 
 ## Stato funzionalità
 

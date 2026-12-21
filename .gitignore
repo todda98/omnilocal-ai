@@ -46,7 +46,9 @@ mcp_config.json
 certs/
 models/
 *.env
+.env
 .env.local
+release-assets/
 
 # Downloaded runtime binaries
 bin/

@@ -4,14 +4,19 @@ services:
       context: .
       args:
         OMNILOCAL_PROFILE: full
+        OMNILOCAL_UID: ${OMNILOCAL_UID:-1000}
+        OMNILOCAL_GID: ${OMNILOCAL_GID:-1000}
     container_name: omnilocal-ai
     ports:
-      - "8000:8000"
+      # Solo loopback per default; per LAN/Tailscale imposta OMNILOCAL_BIND=0.0.0.0 nel .env
+      - "${OMNILOCAL_BIND:-127.0.0.1}:8000:8000"
     environment:
       OMNILOCAL_DATA_DIR: /data
       MODELS_DIR: /models
+      # Il container ascolta su 0.0.0.0: senza token rifiuta l'avvio.
+      OMNILOCAL_API_TOKEN: ${OMNILOCAL_API_TOKEN:?Imposta OMNILOCAL_API_TOKEN nel .env}
     volumes:
-      # Dati persistenti applicativi: config.json (token API auto-generato), app_data.db e media/
+      # Dati persistenti applicativi: config.json (token API e impostazioni), app_data.db e media/
       - omnilocal-data:/data
       # Modelli scaricabili separati da config e database
       - omnilocal-models:/models
