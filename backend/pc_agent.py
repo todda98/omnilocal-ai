@@ -97,6 +97,24 @@ SCRATCH_ROOTS = [
 
 # Tool che richiedono sempre l'approvazione umana (human-in-the-loop).
 ALWAYS_APPROVAL_TOOLS = {"run_command", "delegate_subagent", "computer_control", "email_send_message", "google_calendar_create_event", "program_factory_create", "program_factory_write_files"}
+# Strumenti che possono uscire dalla macchina o delegare ad altri motori:
+# con `local_only` attivo non vengono mai esposti al modello.
+LOCAL_ONLY_BLOCKED_TOOLS = {
+    "web_search",
+    "fetch_url",
+    "browser_inspect",
+    "computer_control",
+    "run_command",
+    "network_security_audit",
+    "email_list_messages",
+    "email_read_message",
+    "email_send_message",
+    "google_calendar_list_events",
+    "google_calendar_create_event",
+    "ask_agent",
+    "delegate_subagent",
+    "manage_task",
+}
 # Tool mutativi su file: approvazione richiesta solo fuori dalle scratch root.
 FILE_MUTATION_TOOLS = {"write_file", "edit_file", "delete_path"}
 
@@ -1575,6 +1593,7 @@ async def run_subagent(
     temperature: float,
     allow_web_search: bool,
     access_level: str,
+    local_only: bool = False,
 ) -> str:
     """Esegue un sub-agente specializzato fino a 8 step autonomi completi con accesso pieno agli strumenti."""
     sys_msg = (
@@ -1608,6 +1627,7 @@ async def run_subagent(
             t["function"]["name"] for t in AGENT_TOOLS if t["function"]["name"] != "computer_control"
         ],
         skip_approval=True,
+        local_only=local_only,
     ):
         if ev.get("type") == "tool_call":
             sub_tools.append(str(ev.get("name")))
@@ -1751,6 +1771,42 @@ async def _stream_no_tool_recovery(
         stats_out["completion_tokens"] = step_comp_tokens or (max(1, raw_chars // 4) if raw_chars else 0)
 
 
+def select_agent_tools(
+    *,
+    allow_web_search: bool = True,
+    allow_subagents: bool = True,
+    allow_computer_control: bool = True,
+    tool_allowlist: Optional[List[str]] = None,
+    allow_mcp: bool = True,
+    web_focus: bool = False,
+    local_only: bool = False,
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """Ritorna (tool attivi, attach_mcp) applicando la politica ``local_only``."""
+    if local_only:
+        allow_web_search = False
+        allow_subagents = False
+        allow_computer_control = False
+        allow_mcp = False
+        web_focus = False
+    if web_focus and allow_web_search:
+        active_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in ("web_search", "fetch_url", "browser_inspect")]
+    else:
+        active_tools = [
+            t
+            for t in AGENT_TOOLS
+            if (allow_web_search or t["function"]["name"] not in ("web_search", "fetch_url"))
+            and (allow_subagents or t["function"]["name"] != "delegate_subagent")
+            and (allow_computer_control or t["function"]["name"] != "computer_control")
+        ]
+    if tool_allowlist is not None:
+        allowed_set = set(tool_allowlist)
+        active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
+    if local_only:
+        active_tools = [t for t in active_tools if t["function"]["name"] not in LOCAL_ONLY_BLOCKED_TOOLS]
+    should_attach_mcp = bool(allow_mcp) and not (tool_allowlist is not None and len(tool_allowlist) == 0)
+    return active_tools, should_attach_mcp
+
+
 async def stream_agent_chat(
     server_url: str,
     model_id: str,
@@ -1775,9 +1831,14 @@ async def stream_agent_chat(
     owner_id: str = "default",
     domain: str = "global",
     allowed_domains: Optional[List[str]] = None,
+    local_only: bool = False,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
+
+    Con ``local_only=True`` la politica viene applicata qui, indipendentemente
+    dai flag passati dal chiamante: nessun tool di rete (web, PC, CLI, email,
+    calendario, MCP) viene esposto al modello.
     """
     clean_base = (server_url or "http://127.0.0.1:8080").strip().rstrip("/")
     if not clean_base.endswith("/v1") and "/v1beta/openai" not in clean_base and "/api/v1" not in clean_base:
@@ -1785,20 +1846,15 @@ async def stream_agent_chat(
     completions_url = f"{clean_base}/chat/completions"
     req_headers = dict(extra_headers or {"Content-Type": "application/json"})
     working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
-    if web_focus and allow_web_search:
-        active_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in ("web_search", "fetch_url", "browser_inspect")]
-    else:
-        active_tools = [
-            t
-            for t in AGENT_TOOLS
-            if (allow_web_search or t["function"]["name"] not in ("web_search", "fetch_url"))
-            and (allow_subagents or t["function"]["name"] != "delegate_subagent")
-            and (allow_computer_control or t["function"]["name"] != "computer_control")
-        ]
-    if tool_allowlist is not None:
-        allowed_set = set(tool_allowlist)
-        active_tools = [t for t in active_tools if t["function"]["name"] in allowed_set]
-    should_attach_mcp = bool(allow_mcp) and not (tool_allowlist is not None and len(tool_allowlist) == 0)
+    active_tools, should_attach_mcp = select_agent_tools(
+        allow_web_search=allow_web_search,
+        allow_subagents=allow_subagents,
+        allow_computer_control=allow_computer_control,
+        tool_allowlist=tool_allowlist,
+        allow_mcp=allow_mcp,
+        web_focus=web_focus,
+        local_only=local_only,
+    )
     if should_attach_mcp:
         try:
             import mcp_client
@@ -2183,6 +2239,7 @@ async def stream_agent_chat(
                         temperature=temperature,
                         allow_web_search=allow_web_search,
                         access_level=access_level,
+                        local_only=local_only,
                     )
                 else:
                     res_txt = await execute_tool(

@@ -16,7 +16,7 @@ e i test come riferimento stabile.
 | MCP stdio | processo figlio locale | ereditarietà variabili d'ambiente sensibili | `backend/mcp_client.py` (`_with_mcp_session`); `backend/tests/security/test_mcp_env_scrub.py` |
 | MCP HTTP/SSE | servizio esterno configurato | chiamate verso URL esterni; i dati inviati dipendono dal server MCP | `backend/mcp_client.py` (`_with_mcp_session`) |
 | CLI agent | eseguibile locale scelto dall'utente | iniezione argomenti, ambiente con segreti | `backend/personas.py` (`build_cli_agent_argv`); `backend/routers/chat.py`; `backend/tests/security/test_cli_execution.py` |
-| LLM locale/esterno | provider scelto dal profilo | `local_only` filtra il target LLM ma non tutti i canali | `backend/llm_providers.py` (`enforce_local_only_target`); `README.md` / Known Limitations |
+| LLM locale/esterno | provider scelto dal profilo | `local_only` filtra target LLM, ricerca web, MCP, tool di rete/PC, CLI e TTS Edge; restano fuori download/aggiornamenti e gateway OpenAI | `backend/llm_providers.py` (`enforce_local_only_target`); `backend/tests/test_privacy_enforcement.py`; `docs/PRIVACY_ENFORCEMENT.md` |
 | Docker / LAN / Tailscale | rete potenzialmente non fidata | CORS wildcard di default, token obbligatorio su host non locale | `backend/main.py` (CORS); `backend/run_server.py` |
 | Android / Capacitor | dispositivo dell'utente | token e traffico verso il server configurato | `frontend/android/`; `frontend/src/lib/token.ts` |
 
@@ -71,8 +71,10 @@ rifiuta comunque di partire su host non locale senza token, salvo
   Un server MCP resta comunque un processo con accesso alla rete: questo
   punto non impedisce chiamate esterne, solo l'ereditarietà di credenziali.
 - **HTTP/SSE:** l'URL e gli header sono configurati dall'utente; non esiste
-  ancora un flag per-server `local_only`. Finché P0-4 non è completo, un
-  server MCP esterno può ricevere dati anche con un profilo `local_only`.
+  un flag per-server `local_only`. Con un profilo `local_only` il backend non
+  aggancia **nessun** server MCP (stdio, HTTP o SSE), anche loopback
+  (`backend/routers/chat.py`, `backend/pc_agent.py`; test
+  `test_privacy_enforcement.py`).
 
 ## 5. CLI agent
 
@@ -107,18 +109,22 @@ Test: `backend/tests/security/test_cli_execution.py` e
   L'isolamento su origine separata con token scoped è un lavoro successivo
   (P1-7 del piano).
 - Non esiste ancora un consenso esplicito per apertura app né un interruttore
-  per disabilitare App Factory su LAN/Tailscale: sono da completare in P0-3.
+  per disabilitare App Factory su LAN/Tailscale: restano limiti noti (vedi
+  Known Limitations nel README).
 
 ## 7. Dati in uscita e `local_only`
 
 `llm_providers.enforce_local_only_target` filtra il **target LLM** quando un
 profilo ha `local_only`: consente modelli locali (llama.cpp, Strata, URL
-loopback) e blocca provider esterni. **Non** copre ancora tutti i canali:
-ricerca web, MCP, tool PC/computer control, CLI agent e fallback Edge TTS
-possono uscire dalla macchina anche con `local_only` attivo. Il piano P0-4
-chiude questi percorsi e aggiunge `backend/tests/test_privacy_enforcement.py`
-e `docs/PRIVACY_ENFORCEMENT.md`. Finché non è chiuso, non usare `local_only`
-come garanzia assoluta di assenza di traffico in uscita.
+loopback) e blocca provider esterni. Con `local_only` attivo il backend blocca
+anche ricerca web, meteo, MCP, tool PC/computer control/rete, CLI agent,
+sub-agenti, `/loop` e i fallback Edge TTS (`backend/routers/chat.py`,
+`backend/pc_agent.py`, `backend/voice_engine.py`, `backend/agent_runner.py`,
+`backend/supervisor_loop.py`). Restano fuori dal lock download/aggiornamenti di
+modelli e runtime, il gateway OpenAI-compatible, l'estrazione memoria e alcuni
+chiamanti TTS frontend: elenco completo in `docs/PRIVACY_ENFORCEMENT.md`.
+Test: `backend/tests/test_privacy_enforcement.py`. Non usare `local_only` come
+garanzia assoluta di assenza di traffico in uscita.
 
 ## 8. Cosa non è garantito
 
@@ -127,7 +133,9 @@ come garanzia assoluta di assenza di traffico in uscita.
 - Isolamento tra app interne: condividono origine, token e storage.
 - Segreti in chiaro: `api_token` in `config.json` non è cifrato.
 - MCP e CLI: possono accedere alla rete e a file concessi dall'OS; lo scrub
-  dell'ambiente non è un sandbox di processo.
+  dell'ambiente non è un sandbox di processo. Con `local_only` attivo il backend
+  non li avvia, ma questo non isola processi già in esecuzione o avviati fuori
+  dall'app.
 - Modelli e server esterni (llama.cpp, Ollama, LM Studio, vLLM, ecc.) hanno
   i propri modelli di sicurezza e non sono coperti da questo documento.
 - Aggiornamenti, backup e telemetria: non sono ancora descritti qui in modo

@@ -49,7 +49,7 @@
 - **Per-Agent Multi-Runtime & Privacy Lock (`backend/personas.py`, `AgentsView.tsx`):**
   - Domain-isolated agents (`@salute`, `@mail`, `@coach`, `@casa`, `@coder`, etc.) with custom names, avatars, voices, and per-domain memories.
   - Each agent can run independently on **`Auto`**, **`Local GPU`**, **`External API`**, or **`CLI Agent`** (`agy`, `codex`, `claude`, `gemini`, custom command).
-  - Sensitive domains enforce a strict **`local_only` Privacy Lock** so personal/health data never leaves your machine.
+  - Sensitive domains can enforce a **`local_only` Privacy Lock**: with `local_only` active the backend blocks external LLM targets, web search, MCP, CLI agents, network tools and Edge TTS. Details, tests and known gaps are in [docs/PRIVACY_ENFORCEMENT.md](docs/PRIVACY_ENFORCEMENT.md).
 - **Clean-Room Extensions & MCP 2.0 (`backend/extensions_engine.py`, `mcp_client.py`):**
   - **Agent Skills (`SKILL.md`)** with **Progressive Disclosure** (only name + short description in the system prompt; full markdown loaded on demand via `read_skill`), plus 1-click **Import from Local Folder or GitHub URL**.
   - Hierarchical **`AGENTS.md` / `OMNILOCAL.md` rules**, **pre/post-tool lifecycle hooks** (`hooks.json`), and a toggleable **Plugin Manager** with starter bundles.
@@ -70,14 +70,19 @@ OmniLocal AI stores conversations, settings, pantry/finance records, and memorie
 | Feature / Function | Destination | Payload Sent | How to Stay Local / Disable |
 | :--- | :--- | :--- | :--- |
 | **Local Chat (`llama.cpp` / Strata local)** | `127.0.0.1` / local LAN host | Prompts, history, local attachments | Keep `llm_provider = local`; enable `local_only` per persona to block cloud fallbacks. |
-| **Live Web Search (`web_search = on`)** | DuckDuckGo, Google News RSS, Open-Meteo (weather) | Normalized search query string / city name | Toggle `Web` off per chat or in Settings → Dati e permessi. |
-| **Hub Discovery & Runtime Downloads** | `huggingface.co`, `api.github.com` | Search filter string / release asset download GET | Place `.gguf` files in `./models/` (or `MODELS_DIR`) and skip online discovery/bootstrap downloads. |
-| **External LLM Providers (`llm_provider = api`)** | User-configured endpoint (e.g. OpenRouter, OpenAI, Groq) | Prompts, system prompt, API key (`Authorization`) | Leave `llm_provider = local` and keep Supervisor/Advisor off or local. |
-| **Edge Neural Voices (`tts_voice = edge:*`)** | Microsoft Edge TTS WebSocket | Spoken text & language tag | Switch Settings → Voce to local `qwen3:*` or `piper:*` voices. |
-| **Email / Calendar / External MCP (`@mail`, etc.)** | Google OAuth/Gmail/Calendar, user IMAP/SMTP, configured MCP servers | OAuth tokens / IMAP credentials / MCP tool payloads | Do not configure accounts in Settings → Connessioni (or revoke/remove them). |
+| **Live Web Search (`web_search = on`)** | DuckDuckGo, Google News RSS, Open-Meteo (weather) | Normalized search query string / city name | Toggle `Web` off per chat or in Settings → Dati e permessi; blocked automatically when `local_only` is active. |
+| **Hub Discovery & Runtime Downloads** | `huggingface.co`, `api.github.com` | Search filter string / release asset download GET | Place `.gguf` files in `./models/` (or `MODELS_DIR`) and skip online discovery/bootstrap downloads. Not blocked by `local_only`. |
+| **External LLM Providers (`llm_provider = api`)** | User-configured endpoint (e.g. OpenRouter, OpenAI, Groq) | Prompts, system prompt, API key (`Authorization`) | Leave `llm_provider = local` and keep Supervisor/Advisor off or local; blocked per profile when `local_only` is active. |
+| **CLI Agents (`claude`, `codex`, `gemini`, etc.)** | External CLI executable | Prompt and conversation context passed to the CLI | Use a local model instead; blocked per profile when `local_only` is active. |
+| **Edge Neural Voices (`tts_voice = edge:*`)** | Microsoft Edge TTS WebSocket | Spoken text & language tag | Switch Settings → Voce to local `qwen3:*` or `piper:*` voices; Edge and cloud fallbacks are blocked when `local_only` is active. |
+| **Email / Calendar / External MCP (`@mail`, etc.)** | Google OAuth/Gmail/Calendar, user IMAP/SMTP, configured MCP servers | OAuth tokens / IMAP credentials / MCP tool payloads | Do not configure accounts in Settings → Connessioni (or revoke/remove them); blocked when `local_only` is active. |
 | **LAN / Tailscale Remote Sync** | Your LAN or private Tailscale HTTPS MagicDNS (`:8443` / `:8000`) | Encrypted/token-authenticated API traffic | Use `--host 127.0.0.1` for strictly local loopback access. |
 
 > **Security defaults:** Binding `run_server.py` to a non-localhost interface (`0.0.0.0`) refuses startup unless an API token is configured (`OMNILOCAL_API_TOKEN` env var or `api_token` in `backend/config.json`, auto-generated on first desktop run) or explicitly overridden via `OMNILOCAL_INSECURE_LAN=1`.
+
+### Known Limitations (privacy)
+
+`local_only` is a backend application-level lock, not a system firewall. Even with it active, these paths are not covered yet: model/runtime downloads and updates (`llama_bootstrap.py`, `model_hub.py`, `direct_engine.py`, `extensions_engine.py`), the OpenAI-compatible gateway (`routers/openai_gateway.py`), some frontend TTS callers that omit the `local_only` flag, and model/memory extraction if an external global target is configured. See [docs/PRIVACY_ENFORCEMENT.md](docs/PRIVACY_ENFORCEMENT.md#cosa-local_only-non-garantisce) for file references.
 
 ---
 

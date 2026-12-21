@@ -341,7 +341,8 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
             output = f"Provider '{target.get('provider', 'local')}' non configurato o modello mancante nelle Impostazioni."
             status = "error"
             return {"ok": False, "run_id": run_id, "output": output[:4000]}
-        allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
+        agent_local_only = bool(agent.get("local_only"))
+        allow_web = (not agent_local_only) and (settings.get("web_search") or "off").strip().lower() == "on"
         agent_access = (agent.get("access_level") or "standard").strip().lower()
         if agent_access == "full":
             access_level = "full"
@@ -377,8 +378,9 @@ async def run_custom_agent(agent_id: str, trigger: str = "manual") -> Dict[str, 
             extra_headers=target["headers"],
             skip_approval=True,
             tool_allowlist=tool_allowlist,
-            allow_mcp=(tool_allowlist is None),
+            allow_mcp=(tool_allowlist is None) and not agent_local_only,
             agent_id=agent_id,
+            local_only=agent_local_only,
         ):
             if ev.get("type") == "content" and ev.get("text"):
                 chunks.append(str(ev["text"]))
@@ -443,7 +445,8 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
             return {"ok": False, "error": str(privacy.get("notice") or "Chat bloccata: agente vincolato a esecuzione solo locale.")}
         if not target.get("configured") or not target.get("v1_url"):
             return {"ok": False, "error": f"Provider '{target.get('provider', 'local')}' non configurato o modello mancante."}
-        allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
+        agent_local_only = bool(agent.get("local_only"))
+        allow_web = (not agent_local_only) and (settings.get("web_search") or "off").strip().lower() == "on"
         agent_access = (agent.get("access_level") or "standard").strip().lower()
         access_level = "full" if agent_access == "full" else "standard"
         chat_allowlist = (SAFE_TOOL_ALLOWLIST + ["run_command"]) if access_level == "full" else SAFE_TOOL_ALLOWLIST
@@ -485,6 +488,7 @@ async def chat_with_agent(agent_id: str, user_message: str) -> Dict[str, Any]:
             tool_allowlist=chat_allowlist,
             allow_mcp=False,
             agent_id=agent_id,
+            local_only=agent_local_only,
         ):
             if ev.get("type") == "content" and ev.get("text"):
                 chunks.append(str(ev["text"]))
@@ -516,7 +520,8 @@ async def _consult_llm(target: Dict[str, Any], message: str) -> str:
     resolved = privacy["target"]
     if not resolved.get("configured") or not resolved.get("v1_url"):
         raise RuntimeError(f"Provider '{resolved.get('provider', 'local')}' non configurato.")
-    allow_web = (settings.get("web_search") or "off").strip().lower() == "on"
+    target_local_only = bool(target.get("local_only"))
+    allow_web = (not target_local_only) and (settings.get("web_search") or "off").strip().lower() == "on"
     sys_msg = build_agent_system_prompt(target, allow_web_search=allow_web, access_level="standard")
     chunks: List[str] = []
     stream_error: Optional[str] = None
@@ -536,6 +541,7 @@ async def _consult_llm(target: Dict[str, Any], message: str) -> str:
         skip_approval=True,
         tool_allowlist=[],  # nessuna risposta con tool: solo consultazione
         allow_mcp=False,
+        local_only=target_local_only,
     ):
         if ev.get("type") == "content" and ev.get("text"):
             chunks.append(str(ev["text"]))

@@ -97,6 +97,7 @@ class TtsRequest(BaseModel):
     language: Optional[str] = None
     instruct: Optional[str] = None
     voice_style: Optional[Dict[str, Any]] = None
+    local_only: bool = False
 
 
 class VoiceDesignRequest(BaseModel):
@@ -374,6 +375,7 @@ async def api_voice_tts(req: TtsRequest):
             lang,
             req.instruct,
             req.voice_style,
+            local_only=req.local_only,
         )
         return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
     except Exception as e:
@@ -457,6 +459,7 @@ async def api_qwen_omni_chat(
     language: Optional[str] = None,
     text: str = "",
     mime: str = "",
+    local_only: bool = False,
 ):
     raw_bytes = await request.body()
     ctype = (request.headers.get("content-type") or "").lower()
@@ -481,6 +484,8 @@ async def api_qwen_omni_chat(
                 conversation_id = str(payload["conversation_id"])
             if payload.get("text") and not user_text_input:
                 user_text_input = str(payload["text"]).strip()
+            if payload.get("local_only"):
+                local_only = True
             raw_bytes = base64.b64decode(b64) if b64 else b""
         except Exception:
             raise HTTPException(status_code=400, detail="Payload JSON audio Qwen-Omni non valido")
@@ -535,7 +540,14 @@ async def api_qwen_omni_chat(
     # Voce multilingua naturale (Edge Neural / Qwen3-TTS 1.7B / Piper fallback) sul cervello audio Qwen-Omni
     if reply_text and chosen_speaker.startswith(("edge:", "qwen3:", "piper:", "tars:")):
         try:
-            wav_bytes = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
+            wav_bytes = await asyncio.to_thread(
+                voice_engine.synthesize_speech,
+                reply_text,
+                1.05,
+                chosen_speaker,
+                chosen_lang,
+                local_only=local_only,
+            )
             if wav_bytes:
                 wav_b64 = base64.b64encode(wav_bytes).decode("ascii")
                 sample_rate = 24000
@@ -716,6 +728,7 @@ async def _run_omni_ws_turn(
         or voice_engine.get_default_voice_for_language(chosen_lang)
     ).strip()
     model_in = str(ctrl.get("model_id") or "").strip()
+    ws_local_only = str(ctrl.get("local_only") or "").strip().lower() in ("1", "true", "yes", "on")
 
     st = qwen_omni_manager.get_status()
     if not st["loaded"]:
@@ -756,7 +769,7 @@ async def _run_omni_ws_turn(
     # al volo con Whisper e iniettiamo dati reali Open-Meteo nel system prompt.
     ws_system_prompt = ""
     web_on = str(settings_dict.get("web_search", "off")).strip().lower() == "on"
-    if web_on and audio and len(audio) >= 256 and not turn.is_aborted():
+    if (not ws_local_only) and web_on and audio and len(audio) >= 256 and not turn.is_aborted():
         try:
             from ml_client import ml_client as _mlc
             if _mlc.stt_ready:
@@ -863,7 +876,15 @@ async def _run_omni_ws_turn(
                 await _ws_send_json_safe(websocket, send_lock, {"type": "cancelled", "turn_id": turn.turn_id})
             return
         try:
-            syn = await asyncio.to_thread(voice_engine.synthesize_speech, reply_text, 1.05, chosen_speaker, chosen_lang)
+            synth_kwargs = {"local_only": True} if ws_local_only else {}
+            syn = await asyncio.to_thread(
+                voice_engine.synthesize_speech,
+                reply_text,
+                1.05,
+                chosen_speaker,
+                chosen_lang,
+                **synth_kwargs,
+            )
             if syn:
                 wav_bytes = syn
         except Exception as e:

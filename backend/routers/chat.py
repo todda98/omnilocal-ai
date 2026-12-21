@@ -531,6 +531,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         pc_control=bool(req.pc_control),
     )
     active_domain = str(active_profile.get("domain") or "global")
+    local_only_active = bool(active_profile.get("local_only"))
     agent_meta: Dict[str, Any] = {
         "persona_id": active_profile["id"],
         "label": active_profile["label"],
@@ -539,7 +540,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         "voice": str(active_profile.get("voice") or ""),
         "voice_style": active_profile.get("voice_style"),
         "avatar_url": str(active_profile.get("avatar_url") or ""),
-        "local_only": bool(active_profile.get("local_only")),
+        "local_only": local_only_active,
         "handoff": bool(handoff_reason),
         "handoff_reason": handoff_reason or "",
     }
@@ -554,6 +555,10 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     if active_domain == "health" and slash_meta and slash_meta.get("command") == "salute":
         # In /salute la ricerca web parte solo se richiesta dall'utente, mai forzata
         web_search_enabled = bool(req.web_search) if req.web_search is not None else (global_settings.get("web_search", "off") == "on")
+    if local_only_active:
+        # Unica fonte di verità: con Privacy Lock attivo nessuna richiesta,
+        # slash command o impostazione globale può riattivare la rete.
+        web_search_enabled = False
     agent_enabled = (
         (
             True
@@ -718,7 +723,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             agent_runtime,
             global_settings,
             req_model=req_model_for_target,
-            local_only=bool(active_profile.get("local_only")),
+            local_only=local_only_active,
         )
     )
 
@@ -727,7 +732,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         raw_llm_target,
         effective_settings_for_target,
         llama_manager,
-        require_local_only=bool(active_profile.get("local_only")),
+        require_local_only=local_only_active,
         requested_model=req_model_for_target,
     )
     llm_target = privacy_check["target"]
@@ -889,14 +894,24 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             is_web_focus = True
         else:
             is_web_focus = (intent_mode == "web_live")
+        if local_only_active:
+            # Anche uno slash command con enable_web (es. /research) o un intent
+            # classificato web_live non possono attivare la rete.
+            is_web_focus = False
+            if intent_mode == "web_live":
+                intent_mode = "chat_direct"
         # Controllo del PC (mouse/tastiera/GUI): disponibile se l'interruttore
         # "Controllo ON" e' attivo, oppure se richiesto esplicitamente nel messaggio.
-        allow_computer_control = bool(req.pc_control) or pc_agent.wants_computer_control(effective_prompt)
+        allow_computer_control = (not local_only_active) and (
+            bool(req.pc_control) or pc_agent.wants_computer_control(effective_prompt)
+        )
         has_domain_connectors = False
         if not is_worker_role():
             try:
                 import mcp_client
-                has_mcp = bool(mcp_client.get_mcp_tools_for_domain(domain=active_domain, owner_id=active_owner_id))
+                has_mcp = (not local_only_active) and bool(
+                    mcp_client.get_mcp_tools_for_domain(domain=active_domain, owner_id=active_owner_id)
+                )
                 has_mail_conn = active_domain == "mail" and (
                     any(a.get("enabled") for a in database.list_email_accounts(owner_id=active_owner_id))
                     or any(a.get("enabled") for a in database.list_google_accounts(owner_id=active_owner_id))
@@ -947,7 +962,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             or pantry_only_tools
         )
         effective_tool_allowlist = profile_allowed_tools
-        effective_allow_mcp = True
+        effective_allow_mcp = not local_only_active
         if pantry_only_tools and not has_domain_connectors:
             effective_tool_allowlist = allowed_pantry_tools
             effective_allow_mcp = False
@@ -959,7 +974,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         today_label = now_dt.strftime("%Y-%m-%d %H:%M")
 
         web_context = ""
-        if (intent_mode == "web_live" or (not run_with_tools and web_search_enabled and should_search_web(effective_prompt))):
+        if web_search_enabled and (intent_mode == "web_live" or (not run_with_tools and should_search_web(effective_prompt))):
             search_query = build_contextual_search_query(effective_prompt, history_to_include) if not is_web_focus else (
                 build_contextual_search_query(effective_prompt, history_to_include)
                 if is_meta_web_followup
@@ -1223,6 +1238,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         tts_lang_code,
                         None,
                         tts_voice_style,
+                        local_only=local_only_active,
                     )
                     await tts_queue.put(("ok", base64.b64encode(wav).decode("ascii"), sentence))
                 except Exception as exc:  # noqa: BLE001
@@ -1231,89 +1247,105 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
 
         try:
             if agent_exec_mode == "cli" and not is_worker_role():
-                import subprocess as _sp
-                cli_label = agent_runtime.get("cli_preset") or "cli"
-                yield format_sse({"type": "status", "message": f"Esecuzione agente CLI ({cli_label})..."})
-                cli_prompt = (
-                    f"{active_profile.get('prompt', '').strip()}\n\n{enriched_user_message}".strip()
-                    if active_profile.get("prompt")
-                    else enriched_user_message
-                )
-                argv, shell_cmd = personas_mod.build_cli_agent_argv(agent_runtime, cli_prompt)
-                if shell_cmd:
-                    # Difesa in profondità: nessun comando CLI viene mai eseguito tramite shell.
-                    argv = None
-                cli_cwd = str(pc_agent.DEFAULT_CWD)
-                if proj_id:
-                    _pm_cli = projects_manager.get_db_project(proj_id)
-                    _cli_proj_path = (_pm_cli or {}).get("path") or (_pm_cli or {}).get("root_path")
-                    if _cli_proj_path and os.path.isdir(str(_cli_proj_path)):
-                        cli_cwd = str(_cli_proj_path)
-                if not argv:
-                    err_cli = "Comando CLI dell'agente non configurato o non valido. Impostalo nella sezione Agenti."
+                if local_only_active:
+                    err_cli = (
+                        "🔒 Privacy Lock attivo: l'esecuzione di agenti CLI esterni è bloccata "
+                        "per questo profilo. Usa un modello locale o un profilo non local_only."
+                    )
                     collected_content.append(f"⚠️ {err_cli}")
                     yield format_sse({"type": "content", "delta": f"⚠️ {err_cli}"})
                 else:
-                    def _run_cli_sync():
-                        return _sp.run(
-                            argv,
-                            cwd=cli_cwd,
-                            env=pc_noca_layer.scrub_subprocess_env(),
-                            shell=False,
-                            capture_output=True,
-                            text=True,
-                            timeout=180,
-                        )
+                    import subprocess as _sp
+                    cli_label = agent_runtime.get("cli_preset") or "cli"
+                    yield format_sse({"type": "status", "message": f"Esecuzione agente CLI ({cli_label})..."})
+                    cli_prompt = (
+                        f"{active_profile.get('prompt', '').strip()}\n\n{enriched_user_message}".strip()
+                        if active_profile.get("prompt")
+                        else enriched_user_message
+                    )
+                    argv, shell_cmd = personas_mod.build_cli_agent_argv(agent_runtime, cli_prompt)
+                    if shell_cmd:
+                        # Difesa in profondità: nessun comando CLI viene mai eseguito tramite shell.
+                        argv = None
+                    cli_cwd = str(pc_agent.DEFAULT_CWD)
+                    if proj_id:
+                        _pm_cli = projects_manager.get_db_project(proj_id)
+                        _cli_proj_path = (_pm_cli or {}).get("path") or (_pm_cli or {}).get("root_path")
+                        if _cli_proj_path and os.path.isdir(str(_cli_proj_path)):
+                            cli_cwd = str(_cli_proj_path)
+                    if not argv:
+                        err_cli = "Comando CLI dell'agente non configurato o non valido. Impostalo nella sezione Agenti."
+                        collected_content.append(f"⚠️ {err_cli}")
+                        yield format_sse({"type": "content", "delta": f"⚠️ {err_cli}"})
+                    else:
+                        def _run_cli_sync():
+                            return _sp.run(
+                                argv,
+                                cwd=cli_cwd,
+                                env=pc_noca_layer.scrub_subprocess_env(),
+                                shell=False,
+                                capture_output=True,
+                                text=True,
+                                timeout=180,
+                            )
 
-                    try:
-                        proc = await asyncio.to_thread(_run_cli_sync)
-                        out_text = (proc.stdout or "").strip()
-                        err_text = (proc.stderr or "").strip()
-                        final_cli = out_text or (f"⚠️ CLI terminato con codice {proc.returncode}:\n```\n{err_text[:2000]}\n```" if err_text else "(nessun output dal comando CLI)")
-                    except FileNotFoundError:
-                        bin_name = argv[0]
-                        final_cli = f"⚠️ CLI `{bin_name}` non trovato nel PATH di sistema. Installalo o scegli un altro comando nella scheda Agenti."
-                    except Exception as cli_exc:
-                        final_cli = f"⚠️ Errore esecuzione agente CLI: {cli_exc}"
-                    collected_content.append(final_cli)
-                    yield format_sse({"type": "content", "delta": final_cli})
+                        try:
+                            proc = await asyncio.to_thread(_run_cli_sync)
+                            out_text = (proc.stdout or "").strip()
+                            err_text = (proc.stderr or "").strip()
+                            final_cli = out_text or (f"⚠️ CLI terminato con codice {proc.returncode}:\n```\n{err_text[:2000]}\n```" if err_text else "(nessun output dal comando CLI)")
+                        except FileNotFoundError:
+                            bin_name = argv[0]
+                            final_cli = f"⚠️ CLI `{bin_name}` non trovato nel PATH di sistema. Installalo o scegli un altro comando nella scheda Agenti."
+                        except Exception as cli_exc:
+                            final_cli = f"⚠️ Errore esecuzione agente CLI: {cli_exc}"
+                        collected_content.append(final_cli)
+                        yield format_sse({"type": "content", "delta": final_cli})
             elif slash_meta and slash_meta.get("command") == "loop":
-                inline_sup_mode, loop_goal = supervisor_loop.parse_loop_prompt(effective_prompt)
-                async for ev in supervisor_loop.run_supervised_loop(
-                    goal=loop_goal,
-                    settings=global_settings,
-                    llama_manager=llama_manager,
-                    supervisor_mode=inline_sup_mode,
-                    access_level=agent_access_level,
-                    allow_web_search=web_search_enabled,
-                    context_window=context_window_val,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
-                ):
-                    ev_type = ev.get("type")
-                    if ev_type == "status":
-                        yield f"data: {json.dumps(ev)}\n\n"
-                    elif ev_type == "reasoning":
-                        if reasoning_effort != "off" and ev.get("text"):
-                            collected_reasoning.append(ev["text"])
-                            yield f"data: {json.dumps({'type': 'reasoning', 'delta': ev['text']})}\n\n"
-                    elif ev_type == "content":
-                        if ev.get("text"):
-                            collected_content.append(ev["text"])
-                            yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
-                    elif ev_type == "error":
-                        stream_had_error = True
-                        yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore loop'})}\n\n"
-                    elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
-                        if ev_type in ("tool_call", "tool_result"):
-                            collected_tool_events.append(ev)
-                        if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
-                            collected_plan_steps = ev["steps"]
-                        yield f"data: {json.dumps(ev)}\n\n"
-                    elif ev_type == "agent_done":
-                        collected_tool_events = ev.get("tool_events") or collected_tool_events
-                        response_telemetry = ev.get("telemetry")
+                if local_only_active:
+                    err_loop = (
+                        "🔒 Privacy Lock attivo: /loop è bloccato perché usa worker/supervisore "
+                        "e strumenti di rete. Usa un profilo non local_only."
+                    )
+                    collected_content.append(f"⚠️ {err_loop}")
+                    yield format_sse({"type": "content", "delta": f"⚠️ {err_loop}"})
+                else:
+                    inline_sup_mode, loop_goal = supervisor_loop.parse_loop_prompt(effective_prompt)
+                    async for ev in supervisor_loop.run_supervised_loop(
+                        goal=loop_goal,
+                        settings=global_settings,
+                        llama_manager=llama_manager,
+                        supervisor_mode=inline_sup_mode,
+                        access_level=agent_access_level,
+                        allow_web_search=web_search_enabled,
+                        context_window=context_window_val,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        reasoning_effort=llama_reasoning_effort if reasoning_effort != "off" else None,
+                    ):
+                        ev_type = ev.get("type")
+                        if ev_type == "status":
+                            yield f"data: {json.dumps(ev)}\n\n"
+                        elif ev_type == "reasoning":
+                            if reasoning_effort != "off" and ev.get("text"):
+                                collected_reasoning.append(ev["text"])
+                                yield f"data: {json.dumps({'type': 'reasoning', 'delta': ev['text']})}\n\n"
+                        elif ev_type == "content":
+                            if ev.get("text"):
+                                collected_content.append(ev["text"])
+                                yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                        elif ev_type == "error":
+                            stream_had_error = True
+                            yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore loop'})}\n\n"
+                        elif ev_type in ("tool_call", "tool_result", "tool_progress", "plan_steps", "tool_approval_required"):
+                            if ev_type in ("tool_call", "tool_result"):
+                                collected_tool_events.append(ev)
+                            if ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
+                                collected_plan_steps = ev["steps"]
+                            yield f"data: {json.dumps(ev)}\n\n"
+                        elif ev_type == "agent_done":
+                            collected_tool_events = ev.get("tool_events") or collected_tool_events
+                            response_telemetry = ev.get("telemetry")
             elif run_with_tools:
                 async for ev in pc_agent.stream_agent_chat(
                     server_url=llm_target["v1_url"],
@@ -1335,6 +1367,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     domain=active_domain,
                     allowed_domains=active_profile.get("read_domains"),
                     auto_approve_tools=bool(active_profile.get("auto_approve_tools")),
+                    local_only=local_only_active,
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":

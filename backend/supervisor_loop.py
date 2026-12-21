@@ -240,6 +240,7 @@ async def run_supervised_loop(
     inbox_wait_timeout_s: int = 150,
     run_id: Optional[str] = None,
     custom_inbox_dir: Optional[Path] = None,
+    local_only: bool = False,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Esegue un loop supervisionato Worker (locale/Strata) <-> Supervisore (OpenRouter API oppure Cord.md Inbox).
@@ -249,6 +250,10 @@ async def run_supervised_loop(
     sup_mode = (supervisor_mode or settings.get("loop_supervisor_mode") or "openrouter").strip().lower()
     if sup_mode not in ("openrouter", "inbox"):
         sup_mode = "openrouter"
+    if local_only:
+        # Privacy Lock: niente supervisore API esterno, solo canale locale Cord.md
+        sup_mode = "inbox"
+        allow_web_search = False
 
     try:
         max_corr = int(max_corrections if max_corrections is not None else (settings.get("loop_max_corrections") or 2))
@@ -256,7 +261,11 @@ async def run_supervised_loop(
         max_corr = 2
     max_corr = max(1, min(max_corr, 5))
 
-    worker_target = resolve_worker_target(settings, llama_manager, worker_pref=worker_pref)
+    worker_target = resolve_worker_target(
+        settings,
+        llama_manager,
+        worker_pref="local" if local_only else worker_pref,
+    )
     if not worker_target.get("configured"):
         err = (
             f"Worker locale non pronto ({worker_target.get('label')}). "
@@ -398,6 +407,7 @@ async def run_supervised_loop(
             stop_on_consecutive_errors=2,
             allow_subagents=False,
             extra_headers=worker_target["headers"],
+            local_only=local_only,
         ):
             et = ev.get("type")
             if et == "reasoning" and ev.get("text"):

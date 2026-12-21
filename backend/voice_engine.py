@@ -966,6 +966,14 @@ def _robotize_wav(wav_bytes: bytes) -> bytes:
         return wav_bytes
 
 
+def _local_only_tts_error(voice: Optional[str] = None) -> RuntimeError:
+    detail = f" ({voice})" if voice else ""
+    return RuntimeError(
+        "🔒 Privacy Lock attivo: voce o motore TTS non locale bloccato"
+        f"{detail}. Seleziona una voce Piper, LuxTTS o Qwen3-TTS locale."
+    )
+
+
 def synthesize_speech(
     text: str,
     speed: float = 1.05,
@@ -973,6 +981,8 @@ def synthesize_speech(
     language: Optional[str] = None,
     instruct: Optional[str] = None,
     voice_style: Any = None,
+    *,
+    local_only: bool = False,
 ) -> bytes:
     clean = " ".join((text or "").strip().split())
     if not clean:
@@ -1000,6 +1010,8 @@ def synthesize_speech(
                         return _apply_voice_style_fx(wav, speed=1.0, audio_fx=eff_fx)
             except Exception as e:
                 logger.warning(f"LuxTTS non pronto o errore ({e}); fallback Edge Neural EN...")
+            if local_only:
+                raise _local_only_tts_error(chosen)
             chosen = get_default_voice_for_language("en" if chosen == "luxtts:en-studio" else lang_code)
 
     if chosen.startswith("tars:"):
@@ -1016,6 +1028,8 @@ def synthesize_speech(
                 return _apply_voice_style_fx(wav, speed=eff_speed, audio_fx="intercom")
         except Exception as e:
             logger.warning(f"Qwen3-TTS TARS non disponibile ({e}); fallback Edge...")
+        if local_only:
+            raise _local_only_tts_error(chosen)
         try:
             wav = _synthesize_edge_tts_wav(clean[:2500], TARS_EDGE_VOICE.split(":", 1)[1], speed=eff_speed)
             return _apply_voice_style_fx(wav, speed=1.0, audio_fx="intercom")
@@ -1060,10 +1074,14 @@ def synthesize_speech(
             )
             return _apply_voice_style_fx(wav, speed=eff_speed, audio_fx=eff_fx)
         except Exception as e:
+            if local_only:
+                raise _local_only_tts_error(chosen) from e
             logger.warning(f"Qwen3-TTS non pronto o errore ({e}); fallback Edge Neural...")
             chosen = get_default_voice_for_language(lang_code)
 
     if chosen.startswith("edge:"):
+        if local_only:
+            raise _local_only_tts_error(chosen)
         edge_name = chosen.split(":", 1)[1].strip()
         try:
             wav = _synthesize_edge_tts_wav(clean[:2500], edge_name, speed=eff_speed)
