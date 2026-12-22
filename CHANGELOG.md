@@ -6,6 +6,10 @@ Il formato è basato su [Keep a Changelog](https://keepachangelog.com/it/1.0.0/)
 ---
 
 ## [Unreleased]
+### Breaking
+- **`local_only` blocca tutti i canali esterni (P0-4):** con `local_only` attivo la chat non usa più web search, server MCP, CLI agent, tool PC di rete e TTS Edge; il backend rifiuta questi canali e resta solo l'elaborazione locale. Vedi `docs/PRIVACY_ENFORCEMENT.md`.
+- **CLI agent senza shell (P0-3):** gli agenti CLI vengono eseguiti con una lista di argomenti e `shell=False`, con allowlist dei comandi e ambiente ripulito dai segreti; un comando shell arbitrario viene rifiutato. Vedi `docs/SECURITY_MODEL.md`.
+
 ### Aggiunto
 - **Versioning unico e migrazioni:** `backend/version.py` come fonte unica della versione di prodotto, `scripts/check_versions.py` per changelog, package frontend, Android e backend; policy SemVer in `docs/VERSIONING.md`, guida a backup/migrazioni/rollback in `docs/MIGRATION.md` e checklist di release in `docs/RELEASING.md`.
 - **Release e firma:** build release desktop Windows/Linux e Android; APK release firmato solo su tag `v*` con verifica `apksigner` e `SHA256SUMS`, build desktop firmata e controllo WebView2.
