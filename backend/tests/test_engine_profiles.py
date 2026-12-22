@@ -342,13 +342,15 @@ def test_long_qwen4_model_name_is_not_aliased_to_qwen38(tmp_path):
 
     m_file = tmp_path / "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"
     m_file.write_bytes(b"GGUF" + b"\x00" * 1024)
+    fake_bin = tmp_path / "llama-server.exe"
+    fake_bin.write_bytes(b"stub")
 
     fake_proc = MagicMock()
     fake_proc.poll.return_value = 0
     fake_proc.stdout.readline.return_value = ""
     try:
         with patch.object(mgr, "stop_model"), \
-             patch.object(mgr, "get_binary_path", return_value="llama-server.exe"), \
+             patch.object(mgr, "get_binary_path", return_value=str(fake_bin)), \
              patch.object(mgr, "_get_supported_flags", return_value={"-fa", "-ctk", "-ctv"}), \
              patch.object(mgr, "get_gpu_telemetry", return_value={"name": "Tesla V100", "vram_total_mb": 32768, "vram_free_mb": 30000, "backend": "cuda", "compute_cap": "7.0"}), \
              patch("llama_manager.subprocess.Popen", return_value=fake_proc):
