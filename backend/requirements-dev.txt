@@ -1,5 +1,5 @@
 # Dipendenze di sviluppo (non necessarie per eseguire il server)
 pytest>=8.0
 pytest-cov>=5.0
-pip-tools>=7.4
+pip-tools>=7.7.0
 pip-audit>=2.7
