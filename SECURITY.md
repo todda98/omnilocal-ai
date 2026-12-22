@@ -52,6 +52,17 @@ I rischi accettati e i limiti attuali sono descritti in
 cifratura e cancellazione sono documentati in
 [`docs/DATA_LIFECYCLE.md`](docs/DATA_LIFECYCLE.md).
 
+## Protezioni del repository
+
+Il branch `main` è protetto: richiede i controlli CI (`Version consistency`,
+`Backend Windows path validation`, `Backend tests (pytest)`, `Frontend build
+(Vite)`, `Expense Tracker tests and build`, `Dependency audit`), blocca
+force-push e cancellazioni ed è aggiornato con `strict=true`. La protezione è
+configurata con `enforce_admins=false`: l'amministratore del repository può
+quindi bypassare i controlli per push diretti, ad esempio durante la
+manutenzione. I dettagli della verifica sono in
+[`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md).
+
 ## Bug bounty e safe harbor
 
 Non è previsto alcun bug bounty né compenso economico.
