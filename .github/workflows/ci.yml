@@ -200,7 +200,9 @@ jobs:
 
       - name: Audit Python dependencies
         run: |
-          pip-audit -r backend/requirements.lock
+          # Known exception documented in docs/SECURITY_AUDIT.md: Pillow 13.0.0
+          # (GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940) has no fixed release yet.
+          pip-audit -r backend/requirements.lock --ignore-vuln CVE-2026-137940
           pip-audit -r backend/requirements-audio.lock
           pip-audit -r backend/requirements-dev.lock
 

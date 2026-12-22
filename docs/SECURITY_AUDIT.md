@@ -41,13 +41,16 @@ non bloccante. I log CI mostrano comunque l'output di `npm audit`. Quando
 
 ### Frontend: finding low/moderate residui
 
-Dopo `npm audit fix` (non breaking) in `frontend/`, l'audit segnala 8 finding
-(4 low, 4 moderate, 0 high, 0 critical):
+Dopo `npm audit fix` (non breaking) in `frontend/`, l'audit segnala 6 finding
+(4 low, 2 moderate, 0 high, 0 critical):
 
 - `@tailwindcss/typography` → `postcss-selector-parser` (moderate)
 - `katex` / `rehype-katex` (low)
 - `micromark-extension-math` / `remark-math` (low)
-- `glob`, `minimatch` (moderate, transitivi di sviluppo)
+
+`@capacitor/cli` è stato spostato tra le `devDependencies` (è uno strumento di
+build, non un pacchetto di runtime), eliminando i finding high che arrivavano
+dalla sua catena `native-run`/`plist`/`xcode`.
 
 La correzione proposta richiede un cambio major o un downgrade incompatibile
 (ad esempio `@tailwindcss/typography@0.5.4`, `rehype-katex@1.2.0`,
@@ -55,12 +58,31 @@ La correzione proposta richiede un cambio major o un downgrade incompatibile
 `--audit-level=high`, quindi questi finding non bloccano la CI; eventuali
 finding high o critical nel frontend la fanno fallire.
 
+### Backend: `pillow` 13.0.0 (moderate, in attesa di fix)
+
+`backend/requirements.lock` fissa `pillow==13.0.0`, l'ultima versione
+pubblicata su PyPI, che risulta affetta da:
+
+- Pillow: ImageMath integer division and modulo can trigger a hardware
+  exception — GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (CWE-190)
+
+Il problema si manifesta solo chiamando `ImageMath` con divisione o modulo
+interi su un'immagine mode `I` costruita da un TIFF non fidato con divisore
+`-1`; il codice applicativo non usa `ImageMath`. Non esiste ancora una release
+corretta su PyPI (tutte le versioni fino alla 13.0.0 sono interessate).
+
+Per non bloccare tutte le altre modifiche, lo step CI `Audit Python
+dependencies` ignora solo questo identificativo con
+`--ignore-vuln CVE-2026-137940`; gli altri lockfile restano senza eccezioni.
+Quando Pillow pubblicherà una versione corretta, aggiornare il lockfile,
+rimuovere `--ignore-vuln` e questa sezione.
+
 ## Comandi di verifica locali
 
 Dalla radice del repository, con il virtualenv attivo:
 
 ```powershell
-pip-audit -r backend/requirements.lock
+pip-audit -r backend/requirements.lock --ignore-vuln CVE-2026-137940
 pip-audit -r backend/requirements-audio.lock
 pip-audit -r backend/requirements-dev.lock
 

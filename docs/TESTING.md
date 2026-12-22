@@ -98,7 +98,7 @@ Windows come `npm.cmd`.
 | `backend-windows-paths` | da `backend/`: `pytest tests/test_engine_profiles.py -k "download_dirs"` |
 | `frontend` | da `frontend/`: `npm ci`, `npm run lint`, `npm test`, `npm run build` |
 | `expense-tracker` | da `programs/expense-tracker/`: `npm ci`, `npm run lint`, `npm test`, `npm run build` |
-| `audit` | `pip-audit -r backend/requirements.lock`, `pip-audit -r backend/requirements-audio.lock`, `pip-audit -r backend/requirements-dev.lock`; da `frontend/`: `npm audit --omit=dev --audit-level=high`; da `programs/expense-tracker/`: `npm audit --omit=dev --audit-level=high` (non bloccante per l'eccezione `xlsx` documentata) |
+| `audit` | `pip-audit -r backend/requirements.lock --ignore-vuln CVE-2026-137940`, `pip-audit -r backend/requirements-audio.lock`, `pip-audit -r backend/requirements-dev.lock` (eccezione Pillow documentata in [SECURITY_AUDIT.md](SECURITY_AUDIT.md)); da `frontend/`: `npm audit --omit=dev --audit-level=high`; da `programs/expense-tracker/`: `npm audit --omit=dev --audit-level=high` (non bloccante per l'eccezione `xlsx` documentata) |
 
 L'audit richiede rete: in un ambiente offline può fallire per assenza del
 registro, non per un difetto del codice. La suite pytest, al contrario, non
