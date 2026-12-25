@@ -581,8 +581,22 @@ export default function App() {
 
     const maybeTriggerSync = () => {
       if (syncInFlight) return;
+      let enabled = true;
+      let mins = 15;
       try {
-        if (localStorage.getItem('omnilocal_hc_autosync') === 'off') return;
+        enabled = localStorage.getItem('omnilocal_hc_autosync') !== 'off';
+        const rawM = Number(localStorage.getItem('omnilocal_hc_sync_minutes') || '15');
+        if ([5, 15, 60, 360].includes(rawM)) mins = rawM;
+      } catch {}
+      try {
+        if (bridge.configureBackgroundHealthSync) {
+          const base = getApi('').replace(/\/+$/, '');
+          const tok = localStorage.getItem('omnilocal_api_token') || '';
+          bridge.configureBackgroundHealthSync(base, tok, enabled, Math.max(15, mins));
+        }
+      } catch {}
+      if (!enabled) return;
+      try {
         const lastTs = Number(localStorage.getItem('omnilocal_hc_last_autosync') || '0');
         if (Date.now() - lastTs < getIntervalMs()) return;
       } catch {

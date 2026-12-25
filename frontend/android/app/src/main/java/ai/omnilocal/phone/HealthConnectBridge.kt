@@ -195,14 +195,25 @@ object HealthConnectBridge {
             mainHandler.post { callback.onResult("[]", "Health Connect non disponibile o richiede aggiornamento.") }
             return
         }
-        val safeDays = days.coerceIn(1, 180)
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val client = HealthConnectClient.getOrCreate(context)
-                val end = Instant.now()
-                val start = end.minus(safeDays.toLong(), ChronoUnit.DAYS)
-                val filter = TimeRangeFilter.between(start, end)
-                val arr = JSONArray()
+                val jsonOut = collectRecordsLastDays(context, days)
+                mainHandler.post { callback.onResult(jsonOut, null) }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Errore lettura Health Connect"
+                mainHandler.post { callback.onResult("[]", msg) }
+            }
+        }
+    }
+
+    suspend fun collectRecordsLastDays(context: Context, days: Int): String {
+        if (getSdkStatusName(context) != "available") return "[]"
+        val safeDays = days.coerceIn(1, 180)
+        val client = HealthConnectClient.getOrCreate(context)
+        val end = Instant.now()
+        val start = end.minus(safeDays.toLong(), ChronoUnit.DAYS)
+        val filter = TimeRangeFilter.between(start, end)
+        val arr = JSONArray()
 
                 // 1. Passi, Calorie Attive e Distanza aggregati per giorno locale
                 // (evita doppi conteggi Watch+Telefono e troncamenti su 30g)
@@ -534,12 +545,6 @@ object HealthConnectBridge {
                     })
                 }
 
-                val jsonOut = arr.toString()
-                mainHandler.post { callback.onResult(jsonOut, null) }
-            } catch (e: Exception) {
-                val msg = e.message ?: "Errore lettura Health Connect"
-                mainHandler.post { callback.onResult("[]", msg) }
-            }
-        }
+                return arr.toString()
     }
 }

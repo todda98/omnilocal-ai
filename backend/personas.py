@@ -58,6 +58,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
             "vision_describe",
             "health_get_summary",
             "health_query_metrics",
+            "health_log_metric",
             "save_memory",
             "search_memory",
             "pantry_list",
@@ -90,6 +91,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
             "vision_describe",
             "health_get_summary",
             "health_query_metrics",
+            "health_log_metric",
             "save_memory",
             "search_memory",
             "web_search",
@@ -593,7 +595,7 @@ _DOMAIN_TO_PERSONA: Dict[str, str] = {
 _DOMAIN_PATTERNS: Dict[str, List[Tuple[str, int]]] = {
     "health": [
         (r"\b(refert[oi]|esam[ei]\s+(?:del\s+)?sangue|analisi\s+(?:del\s+)?sangue|emocromo|ferritina|sideremia|colesterolo|trigliceridi|glicemia|emoglobina|tsh|transaminasi|creatinina|vitamina\s+[a-z0-9]+|pressione\s+arteriosa|battiti|frequenza\s+cardiaca|ecg|elettrocardiogramma|ecografia|risonanza|radiografia|samsung\s+health|health\s+connect|fasi\s+del\s+sonno|sonno\s+profondo|battito\s+a\s+riposo|spo2|saturazione)\b", 3),
-        (r"\b(passi|camminato|sonno|dormito|rem|hrv|calorie\s+attive|idratazione|piani\s+saliti|smartwatch|galaxy\s+watch|farmac[oi]|medicin[ae]|terapia|posologia|dosaggio|integrator[ei]|allergi[ae]|intolleranz[ae]|sintom[oi]|febbre|dolore\s+(?:alla|al|di)|mal\s+di\s+(?:testa|schiena|stomaco)|visita\s+medica|medico\s+di\s+base|cardiologo|dermatologo|gruppo\s+sanguigno)\b", 2),
+        (r"\b(passi|camminato|sonno|dormito|rem|hrv|calorie\s+attive|idratazione|bevuto|piani\s+saliti|smartwatch|galaxy\s+watch|farmac[oi]|medicin[ae]|terapia|posologia|dosaggio|integrator[ei]|allergi[ae]|intolleranz[ae]|sintom[oi]|febbre|dolore\s+(?:alla|al|di)|mal\s+di\s+(?:testa|schiena|stomaco)|visita\s+medica|medico\s+di\s+base|cardiologo|dermatologo|gruppo\s+sanguigno)\b", 2),
     ],
     "fitness": [
         (r"\b(scheda\s+(?:palestra|allenamento)|allenament[oi]|workout|panca\s+piana|squat|stacco|rematore|trazioni|push[\s-]?up|hypertrophy|ipertrofia|massimale|1rm|serie\s+e\s+ripetizioni|set\s+x\s+rep)\b", 3),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Download,
   Droplets,
   Dumbbell,
   Flame,
@@ -86,6 +87,7 @@ interface HealthDashboardData {
   days: number;
   last_sync_at?: string | null;
   insights?: HealthInsights;
+  correlations?: Array<{ id: string; title: string; detail: string }>;
   summary: {
     total_records: number;
     sources: string[];
@@ -286,6 +288,26 @@ export function HealthView({ getApi }: Props) {
       window.clearTimeout(timer);
       window.removeEventListener('omnilocal-hc-data', onData as EventListener);
       setSyncing(false);
+      setError(String(err?.message || err));
+    }
+  };
+
+  const handleExportReport = async () => {
+    try {
+      const res = await fetch(getApi(`/api/integrations/health/report?days=${days}`));
+      const j = await res.json();
+      if (!res.ok || !j?.markdown) throw new Error(j?.detail || 'Errore export report');
+      const blob = new Blob([String(j.markdown)], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `report-salute-${days}g.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Report Salute (${days}g) esportato in Markdown.`);
+    } catch (err: any) {
       setError(String(err?.message || err));
     }
   };
@@ -916,6 +938,36 @@ export function HealthView({ getApi }: Props) {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Correlazioni & Report Esportabile */}
+        <div className={`${CARD} p-5 space-y-3`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-900">Correlazioni &amp; Report Settimanale/Mensile</h3>
+              <p className="text-xs text-zinc-500">
+                Confronti automatici tra movimento, allenamenti e qualità del sonno negli ultimi {days} giorni.
+              </p>
+            </div>
+            <button type="button" onClick={() => void handleExportReport()} className={BTN_SOFT}>
+              <Download className="h-3.5 w-3.5" />
+              Esporta Report (.md)
+            </button>
+          </div>
+          {data?.correlations && data.correlations.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {data.correlations.map(c => (
+                <div key={c.id} className={`${SOFT_BOX} p-3 space-y-1`}>
+                  <div className="text-xs font-semibold text-zinc-900">{c.title}</div>
+                  <div className="text-xs text-zinc-600 leading-relaxed">{c.detail}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-zinc-500">
+              Servono almeno alcuni giorni con sonno, passi e allenamenti sincronizzati per calcolare le correlazioni.
+            </div>
+          )}
         </div>
       </div>
     </div>

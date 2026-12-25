@@ -34,7 +34,7 @@ from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_configured_api_token
 from worker_security import is_route_allowed_in_worker_mode, is_worker_role
 
-from routers import agent, agents, backup, chat, extensions, integrations, media, mesh, models, openai_gateway, projects, system, voice
+from routers import agent, agents, backup, chat, device_bridge as device_bridge_router, extensions, integrations, media, mesh, models, openai_gateway, projects, system, voice
 from features.pantry.router import router as pantry_router
 from features.stats.router import router as stats_router
 from features.programs.router import router as programs_router
@@ -343,6 +343,7 @@ app.include_router(programs_router, tags=["Personal OS"])
 app.include_router(finance_router, tags=["Personal OS"])
 app.include_router(apps_router, tags=["App"])
 app.include_router(training_router, tags=["Formazione"])
+app.include_router(device_bridge_router.router, tags=["Device Bridge"])
 
 
 # --- Frontend statico (SPA) ------------------------------------------------------

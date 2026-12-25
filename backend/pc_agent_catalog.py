@@ -469,6 +469,27 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "health_log_metric",
+            "description": "Quickly log a manual health entry from chat or voice (e.g., hydration in ml, weight in kg, body_fat %, blood_pressure '120/78', or symptom/note).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "metric_type": {
+                        "type": "string",
+                        "description": "One of: hydration, weight, body_fat, blood_pressure, symptom, other.",
+                    },
+                    "value_num": {"type": "number", "description": "Numeric value (e.g. 500 for hydration ml, 77.4 for weight kg)."},
+                    "value_text": {"type": "string", "description": "Text value (e.g. '120/78' for blood_pressure or symptom description)."},
+                    "unit": {"type": "string", "description": "Optional unit (ml, kg, %, mmHg)."},
+                    "notes": {"type": "string", "description": "Optional context note."},
+                },
+                "required": ["metric_type"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "google_calendar_list_events",
             "description": "List upcoming events from connected Google Calendar (title, start/end time, location, description).",
             "parameters": {

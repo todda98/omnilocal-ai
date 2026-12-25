@@ -443,6 +443,12 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void configureBackgroundHealthSync(String serverUrl, String apiToken, boolean enabled, int intervalMinutes) {
+            if (!isTrustedOrigin()) return;
+            HealthSyncWorker.configure(MainActivity.this, serverUrl, apiToken, enabled, intervalMinutes);
+        }
     }
 
     @Override

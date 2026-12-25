@@ -285,6 +285,11 @@ async def api_health_dashboard(owner_id: str = "default", days: int = 30):
     return health_connector.get_health_dashboard(owner_id=owner_id, days=days)
 
 
+@router.get("/api/integrations/health/report")
+async def api_health_report(owner_id: str = "default", days: int = 30):
+    return health_connector.build_health_report_markdown(owner_id=owner_id, days=days)
+
+
 @router.get("/api/integrations/health/records")
 async def api_health_records(owner_id: str = "default", metric_type: str = "", days: int = 30, limit: int = 100):
     return health_connector.query_health_metrics_for_agent(

@@ -642,6 +642,11 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
         spo2_series=spo2_series,
         workouts=workouts,
     )
+    correlations = compute_health_correlations(
+        daily_activity=daily_activity,
+        sleep_sessions=sleep_sessions,
+        workouts=workouts,
+    )
 
     return {
         "ok": True,
@@ -649,6 +654,7 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
         "last_sync_at": last_sync_at,
         "summary": get_health_summary(owner_id=owner_id, days=days),
         "insights": insights,
+        "correlations": correlations,
         "daily_activity": daily_activity[-days:],
         "sleep_sessions": sleep_sessions[:60],
         "heart_series": heart_series[-days:],
@@ -837,3 +843,173 @@ def _compute_whoop_insights(
         },
         "daily_advice": advice,
     }
+
+
+def log_manual_health_metric(
+    *,
+    owner_id: str = "default",
+    metric_type: str,
+    value_num: Optional[float] = None,
+    value_text: str = "",
+    unit: str = "",
+    recorded_at: Optional[str] = None,
+    notes: str = "",
+) -> Dict[str, Any]:
+    """Registra rapidamente da chat/voce un parametro salute (idratazione, peso, pressione, sintomo)."""
+    mt = (metric_type or "other").strip().lower()
+    ts = (recorded_at or "").strip() or datetime.now().astimezone().isoformat()
+    default_units = {
+        "hydration": "ml",
+        "weight": "kg",
+        "body_fat": "%",
+        "blood_pressure": "mmHg",
+        "steps": "passi",
+        "active_calories": "kcal",
+    }
+    resolved_unit = (unit or "").strip() or default_units.get(mt, "")
+    uid = _make_uid(mt, ts, f"{value_num}_{value_text}")
+    rec = {
+        "source": "manual_chat",
+        "metric_type": mt,
+        "recorded_at": ts,
+        "value_num": value_num,
+        "value_text": (value_text or "").strip(),
+        "unit": resolved_unit,
+        "meta": {"notes": notes.strip()} if notes and notes.strip() else {},
+        "source_uid": f"manual_{uid}",
+    }
+    saved = database.bulk_upsert_health_records([rec], owner_id=owner_id, source="manual_chat")
+    return {"ok": True, "saved": saved, "record": rec}
+
+
+def compute_health_correlations(
+    *,
+    daily_activity: List[Dict[str, Any]],
+    sleep_sessions: List[Dict[str, Any]],
+    workouts: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Calcola correlazioni reali tra sonno, passi e allenamenti."""
+    out: List[Dict[str, Any]] = []
+    if not sleep_sessions:
+        return out
+
+    sleep_by_wake_day: Dict[str, Dict[str, Any]] = {}
+    for s in sleep_sessions:
+        end_d = str(s.get("end_at") or s.get("recorded_at") or "")[:10]
+        if end_d and end_d not in sleep_by_wake_day:
+            sleep_by_wake_day[end_d] = s
+
+    workout_days = {str(w.get("recorded_at") or "")[:10] for w in workouts if w.get("recorded_at")}
+    steps_by_day = {str(d.get("date") or ""): float(d.get("steps") or 0) for d in daily_activity}
+
+    # 1. Sonno nei giorni con >= 7500 passi vs < 7500 passi
+    high_step_sleep: List[float] = []
+    low_step_sleep: List[float] = []
+    for day, sl in sleep_by_wake_day.items():
+        if day in steps_by_day and steps_by_day[day] > 0:
+            dur = float(sl.get("total_min") or 0)
+            if dur > 0:
+                if steps_by_day[day] >= 7500:
+                    high_step_sleep.append(dur)
+                else:
+                    low_step_sleep.append(dur)
+    if high_step_sleep and low_step_sleep:
+        avg_hi = round(sum(high_step_sleep) / len(high_step_sleep))
+        avg_lo = round(sum(low_step_sleep) / len(low_step_sleep))
+        diff = avg_hi - avg_lo
+        out.append({
+            "id": "steps_sleep",
+            "title": "Movimento vs Sonno",
+            "detail": (
+                f"Nei giorni con almeno 7.500 passi dormi in media {avg_hi // 60}h {avg_hi % 60:02d}m "
+                f"contro {avg_lo // 60}h {avg_lo % 60:02d}m nei giorni più sedentari "
+                f"({'+' if diff >= 0 else ''}{diff} min)."
+            ),
+        })
+
+    # 2. Sonno nei giorni di allenamento vs riposo
+    wo_sleep: List[float] = []
+    rest_sleep: List[float] = []
+    for day, sl in sleep_by_wake_day.items():
+        dur = float(sl.get("total_min") or 0)
+        if dur <= 0:
+            continue
+        if day in workout_days:
+            wo_sleep.append(dur)
+        else:
+            rest_sleep.append(dur)
+    if wo_sleep and rest_sleep:
+        avg_w = round(sum(wo_sleep) / len(wo_sleep))
+        avg_r = round(sum(rest_sleep) / len(rest_sleep))
+        diff = avg_w - avg_r
+        out.append({
+            "id": "workout_sleep",
+            "title": "Allenamenti vs Recupero",
+            "detail": (
+                f"Dopo i giorni di allenamento la durata media del sonno è {avg_w // 60}h {avg_w % 60:02d}m "
+                f"({len(wo_sleep)} notti) vs {avg_r // 60}h {avg_r % 60:02d}m a riposo ({'+' if diff >= 0 else ''}{diff} min)."
+            ),
+        })
+
+    # 3. Qualità fasi sonno (se presenti)
+    staged = [s for s in sleep_sessions if (s.get("deep_min") or 0) > 0 or (s.get("rem_min") or 0) > 0]
+    if staged:
+        avg_deep = round(sum(float(s.get("deep_min") or 0) for s in staged) / len(staged))
+        avg_rem = round(sum(float(s.get("rem_min") or 0) for s in staged) / len(staged))
+        out.append({
+            "id": "sleep_architecture",
+            "title": "Architettura del Sonno",
+            "detail": f"Su {len(staged)} notti analizzate: media {avg_deep} min di sonno Profondo e {avg_rem} min di REM.",
+        })
+
+    return out
+
+
+def build_health_report_markdown(*, owner_id: str = "default", days: int = 30) -> Dict[str, Any]:
+    """Genera un report Markdown pulito esportabile con riepilogo, Coach e correlazioni."""
+    dash = get_health_dashboard(owner_id=owner_id, days=days)
+    ins = dash.get("insights") or {}
+    rec = ins.get("recovery") or {}
+    stress = ins.get("stress") or {}
+    strain = ins.get("strain") or {}
+    bed = ins.get("bedtime") or {}
+    daily = dash.get("daily_activity") or []
+    sleeps = dash.get("sleep_sessions") or []
+    corrs = dash.get("correlations") or []
+
+    avg_steps = round(sum(d["steps"] for d in daily) / max(1, len([d for d in daily if d["steps"] > 0]))) if daily else 0
+    avg_sleep = round(sum(s["total_min"] for s in sleeps) / len(sleeps)) if sleeps else 0
+
+    lines = [
+        f"# Report Salute & Sonno ({days} giorni)",
+        f"- Generato il: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"- Ultimo sync telefono: {dash.get('last_sync_at') or 'N/D'}",
+        "",
+        "## Stato Coach Oggi",
+        f"- **Recupero:** {rec.get('score', '—')}% ({rec.get('label', '')})",
+        f"- **Stress stimato:** {stress.get('score', '—')}/100 ({stress.get('level', '')})",
+        f"- **Sforzo (Strain):** {strain.get('score', '—')}/21 ({strain.get('level', '')})",
+        f"- **A letto entro le:** {bed.get('target_bedtime', '—')} (obiettivo {bed.get('needed_sleep_min', 0) // 60}h {bed.get('needed_sleep_min', 0) % 60:02d}m)",
+        "",
+        "## Medie del Periodo",
+        f"- **Passi medi giornalieri:** {avg_steps:,}".replace(",", "."),
+        f"- **Sonno medio:** {avg_sleep // 60}h {avg_sleep % 60:02d}m ({len(sleeps)} notti)",
+        f"- **Allenamenti registrati:** {len(dash.get('workouts') or [])}",
+    ]
+    body = dash.get("body") or {}
+    if body.get("weight_kg") is not None:
+        lines.append(f"- **Peso attuale:** {body['weight_kg']} kg" + (f" (BMI {body['bmi']})" if body.get("bmi") else ""))
+
+    if corrs:
+        lines.append("")
+        lines.append("## Correlazioni Rilevate")
+        for c in corrs:
+            lines.append(f"- **{c['title']}:** {c['detail']}")
+
+    if ins.get("daily_advice"):
+        lines.append("")
+        lines.append("## Consigli del Giorno")
+        for tip in ins["daily_advice"]:
+            lines.append(f"- {tip}")
+
+    return {"ok": True, "days": days, "correlations": corrs, "markdown": "\n".join(lines)}

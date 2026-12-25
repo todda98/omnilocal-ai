@@ -181,6 +181,62 @@ def maybe_training_export(log=None, owner_id: str = "default") -> bool:
         return False
 
 
+HEALTH_BRIEFING_TITLE = "🩺 Briefing Mattutino Salute"
+HEALTH_BRIEFING_KEY = "health_briefing_date"
+
+
+def maybe_health_morning_briefing(log=None, owner_id: str = "default") -> bool:
+    """Dopo le 08:00 scrive una volta al giorno il briefing Recupero/Sonno/Allenamento."""
+    import database
+    import health_connector
+
+    now = datetime.now()
+    if now.hour < 8:
+        return False
+    today = now.date().isoformat()
+    if (database.get_settings().get(HEALTH_BRIEFING_KEY) or "") == today:
+        return False
+    try:
+        dash = health_connector.get_health_dashboard(owner_id=owner_id, days=14)
+        if int((dash.get("summary") or {}).get("total_records") or 0) == 0:
+            return False
+        ins = dash.get("insights") or {}
+        rec = ins.get("recovery") or {}
+        stress = ins.get("stress") or {}
+        bed = ins.get("bedtime") or {}
+        sleeps = dash.get("sleep_sessions") or []
+        last_sl = sleeps[0] if sleeps else None
+
+        lines = [f"**Briefing Mattutino Salute — {today}**"]
+        if last_sl:
+            tot = int(round(float(last_sl.get("total_min") or 0)))
+            lines.append(
+                f"- **Sonno:** {tot // 60}h {tot % 60:02d}m"
+                + (f" (efficienza {last_sl['efficiency_pct']}%)" if last_sl.get("efficiency_pct") is not None else "")
+            )
+        lines.append(f"- **Recupero:** {rec.get('score', '—')}% ({rec.get('label', '')})")
+        lines.append(f"- **Stress stimato:** {stress.get('score', '—')}/100 ({stress.get('level', '')})")
+        lines.append(f"- **Stasera a letto entro le:** {bed.get('target_bedtime', '—')}")
+        for tip in (ins.get("daily_advice") or []):
+            lines.append(f"- {tip}")
+
+        conv = next(
+            (c for c in database.list_conversations(owner_id=owner_id) if (c.get("title") or "") == HEALTH_BRIEFING_TITLE),
+            None,
+        )
+        if conv is None:
+            conv = database.create_conversation(title=HEALTH_BRIEFING_TITLE, owner_id=owner_id, persona="salute")
+        database.add_message(conv["id"], "assistant", "\n".join(lines), model="salute")
+        database.save_settings({HEALTH_BRIEFING_KEY: today})
+        if log:
+            log.info("Briefing Mattutino Salute generato per %s", today)
+        return True
+    except Exception:
+        if log:
+            log.exception("Briefing Mattutino Salute non generato")
+        return False
+
+
 async def scheduler_loop(interval_s: int = 60) -> None:
     """Loop asincrono: ogni `interval_s` controlla gli agenti scaduti e lancia
     le esecuzioni pianificate (trigger='schedule'). Import ritardato per evitare
@@ -209,6 +265,7 @@ async def scheduler_loop(interval_s: int = 60) -> None:
                 asyncio.create_task(agent_runner.run_custom_agent(agent["id"], trigger="schedule"))
             maybe_pantry_digest(log)
             maybe_training_export(log)
+            maybe_health_morning_briefing(log)
         except asyncio.CancelledError:
             raise
         except Exception:

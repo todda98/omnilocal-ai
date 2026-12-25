@@ -1442,6 +1442,20 @@ async def _execute_tool_inner(
             limit=int(args.get("limit", 40) or 40),
         )
         return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "health_log_metric":
+        import health_connector
+        raw_val = args.get("value_num")
+        num_val = float(raw_val) if raw_val is not None and raw_val != "" else None
+        res = await asyncio.to_thread(
+            health_connector.log_manual_health_metric,
+            owner_id=owner_id,
+            metric_type=str(args.get("metric_type", "other")),
+            value_num=num_val,
+            value_text=str(args.get("value_text", "")),
+            unit=str(args.get("unit", "")),
+            notes=str(args.get("notes", "")),
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
     if name == "google_calendar_list_events":
         import google_connector
         res = await asyncio.to_thread(
