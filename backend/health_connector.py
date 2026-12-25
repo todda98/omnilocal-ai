@@ -379,16 +379,32 @@ def get_health_summary(*, owner_id: str = "default", days: int = 30) -> Dict[str
             entry["min"] = round(min(nums), 2)
             entry["max"] = round(max(nums), 2)
             if mt == "steps":
-                # Aggrega per giorno per avere una media giornaliera realistica
-                daily: Dict[str, float] = {}
+                # Aggrega per giorno locale dando priorita' ai record aggregati giornalieri (hc_daily_steps_*)
+                local_tz = datetime.now().astimezone().tzinfo
+                daily_raw: Dict[str, float] = {}
+                daily_agg: Dict[str, float] = {}
                 for r in rows:
                     if r.get("value_num") is not None:
-                        day = str(r.get("recorded_at") or "")[:10]
-                        daily[day] = daily.get(day, 0.0) + float(r["value_num"])
-                if daily:
-                    latest_day = max(daily.keys())
-                    entry["latest_day_total"] = round(daily[latest_day], 0)
-                    entry["daily_avg"] = round(sum(daily.values()) / len(daily), 0)
+                        iso_s = str(r.get("recorded_at") or "")
+                        try:
+                            dt = datetime.fromisoformat(iso_s.replace("Z", "+00:00"))
+                            if dt.tzinfo is not None and local_tz is not None:
+                                dt = dt.astimezone(local_tz)
+                            day = dt.date().isoformat()
+                        except Exception:
+                            day = iso_s[:10]
+                        suid = str(r.get("source_uid") or "")
+                        rmeta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+                        if suid.startswith("hc_daily_") or rmeta.get("daily_aggregate"):
+                            daily_agg[day] = max(daily_agg.get(day, 0.0), float(r["value_num"]))
+                        else:
+                            daily_raw[day] = daily_raw.get(day, 0.0) + float(r["value_num"])
+                daily_raw.update(daily_agg)
+                if daily_raw:
+                    latest_day = max(daily_raw.keys())
+                    entry["latest_day_total"] = round(daily_raw[latest_day], 0)
+                    entry["latest_day"] = latest_day
+                    entry["daily_avg"] = round(sum(daily_raw.values()) / len(daily_raw), 0)
         metrics_summary[mt] = entry
 
     return {

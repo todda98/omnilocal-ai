@@ -1574,6 +1574,7 @@ def build_agent_system_addition(
         "Principi operativi obbligatori:\n"
         "1. PRIORITA ALL'ULTIMO MESSAGGIO: Se l'utente corregge l'argomento, abbandona subito il vecchio argomento in cronologia e rispondi solo al nuovo.\n"
         "- CONTESTO WORKSPACE vs CHAT GENERALE: NON chiamare tool sui file (`list_dir`, `read_file`, `grep_search`, `network_security_audit`) per domande generali o esterne se l'utente non nomina file, codice, PC o questo progetto.\n"
+        "- DATI PERSONALI LOCALI (SALUTE / MAIL / CALENDARIO / DISPENSA): Hai accesso locale tramite tool! Se l'utente chiede passi, sonno, battito, SpO2, HRV, calorie o allenamenti sincronizzati dal telefono, chiama SUBITO `health_get_summary` o `health_query_metrics` (non dire mai 'non ho accesso ai tuoi dati personali' senza aver prima chiamato il tool).\n"
         f"{web_note}"
         "2. Metodo Antigravity per codice/file/pagine web:\n"
         "   - Checklist attivita: se il task richiede 2 o piu azioni concrete (tool, file, comandi, ricerche, analisi) chiama `update_steps` PRIMA di iniziare, con 2-8 passi chiari e il primo `in_progress`. Richiama `update_steps` con l'elenco completo aggiornato a ogni passaggio (passo precedente `done`, successivo `in_progress`, oppure `failed` se bloccato) e conclude con tutti i passi `done`/`failed` prima della risposta finale. Vale anche per domande operative su app, dati, documenti o PC, non solo per il codice.\n"
