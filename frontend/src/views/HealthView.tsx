@@ -204,14 +204,20 @@ export function HealthView({ getApi }: Props) {
   const [error, setError] = useState<string>('');
   const [selectedSleepIdx, setSelectedSleepIdx] = useState<number>(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
+    setLoading(true);
     try {
-      const res = await fetch(getApi(`/api/integrations/health/dashboard?days=${days}`));
+      const res = await fetch(getApi(`/api/integrations/health/dashboard?days=${days}&_t=${Date.now()}`), {
+        cache: 'no-store',
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as HealthDashboardData;
       setData(json);
       setSelectedSleepIdx(0);
       setError('');
+      if (manual) {
+        setNotice(`Dati aggiornati dal server (${json?.summary?.total_records ?? 0} record).`);
+      }
     } catch (e: any) {
       setError(e?.message || 'Impossibile caricare i dati salute');
     } finally {
@@ -357,9 +363,9 @@ export function HealthView({ getApi }: Props) {
                 {syncing ? 'Sincronizzo...' : 'Sync telefono'}
               </button>
             )}
-            <button type="button" onClick={() => void load()} disabled={loading} className={BTN_SOFT}>
+            <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN_SOFT}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Aggiorna
+              {loading ? 'Aggiorno...' : 'Aggiorna'}
             </button>
           </div>
         </div>
