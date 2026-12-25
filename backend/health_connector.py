@@ -426,7 +426,31 @@ def query_health_metrics_for_agent(
     days = max(1, min(int(days or 14), 365))
     since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     mtype = metric_type.strip().lower() or None
-    rows = database.query_health_records(owner_id=owner_id, metric_type=mtype, since_iso=since_iso, limit=limit)
+    fetch_limit = max(limit, 500) if mtype in (None, "steps", "active_calories", "calories", "distance") else limit
+    rows = database.query_health_records(owner_id=owner_id, metric_type=mtype, since_iso=since_iso, limit=fetch_limit)
+
+    # Se esistono totali giornalieri aggregati (hc_daily_*), escludi i micro-campioni grezzi
+    # dello stesso giorno/metrica così l'agente vede sempre i totali esatti e non parziali.
+    agg_days: set[Tuple[str, str]] = set()
+    for r in rows:
+        suid = str(r.get("source_uid") or "")
+        rmeta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+        if suid.startswith("hc_daily_") or rmeta.get("daily_aggregate"):
+            agg_days.add((str(r.get("metric_type") or ""), str(r.get("recorded_at") or "")[:10]))
+
+    filtered: List[Dict[str, Any]] = []
+    for r in rows:
+        mt = str(r.get("metric_type") or "")
+        day = str(r.get("recorded_at") or "")[:10]
+        suid = str(r.get("source_uid") or "")
+        rmeta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+        is_agg = suid.startswith("hc_daily_") or bool(rmeta.get("daily_aggregate"))
+        if not is_agg and (mt, day) in agg_days:
+            continue
+        filtered.append(r)
+        if len(filtered) >= limit:
+            break
+
     compact = [
         {
             "metric": r.get("metric_type"),
@@ -437,7 +461,7 @@ def query_health_metrics_for_agent(
             "source": r.get("source"),
             "meta": r.get("meta") or {},
         }
-        for r in rows
+        for r in filtered
     ]
     return {"ok": True, "count": len(compact), "days": days, "records": compact}
 
