@@ -463,9 +463,13 @@ def _resolve_turn_persona(
     owner_id: str = "default",
     pc_control: bool = False,
 ) -> Tuple[Dict[str, Any], Optional[str]]:
-    """Risolve profilo/agente del turno supportando `@agente`, memoria cross-dominio e contesto."""
-    mentioned = personas_mod.detect_explicit_agent_mention(raw_message or "")
-    if mentioned:
+    """Risolve profilo/agente del turno supportando `@agente` (anche multipli), memoria cross-dominio e contesto."""
+    mentions = personas_mod.detect_explicit_agent_mentions(raw_message or "")
+    if len(mentions) > 1:
+        tag_str = " + ".join(f"@{m}" for m in mentions)
+        return personas_mod.merge_multi_agent_profiles(mentions), f"tag {tag_str}"
+    if len(mentions) == 1:
+        mentioned = mentions[0]
         return personas_mod.get_persona_profile(mentioned), f"tag @{mentioned}"
 
     if base_persona_id == "default" and not has_slash and not has_project:
@@ -768,6 +772,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         non_agent_tps: Optional[float] = None
         non_agent_comp_tokens = 0
         non_agent_prompt_tokens = 0
+        finish_reason: Optional[str] = None
         context_window_val = int(global_settings.get("context_window", 51200) or 51200)
 
         # Se usiamo llama.cpp locale lo avvia su richiesta; per Strata/OpenRouter/API non tocca la GPU!
@@ -1467,6 +1472,9 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
 
                             choices = chunk.get("choices", [])
                             if choices:
+                                fr = choices[0].get("finish_reason")
+                                if fr:
+                                    finish_reason = fr
                                 delta = choices[0].get("delta", {})
                                 if reasoning_effort != "off":
                                     reasoning_piece = delta.get("reasoning_content")
@@ -1532,7 +1540,94 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         return ""
                     return "".join(parts).strip()
 
+                async def _stream_continuation(cont_messages: List[Dict[str, Any]]):
+                    """Continua in streaming una risposta interrotta per limite di token."""
+                    nonlocal non_agent_comp_tokens, non_agent_tps, finish_reason
+                    finish_reason = None
+                    try:
+                        async with httpx.AsyncClient(timeout=180.0) as cont_client:
+                            cont_payload: Dict[str, Any] = {
+                                "model": model_id,
+                                "messages": cont_messages,
+                                "stream": True,
+                                "stream_options": {"include_usage": True},
+                                "temperature": temperature,
+                                "max_tokens": max(int(max_tokens or 4096), 4096),
+                            }
+                            if llm_target["is_local_llama"]:
+                                cont_payload["reasoning_effort"] = llama_reasoning_effort
+                            if chat_kwargs:
+                                cont_payload["chat_template_kwargs"] = chat_kwargs
+                            async with cont_client.stream(
+                                "POST",
+                                f"{llm_target['v1_url']}/chat/completions",
+                                json=cont_payload,
+                                headers=llm_target["headers"],
+                            ) as cont_response:
+                                if cont_response.status_code != 200:
+                                    await cont_response.aread()
+                                    return
+                                async for line in cont_response.aiter_lines():
+                                    parsed = parse_upstream_sse_line(line)
+                                    if not parsed or parsed["kind"] == "done":
+                                        continue
+                                    chunk = parsed["chunk"]
+                                    ctimings = chunk.get("timings")
+                                    if isinstance(ctimings, dict):
+                                        if ctimings.get("predicted_n"):
+                                            non_agent_comp_tokens += int(ctimings["predicted_n"])
+                                        if ctimings.get("predicted_per_second"):
+                                            non_agent_tps = round(float(ctimings["predicted_per_second"]), 1)
+                                    cusage = chunk.get("usage")
+                                    if isinstance(cusage, dict) and cusage.get("completion_tokens"):
+                                        non_agent_comp_tokens += int(cusage["completion_tokens"])
+                                    for choice in chunk.get("choices", []):
+                                        cfr = choice.get("finish_reason")
+                                        if cfr:
+                                            finish_reason = cfr
+                                        piece = (choice.get("delta") or {}).get("content")
+                                        if piece:
+                                            collected_content.append(piece)
+                                            yield format_sse({"type": "content", "delta": piece})
+                    except Exception as cont_exc:
+                        logger.warning("Continuazione risposta interrotta: %s", cont_exc)
+
                 direct_answer = "".join(collected_content).strip()
+                if finish_reason == "length" and direct_answer:
+                    logger.info(
+                        "Risposta troncata dal limite token (completion_tokens=%s max_tokens=%s): avvio continuazione automatica",
+                        non_agent_comp_tokens, max_tokens,
+                    )
+                continuation_rounds = 0
+                while finish_reason == "length" and direct_answer and continuation_rounds < 2:
+                    continuation_rounds += 1
+                    yield format_sse({
+                        "type": "status",
+                        "message": f"Risposta lunga: continuo automaticamente ({continuation_rounds}/2)...",
+                    })
+                    cont_messages = list(llm_messages) + [
+                        {"role": "assistant", "content": direct_answer},
+                        {"role": "user", "content": (
+                            "[CONTINUAZIONE] La tua risposta precedente è stata interrotta per limite massimo di token. "
+                            "Continua esattamente dal punto in cui si è fermata, senza ripetere nulla di già scritto, "
+                            "senza premesse, scuse o riassunti. Emetti solo la prosecuzione diretta del testo."
+                        )},
+                    ]
+                    prev_len = len(collected_content)
+                    async for cont_ev in _stream_continuation(cont_messages):
+                        yield cont_ev
+                    if len(collected_content) == prev_len:
+                        break
+                    direct_answer = "".join(collected_content).strip()
+                if finish_reason == "length" and direct_answer:
+                    logger.warning(
+                        "Risposta ancora troncata dopo le continuazioni (completion_tokens=%s)",
+                        non_agent_comp_tokens,
+                    )
+                    note = "\n\n[Nota: la risposta ha raggiunto il limite massimo di lunghezza ed è stata troncata.]"
+                    collected_content.append(note)
+                    yield format_sse({"type": "content", "delta": note})
+
                 if not direct_answer and collected_reasoning:
                     yield f"data: {json.dumps({'type': 'status', 'message': 'Completamento risposta dal ragionamento...'})}\n\n"
                     reasoning_tail = "".join(collected_reasoning).strip()[-3500:]

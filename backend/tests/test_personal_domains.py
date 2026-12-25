@@ -201,6 +201,12 @@ def test_persona_edit_reset_improve_and_memories_endpoints(client, auth):
     )
     # Alias personale @TheRock -> coach (nome proprio dell'agente fitness)
     assert personas.detect_explicit_agent_mention("@TheRock ci sei?") == "coach"
+    assert personas.detect_explicit_agent_mentions("@salute @TheRock controllate sonno e scheda") == ["salute", "coach"]
+    merged = personas.merge_multi_agent_profiles(["salute", "coach"])
+    assert "Chiara" in merged["label"] and "Personal Trainer" in merged["label"]
+    assert "health" in merged["read_domains"] and "fitness" in merged["read_domains"]
+    assert "health_get_summary" in merged["allowed_tools"] and "app_state_set" in merged["allowed_tools"]
+    assert merged["local_only"] is True
     memory_manager.capture_explicit_memory_fast(
         "@TheRock Il mio massimale di panca testtherock e' 99 kg",
         domain="global",

@@ -650,20 +650,83 @@ def _dynamic_label_mentions() -> Dict[str, str]:
     return aliases
 
 
-def detect_explicit_agent_mention(text: str) -> Optional[str]:
-    """Riconosce menzioni esplicite `@agente` (id fisso o nome proprio personalizzato)."""
+def detect_explicit_agent_mentions(text: str) -> List[str]:
+    """Riconosce tutte le menzioni esplicite `@agente` nello stesso messaggio, in ordine di apparizione."""
     if not text:
-        return None
+        return []
     custom_aliases = _dynamic_label_mentions()
+    found: List[str] = []
     for m in re.finditer(r"(?:^|\s)@([a-zA-Z0-9_-]{2,28})\b", text):
         token = m.group(1).strip().lower()
+        pid: Optional[str] = None
         if token in custom_aliases:
-            return custom_aliases[token]
-        if token in _MENTION_ALIASES:
-            return _MENTION_ALIASES[token]
-        if token in PERSONAS:
-            return token
-    return None
+            pid = custom_aliases[token]
+        elif token in _MENTION_ALIASES:
+            pid = _MENTION_ALIASES[token]
+        elif token in PERSONAS:
+            pid = token
+        if pid and pid not in found:
+            found.append(pid)
+    return found
+
+
+def detect_explicit_agent_mention(text: str) -> Optional[str]:
+    """Riconosce la prima menzione esplicita `@agente` (id fisso o nome proprio personalizzato)."""
+    mentions = detect_explicit_agent_mentions(text)
+    return mentions[0] if mentions else None
+
+
+def merge_multi_agent_profiles(persona_ids: List[str]) -> Dict[str, Any]:
+    """Fonde piu' profili agente taggati nello stesso messaggio in un profilo collaborativo."""
+    clean_ids = [pid for pid in persona_ids if pid]
+    if not clean_ids:
+        return get_persona_profile("default")
+    profiles = [get_persona_profile(pid) for pid in clean_ids]
+    if len(profiles) == 1:
+        return profiles[0]
+
+    primary = dict(profiles[0])
+    labels: List[str] = []
+    read_domains: List[str] = []
+    merged_tools: Optional[List[str]] = []
+    prompt_sections: List[str] = []
+    local_only = False
+    auto_approve = True
+
+    for prof in profiles:
+        lbl = str(prof.get("label") or prof.get("id") or "")
+        if lbl and lbl not in labels:
+            labels.append(lbl)
+        for d in (prof.get("read_domains") or []):
+            if d not in read_domains:
+                read_domains.append(d)
+        tools = prof.get("allowed_tools")
+        if tools is None:
+            merged_tools = None
+        elif merged_tools is not None:
+            for t in tools:
+                if t not in merged_tools:
+                    merged_tools.append(t)
+        if prof.get("local_only"):
+            local_only = True
+        if not prof.get("auto_approve_tools"):
+            auto_approve = False
+        p_txt = str(prof.get("prompt") or "").strip()
+        if p_txt:
+            prompt_sections.append(f"### Ruolo {lbl} (@{prof.get('id')})\n{p_txt}")
+
+    collab_header = (
+        f"[COLLABORAZIONE MULTI-AGENTE ATTIVA: {', '.join(labels)}]\n"
+        "L'utente ha taggato piu' specialisti nello stesso messaggio. Integra le competenze e gli strumenti di tutti "
+        "i ruoli coinvolti in un'unica risposta coordinata e coerente (puoi organizzare la risposta per sezione se utile)."
+    )
+    primary["label"] = " + ".join(labels)
+    primary["read_domains"] = read_domains or ["global", "profile"]
+    primary["allowed_tools"] = merged_tools
+    primary["local_only"] = local_only
+    primary["auto_approve_tools"] = auto_approve
+    primary["prompt"] = collab_header + ("\n\n" + "\n\n".join(prompt_sections) if prompt_sections else "")
+    return primary
 
 
 def classify_domain_from_text(text: str) -> Tuple[str, int, str]:

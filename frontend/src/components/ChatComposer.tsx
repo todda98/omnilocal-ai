@@ -275,7 +275,7 @@ export function ChatComposer({
       {showMentionPalette && (
         <div className="max-w-3xl mx-auto mb-2.5 rounded-3xl border border-[#ECE9E2] bg-white shadow-xl overflow-hidden">
           <div className="px-4 py-2 border-b border-[#ECE9E2] text-[11px] text-zinc-500">
-            Tagga un agente — comparirà come <span className="font-mono font-semibold text-blue-700">@nome</span> nel messaggio
+            Tagga uno o più agenti — compariranno come <span className="font-mono font-semibold text-blue-700">@nome</span> nel messaggio
           </div>
           <div className="max-h-60 overflow-y-auto divide-y divide-[#F3F1EA]">
             {matchedMentions.map((p, i) => (
