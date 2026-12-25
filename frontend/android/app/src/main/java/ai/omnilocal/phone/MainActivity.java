@@ -175,9 +175,29 @@ public class MainActivity extends BridgeActivity {
     /** True solo per l'origine locale dell'app Capacitor (http(s)://localhost). */
     private boolean isTrustedOrigin() {
         try {
-            WebView webView = getBridge().getWebView();
+            final WebView webView = getBridge().getWebView();
             if (webView == null) return false;
-            String url = webView.getUrl();
+            String url;
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                url = webView.getUrl();
+            } else {
+                // I metodi @JavascriptInterface girano sul thread JavaBridge: webView.getUrl()
+                // va letto sul thread UI per evitare RuntimeException silenziose.
+                final java.util.concurrent.atomic.AtomicReference<String> urlRef =
+                    new java.util.concurrent.atomic.AtomicReference<>(null);
+                final java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(1);
+                webView.post(() -> {
+                    try {
+                        urlRef.set(webView.getUrl());
+                    } catch (Exception ignored) {
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                latch.await(400, java.util.concurrent.TimeUnit.MILLISECONDS);
+                url = urlRef.get();
+            }
             if (url == null) return false;
             Uri uri = Uri.parse(url);
             String host = uri.getHost();

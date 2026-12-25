@@ -564,34 +564,55 @@ export default function App() {
     return () => window.removeEventListener('omnilocal-shared-files', onShared);
   }, [getApi]);
 
-  // Auto-sync silenzioso Android Health Connect all'avvio dell'APK (max 1 volta ogni 6 ore)
+  // Auto-sync silenzioso Android Health Connect (intervallo configurabile, default 15 min)
   useEffect(() => {
     const bridge = (window as any).OmniLocalDevice;
     if (!bridge?.syncHealthConnect || !bridge?.checkHealthConnectStatus) return;
-    try {
-      if (localStorage.getItem('omnilocal_hc_autosync') === 'off') return;
-      const lastTs = Number(localStorage.getItem('omnilocal_hc_last_autosync') || '0');
-      if (Date.now() - lastTs < 6 * 60 * 60 * 1000) return;
-    } catch {
-      return;
-    }
 
-    let triggered = false;
+    let syncInFlight = false;
+    const getIntervalMs = (): number => {
+      try {
+        const mins = Number(localStorage.getItem('omnilocal_hc_sync_minutes') || '15');
+        if ([5, 15, 60, 360].includes(mins)) return mins * 60 * 1000;
+      } catch {}
+      return 15 * 60 * 1000;
+    };
+
+    const maybeTriggerSync = () => {
+      if (syncInFlight) return;
+      try {
+        if (localStorage.getItem('omnilocal_hc_autosync') === 'off') return;
+        const lastTs = Number(localStorage.getItem('omnilocal_hc_last_autosync') || '0');
+        if (Date.now() - lastTs < getIntervalMs()) return;
+      } catch {
+        return;
+      }
+      syncInFlight = true;
+      try {
+        bridge.checkHealthConnectStatus();
+      } catch {
+        syncInFlight = false;
+      }
+    };
+
     const onStatus = (e: any) => {
+      if (!syncInFlight) return;
       const det = e?.detail || {};
       const granted = Boolean(det.hasPermissions || (det.grantedCount && det.grantedCount > 0));
-      if (granted && !triggered) {
-        triggered = true;
-        try {
-          localStorage.setItem('omnilocal_hc_last_autosync', String(Date.now()));
-          bridge.syncHealthConnect(7);
-        } catch {
-          // ignore
-        }
+      if (!granted) {
+        syncInFlight = false;
+        return;
+      }
+      try {
+        localStorage.setItem('omnilocal_hc_last_autosync', String(Date.now()));
+        bridge.syncHealthConnect(7);
+      } catch {
+        syncInFlight = false;
       }
     };
     const onData = async (e: any) => {
-      if (!triggered) return;
+      if (!syncInFlight) return;
+      syncInFlight = false;
       const records = Array.isArray(e?.detail?.records) ? e.detail.records : [];
       if (records.length === 0) return;
       try {
@@ -604,16 +625,20 @@ export default function App() {
         // silent background sync
       }
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') maybeTriggerSync();
+    };
+
     window.addEventListener('omnilocal-hc-status', onStatus);
     window.addEventListener('omnilocal-hc-data', onData as EventListener);
-    try {
-      bridge.checkHealthConnectStatus();
-    } catch {
-      // ignore
-    }
+    document.addEventListener('visibilitychange', onVisible);
+    maybeTriggerSync();
+    const timer = window.setInterval(maybeTriggerSync, 60 * 1000);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener('omnilocal-hc-status', onStatus);
       window.removeEventListener('omnilocal-hc-data', onData as EventListener);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [getApi]);
 

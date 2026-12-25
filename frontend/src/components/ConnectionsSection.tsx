@@ -218,6 +218,15 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       return true;
     }
   });
+  const [hcSyncMinutes, setHcSyncMinutes] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('omnilocal_hc_sync_minutes') || '15');
+      return [5, 15, 60, 360].includes(v) ? v : 15;
+    } catch {
+      return 15;
+    }
+  });
+  const hcSyncTimeoutRef = useRef<number | null>(null);
 
   // MCP state
   const [mcpPresets, setMcpPresets] = useState<McpPreset[]>([]);
@@ -323,6 +332,10 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
       });
     };
     const onHcData = async (e: any) => {
+      if (hcSyncTimeoutRef.current !== null) {
+        window.clearTimeout(hcSyncTimeoutRef.current);
+        hcSyncTimeoutRef.current = null;
+      }
       const det = e?.detail || {};
       if (det.error) {
         setHealthBusy(false);
@@ -1322,6 +1335,14 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                       onClick={() => {
                         setHealthBusy(true);
                         setStatusBanner(null);
+                        if (hcSyncTimeoutRef.current !== null) window.clearTimeout(hcSyncTimeoutRef.current);
+                        hcSyncTimeoutRef.current = window.setTimeout(() => {
+                          setHealthBusy(false);
+                          setStatusBanner({
+                            kind: 'err',
+                            text: 'Timeout lettura Health Connect (15s). Verifica che i permessi siano attivi in Health Connect e riprova.',
+                          });
+                        }, 15000);
                         getDeviceBridge()?.syncHealthConnect(30);
                       }}
                       className="px-3 py-1.5 rounded-lg ol-btn-primary disabled:opacity-40 text-xs font-semibold cursor-pointer"
@@ -1329,20 +1350,39 @@ export function ConnectionsSection({ getApi }: { getApi: ApiUrlResolver }) {
                       {healthBusy ? 'Lettura dal telefono...' : 'Sincronizza ultimi 30 giorni'}
                     </button>
                   </div>
-                  <label className="flex items-center gap-2 text-[11px] text-zinc-700 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={hcAutoSync}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <label className="flex items-center gap-2 text-[11px] text-zinc-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={hcAutoSync}
+                        onChange={e => {
+                          const on = e.target.checked;
+                          setHcAutoSync(on);
+                          try {
+                            localStorage.setItem('omnilocal_hc_autosync', on ? 'on' : 'off');
+                          } catch {}
+                        }}
+                      />
+                      <span>Auto-sync ad app aperta ogni</span>
+                    </label>
+                    <select
+                      value={hcSyncMinutes}
+                      disabled={!hcAutoSync}
                       onChange={e => {
-                        const on = e.target.checked;
-                        setHcAutoSync(on);
+                        const mins = Number(e.target.value) || 15;
+                        setHcSyncMinutes(mins);
                         try {
-                          localStorage.setItem('omnilocal_hc_autosync', on ? 'on' : 'off');
+                          localStorage.setItem('omnilocal_hc_sync_minutes', String(mins));
                         } catch {}
                       }}
-                    />
-                    <span>Sincronizza automaticamente all&apos;apertura dell&apos;app (ogni 6 ore)</span>
-                  </label>
+                      className="text-[11px] px-2 py-0.5 rounded-md border border-[#ECE9E2] bg-[#FBFAF7] text-zinc-800 disabled:opacity-40"
+                    >
+                      <option value={5}>5 min</option>
+                      <option value={15}>15 min</option>
+                      <option value={60}>1 ora</option>
+                      <option value={360}>6 ore</option>
+                    </select>
+                  </div>
                 </div>
               ) : (
                 <p className="text-[11px] text-zinc-500 italic">
