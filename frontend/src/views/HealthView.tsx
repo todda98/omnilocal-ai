@@ -73,9 +73,19 @@ interface WorkoutItem {
   notes: string;
 }
 
+interface HealthInsights {
+  recovery: { score: number; zone: 'green' | 'yellow' | 'red'; label: string; detail: string };
+  stress: { score: number; level: string; detail: string };
+  strain: { score: number; level: string; detail: string };
+  bedtime: { target_bedtime: string; typical_wake: string; needed_sleep_min: number; sleep_debt_min: number };
+  daily_advice: string[];
+}
+
 interface HealthDashboardData {
   ok: boolean;
   days: number;
+  last_sync_at?: string | null;
+  insights?: HealthInsights;
   summary: {
     total_records: number;
     sources: string[];
@@ -121,6 +131,17 @@ function fmtTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(11, 16) || '--:--';
   return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtSyncTime(iso?: string | null): string {
+  if (!iso) return 'Mai sincronizzato';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const diffMin = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+  const timeStr = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const dateStr = d.toLocaleDateString('it-IT', { day: '2-digit', month: 'short' });
+  const rel = diffMin < 1 ? 'adesso' : diffMin < 60 ? `${diffMin} min fa` : `${Math.floor(diffMin / 60)}h fa`;
+  return `${dateStr} ${timeStr} (${rel})`;
 }
 
 function stageColor(stage: string): string {
@@ -311,7 +332,8 @@ export function HealthView({ getApi }: Props) {
               <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Salute &amp; Sonno</h1>
             </div>
             <p className="text-xs text-zinc-500 mt-1">
-              Dati locali sincronizzati da Samsung Health / Health Connect · {data?.summary?.total_records ?? 0} record negli ultimi {days}g
+              Dati locali Samsung Health · {data?.summary?.total_records ?? 0} record ({days}g) ·{' '}
+              <strong className="text-zinc-700">Ultimo sync: {fmtSyncTime(data?.last_sync_at)}</strong>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -350,6 +372,131 @@ export function HealthView({ getApi }: Props) {
         {error && (
           <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-900">
             {error}
+          </div>
+        )}
+
+        {/* Coach 24/7 & 3 Pilastri (Recupero / Stress / Strain + Ora Sonno) */}
+        {data?.insights && (
+          <div className={`${CARD} p-5 space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-emerald-600" />
+                  Coach Giornaliero (Recupero · Stress · Sforzo)
+                </h2>
+                <p className="text-xs text-zinc-500">
+                  Analisi continua dai tuoi dati biometrici per gestire giornata, allenamento e sonno.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full bg-indigo-50 border border-indigo-200 px-3.5 py-1.5 text-xs text-indigo-900">
+                <Moon className="h-3.5 w-3.5 text-indigo-600" />
+                <span>
+                  A letto entro le <strong className="tabular-nums">{data.insights.bedtime.target_bedtime}</strong>
+                  {' '}· obiettivo <strong>{fmtDuration(data.insights.bedtime.needed_sleep_min)}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Recovery */}
+              <div className={`${SOFT_BOX} p-3.5 flex items-center justify-between gap-3`}>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Recupero</div>
+                  <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-0.5">
+                    {data.insights.recovery.score}%
+                  </div>
+                  <div className="text-[11px] text-zinc-600 mt-0.5">
+                    <span
+                      className={`font-semibold ${
+                        data.insights.recovery.zone === 'green'
+                          ? 'text-emerald-700'
+                          : data.insights.recovery.zone === 'yellow'
+                            ? 'text-amber-700'
+                            : 'text-rose-700'
+                      }`}
+                    >
+                      {data.insights.recovery.label}
+                    </span>{' '}
+                    · {data.insights.recovery.detail}
+                  </div>
+                </div>
+                <div
+                  className={`h-12 w-12 rounded-full border-4 flex items-center justify-center text-xs font-bold tabular-nums shrink-0 ${
+                    data.insights.recovery.zone === 'green'
+                      ? 'border-emerald-500 text-emerald-700 bg-emerald-50'
+                      : data.insights.recovery.zone === 'yellow'
+                        ? 'border-amber-500 text-amber-700 bg-amber-50'
+                        : 'border-rose-500 text-rose-700 bg-rose-50'
+                  }`}
+                >
+                  {data.insights.recovery.score}
+                </div>
+              </div>
+
+              {/* Stress */}
+              <div className={`${SOFT_BOX} p-3.5`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Stress stimato</span>
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                      data.insights.stress.score < 38
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : data.insights.stress.score < 66
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-rose-50 text-rose-700'
+                    }`}
+                  >
+                    {data.insights.stress.level}
+                  </span>
+                </div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-0.5">
+                  {data.insights.stress.score} <span className="text-xs font-normal text-zinc-500">/ 100</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#E7E3DA] overflow-hidden mt-2">
+                  <div
+                    className={`h-full rounded-full ${
+                      data.insights.stress.score < 38
+                        ? 'bg-emerald-500'
+                        : data.insights.stress.score < 66
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500'
+                    }`}
+                    style={{ width: `${Math.min(100, data.insights.stress.score)}%` }}
+                  />
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">{data.insights.stress.detail}</div>
+              </div>
+
+              {/* Strain */}
+              <div className={`${SOFT_BOX} p-3.5`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Sforzo (Strain)</span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">
+                    {data.insights.strain.level}
+                  </span>
+                </div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-0.5">
+                  {data.insights.strain.score} <span className="text-xs font-normal text-zinc-500">/ 21</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#E7E3DA] overflow-hidden mt-2">
+                  <div
+                    className="h-full rounded-full bg-sky-500"
+                    style={{ width: `${Math.min(100, Math.round((data.insights.strain.score / 21) * 100))}%` }}
+                  />
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-1">{data.insights.strain.detail}</div>
+              </div>
+            </div>
+
+            {data.insights.daily_advice.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                {data.insights.daily_advice.map((tip, i) => (
+                  <div key={i} className="rounded-xl bg-[#F3F1EA]/70 border border-[#E7E3DA] px-3 py-2 text-xs text-zinc-700 leading-relaxed">
+                    {tip}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

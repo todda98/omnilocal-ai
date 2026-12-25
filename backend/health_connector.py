@@ -633,11 +633,22 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
     latest_w = weights[0]["kg"] if weights else None
     latest_h = heights[0]["cm"] if heights else None
     bmi = round(latest_w / ((latest_h / 100.0) ** 2), 1) if (latest_w and latest_h and latest_h > 0) else None
+    last_sync_at = database.get_last_health_sync_at(owner_id=owner_id)
+
+    insights = _compute_whoop_insights(
+        daily_activity=daily_activity,
+        sleep_sessions=sleep_sessions,
+        heart_series=heart_series,
+        spo2_series=spo2_series,
+        workouts=workouts,
+    )
 
     return {
         "ok": True,
         "days": days,
+        "last_sync_at": last_sync_at,
         "summary": get_health_summary(owner_id=owner_id, days=days),
+        "insights": insights,
         "daily_activity": daily_activity[-days:],
         "sleep_sessions": sleep_sessions[:60],
         "heart_series": heart_series[-days:],
@@ -651,4 +662,178 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
             "weights": weights[:30],
             "blood_pressures": blood_pressures[:15],
         },
+    }
+
+
+def _compute_whoop_insights(
+    *,
+    daily_activity: List[Dict[str, Any]],
+    sleep_sessions: List[Dict[str, Any]],
+    heart_series: List[Dict[str, Any]],
+    spo2_series: List[Dict[str, Any]],
+    workouts: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Calcola Recupero %, Stress stimato, Strain (0-21) e orario sonno consigliato."""
+    target_sleep_min = 465  # 7h 45m obiettivo standard recupero
+    latest_sleep = sleep_sessions[0] if sleep_sessions else None
+    recent_sleeps = sleep_sessions[:7]
+    avg_sleep_min = (
+        sum(float(s.get("total_min") or 0) for s in recent_sleeps) / len(recent_sleeps)
+        if recent_sleeps
+        else 0.0
+    )
+
+    # 1. Sleep Debt sulle ultime 3 notti
+    last_3 = sleep_sessions[:3]
+    sleep_debt_min = 0
+    if last_3:
+        deficit = sum(max(0.0, target_sleep_min - float(s.get("total_min") or 0)) for s in last_3)
+        sleep_debt_min = int(round(deficit / len(last_3)))
+
+    # 2. Recovery Score (0-100)
+    recovery_parts: List[float] = []
+    if latest_sleep and float(latest_sleep.get("total_min") or 0) > 0:
+        dur_ratio = min(1.1, float(latest_sleep["total_min"]) / target_sleep_min)
+        sleep_score = min(100.0, dur_ratio * 85.0)
+        eff = latest_sleep.get("efficiency_pct")
+        if eff is not None:
+            sleep_score = sleep_score * 0.75 + float(eff) * 0.25
+        recovery_parts.append(sleep_score)
+
+    latest_hr = heart_series[-1] if heart_series else None
+    resting_vals = [h["resting_bpm"] for h in heart_series if h.get("resting_bpm") is not None]
+    min_hr_vals = [h["min_bpm"] for h in heart_series if h.get("min_bpm") is not None]
+    hrv_vals = [h["hrv_ms"] for h in heart_series if h.get("hrv_ms") is not None]
+
+    if hrv_vals and latest_hr and latest_hr.get("hrv_ms") is not None:
+        base_hrv = sum(hrv_vals) / len(hrv_vals)
+        hrv_score = max(25.0, min(100.0, 70.0 + ((float(latest_hr["hrv_ms"]) - base_hrv) / max(1.0, base_hrv)) * 60.0))
+        recovery_parts.append(hrv_score)
+
+    if resting_vals and latest_hr and latest_hr.get("resting_bpm") is not None:
+        base_rhr = sum(resting_vals) / len(resting_vals)
+        rhr_score = max(25.0, min(100.0, 75.0 - (float(latest_hr["resting_bpm"]) - base_rhr) * 4.0))
+        recovery_parts.append(rhr_score)
+    elif min_hr_vals and latest_hr and latest_hr.get("min_bpm") is not None:
+        base_min = sum(min_hr_vals) / len(min_hr_vals)
+        min_score = max(30.0, min(95.0, 75.0 - (float(latest_hr["min_bpm"]) - base_min) * 3.0))
+        recovery_parts.append(min_score)
+
+    if spo2_series:
+        last_spo2 = float(spo2_series[-1]["avg_pct"])
+        if last_spo2 >= 96:
+            recovery_parts.append(88.0)
+        elif last_spo2 >= 94:
+            recovery_parts.append(72.0)
+        else:
+            recovery_parts.append(50.0)
+
+    recovery_score = int(round(sum(recovery_parts) / len(recovery_parts))) if recovery_parts else 68
+    recovery_score = max(10, min(99, recovery_score))
+    if recovery_score >= 67:
+        rec_zone, rec_label = "green", "Ottimo"
+    elif recovery_score >= 34:
+        rec_zone, rec_label = "yellow", "Moderato"
+    else:
+        rec_zone, rec_label = "red", "Basso"
+
+    # 3. Stress stimato (0-100) da delta cardiaco, HRV e debito di sonno
+    stress_score = 32.0
+    stress_basis = "stima da battito e sonno"
+    if latest_hr and latest_hr.get("avg_bpm") is not None:
+        ref_low = latest_hr.get("resting_bpm") or latest_hr.get("min_bpm") or 60.0
+        hr_delta = max(0.0, float(latest_hr["avg_bpm"]) - float(ref_low))
+        stress_score = min(92.0, max(12.0, 18.0 + hr_delta * 1.45))
+    if latest_hr and latest_hr.get("hrv_ms") is not None and hrv_vals:
+        base_hrv = sum(hrv_vals) / len(hrv_vals)
+        if float(latest_hr["hrv_ms"]) < base_hrv * 0.85:
+            stress_score = min(95.0, stress_score + 15.0)
+        stress_basis = "HRV + battito cardiaco"
+    if sleep_debt_min > 45:
+        stress_score = min(95.0, stress_score + 10.0)
+    stress_int = int(round(stress_score))
+    stress_level = "Basso" if stress_int < 38 else ("Moderato" if stress_int < 66 else "Alto")
+
+    # 4. Strain / Sforzo giornaliero (scala 0.0 - 21.0 stile WHOOP)
+    latest_act = daily_activity[-1] if daily_activity else {}
+    steps_today = float(latest_act.get("steps") or 0)
+    kcal_today = float(latest_act.get("active_kcal") or 0)
+    today_str = str(latest_act.get("date") or "")
+    workout_mins_today = sum(
+        float(w.get("duration_min") or 0)
+        for w in workouts
+        if str(w.get("recorded_at") or "")[:10] == today_str
+    )
+    raw_strain = (steps_today / 1200.0) + (kcal_today / 140.0) + (workout_mins_today / 15.0)
+    strain_score = round(max(0.5, min(20.8, raw_strain * 1.45)), 1)
+    strain_level = "Leggero" if strain_score < 8 else ("Allenante" if strain_score < 14 else "Intenso")
+
+    # 5. Ora consigliata per andare a letto stasera
+    wake_minutes: List[int] = []
+    for s in recent_sleeps:
+        end_iso = str(s.get("end_at") or "")
+        if len(end_iso) >= 16:
+            try:
+                dt = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone(datetime.now().astimezone().tzinfo)
+                wake_minutes.append(dt.hour * 60 + dt.minute)
+            except Exception:
+                pass
+    avg_wake_min = int(round(sum(wake_minutes) / len(wake_minutes))) if wake_minutes else (8 * 60)
+    needed_tonight = min(540, target_sleep_min + min(60, sleep_debt_min // 2))
+    bed_min = (avg_wake_min - needed_tonight) % (24 * 60)
+    # Arrotonda ai 5 minuti
+    bed_min = (bed_min // 5) * 5
+    bed_hh, bed_mm = divmod(bed_min, 60)
+    target_bedtime = f"{bed_hh:02d}:{bed_mm:02d}"
+    wake_hh, wake_mm = divmod(avg_wake_min, 60)
+
+    # 6. Consigli pratici personalizzati
+    advice: List[str] = []
+    if rec_zone == "green":
+        advice.append(f"Recupero alto ({recovery_score}%): puoi spingere in palestra o puntare a progressioni di carico.")
+    elif rec_zone == "yellow":
+        advice.append(f"Recupero intermedio ({recovery_score}%): buon giorno per allenamento tecnico/moderato senza cedimento estremo.")
+    else:
+        advice.append(f"Recupero basso ({recovery_score}%): privilegia mobilità, camminata leggera e riposo attivo.")
+
+    if sleep_debt_min >= 20:
+        advice.append(
+            f"Debito di sonno medio di {sleep_debt_min} min nelle ultime notti: punta a {needed_tonight // 60}h {needed_tonight % 60:02d}m andando a letto entro le {target_bedtime}."
+        )
+    else:
+        advice.append(f"Ritmo sonno regolare (media {int(round(avg_sleep_min // 60))}h {int(round(avg_sleep_min % 60)):02d}m): mantieni la finestra intorno alle {target_bedtime}.")
+
+    if stress_int >= 65:
+        advice.append("Carico fisiologico/stress elevato: inserisci 10 min di respirazione lenta e riduci caffeina dopo le 15:00.")
+    elif steps_today < 6000:
+        advice.append(f"Sforzo ancora contenuto ({int(steps_today)} passi): una camminata di 20-30 min aiuta recupero e qualità del sonno.")
+    else:
+        advice.append(f"Ottimo movimento oggi ({int(steps_today)} passi, {int(kcal_today)} kcal attive): reintegra acqua ed elettroliti.")
+
+    return {
+        "recovery": {
+            "score": recovery_score,
+            "zone": rec_zone,
+            "label": rec_label,
+            "detail": "Basato su sonno, battito ed efficienza" + (" + HRV" if hrv_vals else ""),
+        },
+        "stress": {
+            "score": stress_int,
+            "level": stress_level,
+            "detail": stress_basis,
+        },
+        "strain": {
+            "score": strain_score,
+            "level": strain_level,
+            "detail": f"{int(steps_today)} passi · {int(kcal_today)} kcal attive",
+        },
+        "bedtime": {
+            "target_bedtime": target_bedtime,
+            "typical_wake": f"{wake_hh:02d}:{wake_mm:02d}",
+            "needed_sleep_min": needed_tonight,
+            "sleep_debt_min": sleep_debt_min,
+        },
+        "daily_advice": advice,
     }

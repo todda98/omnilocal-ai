@@ -2334,6 +2334,26 @@ def query_health_records(
         return out
 
 
+def get_last_health_sync_at(owner_id: str = "default") -> Optional[str]:
+    oid = owner_id or "default"
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT created_at FROM health_sync_logs WHERE owner_id = ? ORDER BY created_at DESC LIMIT 1",
+            (oid,),
+        ).fetchone()
+        if row and row["created_at"]:
+            ts = str(row["created_at"])
+            return ts if ts.endswith("Z") or "+" in ts else ts + "Z"
+        row2 = conn.execute(
+            "SELECT created_at FROM health_records WHERE owner_id = ? ORDER BY created_at DESC LIMIT 1",
+            (oid,),
+        ).fetchone()
+        if row2 and row2["created_at"]:
+            ts = str(row2["created_at"])
+            return ts if ts.endswith("Z") or "+" in ts else ts + "Z"
+    return None
+
+
 def clear_health_records(owner_id: str = "default", source: Optional[str] = None) -> int:
     with get_connection() as conn:
         if source:
