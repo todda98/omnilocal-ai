@@ -13,6 +13,8 @@ export interface Conversation {
   updated_at: string;
   project_id?: string | null;
   project_name?: string | null;
+  persona?: string;
+  domain?: string;
   summary?: string | null;
   user_message_count?: number;
   message_count?: number;

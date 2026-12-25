@@ -76,6 +76,26 @@ interface SidebarProps {
   unreadConvIds?: Set<string>;
 }
 
+const AGENT_ICON_COLOR: Record<string, string> = {
+  emerald: 'text-emerald-600',
+  amber: 'text-amber-600',
+  sky: 'text-sky-600',
+  indigo: 'text-indigo-600',
+  rose: 'text-rose-600',
+  teal: 'text-teal-600',
+  cyan: 'text-cyan-600',
+  violet: 'text-violet-600',
+  purple: 'text-purple-600',
+  orange: 'text-orange-600',
+  blue: 'text-blue-600',
+  green: 'text-emerald-600',
+};
+
+function agentIconColorClass(color?: string): string {
+  const key = String(color || '').trim().toLowerCase();
+  return AGENT_ICON_COLOR[key] || 'text-zinc-400';
+}
+
 export function Sidebar({
   sidebarOpen,
   setSidebarOpen,
@@ -321,7 +341,7 @@ export function Sidebar({
                         setSidebarOpen(false);
                       }}
                     >
-                      <Bot className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <Bot className={`h-3.5 w-3.5 shrink-0 ${agentIconColorClass(p.color)}`} />
                       <span className="truncate">{p.label}</span>
                       <span className="ml-auto text-[10px] text-zinc-400 font-mono max-sm:hidden">@{p.id}</span>
                     </button>
@@ -432,8 +452,19 @@ export function Sidebar({
                 plain.push(conv);
               }
             }
+            const personaList = status?.personas || [];
             const renderConv = (conv: Conversation) => {
               const isUnread = Boolean(unreadConvIds?.has(conv.id) && activeConvId !== conv.id);
+              const matchedPersona =
+                (conv.persona && conv.persona !== 'default'
+                  ? personaList.find(p => p.id === conv.persona)
+                  : undefined) ||
+                (conv.domain && conv.domain !== 'global'
+                  ? personaList.find(p => p.domain === conv.domain && p.id !== 'default')
+                  : undefined);
+              const convIconColor = matchedPersona
+                ? agentIconColorClass(matchedPersona.color)
+                : 'text-zinc-400 group-hover:text-zinc-700';
               return (
               <div
                 key={conv.id}
@@ -455,7 +486,7 @@ export function Sidebar({
                   )}
                   {conv.project_id
                     ? <FolderGit2 className="h-4 w-4 shrink-0 text-zinc-400" />
-                    : <MessageSquare className="h-4 w-4 shrink-0 text-zinc-400 group-hover:text-zinc-700" />}
+                    : <MessageSquare className={`h-4 w-4 shrink-0 ${convIconColor}`} />}
                   {editingTitleId === conv.id ? (
                     <input
                       type="text"

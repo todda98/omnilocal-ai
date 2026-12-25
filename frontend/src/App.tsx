@@ -884,7 +884,11 @@ export default function App() {
         editTitleValue={editTitleValue}
         setEditTitleValue={setEditTitleValue}
         onNewChat={handleNewChatDefault}
-        onLoadConversation={loadConversation}
+        onLoadConversation={id => {
+          void loadConversation(id);
+          setActiveTab('chat');
+          setSidebarOpen(false);
+        }}
         onSaveTitle={handleSaveTitle}
         onDeleteConversation={handleDeleteConversation}
         onOpenPersonaInChat={handleOpenPersonaInChat}
