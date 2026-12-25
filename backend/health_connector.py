@@ -351,7 +351,7 @@ def import_health_file_bytes(
 def get_health_summary(*, owner_id: str = "default", days: int = 30) -> Dict[str, Any]:
     days = max(1, min(int(days or 30), 365))
     since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    recent = database.query_health_records(owner_id=owner_id, since_iso=since_iso, limit=1000)
+    recent = database.query_health_records(owner_id=owner_id, since_iso=since_iso, limit=5000)
     all_recent = recent if recent else database.query_health_records(owner_id=owner_id, limit=200)
 
     grouped: Dict[str, List[Dict[str, Any]]] = {}
