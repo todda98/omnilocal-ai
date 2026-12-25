@@ -430,7 +430,7 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
     """Aggrega tutti i dati salute per la Dashboard Salute (passi, sonno con fasi, cuore, SpO2, allenamenti, corpo)."""
     days = max(1, min(int(days or 30), 365))
     since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    rows = database.query_health_records(owner_id=owner_id, since_iso=since_iso, limit=1000)
+    rows = database.query_health_records(owner_id=owner_id, since_iso=since_iso, limit=5000)
 
     daily_steps: Dict[str, float] = {}
     daily_active_cal: Dict[str, float] = {}

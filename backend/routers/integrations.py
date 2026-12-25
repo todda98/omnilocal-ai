@@ -318,20 +318,23 @@ async def api_health_import_file(file: UploadFile = File(...), owner_id: str = "
 
 @router.post("/api/integrations/health/sync")
 async def api_health_sync(req: HealthSyncIn):
-    norm = health_connector.normalize_health_payload_records(req.records, default_source=req.source or "health_connect")
-    saved = database.bulk_upsert_health_records(
-        norm,
-        owner_id=req.owner_id,
-        source=req.source or "health_connect",
-        summary={"count": len(norm)},
-    )
-    return {
-        "ok": True,
-        "received": len(req.records),
-        "normalized": len(norm),
-        "saved": saved,
-        "summary": health_connector.get_health_summary(owner_id=req.owner_id, days=30),
-    }
+    def _sync_sync() -> Dict[str, Any]:
+        norm = health_connector.normalize_health_payload_records(req.records, default_source=req.source or "health_connect")
+        saved = database.bulk_upsert_health_records(
+            norm,
+            owner_id=req.owner_id,
+            source=req.source or "health_connect",
+            summary={"count": len(norm)},
+        )
+        return {
+            "ok": True,
+            "received": len(req.records),
+            "normalized": len(norm),
+            "saved": saved,
+            "summary": health_connector.get_health_summary(owner_id=req.owner_id, days=30),
+        }
+
+    return await asyncio.to_thread(_sync_sync)
 
 
 @router.delete("/api/integrations/health/records")

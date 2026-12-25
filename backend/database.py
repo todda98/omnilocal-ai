@@ -2320,7 +2320,7 @@ def query_health_records(
         clauses.append("recorded_at >= ?")
         params.append(since_iso)
     sql = f"SELECT * FROM health_records WHERE {' AND '.join(clauses)} ORDER BY recorded_at DESC LIMIT ?"
-    params.append(max(1, min(int(limit or 120), 1000)))
+    params.append(max(1, min(int(limit or 120), 10000)))
     with get_connection() as conn:
         rows = conn.execute(sql, params).fetchall()
         out: List[Dict[str, Any]] = []
