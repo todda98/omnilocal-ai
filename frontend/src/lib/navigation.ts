@@ -17,6 +17,7 @@ export type NavTitleKey =
   | 'navMedia'
   | 'navWorkspace'
   | 'navPantry'
+  | 'navHealth'
   | 'navDashboard'
   | 'navPrograms'
   | 'navSettings';
@@ -64,6 +65,7 @@ export const APP_TABS: readonly AppTab[] = [
   'hub',
   'dashboard',
   'pantry',
+  'health',
   'programs',
   'settings',
 ] as const;
@@ -165,6 +167,17 @@ export const NAV_ROUTES: Record<AppTab, NavRouteMeta> = {
     id: 'pantry',
     kind: 'internal',
     titleKey: 'navPantry',
+    parent: 'apps',
+    iconKey: 'pantry',
+    supportsModelPicker: false,
+    bottomNavId: 'apps',
+    sidebarGroup: 'apps',
+    actions: ['theme_toggle', 'settings_link'],
+  },
+  health: {
+    id: 'health',
+    kind: 'internal',
+    titleKey: 'navHealth',
     parent: 'apps',
     iconKey: 'pantry',
     supportsModelPicker: false,

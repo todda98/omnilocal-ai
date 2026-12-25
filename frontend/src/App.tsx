@@ -31,6 +31,7 @@ import { ProjectsView } from './views/ProjectsView';
 import { AgentsView } from './views/AgentsView';
 import { SettingsView } from './views/SettingsView';
 import { PantryView } from './views/PantryView';
+import { HealthView } from './views/HealthView';
 import { DashboardView } from './views/DashboardView';
 import { ProgramsView } from './views/ProgramsView';
 import { useI18n } from './lib/i18n';
@@ -1241,6 +1242,8 @@ export default function App() {
         )}
 
         {activeTab === 'pantry' && <PantryView getApi={getApi} />}
+
+        {activeTab === 'health' && <HealthView getApi={getApi} />}
 
         {activeTab === 'dashboard' && <DashboardView getApi={getApi} />}
 

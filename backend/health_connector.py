@@ -24,11 +24,20 @@ METRIC_LABELS: Dict[str, str] = {
     "steps": "Passi",
     "sleep": "Sonno",
     "heart_rate": "Frequenza cardiaca",
+    "resting_hr": "Battito a riposo",
+    "hrv": "HRV (variabilità)",
+    "respiratory_rate": "Respirazione",
     "weight": "Peso",
     "body_fat": "Massa grassa",
+    "height": "Altezza",
     "workout": "Allenamenti",
     "spo2": "Saturazione SpO2",
     "calories": "Calorie",
+    "active_calories": "Calorie attive",
+    "total_calories": "Calorie totali",
+    "distance": "Distanza",
+    "floors": "Piani saliti",
+    "hydration": "Idratazione",
     "blood_pressure": "Pressione arteriosa",
     "other": "Altro",
 }
@@ -415,3 +424,160 @@ def query_health_metrics_for_agent(
         for r in rows
     ]
     return {"ok": True, "count": len(compact), "days": days, "records": compact}
+
+
+def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[str, Any]:
+    """Aggrega tutti i dati salute per la Dashboard Salute (passi, sonno con fasi, cuore, SpO2, allenamenti, corpo)."""
+    days = max(1, min(int(days or 30), 365))
+    since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows = database.query_health_records(owner_id=owner_id, since_iso=since_iso, limit=1000)
+
+    daily_steps: Dict[str, float] = {}
+    daily_active_cal: Dict[str, float] = {}
+    daily_total_cal: Dict[str, float] = {}
+    daily_distance_m: Dict[str, float] = {}
+    daily_floors: Dict[str, float] = {}
+    daily_hydration_ml: Dict[str, float] = {}
+    sleep_sessions: List[Dict[str, Any]] = []
+    heart_by_day: Dict[str, List[float]] = {}
+    resting_hr_by_day: Dict[str, List[float]] = {}
+    hrv_by_day: Dict[str, List[float]] = {}
+    resp_by_day: Dict[str, List[float]] = {}
+    spo2_by_day: Dict[str, List[float]] = {}
+    workouts: List[Dict[str, Any]] = []
+    weights: List[Dict[str, Any]] = []
+    body_fats: List[Dict[str, Any]] = []
+    heights: List[Dict[str, Any]] = []
+    blood_pressures: List[Dict[str, Any]] = []
+
+    for r in rows:
+        mt = str(r.get("metric_type") or "other")
+        rec_at = str(r.get("recorded_at") or "")
+        day = rec_at[:10]
+        val = r.get("value_num")
+        meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+
+        if mt == "steps" and val is not None and day:
+            daily_steps[day] = daily_steps.get(day, 0.0) + float(val)
+        elif mt in ("active_calories", "calories") and val is not None and day:
+            daily_active_cal[day] = daily_active_cal.get(day, 0.0) + float(val)
+        elif mt == "total_calories" and val is not None and day:
+            daily_total_cal[day] = daily_total_cal.get(day, 0.0) + float(val)
+        elif mt == "distance" and val is not None and day:
+            daily_distance_m[day] = daily_distance_m.get(day, 0.0) + float(val)
+        elif mt == "floors" and val is not None and day:
+            daily_floors[day] = daily_floors.get(day, 0.0) + float(val)
+        elif mt == "hydration" and val is not None and day:
+            daily_hydration_ml[day] = daily_hydration_ml.get(day, 0.0) + float(val)
+        elif mt == "sleep":
+            sleep_sessions.append({
+                "recorded_at": rec_at,
+                "end_at": r.get("end_at") or "",
+                "total_min": round(float(val or 0), 1),
+                "title": r.get("value_text") or "Sonno",
+                "deep_min": meta.get("deep_min", 0),
+                "rem_min": meta.get("rem_min", 0),
+                "light_min": meta.get("light_min", 0),
+                "awake_min": meta.get("awake_min", 0),
+                "efficiency_pct": meta.get("efficiency_pct"),
+                "timeline": meta.get("timeline") or [],
+            })
+        elif mt == "heart_rate" and val is not None and day:
+            heart_by_day.setdefault(day, []).append(float(val))
+        elif mt == "resting_hr" and val is not None and day:
+            resting_hr_by_day.setdefault(day, []).append(float(val))
+        elif mt == "hrv" and val is not None and day:
+            hrv_by_day.setdefault(day, []).append(float(val))
+        elif mt == "respiratory_rate" and val is not None and day:
+            resp_by_day.setdefault(day, []).append(float(val))
+        elif mt == "spo2" and val is not None and day:
+            spo2_by_day.setdefault(day, []).append(float(val))
+        elif mt == "workout":
+            workouts.append({
+                "recorded_at": rec_at,
+                "end_at": r.get("end_at") or "",
+                "duration_min": round(float(val or 0), 1),
+                "title": r.get("value_text") or "Allenamento",
+                "exercise_type": meta.get("exercise_type") or r.get("value_text") or "Allenamento",
+                "notes": meta.get("notes") or "",
+            })
+        elif mt == "weight" and val is not None:
+            weights.append({"recorded_at": rec_at, "kg": round(float(val), 2)})
+        elif mt == "body_fat" and val is not None:
+            body_fats.append({"recorded_at": rec_at, "pct": round(float(val), 1)})
+        elif mt == "height" and val is not None:
+            heights.append({"recorded_at": rec_at, "cm": round(float(val), 1)})
+        elif mt == "blood_pressure":
+            blood_pressures.append({
+                "recorded_at": rec_at,
+                "label": r.get("value_text") or "",
+                "systolic": meta.get("systolic"),
+                "diastolic": meta.get("diastolic"),
+            })
+
+    all_days = sorted(
+        set(daily_steps.keys())
+        | set(daily_active_cal.keys())
+        | set(daily_distance_m.keys())
+        | set(heart_by_day.keys())
+        | set(spo2_by_day.keys())
+    )
+    daily_activity = [
+        {
+            "date": d,
+            "steps": round(daily_steps.get(d, 0)),
+            "active_kcal": round(daily_active_cal.get(d, 0)),
+            "total_kcal": round(daily_total_cal.get(d, 0)),
+            "distance_km": round(daily_distance_m.get(d, 0) / 1000.0, 2),
+            "floors": round(daily_floors.get(d, 0), 1),
+            "hydration_ml": round(daily_hydration_ml.get(d, 0)),
+        }
+        for d in all_days
+    ]
+
+    heart_days = sorted(
+        set(heart_by_day.keys()) | set(resting_hr_by_day.keys()) | set(hrv_by_day.keys())
+    )
+    heart_series = [
+        {
+            "date": d,
+            "avg_bpm": round(sum(heart_by_day[d]) / len(heart_by_day[d]), 1) if d in heart_by_day else None,
+            "min_bpm": round(min(heart_by_day[d]), 1) if d in heart_by_day else None,
+            "max_bpm": round(max(heart_by_day[d]), 1) if d in heart_by_day else None,
+            "resting_bpm": round(sum(resting_hr_by_day[d]) / len(resting_hr_by_day[d]), 1) if d in resting_hr_by_day else None,
+            "hrv_ms": round(sum(hrv_by_day[d]) / len(hrv_by_day[d]), 1) if d in hrv_by_day else None,
+        }
+        for d in heart_days
+    ]
+
+    spo2_series = [
+        {
+            "date": d,
+            "avg_pct": round(sum(spo2_by_day[d]) / len(spo2_by_day[d]), 1),
+            "min_pct": round(min(spo2_by_day[d]), 1),
+        }
+        for d in sorted(spo2_by_day.keys())
+    ]
+
+    latest_w = weights[0]["kg"] if weights else None
+    latest_h = heights[0]["cm"] if heights else None
+    bmi = round(latest_w / ((latest_h / 100.0) ** 2), 1) if (latest_w and latest_h and latest_h > 0) else None
+
+    return {
+        "ok": True,
+        "days": days,
+        "summary": get_health_summary(owner_id=owner_id, days=days),
+        "daily_activity": daily_activity[-days:],
+        "sleep_sessions": sleep_sessions[:60],
+        "heart_series": heart_series[-days:],
+        "spo2_series": spo2_series[-days:],
+        "workouts": workouts[:40],
+        "body": {
+            "weight_kg": latest_w,
+            "body_fat_pct": body_fats[0]["pct"] if body_fats else None,
+            "height_cm": latest_h,
+            "bmi": bmi,
+            "weights": weights[:30],
+            "blood_pressures": blood_pressures[:15],
+        },
+    }

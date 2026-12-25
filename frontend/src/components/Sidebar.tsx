@@ -9,6 +9,7 @@ import {
   Download,
   Edit2,
   FolderGit2,
+  HeartPulse,
   Image as ImageIcon,
   LayoutDashboard,
   LayoutGrid,
@@ -344,7 +345,7 @@ export function Sidebar({
 
           {/* App: voce principale + sottomenu (Dashboard, Spese, Dispensa, Programmi) */}
           <div>
-            <div className={navItemCls(activeTab === 'apps' || activeTab === 'dashboard' || activeTab === 'pantry' || activeTab === 'programs')}>
+            <div className={navItemCls(activeTab === 'apps' || activeTab === 'dashboard' || activeTab === 'pantry' || activeTab === 'health' || activeTab === 'programs')}>
               <button
                 type="button"
                 className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
@@ -367,6 +368,9 @@ export function Sidebar({
               <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
                 <button type="button" className={subItemCls} onClick={() => { setActiveTab('dashboard'); setSidebarOpen(false); }}>
                   <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t('navDashboard')}
+                </button>
+                <button type="button" className={subItemCls} onClick={() => { setActiveTab('health'); setSidebarOpen(false); }}>
+                  <HeartPulse className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t('navHealth')}
                 </button>
                 <button
                   type="button"

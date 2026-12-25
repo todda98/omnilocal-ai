@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Boxes, ChevronRight, LayoutDashboard, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Boxes, ChevronRight, HeartPulse, LayoutDashboard, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getApiToken } from '../lib/token';
@@ -132,6 +132,13 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
       desc: L('Movimenti, budget, conti e investimenti sincronizzati', 'Synced transactions, budgets, accounts and investments'),
       Icon: Receipt,
       onClick: openExpenseTracker,
+    },
+    {
+      id: 'health',
+      title: t('navHealth'),
+      desc: L('Sonno dettagliato, fasi, passi, battito, SpO2 e allenamenti', 'Detailed sleep stages, steps, heart rate, SpO2 and workouts'),
+      Icon: HeartPulse,
+      onClick: () => onOpenTab('health'),
     },
     {
       id: 'pantry',

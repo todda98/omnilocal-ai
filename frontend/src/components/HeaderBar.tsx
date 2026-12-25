@@ -68,7 +68,7 @@ export function HeaderBar({
   const routeMeta = getNavRoute(activeTab);
   const backTarget = getNavBackTarget(activeTab);
   const showBackButton = Boolean(
-    backTarget && (activeTab === 'pantry' || activeTab === 'dashboard' || activeTab === 'programs' || activeTab === 'hub'),
+    backTarget && (activeTab === 'pantry' || activeTab === 'health' || activeTab === 'dashboard' || activeTab === 'programs' || activeTab === 'hub'),
   );
 
   useEffect(() => {

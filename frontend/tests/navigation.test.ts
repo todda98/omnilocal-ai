@@ -33,6 +33,7 @@ test('OL-14 & OL-15: mappa navigazione esaustiva e gerarchia identica desktop/mo
   );
   // Sotto-pagine di App tornano ad App
   assert.equal(getNavBackTarget('pantry'), 'apps');
+  assert.equal(getNavBackTarget('health'), 'apps');
   assert.equal(getNavBackTarget('dashboard'), 'apps');
   assert.equal(getNavBackTarget('programs'), 'apps');
   assert.equal(getNavBackTarget('hub'), 'apps');
@@ -44,7 +45,7 @@ test('OL-14 & OL-15: mappa navigazione esaustiva e gerarchia identica desktop/mo
 test('OL-14 & OL-15: selettore modelli contestuale solo su chat/studio (mai attivo su App/Dashboard/Dispensa/Programmi)', () => {
   assert.equal(canOpenModelPicker('chat'), true);
   assert.equal(canOpenModelPicker('media'), true);
-  for (const noPickerTab of ['apps', 'hub', 'projects', 'agents', 'dashboard', 'pantry', 'programs', 'settings'] as const) {
+  for (const noPickerTab of ['apps', 'hub', 'projects', 'agents', 'dashboard', 'pantry', 'health', 'programs', 'settings'] as const) {
     assert.equal(canOpenModelPicker(noPickerTab), false, `${noPickerTab} non deve aprire il selettore modelli`);
     assert.equal(hasNavAction(noPickerTab, 'model_picker'), false);
     assert.equal(hasNavAction(noPickerTab, 'image_model_picker'), false);
