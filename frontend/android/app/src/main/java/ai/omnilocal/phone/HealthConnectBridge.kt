@@ -25,6 +25,7 @@ import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.Period
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.reflect.KClass
 
@@ -200,17 +204,85 @@ object HealthConnectBridge {
                 val filter = TimeRangeFilter.between(start, end)
                 val arr = JSONArray()
 
-                // 1. Passi
-                for (r in readAllPaged(client, StepsRecord::class, filter)) {
-                    arr.put(JSONObject().apply {
-                        put("source", "health_connect")
-                        put("metric_type", "steps")
-                        put("recorded_at", r.startTime.toString())
-                        put("end_at", r.endTime.toString())
-                        put("value_num", r.count.toDouble())
-                        put("unit", "passi")
-                        put("source_uid", r.metadata.id)
-                    })
+                // 1. Passi, Calorie Attive e Distanza aggregati per giorno locale
+                // (evita doppi conteggi Watch+Telefono e troncamenti su 30g)
+                var usedDailyAggregate = false
+                try {
+                    val zone = ZoneId.systemDefault()
+                    val localEnd = LocalDateTime.now(zone)
+                    val localStart = localEnd.toLocalDate().minusDays(safeDays.toLong() - 1).atStartOfDay()
+                    val aggBuckets = client.aggregateGroupByPeriod(
+                        AggregateGroupByPeriodRequest(
+                            metrics = setOf(
+                                StepsRecord.COUNT_TOTAL,
+                                ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
+                                DistanceRecord.DISTANCE_TOTAL,
+                            ),
+                            timeRangeFilter = TimeRangeFilter.between(localStart, localEnd),
+                            timeRangeSlicer = Period.ofDays(1),
+                        )
+                    )
+                    for (bucket in aggBuckets) {
+                        val dayStr = bucket.startTime.toLocalDate().toString()
+                        val recIso = bucket.startTime.atZone(zone).toOffsetDateTime().toString()
+                        val endIso = bucket.endTime.atZone(zone).toOffsetDateTime().toString()
+                        val stepsTotal = bucket.result[StepsRecord.COUNT_TOTAL]
+                        if (stepsTotal != null && stepsTotal > 0L) {
+                            arr.put(JSONObject().apply {
+                                put("source", "health_connect")
+                                put("metric_type", "steps")
+                                put("recorded_at", recIso)
+                                put("end_at", endIso)
+                                put("value_num", stepsTotal.toDouble())
+                                put("unit", "passi")
+                                put("meta", JSONObject().put("daily_aggregate", true))
+                                put("source_uid", "hc_daily_steps_$dayStr")
+                            })
+                        }
+                        val kcalTotal = bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+                        if (kcalTotal != null && kcalTotal > 0.0) {
+                            arr.put(JSONObject().apply {
+                                put("source", "health_connect")
+                                put("metric_type", "active_calories")
+                                put("recorded_at", recIso)
+                                put("end_at", endIso)
+                                put("value_num", Math.round(kcalTotal * 10.0) / 10.0)
+                                put("unit", "kcal")
+                                put("meta", JSONObject().put("daily_aggregate", true))
+                                put("source_uid", "hc_daily_kcal_$dayStr")
+                            })
+                        }
+                        val distTotal = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters
+                        if (distTotal != null && distTotal > 0.0) {
+                            arr.put(JSONObject().apply {
+                                put("source", "health_connect")
+                                put("metric_type", "distance")
+                                put("recorded_at", recIso)
+                                put("end_at", endIso)
+                                put("value_num", Math.round(distTotal * 10.0) / 10.0)
+                                put("unit", "m")
+                                put("meta", JSONObject().put("daily_aggregate", true))
+                                put("source_uid", "hc_daily_dist_$dayStr")
+                            })
+                        }
+                    }
+                    usedDailyAggregate = true
+                } catch (_: SecurityException) {
+                } catch (_: Exception) {
+                }
+
+                if (!usedDailyAggregate) {
+                    for (r in readAllPaged(client, StepsRecord::class, filter)) {
+                        arr.put(JSONObject().apply {
+                            put("source", "health_connect")
+                            put("metric_type", "steps")
+                            put("recorded_at", r.startTime.toString())
+                            put("end_at", r.endTime.toString())
+                            put("value_num", r.count.toDouble())
+                            put("unit", "passi")
+                            put("source_uid", r.metadata.id)
+                        })
+                    }
                 }
 
                 // 2. Sonno con fasi dettagliate (Deep, REM, Light, Awake)
@@ -386,17 +458,30 @@ object HealthConnectBridge {
                     })
                 }
 
-                // 10. Calorie attive & totali, Distanza, Piani, Idratazione, Pressione
-                for (r in readAllPaged(client, ActiveCaloriesBurnedRecord::class, filter)) {
-                    arr.put(JSONObject().apply {
-                        put("source", "health_connect")
-                        put("metric_type", "active_calories")
-                        put("recorded_at", r.startTime.toString())
-                        put("end_at", r.endTime.toString())
-                        put("value_num", Math.round(r.energy.inKilocalories * 10.0) / 10.0)
-                        put("unit", "kcal")
-                        put("source_uid", r.metadata.id)
-                    })
+                // 10. Calorie totali, Piani, Idratazione, Pressione (e fallback raw se aggregato non disponibile)
+                if (!usedDailyAggregate) {
+                    for (r in readAllPaged(client, ActiveCaloriesBurnedRecord::class, filter)) {
+                        arr.put(JSONObject().apply {
+                            put("source", "health_connect")
+                            put("metric_type", "active_calories")
+                            put("recorded_at", r.startTime.toString())
+                            put("end_at", r.endTime.toString())
+                            put("value_num", Math.round(r.energy.inKilocalories * 10.0) / 10.0)
+                            put("unit", "kcal")
+                            put("source_uid", r.metadata.id)
+                        })
+                    }
+                    for (r in readAllPaged(client, DistanceRecord::class, filter)) {
+                        arr.put(JSONObject().apply {
+                            put("source", "health_connect")
+                            put("metric_type", "distance")
+                            put("recorded_at", r.startTime.toString())
+                            put("end_at", r.endTime.toString())
+                            put("value_num", Math.round(r.distance.inMeters * 10.0) / 10.0)
+                            put("unit", "m")
+                            put("source_uid", r.metadata.id)
+                        })
+                    }
                 }
                 for (r in readAllPaged(client, TotalCaloriesBurnedRecord::class, filter)) {
                     arr.put(JSONObject().apply {
@@ -406,17 +491,6 @@ object HealthConnectBridge {
                         put("end_at", r.endTime.toString())
                         put("value_num", Math.round(r.energy.inKilocalories * 10.0) / 10.0)
                         put("unit", "kcal")
-                        put("source_uid", r.metadata.id)
-                    })
-                }
-                for (r in readAllPaged(client, DistanceRecord::class, filter)) {
-                    arr.put(JSONObject().apply {
-                        put("source", "health_connect")
-                        put("metric_type", "distance")
-                        put("recorded_at", r.startTime.toString())
-                        put("end_at", r.endTime.toString())
-                        put("value_num", Math.round(r.distance.inMeters * 10.0) / 10.0)
-                        put("unit", "m")
                         put("source_uid", r.metadata.id)
                     })
                 }

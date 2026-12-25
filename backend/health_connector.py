@@ -433,9 +433,12 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
     rows = database.query_health_records(owner_id=owner_id, since_iso=since_iso, limit=5000)
 
     daily_steps: Dict[str, float] = {}
+    daily_steps_agg: Dict[str, float] = {}
     daily_active_cal: Dict[str, float] = {}
+    daily_active_cal_agg: Dict[str, float] = {}
     daily_total_cal: Dict[str, float] = {}
     daily_distance_m: Dict[str, float] = {}
+    daily_distance_agg: Dict[str, float] = {}
     daily_floors: Dict[str, float] = {}
     daily_hydration_ml: Dict[str, float] = {}
     sleep_sessions: List[Dict[str, Any]] = []
@@ -450,21 +453,45 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
     heights: List[Dict[str, Any]] = []
     blood_pressures: List[Dict[str, Any]] = []
 
+    local_tz = datetime.now().astimezone().tzinfo
+
+    def _local_day(iso_str: str) -> str:
+        if not iso_str:
+            return ""
+        try:
+            dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+            if dt.tzinfo is not None and local_tz is not None:
+                dt = dt.astimezone(local_tz)
+            return dt.date().isoformat()
+        except Exception:
+            return iso_str[:10]
+
     for r in rows:
         mt = str(r.get("metric_type") or "other")
         rec_at = str(r.get("recorded_at") or "")
-        day = rec_at[:10]
+        day = _local_day(rec_at)
         val = r.get("value_num")
         meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+        suid = str(r.get("source_uid") or "")
+        is_agg = bool(meta.get("daily_aggregate")) or suid.startswith("hc_daily_")
 
         if mt == "steps" and val is not None and day:
-            daily_steps[day] = daily_steps.get(day, 0.0) + float(val)
+            if is_agg:
+                daily_steps_agg[day] = max(daily_steps_agg.get(day, 0.0), float(val))
+            else:
+                daily_steps[day] = daily_steps.get(day, 0.0) + float(val)
         elif mt in ("active_calories", "calories") and val is not None and day:
-            daily_active_cal[day] = daily_active_cal.get(day, 0.0) + float(val)
+            if is_agg:
+                daily_active_cal_agg[day] = max(daily_active_cal_agg.get(day, 0.0), float(val))
+            else:
+                daily_active_cal[day] = daily_active_cal.get(day, 0.0) + float(val)
         elif mt == "total_calories" and val is not None and day:
             daily_total_cal[day] = daily_total_cal.get(day, 0.0) + float(val)
         elif mt == "distance" and val is not None and day:
-            daily_distance_m[day] = daily_distance_m.get(day, 0.0) + float(val)
+            if is_agg:
+                daily_distance_agg[day] = max(daily_distance_agg.get(day, 0.0), float(val))
+            else:
+                daily_distance_m[day] = daily_distance_m.get(day, 0.0) + float(val)
         elif mt == "floors" and val is not None and day:
             daily_floors[day] = daily_floors.get(day, 0.0) + float(val)
         elif mt == "hydration" and val is not None and day:
@@ -514,6 +541,10 @@ def get_health_dashboard(*, owner_id: str = "default", days: int = 30) -> Dict[s
                 "systolic": meta.get("systolic"),
                 "diastolic": meta.get("diastolic"),
             })
+
+    daily_steps.update(daily_steps_agg)
+    daily_active_cal.update(daily_active_cal_agg)
+    daily_distance_m.update(daily_distance_agg)
 
     all_days = sorted(
         set(daily_steps.keys())
