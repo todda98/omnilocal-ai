@@ -1456,6 +1456,15 @@ async def _execute_tool_inner(
             notes=str(args.get("notes", "")),
         )
         return json.dumps(res, ensure_ascii=False, indent=2)
+    if name == "worldfin_overview":
+        import worldfin_connector
+        res = await worldfin_connector.get_worldfin_overview()
+        return json.dumps(res, ensure_ascii=False, indent=2)[:12000]
+    if name == "worldfin_analyze_ticker":
+        import worldfin_connector
+        secs = args.get("sections") if isinstance(args.get("sections"), list) else None
+        res = await worldfin_connector.analyze_worldfin_ticker(str(args.get("symbol", "")), sections=secs)
+        return json.dumps(res, ensure_ascii=False, indent=2)[:12000]
     if name == "google_calendar_list_events":
         import google_connector
         res = await asyncio.to_thread(

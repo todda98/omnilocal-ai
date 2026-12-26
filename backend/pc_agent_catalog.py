@@ -490,6 +490,36 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "worldfin_overview",
+            "description": "Read-only overview from the local WorldFin quantitative terminal (health, paper portfolio, watchlists, dashboard summary, momentum state).",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "worldfin_analyze_ticker",
+            "description": "Query WorldFin in read-only mode for a stock/ETF/crypto ticker (quote, fairvalue, ratios, solidity, forecast, smc, seasonality, news).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Ticker symbol (e.g. AAPL, NVDA, BTC-USD)."},
+                    "sections": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional subset of: quote, fairvalue, ratios, solidity, forecast, smc, seasonality, news.",
+                    },
+                },
+                "required": ["symbol"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "google_calendar_list_events",
             "description": "List upcoming events from connected Google Calendar (title, start/end time, location, description).",
             "parameters": {

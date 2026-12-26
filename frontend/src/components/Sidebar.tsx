@@ -14,6 +14,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Lightbulb,
+  LineChart,
   Bell,
   MessageSquare,
   Package,
@@ -391,6 +392,16 @@ export function Sidebar({
                 </button>
                 <button type="button" className={subItemCls} onClick={() => { setActiveTab('health'); setSidebarOpen(false); }}>
                   <HeartPulse className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t('navHealth')}
+                </button>
+                <button
+                  type="button"
+                  className={subItemCls}
+                  onClick={() => {
+                    onOpenWebApp?.({ id: 'builtin-worldfin', name: 'WorldFin', target_url: '/worldfin/' });
+                    setSidebarOpen(false);
+                  }}
+                >
+                  <LineChart className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> WorldFin
                 </button>
                 <button
                   type="button"

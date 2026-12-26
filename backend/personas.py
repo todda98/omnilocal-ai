@@ -279,7 +279,7 @@ PERSONAS: Dict[str, Dict[str, Any]] = {
         "label": "Analista",
         "domain": "work",
         "read_domains": ["global", "profile", "work"],
-        "allowed_tools": ["read_file", "grep_search", "web_search", "fetch_url", "save_memory", "search_memory"],
+        "allowed_tools": ["read_file", "grep_search", "web_search", "fetch_url", "worldfin_overview", "worldfin_analyze_ticker", "save_memory", "search_memory"],
         "local_only": False,
         "tier": "free",
         "color": "cyan",

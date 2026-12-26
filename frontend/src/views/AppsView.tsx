@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Boxes, ChevronRight, HeartPulse, LayoutDashboard, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
+import { AppWindow, ArrowLeft, Boxes, ChevronRight, HeartPulse, LayoutDashboard, LineChart, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getApiToken } from '../lib/token';
@@ -125,6 +125,20 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
       desc: L('Stato sistema, GPU, VRAM e attività recenti', 'System status, GPU, VRAM and recent activity'),
       Icon: LayoutDashboard,
       onClick: () => onOpenTab('dashboard'),
+    },
+    {
+      id: 'worldfin',
+      title: 'WorldFin',
+      desc: L('Terminale quantitativo locale: portafogli, watchlist, fair value e momentum', 'Local quantitative terminal: portfolios, watchlists, fair value and momentum'),
+      Icon: LineChart,
+      onClick: () => {
+        setNotice('');
+        setActiveWebApp({
+          id: 'builtin-worldfin',
+          name: 'WorldFin',
+          target_url: '/worldfin/',
+        });
+      },
     },
     {
       id: 'expense-tracker',
