@@ -420,7 +420,9 @@ def search_hf_models(
     scanned = scan_discovered_models()
     local_gguf_names = {m.get("name", "").lower() for m in scanned.get("llm_models", [])}
 
-    from media_engine import check_model_cached
+    import pro_bridge
+    _media_mod = pro_bridge.optional_import("media_engine")
+    check_model_cached = getattr(_media_mod, "check_model_cached", lambda _repo_id: False)
     results: List[Dict[str, Any]] = []
 
     for item in raw_items:

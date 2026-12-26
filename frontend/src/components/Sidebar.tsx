@@ -4,9 +4,6 @@ import {
   Bot,
   Boxes,
   ChevronDown,
-  Database,
-  DatabaseBackup,
-  Download,
   Edit2,
   FolderGit2,
   HeartPulse,
@@ -18,10 +15,9 @@ import {
   Bell,
   MessageSquare,
   Package,
-  QrCode,
+  Plus,
   Receipt,
   Search,
-  Server,
   Settings,
   Trash2,
   X,
@@ -75,6 +71,7 @@ interface SidebarProps {
   onOpenSearch?: () => void;
   agentUnreadCount?: number;
   unreadConvIds?: Set<string>;
+  onAddProject?: () => void;
 }
 
 const AGENT_ICON_COLOR: Record<string, string> = {
@@ -128,11 +125,15 @@ export function Sidebar({
   onOpenSearch,
   agentUnreadCount = 0,
   unreadConvIds,
+  onAddProject,
 }: SidebarProps) {
   const { t, lang, setLang, L } = useI18n();
+  // In modalità Open-Source Core (senza `omnilocal_pro/`), nascondi le sezioni Pro.
+  const proAvailable = status?.pro ? status.pro.pro_available : true;
+  const hasPro = (mod: string) => (status?.pro ? Boolean(status.pro.modules?.[mod]) : true);
   // Sottomenu espandibili (stile Unsloth: "Immagini" / "Altro → Audio")
   const [agentsMenuOpen, setAgentsMenuOpen] = React.useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
+  void onOpenSettingsModal;
   const [homeMenuOpen, setHomeMenuOpen] = React.useState(false);
   const [housePrograms, setHousePrograms] = React.useState<HouseProgram[]>(DEFAULT_HOUSE_PROGRAMS);
 
@@ -172,14 +173,6 @@ export function Sidebar({
       setActiveTab(resolved.fallbackTab);
     }
     setSidebarOpen(false);
-  };
-  const goToSettingsSection = (sectionId: string) => {
-    setActiveTab('settings');
-    setSidebarOpen(false);
-    setTimeout(
-      () => document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-      90,
-    );
   };
   const navItemCls = (active: boolean) =>
     `w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm transition-colors cursor-pointer ${
@@ -279,26 +272,46 @@ export function Sidebar({
             <MessageSquare className="h-4 w-4 shrink-0" />
             {t('navChat')}
           </button>
-          <button
-            type="button"
-            onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'media')}
-            aria-current={activeTab === 'media' ? 'page' : undefined}
-          >
-            <ImageIcon className="h-4 w-4 shrink-0" />
-            {t('navStudio')}
-          </button>
-          <button
-            type="button"
-            onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
-            className={navItemCls(activeTab === 'projects')}
-            aria-current={activeTab === 'projects' ? 'page' : undefined}
-          >
-            <FolderGit2 className="h-4 w-4 shrink-0" />
-            {t('navProjects')}
-          </button>
+          {hasPro('media') && (
+            <button
+              type="button"
+              onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
+              className={navItemCls(activeTab === 'media')}
+              aria-current={activeTab === 'media' ? 'page' : undefined}
+            >
+              <ImageIcon className="h-4 w-4 shrink-0" />
+              {t('navStudio')}
+            </button>
+          )}
+          {hasPro('projects') && (
+            <div className={navItemCls(activeTab === 'projects')}>
+              <button
+                type="button"
+                onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
+                className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
+                aria-current={activeTab === 'projects' ? 'page' : undefined}
+              >
+                <FolderGit2 className="h-4 w-4 shrink-0" />
+                {t('navProjects')}
+              </button>
+              <button
+                type="button"
+                aria-label={L('Aggiungi progetto', 'Add project')}
+                title={L('Aggiungi progetto', 'Add project')}
+                onClick={() => {
+                  if (onAddProject) onAddProject();
+                  else { setActiveTab('projects'); }
+                  setSidebarOpen(false);
+                }}
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-[#ECE9E2] transition-colors cursor-pointer shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           {/* Agenti: voce principale + sottomenu con i profili (@tag) */}
+          {hasPro('agents') && (
           <div>
             <div className={navItemCls(activeTab === 'agents')}>
               <button
@@ -363,8 +376,10 @@ export function Sidebar({
               </div>
             )}
           </div>
+          )}
 
           {/* App: voce principale + sottomenu (Dashboard, Spese, Dispensa, Programmi) */}
+          {(hasPro('apps') || proAvailable) && (
           <div>
             <div className={navItemCls(activeTab === 'apps' || activeTab === 'dashboard' || activeTab === 'pantry' || activeTab === 'health' || activeTab === 'programs')}>
               <button
@@ -435,6 +450,7 @@ export function Sidebar({
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* CRONOLOGIA CHAT (raggruppata per progetto, stile Strata) */}
@@ -548,7 +564,22 @@ export function Sidebar({
             return (
               <>
                 {groups.length > 0 && (
-                  <div className="px-2 pt-1 pb-1 text-[12px] text-zinc-400">Progetti</div>
+                  <div className="px-2 pt-1 pb-1 flex items-center justify-between">
+                    <span className="text-[12px] text-zinc-400">Progetti</span>
+                    <button
+                      type="button"
+                      aria-label={L('Aggiungi progetto', 'Add project')}
+                      title={L('Aggiungi progetto', 'Add project')}
+                      onClick={() => {
+                        if (onAddProject) onAddProject();
+                        else setActiveTab('projects');
+                        setSidebarOpen(false);
+                      }}
+                      className="p-1 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-[#ECE9E2] transition-colors cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 )}
                 {groups.map(g => (
                   <React.Fragment key={g.id}>
@@ -584,49 +615,9 @@ export function Sidebar({
             <Boxes className="h-4 w-4 shrink-0" />
             {t('navModels')}
           </button>
-          <div>
-            <div className={navItemCls(activeTab === 'settings')}>
-              <button
-                type="button"
-                className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
-                onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
-                aria-current={activeTab === 'settings' ? 'page' : undefined}
-              >
-                <Settings className="h-4 w-4 shrink-0" />
-                <span className="truncate">{t('navSettings')}</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Sezioni impostazioni"
-                onClick={() => setMoreMenuOpen(v => !v)}
-                className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
-              >
-                <ChevronDown className={`h-4 w-4 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
-            </div>
-            {moreMenuOpen && (
-              <div className="mt-0.5 space-y-0.5 max-h-48 overflow-y-auto pr-0.5 pb-0.5">
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-memoria')}>
-                  <Database className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Memoria', 'Memory')}
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-connessioni')}>
-                  <Server className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Connessioni esterne', 'External connections')}
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-server')}>
-                  <QrCode className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Pairing telefono', 'Phone pairing')}
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-backup')}>
-                  <DatabaseBackup className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Backup
-                </button>
-                <button type="button" className={subItemCls} onClick={() => goToSettingsSection('sec-apk')}>
-                  <Download className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {L('Aggiorna app', 'Update app')}
-                </button>
-              </div>
-            )}
-          </div>
         </div>
 
-        {/* FOOTER UTENTE — stile Unsloth: avatar + nome/stato, lingua, ingranaggio */}
+        {/* FOOTER UTENTE — stile Unsloth: avatar + nome/stato, lingua */}
         <div className="safe-bottom-padding px-3 py-2.5 border-t border-[#ECE9E2] flex items-center gap-2.5">
           <div className="relative shrink-0">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 text-white text-xs font-semibold">
@@ -652,14 +643,6 @@ export function Sidebar({
             title={lang === 'it' ? 'Passa a English' : 'Passa a Italiano'}
           >
             {lang === 'it' ? 'IT' : 'EN'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenSettingsModal?.()}
-            className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-[#F3F1EA] cursor-pointer shrink-0"
-            title="Impostazioni rapide"
-          >
-            <Settings className="h-4 w-4" />
           </button>
         </div>
       </aside>

@@ -12,6 +12,7 @@ export type ChatSseEvent =
   | { type: 'tool_result'; id: string; name?: string; result?: string; duration_ms?: number; ok?: boolean; mcp_app?: McpAppMeta }
   | { type: 'reasoning'; delta: string }
   | { type: 'content'; delta: string }
+  | { type: 'user_injected'; notes?: string[] }
   | { type: 'tts'; wav_b64: string; text?: string }
   | { type: 'error'; error?: string }
   | {

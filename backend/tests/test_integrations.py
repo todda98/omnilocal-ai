@@ -1,4 +1,8 @@
 """Test end-to-end Connessioni: Secrets Vault, Email IMAP/SMTP, Samsung Health/HC, Client MCP reale."""
+
+import pytest
+pytest.importorskip("routers.integrations", reason="OmniLocal Pro module required")
+
 import io
 import json
 import sys

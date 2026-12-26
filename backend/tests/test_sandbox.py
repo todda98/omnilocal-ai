@@ -52,11 +52,15 @@ def test_legitimate_file_resolves_inside_workspace():
 # --- HTTP level (endpoint workspace) -------------------------------------------
 
 def test_http_workspace_file_traversal_returns_403(client, auth):
+    import pytest
+    pytest.importorskip("routers.projects", reason="OmniLocal Pro module required")
     r = client.get("/api/workspace/file", params={"path": "../../../Windows/win.ini"}, headers=auth)
     assert r.status_code == 403
 
 
 def test_http_workspace_file_blocked_db_returns_403(client, auth):
+    import pytest
+    pytest.importorskip("routers.projects", reason="OmniLocal Pro module required")
     r = client.get("/api/workspace/file", params={"path": "backend/app_data.db"}, headers=auth)
     assert r.status_code == 403
 
@@ -67,6 +71,8 @@ def test_http_workspace_file_missing_returns_404(client, auth):
 
 
 def test_http_workspace_file_legit_ok(client, auth):
+    import pytest
+    pytest.importorskip("routers.projects", reason="OmniLocal Pro module required")
     r = client.get("/api/workspace/file", params={"path": "backend/requirements.txt"}, headers=auth)
     assert r.status_code == 200
     assert r.json()["rel_path"] == "backend/requirements.txt"

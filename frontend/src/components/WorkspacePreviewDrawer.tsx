@@ -11,6 +11,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
+import { appendApiTokenQuery } from '../lib/token';
 
 export interface WorkspaceFileInfo {
   ok: boolean;
@@ -108,7 +109,7 @@ export function WorkspacePreviewDrawer({
 
   if (!open) return null;
 
-  const rawHref = fileInfo ? resolveUrl(`${fileInfo.raw_url}?t=${nonce}`) : '';
+  const rawHref = fileInfo ? appendApiTokenQuery(resolveUrl(`${fileInfo.raw_url}?t=${nonce}`)) : '';
 
   const copyContent = () => {
     if (!fileInfo?.content) return;
@@ -153,7 +154,7 @@ export function WorkspacePreviewDrawer({
 
           {fileInfo && (
             <a
-              href={resolveUrl(fileInfo.raw_url)}
+              href={appendApiTokenQuery(resolveUrl(fileInfo.raw_url))}
               target="_blank"
               rel="noreferrer"
               className="p-1.5 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-[#F3F1EA]"

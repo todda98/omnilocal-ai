@@ -17,15 +17,28 @@ from pydantic import BaseModel, Field
 
 import database
 import llm_providers
-import memory_manager
 import pc_agent
-import pc_noca_layer
 import personas as personas_mod
-import projects_manager
-import rag
+import pro_bridge
 import smart_router
-import supervisor_loop
 import voice_engine
+
+# Moduli Pro opzionali (caricati automaticamente quando `omnilocal_pro/` e' presente)
+memory_manager = pro_bridge.optional_import("memory_manager")
+pc_noca_layer = pro_bridge.optional_import("pc_noca_layer")
+projects_manager = pro_bridge.optional_import("projects_manager")
+rag = pro_bridge.optional_import("rag")
+supervisor_loop = pro_bridge.optional_import("supervisor_loop")
+
+
+def _scrub_env_fallback() -> Dict[str, str]:
+    if pc_noca_layer is not None:
+        return pc_noca_layer.scrub_subprocess_env()
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not any(s in k.upper() for s in ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL"))
+    }
 from config import scan_discovered_models
 from database import (
     add_message,
@@ -96,6 +109,7 @@ class ChatMessageRequest(BaseModel):
     language: Optional[str] = None
     persona: Optional[str] = None
     owner_id: Optional[str] = None
+    context_snapshot: Optional[str] = None
     attachments: List[ChatAttachment] = Field(default_factory=list)
 
 @router.get("/api/conversations")
@@ -114,18 +128,22 @@ class MemoryCreateRequest(BaseModel):
 
 @router.get("/api/memories")
 def api_list_memories(q: str = "", scope: Optional[str] = None, project_id: Optional[str] = None):
-    if q.strip():
+    if q.strip() and memory_manager is not None:
         mems = memory_manager.search_memories_semantic(q, project_id=project_id, limit=150)
         if scope:
             mems = [m for m in mems if m.get("scope") == scope]
     else:
-        mems = list_memories(limit=300, query="", scope=scope, project_id=project_id)
+        mems = list_memories(limit=300, query=q.strip(), scope=scope, project_id=project_id)
     sums = list_recent_conversation_summaries(limit=12)
     return {
         "memories": mems,
         "summaries": sums,
         "count": len(mems),
-        "vector_status": memory_manager.get_embedding_status(),
+        "vector_status": (
+            memory_manager.get_embedding_status()
+            if memory_manager is not None
+            else {"enabled": False, "pro_required": True}
+        ),
     }
 
 
@@ -138,6 +156,8 @@ def api_memory_stats(days: int = 7):
 @router.get("/api/memories/v2/candidates")
 def api_list_v2_candidates(limit: int = 100):
     """Fase E: ricordi v2 in attesa di revisione (candidate/rejected)."""
+    if memory_manager is None:
+        raise HTTPException(status_code=501, detail="Memoria v2 disponibile solo in OmniLocal Pro.")
     items = memory_manager.list_v2_candidates(limit=max(1, min(500, limit)))
     return {"candidates": items, "count": len(items)}
 
@@ -145,6 +165,8 @@ def api_list_v2_candidates(limit: int = 100):
 @router.get("/api/memories/v2/{public_id}/history")
 def api_v2_memory_history(public_id: str, limit: int = 100):
     """Fase E: storia eventi di un ricordo v2."""
+    if memory_manager is None:
+        raise HTTPException(status_code=501, detail="Memoria v2 disponibile solo in OmniLocal Pro.")
     events = memory_manager.get_v2_history(public_id, limit=max(1, min(500, limit)))
     return {"public_id": public_id, "events": events, "count": len(events)}
 
@@ -162,7 +184,9 @@ class MemoryV2ImportRequest(BaseModel):
 @router.post("/api/memories/v2/export")
 def api_export_v2(req: MemoryV2ExportRequest):
     """Fase G: export completo della Memoria v2, cifrato se passphrase presente."""
-    import memory_v2
+    memory_v2 = pro_bridge.optional_import("memory_v2")
+    if memory_v2 is None:
+        raise HTTPException(status_code=501, detail="Memoria v2 disponibile solo in OmniLocal Pro.")
 
     with database.get_connection() as conn:
         payload = memory_v2.export_memory_v2(conn)
@@ -174,7 +198,9 @@ def api_export_v2(req: MemoryV2ExportRequest):
 @router.post("/api/memories/v2/import")
 def api_import_v2(req: MemoryV2ImportRequest):
     """Fase G: import di un export v2 (merge per public_id, oppure replace totale)."""
-    import memory_v2
+    memory_v2 = pro_bridge.optional_import("memory_v2")
+    if memory_v2 is None:
+        raise HTTPException(status_code=501, detail="Memoria v2 disponibile solo in OmniLocal Pro.")
 
     data = req.data
     try:
@@ -193,6 +219,8 @@ def api_import_v2(req: MemoryV2ImportRequest):
 
 @router.post("/api/memories")
 def api_create_memory(req: MemoryCreateRequest):
+    if memory_manager is None:
+        raise HTTPException(status_code=501, detail="Memoria persistente disponibile solo in OmniLocal Pro.")
     try:
         item = memory_manager.store_memory(
             content=req.content,
@@ -209,6 +237,8 @@ def api_create_memory(req: MemoryCreateRequest):
 
 @router.post("/api/memories/reindex-projects")
 def api_reindex_projects_memory():
+    if memory_manager is None:
+        raise HTTPException(status_code=501, detail="Memoria semantica disponibile solo in OmniLocal Pro.")
     res = memory_manager.index_all_projects_to_memory(force_scan=True)
     backfilled = memory_manager.backfill_missing_embeddings(limit=200)
     return {
@@ -245,24 +275,44 @@ def api_update_memory(memory_id: str, req: MemoryUpdateRequest):
         )
         conn.commit()
     try:
-        memory_manager._mirror_memory_v2(
-            {
-                "id": memory_id,
-                "content": clean,
-                "category": new_cat,
-                "scope": new_scope,
-                "project_id": row_dict.get("project_id"),
-                "importance": row_dict.get("importance", 3),
-                "source_conv_id": row_dict.get("source_conv_id"),
-            },
-            domain=new_domain,
-        )
+        if memory_manager is not None:
+            memory_manager._mirror_memory_v2(
+                {
+                    "id": memory_id,
+                    "content": clean,
+                    "category": new_cat,
+                    "scope": new_scope,
+                    "project_id": row_dict.get("project_id"),
+                    "importance": row_dict.get("importance", 3),
+                    "source_conv_id": row_dict.get("source_conv_id"),
+                },
+                domain=new_domain,
+            )
     except Exception:
         pass
     return {"success": True, "id": memory_id, "content": clean, "category": new_cat, "scope": new_scope, "domain": new_domain}
 
 
 _ACTIVE_CHAT_TASKS: Dict[str, asyncio.Task] = {}
+_LIVE_STEER_QUEUES: Dict[str, List[str]] = {}
+
+
+class SteerMessageRequest(BaseModel):
+    message: str
+
+
+@router.post("/api/conversations/{conv_id}/inject")
+async def api_inject_conversation_context(conv_id: str, req: SteerMessageRequest):
+    """Inietta informazioni aggiuntive nel turno attivo di una conversazione in corso (mid-turn steering / btw)."""
+    note = (req.message or "").strip()
+    if not note:
+        raise HTTPException(status_code=400, detail="Messaggio vuoto.")
+    task = _ACTIVE_CHAT_TASKS.get(conv_id)
+    if task is None or task.done():
+        return {"ok": True, "injected": False, "pending": 0}
+    q = _LIVE_STEER_QUEUES.setdefault(conv_id, [])
+    q.append(note[:4000])
+    return {"ok": True, "injected": True, "pending": len(q)}
 
 
 @router.post("/api/conversations/{conv_id}/stop")
@@ -348,8 +398,11 @@ def api_set_conversation_project(conv_id: str, req: SetConvProjectRequest):
     conv = get_conversation(conv_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversazione non trovata")
-    if req.project_id and not projects_manager.get_db_project(req.project_id):
-        raise HTTPException(status_code=404, detail="Progetto non trovato")
+    if req.project_id:
+        if projects_manager is None:
+            raise HTTPException(status_code=501, detail="I Progetti richiedono OmniLocal Pro.")
+        if not projects_manager.get_db_project(req.project_id):
+            raise HTTPException(status_code=404, detail="Progetto non trovato")
     update_conversation_project(conv_id, req.project_id)
     return {"success": True, "project_id": req.project_id}
 
@@ -478,9 +531,13 @@ def _resolve_turn_persona(
         check_txt = effective_prompt or raw_message
         if pc_control or pc_agent.wants_computer_control(check_txt) or _APP_FACTORY_INTENT_RE.search(check_txt or ""):
             return personas_mod.get_persona_profile("default"), None
-        mem_hit = memory_manager.detect_cross_domain_memory_handoff(
-            effective_prompt or raw_message,
-            owner_id=owner_id,
+        mem_hit = (
+            memory_manager.detect_cross_domain_memory_handoff(
+                effective_prompt or raw_message,
+                owner_id=owner_id,
+            )
+            if memory_manager is not None
+            else None
         )
         if mem_hit and mem_hit.get("persona_id"):
             return personas_mod.get_persona_profile(mem_hit["persona_id"]), str(mem_hit.get("reason") or "memoria dominio")
@@ -517,7 +574,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     ).strip().lower()
     active_owner_id = (req.owner_id or conv.get("owner_id") or "default").strip() or "default"
     proj_id = conv.get("project_id")
-    if not proj_id and conv["title"].startswith("Progetto: "):
+    if not proj_id and conv["title"].startswith("Progetto: ") and projects_manager is not None:
         candidate_name = conv["title"].replace("Progetto: ", "").strip()
         for p in projects_manager.list_db_projects():
             if p["name"] == candidate_name:
@@ -603,7 +660,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 user_db_suffixes.append(f"🖼️ `{att.name}`")
         elif att.text_content:
             att_text = att.text_content
-            if len(att_text) <= rag.INLINE_LIMIT:
+            inline_limit = getattr(rag, "INLINE_LIMIT", 28000) if rag is not None else 28000
+            if len(att_text) <= inline_limit or rag is None:
                 text_attachment_blocks.append(f"[ALLEGATO '{att.name}']:\n```\n{att_text[:28000]}\n```")
             else:
                 # Fase 5.4: allegato grande ->Chunking + embeddings + top-k (RAG)
@@ -611,7 +669,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             user_db_suffixes.append(f"📎 `{att.name}`")
 
     # Fase 5.4: contesto RAG dagli allegati grandi (fallback: estratto iniziale)
-    if rag_attachments:
+    if rag_attachments and rag is not None:
         rag_ctx = await rag.build_rag_context(req.message, rag_attachments)
         if rag_ctx:
             text_attachment_blocks.append(f"[CONTESTO RECUPERATO DAGLI ALLEGATI]:\n{rag_ctx}")
@@ -643,7 +701,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     # 2. System prompt
     proj_name: Optional[str] = None
 
-    if proj_id:
+    if proj_id and projects_manager is not None:
         try:
             project_context = projects_manager.build_project_deep_context(proj_id, req.message)
             proj_meta = projects_manager.get_db_project(proj_id)
@@ -685,7 +743,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
     if combined_persona_block:
         system_text = f"{combined_persona_block}\n\n{system_text}"
 
-    memory_enabled = (global_settings.get("memory_enabled", "on") != "off")
+    memory_enabled = (global_settings.get("memory_enabled", "on") != "off") and (memory_manager is not None)
     if memory_enabled:
         # Prima del recupero: solo eventuali "dimentica ..." (cosi' il ricordo
         # cancellato non rientra nel contesto di questo turno). I salvataggi
@@ -1065,7 +1123,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         try:
             import extensions_engine
             ws_for_ext = None
-            if proj_id:
+            if proj_id and projects_manager is not None:
                 _pm = projects_manager.get_db_project(proj_id)
                 if _pm and _pm.get("root_path"):
                     ws_for_ext = str(_pm["root_path"])
@@ -1092,6 +1150,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         )
         if slash_meta:
             final_system_prompt += f"\n\n{slash_meta['system_directive']}"
+        if req.context_snapshot and req.context_snapshot.strip():
+            snap = req.context_snapshot.strip()[:4500]
+            final_system_prompt += (
+                "\n\n[CONTESTO DELLA CONVERSAZIONE PRINCIPALE ATTIVA — usa queste informazioni "
+                "per rispondere in modo pertinente alla domanda a lato /btw dell'utente]:\n"
+                f"{snap}"
+            )
         if req.voice_mode:
             vlang = voice_engine.get_language_meta(req.language or global_settings.get("voice_language", "it"))
             final_system_prompt += (
@@ -1250,6 +1315,19 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     await tts_queue.put(("err", str(exc), sentence))
             tts_tasks.append(asyncio.create_task(_run()))
 
+        def _drain_live_injections() -> List[str]:
+            q = _LIVE_STEER_QUEUES.get(conv_id)
+            if not q:
+                return []
+            notes = list(q)
+            q.clear()
+            for n in notes:
+                try:
+                    add_message(conv_id, "user", f"[Info aggiuntiva] {n}")
+                except Exception:
+                    pass
+            return notes
+
         try:
             if agent_exec_mode == "cli" and not is_worker_role():
                 if local_only_active:
@@ -1273,7 +1351,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         # Difesa in profondità: nessun comando CLI viene mai eseguito tramite shell.
                         argv = None
                     cli_cwd = str(pc_agent.DEFAULT_CWD)
-                    if proj_id:
+                    if proj_id and projects_manager is not None:
                         _pm_cli = projects_manager.get_db_project(proj_id)
                         _cli_proj_path = (_pm_cli or {}).get("path") or (_pm_cli or {}).get("root_path")
                         if _cli_proj_path and os.path.isdir(str(_cli_proj_path)):
@@ -1287,7 +1365,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                             return _sp.run(
                                 argv,
                                 cwd=cli_cwd,
-                                env=pc_noca_layer.scrub_subprocess_env(),
+                                env=_scrub_env_fallback(),
                                 shell=False,
                                 capture_output=True,
                                 text=True,
@@ -1307,7 +1385,11 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         collected_content.append(final_cli)
                         yield format_sse({"type": "content", "delta": final_cli})
             elif slash_meta and slash_meta.get("command") == "loop":
-                if local_only_active:
+                if supervisor_loop is None:
+                    err_loop = "La modalità /loop autonomo richiede OmniLocal Pro."
+                    collected_content.append(f"⚠️ {err_loop}")
+                    yield format_sse({"type": "content", "delta": f"⚠️ {err_loop}"})
+                elif local_only_active:
                     err_loop = (
                         "🔒 Privacy Lock attivo: /loop è bloccato perché usa worker/supervisore "
                         "e strumenti di rete. Usa un profilo non local_only."
@@ -1373,6 +1455,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                     allowed_domains=active_profile.get("read_domains"),
                     auto_approve_tools=bool(active_profile.get("auto_approve_tools")),
                     local_only=local_only_active,
+                    drain_user_injections=_drain_live_injections,
                 ):
                     ev_type = ev.get("type")
                     if ev_type == "reasoning":
@@ -1383,6 +1466,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         if ev.get("text"):
                             collected_content.append(ev["text"])
                             yield f"data: {json.dumps({'type': 'content', 'delta': ev['text']})}\n\n"
+                    elif ev_type == "user_injected":
+                        yield f"data: {json.dumps({'type': 'user_injected', 'notes': ev.get('notes') or []})}\n\n"
                     elif ev_type == "error":
                         stream_had_error = True
                         yield f"data: {json.dumps({'type': 'error', 'error': ev.get('error') or ev.get('message') or 'Errore agente'})}\n\n"
@@ -1644,6 +1729,26 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         yield f"data: {json.dumps({'type': 'content', 'delta': recovered_text})}\n\n"
                         direct_answer = recovered_text
 
+                injected_direct = _drain_live_injections()
+                if injected_direct:
+                    yield format_sse({"type": "user_injected", "notes": injected_direct})
+                    yield format_sse({"type": "status", "message": "Integro le informazioni aggiuntive appena inviate..."})
+                    if direct_answer:
+                        collected_content.append("\n\n")
+                        yield format_sse({"type": "content", "delta": "\n\n"})
+                    steer_messages = list(llm_messages)
+                    if direct_answer:
+                        steer_messages.append({"role": "assistant", "content": direct_answer})
+                    steer_messages.append({
+                        "role": "user",
+                        "content": (
+                            "[INFO AGGIUNTIVA DELL'UTENTE IN CORSO — integra subito questi dettagli nella risposta "
+                            "senza ripetere quanto già scritto]:\n" + "\n\n".join(injected_direct)
+                        ),
+                    })
+                    async for steer_ev in _stream_continuation(steer_messages):
+                        yield steer_ev
+
                 # --- RETE DI SICUREZZA "SE NON SA, CERCA" ---
                 # Se la risposta ammette di non aver saputo rispondere (niente
                 # accesso ai dati, niente certezza, rimando a siti) e la ricerca
@@ -1786,11 +1891,13 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
             finally:
                 if _ACTIVE_CHAT_TASKS.get(conv_id) is gen_task:
                     _ACTIVE_CHAT_TASKS.pop(conv_id, None)
+                    _LIVE_STEER_QUEUES.pop(conv_id, None)
                 await queue.put(None)
 
         prev_task = _ACTIVE_CHAT_TASKS.get(conv_id)
         if prev_task is not None and not prev_task.done():
             prev_task.cancel()
+        _LIVE_STEER_QUEUES[conv_id] = []
 
         gen_task = asyncio.create_task(_pump_events())
         _ACTIVE_CHAT_TASKS[conv_id] = gen_task

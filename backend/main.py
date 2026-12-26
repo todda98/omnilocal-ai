@@ -25,22 +25,41 @@ import database
 from database import get_settings, init_db
 from llama_manager import llama_manager  # noqa: F401 (richiesto dal bootstrap/health)
 from version import PRODUCT_VERSION
-import memory_manager
-import projects_manager
+import net_utils
+import pro_bridge
 from media_tickets import verify_media_ticket
-from mesh_relay import mesh_worker
 from qwen_omni_engine import is_model_downloaded as is_omni_model_downloaded
 from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_configured_api_token
 from worker_security import is_route_allowed_in_worker_mode, is_worker_role
 
-from routers import agent, agents, backup, chat, device_bridge as device_bridge_router, extensions, integrations, media, mesh, models, openai_gateway, projects, system, voice, worldfin as worldfin_router
-from features.pantry.router import router as pantry_router
+# Carica i moduli privati Pro (se presenti in `omnilocal_pro/` e non disabilitati)
+pro_bridge.install_pro_aliases()
+
+memory_manager = pro_bridge.optional_import("memory_manager")
+_mesh_relay_mod = pro_bridge.optional_import("mesh_relay")
+mesh_worker = getattr(_mesh_relay_mod, "mesh_worker", None)
+
+from routers import backup, chat, models, openai_gateway, system, voice
 from features.stats.router import router as stats_router
-from features.programs.router import router as programs_router
-from features.finance.router import router as finance_router
-from features.apps.router import router as apps_router
-from features.training.router import router as training_router
+
+_PRO_ROUTERS = [
+    ("routers.media", "router", "Media"),
+    ("routers.projects", "router", "Progetti"),
+    ("routers.agent", "router", "Loop agente"),
+    ("routers.mesh", "router", "Mesh"),
+    ("routers.agents", "router", "Agenti"),
+    ("routers.extensions", "router", "Estensioni"),
+    ("routers.integrations", "router", "Integrazioni"),
+    ("features.pantry.router", "router", "Personal OS"),
+    ("features.programs.router", "router", "Personal OS"),
+    ("features.finance.router", "router", "Personal OS"),
+    ("features.apps.router", "router", "App"),
+    ("features.training.router", "router", "Formazione"),
+    ("routers.device_bridge", "router", "Device Bridge"),
+    ("routers.worldfin", "router", "WorldFin"),
+    ("routers.vinted", "router", "Vinted Radar"),
+]
 
 logger = logging.getLogger("omnilocal")
 
@@ -143,12 +162,13 @@ def custom_openapi() -> dict:
 async def lifespan(_app: FastAPI):
     _agent_sched_task = None
     relay_env = os.environ.get("OMNILOCAL_RELAY_URL", "").strip()
-    if relay_env:
+    if relay_env and mesh_worker is not None:
         logger.info(f"Connessione automatica Mesh Worker al Relay {relay_env}...")
         mesh_worker.start(relay_env)
     if is_worker_role():
-        logger.info(f"OmniLocal avviato in modalita WORKER isolata (mode={mesh_worker.worker_mode}).")
-        if mesh_worker.worker_mode != "media":
+        _wmode = getattr(mesh_worker, "worker_mode", "llm") if mesh_worker is not None else "llm"
+        logger.info(f"OmniLocal avviato in modalita WORKER isolata (mode={_wmode}).")
+        if _wmode != "media":
             asyncio.create_task(asyncio.to_thread(ensure_llama_server))
     else:
         if not get_configured_api_token():
@@ -160,8 +180,8 @@ async def lifespan(_app: FastAPI):
         logger.info("Avvio automatico OmniLocal AI: inizializzazione modello flagship su GPU...")
         # Pre-riscalda cache Tailscale prima di avviare worker ML pesanti
         try:
-            projects_manager.detect_tailscale_ip()
-            projects_manager.detect_tailscale_dns()
+            net_utils.detect_tailscale_ip()
+            net_utils.detect_tailscale_dns()
         except Exception:
             pass
         # Avvia memoria semantica/progetti; NESSUN modello caricato su GPU all'avvio se autoload_on_startup != 'on'
@@ -182,22 +202,28 @@ async def lifespan(_app: FastAPI):
             # Voce OFF di default: la GPU resta dedicata a Strata. Il modello vocale Omni si
             # carica solo su richiesta (UI/modalità live), con attesa ~2-3 min la prima volta.
             logger.info(f"Avvio leggero GPU a riposo (autoload_on_startup={autoload}, llm_provider={active_provider}).")
-        memory_manager.startup_memory_services()
+        if memory_manager is not None:
+            try:
+                memory_manager.startup_memory_services()
+            except Exception:
+                logger.exception("Servizi memoria Pro non avviati")
         # Dashboard: campionamento periodico risorse (CPU/RAM/disco/GPU), retention 30 gg
         try:
             from features.stats import collector as stats_collector
             stats_collector.start_sampler(interval_s=15)
         except Exception:
             logger.exception("Sampler risorse non avviato")
-        # Widget desktop "PC Agent" (stato + STOP), sempre visibile sul desktop
-        try:
-            from pc_agent_widget import ensure_widget_running
-            ensure_widget_running()
-        except Exception:
-            logger.exception("Widget PC Agent non avviato")
-        # Fase 6: loop scheduler per agenti personalizzati (giornalieri/settimanali)
-        import agent_scheduler
-        _agent_sched_task = asyncio.create_task(agent_scheduler.scheduler_loop(interval_s=60))
+        # Widget desktop "PC Agent" (Pro)
+        _widget_mod = pro_bridge.optional_import("pc_agent_widget")
+        if _widget_mod is not None:
+            try:
+                _widget_mod.ensure_widget_running()
+            except Exception:
+                logger.exception("Widget PC Agent non avviato")
+        # Loop scheduler per agenti personalizzati (Pro)
+        _sched_mod = pro_bridge.optional_import("agent_scheduler")
+        if _sched_mod is not None:
+            _agent_sched_task = asyncio.create_task(_sched_mod.scheduler_loop(interval_s=60))
     try:
         yield
     finally:
@@ -208,7 +234,8 @@ async def lifespan(_app: FastAPI):
         except Exception:
             pass
         try:
-            mesh_worker.stop()
+            if mesh_worker is not None:
+                mesh_worker.stop()
         except Exception:
             pass
         try:
@@ -261,15 +288,15 @@ async def api_token_auth_middleware(request: Request, call_next):
         auth_header = request.headers.get("Authorization", "")
         bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
         provided = bearer or request.headers.get("X-OmniLocal-Token", "").strip()
-        if not provided and path.startswith("/api/media/file/"):
-            # Spec Fase 1.4: i tag <img>/<a> non possono inviare header; si accetta
-            # un ticket HMAC breve (?ticket=...) oppure, per compatibilita, il
-            # token API come query parameter (?token=...).
-            ticket = request.query_params.get("ticket", "").strip()
-            if ticket:
-                file_name = path.rsplit("/", 1)[-1]
-                if verify_media_ticket(ticket, file_name):
-                    return await call_next(request)
+        if not provided and (path.startswith("/api/media/file/") or path.startswith("/api/workspace/raw/")):
+            # Spec Fase 1.4: i tag <img>/<iframe>/<a> non possono inviare header; si accetta
+            # un ticket HMAC breve (?ticket=...) su media oppure il token API (?token=...).
+            if path.startswith("/api/media/file/"):
+                ticket = request.query_params.get("ticket", "").strip()
+                if ticket:
+                    file_name = path.rsplit("/", 1)[-1]
+                    if verify_media_ticket(ticket, file_name):
+                        return await call_next(request)
             provided = request.query_params.get("token", "").strip()
         if not provided or not hmac.compare_digest(provided, token):
             return JSONResponse(status_code=401, content={"detail": "Autenticazione richiesta: token API mancante o non valido."})
@@ -323,36 +350,45 @@ if not is_worker_role():
     init_db()
 
 
-# --- Router (per dominio) -------------------------------------------------------
+# --- Router Core (Open-Source AGPL-3.0) ---------------------------------------
 app.include_router(system.router, tags=["Sistema"])
 app.include_router(models.router, tags=["Modelli"])
 app.include_router(chat.router, tags=["Chat"])
-app.include_router(media.router, tags=["Media"])
-app.include_router(projects.router, tags=["Progetti"])
 app.include_router(voice.router, tags=["Voce"])
-app.include_router(agent.router, tags=["Loop agente"])
-app.include_router(mesh.router, tags=["Mesh"])
 app.include_router(backup.router, tags=["Backup"])
 app.include_router(openai_gateway.router, tags=["OpenAI Gateway"])
-app.include_router(agents.router, tags=["Agenti"])
-app.include_router(extensions.router, tags=["Estensioni"])
-app.include_router(integrations.router, tags=["Integrazioni"])
-app.include_router(pantry_router, tags=["Personal OS"])
 app.include_router(stats_router, tags=["Sistema"])
-app.include_router(programs_router, tags=["Personal OS"])
-app.include_router(finance_router, tags=["Personal OS"])
-app.include_router(apps_router, tags=["App"])
-app.include_router(training_router, tags=["Formazione"])
-app.include_router(device_bridge_router.router, tags=["Device Bridge"])
-app.include_router(worldfin_router.router, tags=["WorldFin"])
+
+# --- Router Pro opzionali (caricati automaticamente da `omnilocal_pro/`) ------
+for _mod_name, _attr, _tag in _PRO_ROUTERS:
+    _mod = pro_bridge.optional_import(_mod_name)
+    if _mod is not None and hasattr(_mod, _attr):
+        app.include_router(getattr(_mod, _attr), tags=[_tag])
 
 
 # --- Frontend statico (SPA) ------------------------------------------------------
 FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
 
-# App web interne: serve programs/<slug>/dist (o la sorgente statica) senza
-# bisogno di mount statici hardcoded, cosi' App Factory pubblicha subito nuove app.
-from features.apps.factory import app_root_for  # noqa: E402
+# App web interne (Pro): serve programs/<slug>/dist senza mount statici hardcoded.
+from fastapi.responses import Response as FastApiResponse
+_apps_factory_mod = pro_bridge.optional_import("features.apps.factory")
+_gesture_shim_mod = pro_bridge.optional_import("gesture_shim")
+
+
+def _serve_internal_app_file(file_path: Path):
+    ext = file_path.suffix.lower()
+    if ext in (".html", ".htm") and _gesture_shim_mod is not None:
+        try:
+            html_txt = file_path.read_text(encoding="utf-8", errors="replace")
+            return FastApiResponse(
+                content=_gesture_shim_mod.inject_gesture_shim(html_txt),
+                media_type="text/html; charset=utf-8",
+                headers=_internal_app_headers(ext),
+            )
+        except Exception:
+            pass
+    return FileResponse(str(file_path), headers=_internal_app_headers(ext))
+
 
 # Mitigazione dei rischi same-origin delle app generate (vedi docs/SECURITY_MODEL.md).
 # Non impedisce le chiamate alle API locali, ma blocca fetch/XHR verso domini esterni,
@@ -380,7 +416,9 @@ def _internal_app_headers(ext: str = "") -> dict[str, str]:
 @app.get("/apps/{slug}", include_in_schema=False)
 @app.get("/apps/{slug}/{subpath:path}", include_in_schema=False)
 async def serve_internal_app(slug: str, subpath: str = ""):
-    root = app_root_for(slug)
+    if _apps_factory_mod is None:
+        raise HTTPException(status_code=404, detail="App interne disponibili solo in OmniLocal Pro.")
+    root = _apps_factory_mod.app_root_for(slug)
     if not root:
         raise HTTPException(status_code=404, detail="App non trovata.")
     clean = (subpath or "").lstrip("/")
@@ -392,21 +430,29 @@ async def serve_internal_app(slug: str, subpath: str = ""):
         except ValueError:
             raise HTTPException(status_code=404, detail="File non trovato.")
         if target.is_file():
-            return FileResponse(str(target), headers=_internal_app_headers(target.suffix))
+            return _serve_internal_app_file(target)
         if target.is_dir():
             index = target / "index.html"
             if index.is_file():
-                return FileResponse(str(index), headers=_internal_app_headers(".html"))
+                return _serve_internal_app_file(index)
     index_file = root_resolved / "index.html"
     if index_file.is_file():
-        return FileResponse(str(index_file), headers=_internal_app_headers(".html"))
+        return _serve_internal_app_file(index_file)
     raise HTTPException(status_code=404, detail="File non trovato.")
 
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
 
     @app.get("/", include_in_schema=False)
-    async def serve_root():
+    async def serve_root(request: Request):
+        referer = request.headers.get("referer") or ""
+        if "/worldfin/" in referer:
+            from fastapi.responses import RedirectResponse
+            return RedirectResponse(
+                url="/worldfin/",
+                status_code=302,
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
         return FileResponse(
             str(FRONTEND_DIST / "index.html"),
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},

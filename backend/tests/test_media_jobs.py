@@ -1,4 +1,8 @@
 """Test di regressione OL-06: identita' job_id, isolamento A/B, annullamento, timeout, n=2, retention."""
+
+import pytest
+pytest.importorskip("media_engine", reason="OmniLocal Pro module required")
+
 import asyncio
 import base64
 import time

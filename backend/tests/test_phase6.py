@@ -1,4 +1,8 @@
 """Test Fase 6: agenti personalizzati — scheduler, DB CRUD, API, runner."""
+
+import pytest
+pytest.importorskip("agent_scheduler", reason="OmniLocal Pro module required")
+
 from datetime import datetime, timedelta
 
 import pytest

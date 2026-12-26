@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.database.Cursor;
 import android.util.Base64;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
@@ -22,6 +23,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -475,6 +477,27 @@ public class MainActivity extends BridgeActivity {
         );
         super.onCreate(savedInstanceState);
         handleIncomingShareIntent(getIntent());
+        // Gesture Indietro nativa Android (Android 13-17 predictive back inclusa):
+        // delega prima a OmniLocal JS (chiude modali, torna indietro dentro le micro-app/WorldFin
+        // o tra le tab) e solo dalla schermata radice mette in background l'app.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView == null) {
+                    moveTaskToBack(true);
+                    return;
+                }
+                webView.evaluateJavascript(
+                    "(function(){try{return window.__omniLocalHandleBack ? window.__omniLocalHandleBack() : 'exit';}catch(e){return 'exit';}})();",
+                    value -> {
+                        if (value == null || "\"exit\"".equals(value) || "null".equals(value)) {
+                            moveTaskToBack(true);
+                        }
+                    }
+                );
+            }
+        });
         try {
             WebView webView = getBridge().getWebView();
             if (webView != null) {
@@ -485,6 +508,8 @@ public class MainActivity extends BridgeActivity {
                 settings.setDatabaseEnabled(true);
                 settings.setAllowFileAccess(true);
                 settings.setAllowContentAccess(true);
+                CookieManager.getInstance().setAcceptCookie(true);
+                CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
                 webView.addJavascriptInterface(new OmniLocalDeviceBridge(), "OmniLocalDevice");
 
                 // Link esterni (es. fonti web in chat) -> browser di sistema, mai dentro la WebView.
@@ -505,6 +530,9 @@ public class MainActivity extends BridgeActivity {
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        // Le navigazioni dentro iframe (es. App -> WorldFin o app generate) devono
+                        // restare nell'iframe, non essere intercettate come link esterni del frame principale.
+                        if (request != null && !request.isForMainFrame()) return false;
                         String url = request != null && request.getUrl() != null ? request.getUrl().toString() : null;
                         if (isLocalUrl(url)) return false;
                         return shouldOverrideUrlLoading(view, url);

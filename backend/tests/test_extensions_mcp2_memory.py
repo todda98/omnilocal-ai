@@ -1,6 +1,10 @@
 """Test completi per Skills (SKILL.md), Regole, Hooks, Plugin Manager, MCP 2.0 e Memoria v2/Compattazione."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("extensions_engine", reason="OmniLocal Pro module required")
+
+
 import asyncio
 import json
 from pathlib import Path

@@ -23,12 +23,15 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import llm_providers
-import media_engine
+import pro_bridge
 from database import get_settings
 from llama_manager import llama_manager
-from media_engine import MEDIA_DIR, start_image_generation
 from media_tickets import create_media_ticket
 from server_core import get_configured_api_token
+
+media_engine = pro_bridge.optional_import("media_engine")
+MEDIA_DIR = getattr(media_engine, "MEDIA_DIR", None)
+start_image_generation = getattr(media_engine, "start_image_generation", None)
 
 router = APIRouter()
 
@@ -225,6 +228,13 @@ async def api_v1_images_generations(request: Request):
         model_id = DEFAULT_IMAGE_MODEL
     aspect = _size_to_aspect(req.size)
 
+    if media_engine is None or start_image_generation is None:
+        return _err(
+            501,
+            "La generazione immagini richiede il modulo OmniLocal Pro (media_engine).",
+            "not_implemented_error",
+            code="pro_module_required",
+        )
     data: List[Dict[str, Any]] = []
     created = int(time.time())
     for i in range(n):

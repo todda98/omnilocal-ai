@@ -1,4 +1,8 @@
 """Fase F: politica di accesso memoria (segreti, scope agente/progetto, sensibilita')."""
+
+import pytest
+pytest.importorskip("memory_v2", reason="OmniLocal Pro module required")
+
 import sqlite3
 
 import memory_v2

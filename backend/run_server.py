@@ -21,7 +21,7 @@ if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
 
     subprocess.Popen.__init__ = _silent_popen_init
 
-from projects_manager import _find_tailscale_exe, detect_tailscale_dns, get_https_cert_paths
+from net_utils import _find_tailscale_exe, detect_tailscale_dns, get_https_cert_paths
 
 
 def ensure_tailscale_certs() -> dict | None:

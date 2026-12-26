@@ -1,5 +1,6 @@
 """Router: stato server, impostazioni, provider LLM, config di sistema, rete, ricerca web e APK."""
 import asyncio
+import hashlib
 import os
 import re
 import time
@@ -14,10 +15,9 @@ from pydantic import BaseModel, Field
 import database
 import llm_providers
 import licensing
-import memory_manager
-import memory_v2
+import net_utils
 import personas as personas_mod
-import projects_manager
+import pro_bridge
 from llama_manager import llama_manager
 from config import load_config, save_config, scan_discovered_models
 from database import get_settings, save_settings
@@ -212,13 +212,14 @@ async def get_status():
         "strata_instances": strata_summary,
         "gpu": gpu,
         "server_host": "0.0.0.0",
-        "tailscale_ip": projects_manager.detect_tailscale_ip(),
-        "tailscale_dns": projects_manager.detect_tailscale_dns(),
-        "https_configured": bool(projects_manager.get_https_cert_paths()),
-        "lan_ip": projects_manager.detect_lan_ip(),
+        "tailscale_ip": net_utils.detect_tailscale_ip(),
+        "tailscale_dns": net_utils.detect_tailscale_dns(),
+        "https_configured": bool(net_utils.get_https_cert_paths()),
+        "lan_ip": net_utils.detect_lan_ip(),
         "auth_required": bool(get_configured_api_token()),
         "personas": personas_mod.list_personas(),
         "licensing": licensing.get_licensing_status(),
+        "pro": pro_bridge.get_pro_capabilities(),
         "llama_engine": get_llama_engine_status(),
         "media_engine": get_media_engine_status(),
         "migrations": migration_status,
@@ -333,31 +334,33 @@ def api_get_persona_memories(persona_id: str, limit: int = 80):
     safe_limit = max(1, min(int(limit), 200))
     items = []
     try:
-        with database.get_connection() as conn:
-            memory_v2.ensure_memory_v2_schema(conn)
-            rows = conn.execute(
-                """
-                SELECT public_id, domain, category, content, importance, confidence, status, updated_at
-                FROM memory_items
-                WHERE status IN ('active', 'candidate') AND domain = ?
-                ORDER BY updated_at DESC
-                LIMIT ?
-                """,
-                (dom, safe_limit),
-            ).fetchall()
-            items = [
-                {
-                    "id": str(r["public_id"]),
-                    "domain": str(r["domain"]),
-                    "category": str(r["category"]),
-                    "content": str(r["content"]),
-                    "importance": int(r["importance"] or 3),
-                    "confidence": float(r["confidence"] or 0.8),
-                    "status": str(r["status"]),
-                    "updated_at": str(r["updated_at"]),
-                }
-                for r in rows
-            ]
+        memory_v2 = pro_bridge.optional_import("memory_v2")
+        if memory_v2 is not None:
+            with database.get_connection() as conn:
+                memory_v2.ensure_memory_v2_schema(conn)
+                rows = conn.execute(
+                    """
+                    SELECT public_id, domain, category, content, importance, confidence, status, updated_at
+                    FROM memory_items
+                    WHERE status IN ('active', 'candidate') AND domain = ?
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (dom, safe_limit),
+                ).fetchall()
+                items = [
+                    {
+                        "id": str(r["public_id"]),
+                        "domain": str(r["domain"]),
+                        "category": str(r["category"]),
+                        "content": str(r["content"]),
+                        "importance": int(r["importance"] or 3),
+                        "confidence": float(r["confidence"] or 0.8),
+                        "status": str(r["status"]),
+                        "updated_at": str(r["updated_at"]),
+                    }
+                    for r in rows
+                ]
     except Exception:
         items = []
     if not items and dom in ("global", "profile"):
@@ -384,10 +387,12 @@ def api_delete_persona_memory(persona_id: str, memory_id: str):
         raise HTTPException(status_code=404, detail="Profilo agente non trovato.")
     deleted = False
     try:
-        with database.get_connection() as conn:
-            memory_v2.ensure_memory_v2_schema(conn)
-            deleted = memory_v2.delete_memory_v2(conn, memory_id, hard=True, actor="user")
-            conn.commit()
+        memory_v2 = pro_bridge.optional_import("memory_v2")
+        if memory_v2 is not None:
+            with database.get_connection() as conn:
+                memory_v2.ensure_memory_v2_schema(conn)
+                deleted = memory_v2.delete_memory_v2(conn, memory_id, hard=True, actor="user")
+                conn.commit()
     except Exception:
         deleted = False
     v1_deleted = False
@@ -672,7 +677,7 @@ def api_search_web(q: str):
 @router.get("/api/system/network")
 def api_get_system_network():
     """Restituisce le coordinate di rete per connettere altri dispositivi (LAN / Tailscale)."""
-    return projects_manager.get_network_device_status()
+    return net_utils.get_network_device_status()
 
 # --- SEZIONE COMMUNITY MESH RELAY, WORKER ISOLATO & COMPUTE POINTS (PHASE 6 STEP 1) ---
 
@@ -704,15 +709,23 @@ def api_download_apk():
 
 @router.get("/api/version")
 def api_version():
-    """Metadati del pacchetto APK servito: il client nativo confronta `apk_mtime`
-    con il timestamp di build incorporato nel suo bundle (__APP_BUILD_TS__) per
-    rilevare in automatico un aggiornamento, senza download manuale."""
+    """Metadati del pacchetto APK e hash della build frontend servita (`ui_hash`):
+    permette sia all'APK sia all'app desktop (.exe) di rilevare e applicare
+    automaticamente una nuova build UI appena viene compilata."""
     apk_path = _resolve_apk_file_path()
+    ui_index = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist" / "index.html"
+    ui_hash = ""
+    if ui_index.is_file():
+        try:
+            ui_hash = hashlib.sha1(ui_index.read_bytes()).hexdigest()[:12]
+        except Exception:
+            ui_hash = str(int(os.path.getmtime(ui_index)))
     if not apk_path.is_file():
-        return {"apk_mtime": 0, "apk_size": 0, "server_time": int(time.time())}
+        return {"apk_mtime": 0, "apk_size": 0, "ui_hash": ui_hash, "server_time": int(time.time())}
     return {
         "apk_mtime": int(os.path.getmtime(apk_path)),
         "apk_size": os.path.getsize(apk_path),
+        "ui_hash": ui_hash,
         "server_time": int(time.time()),
     }
 

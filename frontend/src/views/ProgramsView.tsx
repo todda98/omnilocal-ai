@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppWindow, ArrowLeft, Brain, CheckCircle2, ExternalLink, Pencil, Play, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
 import { resolveProgramNavigation } from '../lib/navigation';
 import { getApiToken } from '../lib/token';
+import { attachIframeBackBridge, registerBackHandler } from '../lib/backNavigation';
 import { useI18n } from '../lib/i18n';
 import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
 import { AppFactoryConsentDialog } from '../components/AppFactoryConsentDialog';
@@ -29,6 +30,23 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
   const [webApp, setWebApp] = useState<any>(null);
   const [pendingWebApp, setPendingWebApp] = useState<any>(null);
   const [allowAppFactory, setAllowAppFactory] = useAppFactoryConsent();
+  const webAppIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (!webApp) return;
+    return attachIframeBackBridge(
+      () => webAppIframeRef.current,
+      () => setWebApp(null),
+    );
+  }, [webApp]);
+
+  useEffect(() => {
+    if (!pendingWebApp) return;
+    return registerBackHandler(95, () => {
+      setPendingWebApp(null);
+      return true;
+    });
+  }, [pendingWebApp]);
   const [showForm, setShowForm] = useState(false);
   const [training, setTraining] = useState<any>(null);
   const [trainingBusy, setTrainingBusy] = useState('');
@@ -518,6 +536,7 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
           {/* sandbox senza isolamento d'origine: serve a window.OmniApp e allo stato via API.
               Non è un confine di sicurezza: vedi docs/APP_FACTORY_SECURITY.md. */}
           <iframe
+            ref={webAppIframeRef}
             title={webApp.name}
             src={resolvedUrl}
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"

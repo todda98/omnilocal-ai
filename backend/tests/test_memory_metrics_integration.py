@@ -1,3 +1,6 @@
+import pytest
+pytest.importorskip("memory_manager", reason="OmniLocal Pro module required")
+
 import asyncio
 import copy
 import json

@@ -75,8 +75,9 @@ def test_v1_images_bad_response_format(client, auth):
 
 def test_v1_images_success_b64(client, auth, monkeypatch, tmp_path):
     import base64
+    import pytest
 
-    import media_engine
+    media_engine = pytest.importorskip("media_engine", reason="OmniLocal Pro module required")
     import routers.openai_gateway as gw
 
     png_bytes = b"\x89PNG\r\n\x1a\nfake"
@@ -107,6 +108,9 @@ def test_v1_images_success_b64(client, auth, monkeypatch, tmp_path):
 
 
 def test_v1_images_busy_engine(client, auth, monkeypatch):
+    import pytest
+
+    pytest.importorskip("media_engine", reason="OmniLocal Pro module required")
     import routers.openai_gateway as gw
 
     async def fake_start(**kwargs):

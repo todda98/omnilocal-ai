@@ -1,6 +1,10 @@
 """P0-4: verifica che il Privacy Lock (local_only) blocchi davvero ogni canale esterno."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("agent_runner", reason="OmniLocal Pro module required")
+
+
 import asyncio
 import json
 from types import SimpleNamespace

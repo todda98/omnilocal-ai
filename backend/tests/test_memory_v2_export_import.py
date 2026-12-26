@@ -1,4 +1,8 @@
 """Fase G: export/import v2 (plain + cifrato), merge e replace."""
+
+import pytest
+pytest.importorskip("memory_v2", reason="OmniLocal Pro module required")
+
 import sqlite3
 
 import memory_v2

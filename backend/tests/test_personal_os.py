@@ -1,6 +1,10 @@
 """Test piattaforma Personal OS: migrazioni, Dispensa, Dashboard, Programmi, Finanze."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("features.pantry", reason="OmniLocal Pro module required")
+
+
 import sys
 import uuid
 from datetime import date

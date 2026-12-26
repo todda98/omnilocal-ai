@@ -112,6 +112,9 @@ desktop/build/
 desktop/dist/
 desktop/*.spec
 
+# Private Open-Core Pro modules (separate private repository)
+omnilocal_pro/
+
 # Local reports & audio test samples
 REPORT_*.md
 voice_samples/

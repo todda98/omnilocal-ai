@@ -31,7 +31,7 @@ from llama_bootstrap import (
     install_llama_server,
 )
 from media_bootstrap import get_media_engine_status, install_media_engine
-from media_engine import evict_media_for_chat
+import pro_bridge
 from qwen_omni_engine import qwen_omni_manager
 from server_core import ensure_llama_server, get_gpu_status
 
@@ -51,7 +51,9 @@ async def api_get_active_model():
 async def api_load_model(req: LoadModelRequest):
     """Carica o commuta dinamicamente un modello nella VRAM della GPU."""
     qwen_omni_manager.unload_if_active()
-    evict_media_for_chat()
+    _media_mod = pro_bridge.optional_import("media_engine")
+    if _media_mod is not None and hasattr(_media_mod, "evict_media_for_chat"):
+        _media_mod.evict_media_for_chat()
     
     target_path = None
     target_mmproj = None

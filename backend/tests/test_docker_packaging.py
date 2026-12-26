@@ -20,6 +20,9 @@ def test_config_uses_omnilocal_data_dir_for_db_and_media(tmp_path, monkeypatch):
 
 
 def test_app_root_for_dist_and_unavailable_vite_profile(tmp_path, monkeypatch):
+    import pytest
+
+    pytest.importorskip("features.apps", reason="OmniLocal Pro module required")
     from features.apps import factory
     from features.programs import service as programs_service
 
@@ -56,13 +59,17 @@ def test_app_root_for_dist_and_unavailable_vite_profile(tmp_path, monkeypatch):
 
 
 def test_serve_expense_tracker_index_and_js_mime(client, auth):
+    import pytest
+    import pro_bridge
+
+    pytest.importorskip("features.apps", reason="OmniLocal Pro module required")
     # Verifica sulla build locale reale di programs/expense-tracker/dist
     r = client.get("/apps/expense-tracker/")
     assert r.status_code == 200
     assert "text/html" in r.headers.get("content-type", "")
 
     # Individua un bundle JS reale in dist/assets per verificare il MIME
-    dist_assets = Path(__file__).resolve().parents[2] / "programs" / "expense-tracker" / "dist" / "assets"
+    dist_assets = pro_bridge.get_programs_root() / "expense-tracker" / "dist" / "assets"
     js_files = list(dist_assets.glob("*.js")) if dist_assets.is_dir() else []
     assert js_files, "Atteso almeno un file .js in programs/expense-tracker/dist/assets"
     js_resp = client.get(f"/apps/expense-tracker/assets/{js_files[0].name}")

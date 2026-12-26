@@ -1,4 +1,8 @@
 """Fase D shadow: decisione F2 (veto/rescue) e log, senza alterare il contesto."""
+
+import pytest
+pytest.importorskip("memory_v2", reason="OmniLocal Pro module required")
+
 import logging
 import sqlite3
 

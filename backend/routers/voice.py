@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-import projects_manager
+import net_utils
 import voice_engine
 from database import (
     add_message,
@@ -37,7 +37,7 @@ router = APIRouter()
 
 @router.get("/api/voice/status")
 def api_voice_status():
-    ts_dns = projects_manager.detect_tailscale_dns()
+    ts_dns = net_utils.detect_tailscale_dns()
     st = voice_engine.get_stt_status()
     st["tailscale_https_url"] = f"https://{ts_dns}:8443" if ts_dns else None
     return st

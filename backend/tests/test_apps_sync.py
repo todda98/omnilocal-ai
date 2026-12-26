@@ -1,6 +1,10 @@
 """Test stato app interne + strumenti agente per Expense Tracker."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("features.apps", reason="OmniLocal Pro module required")
+
+
 import json
 import uuid
 from datetime import date

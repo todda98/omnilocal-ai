@@ -27,9 +27,12 @@ def test_protected_route_with_x_omnilocal_token_ok(client):
 
 
 def test_exempt_routes_do_not_require_token(client):
+    import pro_bridge
+
     # /api/status è whitelistato dal middleware (usato da health-check/estensioni)
     assert client.get("/api/status").status_code == 200
-    assert client.get("/api/mesh/status").status_code == 200
+    if pro_bridge.has_pro_module("routers.mesh"):
+        assert client.get("/api/mesh/status").status_code == 200
 
 
 def test_exempt_route_still_works_with_token(client, auth):

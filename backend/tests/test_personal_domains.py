@@ -1,4 +1,8 @@
 """Test Fase 1 Personal AI OS: isolamento domini/owner_id in memory_v2, profili persona, local_only privacy lock e licensing open-core."""
+
+import pytest
+pytest.importorskip("memory_v2", reason="OmniLocal Pro module required")
+
 import pytest
 
 import llm_providers

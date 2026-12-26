@@ -1,4 +1,8 @@
 """Test per il connettore e proxy WorldFin."""
+
+import pytest
+pytest.importorskip("worldfin_connector", reason="OmniLocal Pro module required")
+
 import asyncio
 
 import worldfin_connector

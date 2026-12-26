@@ -75,6 +75,7 @@ interface ChatViewProps {
   onSendMessage: (textToSend?: string) => void;
   queuedMessages?: Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>;
   onRemoveQueuedMessage?: (id: string) => void;
+  injectedNotes?: Array<{ id: string; text: string; applied: boolean }>;
   btwOpen?: boolean;
   setBtwOpen?: (open: boolean) => void;
   btwMessages?: Message[];
@@ -149,6 +150,7 @@ export function ChatView(props: ChatViewProps) {
     onSendMessage,
     queuedMessages,
     onRemoveQueuedMessage,
+    injectedNotes,
     btwOpen,
     setBtwOpen,
     btwMessages,
@@ -566,6 +568,7 @@ export function ChatView(props: ChatViewProps) {
         onSendMessage={onSendMessage}
         queuedMessages={queuedMessages}
         onRemoveQueuedMessage={onRemoveQueuedMessage}
+        injectedNotes={injectedNotes}
         btwOpen={btwOpen}
         setBtwOpen={setBtwOpen}
         btwMessages={btwMessages}

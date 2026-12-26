@@ -1,6 +1,10 @@
 """Regression tests for bugs discovered during the full-stack OmniLocal audit."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("agent_runner", reason="OmniLocal Pro module required")
+
+
 import asyncio
 import json
 from datetime import datetime, timezone

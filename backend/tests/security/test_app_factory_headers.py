@@ -1,4 +1,8 @@
 """Le app same-origin hanno una CSP che limita exfiltration e framing."""
+
+import pytest
+pytest.importorskip("features.apps", reason="OmniLocal Pro module required")
+
 import pytest
 
 import main

@@ -82,6 +82,8 @@ def test_media_ticket_endpoint_requires_auth(client):
 
 
 def test_media_ticket_endpoint_issued(client, auth):
+    import pytest
+    pytest.importorskip("routers.media", reason="OmniLocal Pro module required")
     r = client.post("/api/media/ticket", json={"filename": "x.png"}, headers=auth)
     assert r.status_code == 200
     ticket = r.json()["ticket"]
@@ -89,11 +91,15 @@ def test_media_ticket_endpoint_issued(client, auth):
 
 
 def test_media_ticket_endpoint_rejects_bad_filename(client, auth):
+    import pytest
+    pytest.importorskip("routers.media", reason="OmniLocal Pro module required")
     r = client.post("/api/media/ticket", json={"filename": "../x.png"}, headers=auth)
     assert r.status_code == 400
 
 
 def test_media_file_accessible_with_valid_ticket(client, auth):
+    import pytest
+    pytest.importorskip("routers.media", reason="OmniLocal Pro module required")
     t = client.post(
         "/api/media/ticket", json={"filename": "inesistente.png"}, headers=auth
     ).json()
@@ -108,6 +114,8 @@ def test_media_file_rejects_invalid_ticket(client):
 
 
 def test_media_file_rejects_ticket_for_other_file(client, auth):
+    import pytest
+    pytest.importorskip("routers.media", reason="OmniLocal Pro module required")
     t = client.post(
         "/api/media/ticket", json={"filename": "a.png"}, headers=auth
     ).json()

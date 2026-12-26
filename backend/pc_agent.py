@@ -16,8 +16,10 @@ import httpx
 
 import search as web_search_mod
 import database
-import memory_manager
+import pro_bridge
 import tool_approval
+
+memory_manager = pro_bridge.optional_import("memory_manager")
 
 from pc_agent_intent import (  # noqa: F401 (re-export API storica)
     classify_intent,
@@ -247,12 +249,21 @@ def _run_shell_sync(
     work_dir = str(cwd if cwd.exists() else DEFAULT_CWD)
     cmd_argv = _build_shell_argv(command)
 
-    import pc_noca_layer
+    _noca = pro_bridge.optional_import("pc_noca_layer")
+    scrubbed_env = (
+        _noca.scrub_subprocess_env()
+        if _noca is not None
+        else {
+            k: v
+            for k, v in os.environ.items()
+            if not any(s in k.upper() for s in ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL"))
+        }
+    )
 
     proc = subprocess.run(
         cmd_argv,
         cwd=work_dir,
-        env=pc_noca_layer.scrub_subprocess_env(),
+        env=scrubbed_env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1323,12 +1334,15 @@ async def _execute_tool_inner(
     if name == "vision_describe":
         return await asyncio.to_thread(_tool_vision_describe, str(args.get("path", "")), str(args.get("question", "")))
     if name == "computer_control":
-        import pc_computer_agent
-
+        pc_computer_agent = pro_bridge.optional_import("pc_computer_agent")
+        if pc_computer_agent is None:
+            return "ERROR: computer_control richiede il modulo OmniLocal Pro."
         return await asyncio.to_thread(
             pc_computer_agent.handle_computer_control, args, on_progress, confirm_action
         )
     if name == "save_memory":
+        if memory_manager is None:
+            return "ERROR: save_memory richiede il modulo OmniLocal Pro (Memoria)."
         def _do_save():
             target_domain = str(args.get("domain") or domain or "global").strip().lower() or "global"
             res = memory_manager.store_memory(
@@ -1343,6 +1357,8 @@ async def _execute_tool_inner(
             return f"Memoria salvata [{target_domain}] ({'aggiornata' if res.get('updated') else 'nuova'}): {res['content']}"
         return await asyncio.to_thread(_do_save)
     if name == "search_memory":
+        if memory_manager is None:
+            return "ERROR: search_memory richiede il modulo OmniLocal Pro (Memoria)."
         def _do_search():
             q = str(args.get("query", "")).strip()
             if allowed_domains:
@@ -1494,6 +1510,8 @@ async def _execute_tool_inner(
         pantry_res = await asyncio.to_thread(pantry_tools.handle_tool, name, args, owner_id)
         if pantry_res is not None:
             return pantry_res
+    except ModuleNotFoundError:
+        pass
     except Exception as exc:
         return f"ERROR: Errore esecuzione tool Dispensa `{name}`: {exc}"
     try:
@@ -1501,12 +1519,16 @@ async def _execute_tool_inner(
         apps_res = await asyncio.to_thread(apps_tools.handle_tool, name, args, owner_id)
         if apps_res is not None:
             return apps_res
+    except ModuleNotFoundError:
+        pass
     except Exception as exc:
         return f"ERROR: Errore esecuzione tool Spese/Expense Tracker `{name}`: {exc}"
     try:
         import mcp_client
         if mcp_client.is_mcp_tool_name(name):
             return await mcp_client.execute_mcp_tool(name, args, domain=domain, owner_id=owner_id)
+    except ModuleNotFoundError:
+        pass
     except Exception as exc:
         return f"ERROR: Errore esecuzione tool MCP `{name}`: {exc}"
     return f"ERROR: Unknown tool `{name}`."
@@ -1691,11 +1713,28 @@ def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int =
                 compacted[i]["content"] = raw[:580] + "\n... [output precedente compattato]"
 
     # Pass 2: se ancora oltre soglia, costruisce un CHECKPOINT PROGRESSO SESSIONE strutturato dei turni vecchi
+    # PRESERVANDO SEMPRE il messaggio utente originale (obiettivo del task) ed evitando tool-message orfani in coda.
     if total_len(compacted) > max_total_chars and len(compacted) > 8:
         preserve_tail = 6
-        middle = compacted[1:-preserve_tail]
-        tail = compacted[-preserve_tail:]
+        tail_start = max(1, len(compacted) - preserve_tail)
+        # Non tagliare mai a metà tra assistant(tool_calls) e i suoi messaggi role="tool"
+        while tail_start > 1 and compacted[tail_start].get("role") == "tool":
+            tail_start -= 1
+        # Trova il messaggio utente originale del task (primo user o ultimo user prima del loop tool)
+        user_goal_msg: Optional[Dict[str, Any]] = None
+        for idx_u in range(tail_start - 1, 0, -1):
+            if compacted[idx_u].get("role") == "user":
+                raw_u = compacted[idx_u].get("content")
+                if isinstance(raw_u, str) and raw_u.strip():
+                    user_goal_msg = {
+                        "role": "user",
+                        "content": raw_u[:2400] + ("\n... [richiesta troncata]" if len(raw_u) > 2400 else ""),
+                    }
+                    break
+        middle = compacted[1:tail_start]
+        tail = compacted[tail_start:]
         mutated_files: List[str] = []
+        read_files: List[str] = []
         cmds_run: List[str] = []
         errs_seen: List[str] = []
         for m in middle:
@@ -1707,10 +1746,14 @@ def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int =
                         parsed_a = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
                     except Exception:
                         parsed_a = {}
-                    if fn in ("write_file", "edit_file", "delete_path") and parsed_a.get("path"):
+                    if fn in ("write_file", "edit_file", "delete_path", "program_factory_write_files") and parsed_a.get("path"):
                         p_str = str(parsed_a["path"])
                         if p_str not in mutated_files:
                             mutated_files.append(p_str)
+                    elif fn in ("read_file", "program_factory_read_file") and parsed_a.get("path"):
+                        p_str = str(parsed_a["path"])
+                        if p_str not in read_files:
+                            read_files.append(p_str)
                     elif fn == "run_command" and parsed_a.get("command"):
                         cmds_run.append(str(parsed_a["command"])[:90])
             elif m.get("role") == "tool":
@@ -1720,12 +1763,18 @@ def _compact_working_messages(msgs: List[Dict[str, Any]], max_total_chars: int =
         checkpoint_lines = ["[CHECKPOINT PROGRESSO SESSIONE (Contesto Compattato)]"]
         if mutated_files:
             checkpoint_lines.append("File modificati finora: " + ", ".join(mutated_files[-12:]))
+        if read_files:
+            checkpoint_lines.append("File già ispezionati: " + ", ".join(read_files[-10:]))
         if cmds_run:
             checkpoint_lines.append("Comandi già eseguiti: " + " | ".join(cmds_run[-6:]))
         if errs_seen:
             checkpoint_lines.append("Errori già incontrati: " + " | ".join(errs_seen[-4:]))
         checkpoint_msg = {"role": "system", "content": "\n".join(checkpoint_lines)}
-        compacted = [compacted[0], checkpoint_msg] + tail
+        rebuilt = [compacted[0], checkpoint_msg]
+        if user_goal_msg is not None:
+            rebuilt.append(user_goal_msg)
+        rebuilt.extend(tail)
+        compacted = rebuilt
 
     # Pass 3: ultima rete di sicurezza su output tool molto lunghi
     if total_len(compacted) > max_total_chars:
@@ -1863,6 +1912,7 @@ async def stream_agent_chat(
     domain: str = "global",
     allowed_domains: Optional[List[str]] = None,
     local_only: bool = False,
+    drain_user_injections: Optional[Callable[[], List[str]]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Loop multi-step OpenAI `tools` in streaming contro LLM OpenAI-compatibile (llama-server, Strata, OpenRouter, custom API).
@@ -1910,6 +1960,8 @@ async def stream_agent_chat(
     accumulated_reasoning = ""
     tool_trace: List[Dict[str, Any]] = []
     seen_calls: Dict[str, str] = {}
+    seen_repeat_counts: Dict[str, int] = {}
+    total_hard_duplicates = 0
     t_overall_start = time.perf_counter()
     ttft_s: Optional[float] = None
     total_completion_tokens = 0
@@ -1920,6 +1972,15 @@ async def stream_agent_chat(
     consecutive_errors = 0
     consecutive_duplicates = 0
     error_halt_reason: Optional[str] = None
+
+    def _drain_live_notes() -> List[str]:
+        if not drain_user_injections:
+            return []
+        try:
+            raw = drain_user_injections() or []
+            return [str(x).strip() for x in raw if str(x or "").strip()]
+        except Exception:
+            return []
 
     base_char_budget = max(18000, min(int(context_window * 2.4), 140000))
     if context_window >= 24576:
@@ -2141,11 +2202,46 @@ async def stream_agent_chat(
                     step_text = cleaned_text
 
             if not parsed_calls:
+                injected_now = _drain_live_notes()
+                if injected_now and step < max_steps:
+                    if step_text.strip():
+                        working_messages.append({"role": "assistant", "content": step_text})
+                        if accumulated_final_text.strip():
+                            accumulated_final_text += "\n\n"
+                            yield {"type": "content", "text": "\n\n"}
+                    working_messages.append({
+                        "role": "user",
+                        "content": (
+                            "[INFO AGGIUNTIVA DELL'UTENTE IN CORSO — l'utente ha appena aggiunto questo contesto "
+                            "mentre stavi rispondendo; integralo subito in modo coerente senza ripetere quanto già detto]:\n"
+                            + "\n\n".join(injected_now)
+                        ),
+                    })
+                    seen_calls.clear()
+                    yield {"type": "user_injected", "notes": injected_now}
+                    continue
                 break
 
             allowed_names = {t["function"]["name"] for t in active_tools}
             parsed_calls = [tc for tc in parsed_calls if tc.get("name") in allowed_names]
             if not parsed_calls:
+                injected_now = _drain_live_notes()
+                if injected_now and step < max_steps:
+                    if step_text.strip():
+                        working_messages.append({"role": "assistant", "content": step_text})
+                        if accumulated_final_text.strip():
+                            accumulated_final_text += "\n\n"
+                            yield {"type": "content", "text": "\n\n"}
+                    working_messages.append({
+                        "role": "user",
+                        "content": (
+                            "[INFO AGGIUNTIVA DELL'UTENTE IN CORSO — integra subito questi dettagli]:\n"
+                            + "\n\n".join(injected_now)
+                        ),
+                    })
+                    seen_calls.clear()
+                    yield {"type": "user_injected", "notes": injected_now}
+                    continue
                 break
 
             assistant_turn: Dict[str, Any] = {
@@ -2254,10 +2350,20 @@ async def stream_agent_chat(
                             f"spiega all'utente cosa serviva e attendi sue istruzioni."
                         ), 1
                 sig = f"{tc_item['name']}:{json.dumps(tc_item.get('arguments') or {}, sort_keys=True, ensure_ascii=False)}"
-                if sig in seen_calls and tc_item["name"] not in ("write_file", "edit_file", "delete_path"):
+                if sig in seen_calls and tc_item["name"] not in ("write_file", "edit_file", "delete_path", "program_factory_write_files"):
+                    rep = seen_repeat_counts.get(sig, 0) + 1
+                    seen_repeat_counts[sig] = rep
+                    if rep == 1:
+                        # Se il contesto è stato compattato, restituisci uno snippet del risultato
+                        # già in cache invece di lasciare il modello al buio a ripetere la query.
+                        cached_preview = _truncate(seen_calls[sig], 1800)
+                        return tc_item, (
+                            f"[RISULTATO GIA IN CACHE per `{tc_item['name']}` — NON richiamarlo di nuovo con gli stessi argomenti, "
+                            f"usa subito questi dati per procedere o passare alla modifica]:\n{cached_preview}"
+                        ), 1
                     return tc_item, (
-                        f"[TOOL GIA ESEGUITO]: Hai già chiamato `{tc_item['name']}` con gli stessi argomenti nello step precedente. "
-                        f"Non ripeterlo; usa i dati già raccolti o rispondi all'utente."
+                        f"[TOOL GIA ESEGUITO]: Hai già chiamato `{tc_item['name']}` con gli stessi argomenti {rep + 1} volte. "
+                        f"VIETATO ripeterlo: cambia approccio, modifica i file o rispondi ora all'utente."
                     ), 1
                 if tc_item["name"] == "delegate_subagent" and allow_subagents:
                     role_arg = str(tc_item["arguments"].get("role", "Specialist"))
@@ -2308,11 +2414,15 @@ async def stream_agent_chat(
             any_mutated = False
             step_had_error = False
             step_all_dups = bool(executed)
+            step_any_hard_dup = False
             for tc, result_text, elapsed_ms in executed:
                 is_dup = result_text.startswith("[TOOL GIA ESEGUITO]:")
                 is_denied = result_text.startswith("[APPROVAL ") and "non ha approvato" in result_text
                 ok = not result_text.startswith("ERROR:") and not is_denied
-                if not is_dup:
+                if is_dup:
+                    step_any_hard_dup = True
+                    total_hard_duplicates += 1
+                else:
                     step_all_dups = False
                 if not ok:
                     step_had_error = True
@@ -2375,13 +2485,27 @@ async def stream_agent_chat(
             if any_mutated:
                 # Dopo una modifica ai file, permetti al modello di rieseguire read_file / audit / browser_inspect
                 seen_calls.clear()
+                seen_repeat_counts.clear()
+
+            injected_mid = _drain_live_notes()
+            if injected_mid:
+                working_messages.append({
+                    "role": "user",
+                    "content": (
+                        "[INFO AGGIUNTIVA DELL'UTENTE IN CORSO — l'utente ha aggiunto questi dettagli mentre eseguivi i tool; "
+                        "tienine subito conto nei passi successivi e nella risposta finale]:\n"
+                        + "\n\n".join(injected_mid)
+                    ),
+                })
+                seen_calls.clear()
+                yield {"type": "user_injected", "notes": injected_mid}
 
             consecutive_errors = (consecutive_errors + 1) if step_had_error else 0
-            consecutive_duplicates = (consecutive_duplicates + 1) if step_all_dups else 0
+            consecutive_duplicates = (consecutive_duplicates + 1) if (step_all_dups or step_any_hard_dup) else 0
 
             if stop_on_consecutive_errors > 0 and consecutive_errors >= stop_on_consecutive_errors:
                 error_halt_reason = f"Rilevati {consecutive_errors} errori tool consecutivi allo step {step}."
-            elif consecutive_duplicates >= 3:
+            elif consecutive_duplicates >= 3 or total_hard_duplicates >= 5:
                 error_halt_reason = f"Loop ripetuto sullo stesso comando allo step {step}."
 
             if error_halt_reason or step == max_steps:

@@ -262,3 +262,58 @@ def test_sse_contract_tool_approval_flow(client, auth, monkeypatch):
         assert events[-1]["content"] == "Comando completato."
     finally:
         client.delete(f"/api/conversations/{cid}", headers=auth)
+
+
+def test_sse_contract_auto_continues_response_truncated_by_token_limit(client, auth, monkeypatch):
+    import routers.chat as chat_router
+
+    _setup_local_target(monkeypatch, chat_router)
+
+    truncated_lines = [
+        "data: " + json.dumps({"choices": [{"delta": {"content": "Prima parte della risposta "}, "finish_reason": None}]}),
+        "data: " + json.dumps({"choices": [{"delta": {"content": "interrotta a metà"}, "finish_reason": "length"}]}),
+        "data: " + json.dumps({"timings": {"predicted_n": 40, "prompt_n": 20, "predicted_per_second": 90.0}}),
+        "data: [DONE]",
+    ]
+    continuation_lines = [
+        "data: " + json.dumps({"choices": [{"delta": {"content": " e completata."}, "finish_reason": "stop"}]}),
+        "data: " + json.dumps({"timings": {"predicted_n": 5, "prompt_n": 20, "predicted_per_second": 80.0}}),
+        "data: [DONE]",
+    ]
+    calls = {"n": 0}
+
+    class FakeContinuationClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def stream(self, method, url, json=None, headers=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return _FakeSSEResponse(truncated_lines)
+            return _FakeSSEResponse(continuation_lines)
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeContinuationClient)
+
+    conv_res = client.post("/api/conversations", json={"title": "Auto Continuation", "model": "Qwen4-test"}, headers=auth)
+    cid = conv_res.json()["id"]
+    try:
+        res = client.post(
+            f"/api/conversations/{cid}/chat",
+            json={"message": "Spiega nel dettaglio", "web_search": False, "agent_mode": False, "reasoning_effort": "low"},
+            headers=auth,
+        )
+        assert res.status_code == 200
+        events = _parse_sse_events(res.text)
+        assert calls["n"] == 2
+        done = events[-1]
+        assert done["type"] == "done"
+        assert done["content"] == "Prima parte della risposta interrotta a metà e completata."
+        assert any(e["type"] == "status" and "continuo" in e.get("message", "").lower() for e in events)
+    finally:
+        client.delete(f"/api/conversations/{cid}", headers=auth)

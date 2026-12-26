@@ -41,34 +41,14 @@ jobs:
             backend/requirements-dev.txt
             backend/requirements-dev.lock
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: programs/expense-tracker/package-lock.json
-
-      # The test suite installs the runtime deps, the audio decoding profile
-      # (PyAV) actually exercised by voice tests, and pytest. All three come
-      # from generated lock files with hashes; the .txt files remain the
-      # pip-compile inputs. Heavy ML packages (torch, diffusers,
-      # sentence-transformers) are imported lazily inside worker/engine
-      # functions and are NOT needed here.
       - name: Install backend dependencies
         run: |
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements.lock -r requirements-audio.lock -r requirements-dev.lock
 
-      # Backend tests exercise /apps/expense-tracker/ against the real Vite
-      # build (programs/expense-tracker/dist), so build it before pytest.
-      - name: Build expense-tracker for backend integration tests
-        working-directory: programs/expense-tracker
+      - name: Run Core open-source tests with coverage
         run: |
-          npm ci
-          npm run build
-
-      - name: Run tests with coverage
-        run: |
-          pytest --cov=. --cov-report=term-missing --cov-report=xml --cov-fail-under=48
+          pytest --cov=. --cov-report=term-missing --cov-report=xml --cov-fail-under=35
 
       - name: Coverage report per area
         if: always()
@@ -154,33 +134,6 @@ jobs:
       - name: Build
         run: npm run build
 
-  expense-tracker:
-    name: Expense Tracker tests and build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: programs/expense-tracker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: programs/expense-tracker/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run lint
-
-      - name: Run tests
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
@@ -210,20 +163,8 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            programs/expense-tracker/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Audit frontend dependencies
         working-directory: frontend
-        run: npm audit --omit=dev --audit-level=high
-
-      # Known exception documented in docs/SECURITY_AUDIT.md: xlsx 0.18.5
-      # (unmaintained on npm, high-severity prototype pollution/ReDoS) has no
-      # fix available on the npm registry. Keep this step non-blocking only
-      # for that documented finding; remove continue-on-error once xlsx is
-      # replaced or migrated to a fixed release from the vendor CDN.
-      - name: Audit expense-tracker dependencies (documented xlsx exception)
-        working-directory: programs/expense-tracker
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high

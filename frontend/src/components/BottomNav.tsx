@@ -25,13 +25,22 @@ export function BottomNav({
   setActiveTab,
   agentUnreadCount = 0,
   chatUnreadCount = 0,
+  proAvailable = true,
 }: {
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
   agentUnreadCount?: number;
   chatUnreadCount?: number;
+  proAvailable?: boolean;
 }) {
   const { t } = useI18n();
+  const entries = proAvailable
+    ? BOTTOM_NAV_ENTRIES
+    : [
+        { id: 'chat' as AppTab, labelKey: 'navChat' as const, iconKey: 'chat' as NavIconKey },
+        { id: 'hub' as AppTab, labelKey: 'navModels' as const, iconKey: 'hub' as NavIconKey },
+        { id: 'settings' as AppTab, labelKey: 'navSettings' as const, iconKey: 'settings' as NavIconKey },
+      ];
   return (
     <nav
       className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#ECE9E2]"
@@ -39,7 +48,7 @@ export function BottomNav({
       aria-label="Navigazione principale"
     >
       <div className="flex items-stretch justify-around min-h-[56px]">
-        {BOTTOM_NAV_ENTRIES.map(({ id, labelKey, iconKey }) => {
+        {entries.map(({ id, labelKey, iconKey }) => {
           const Icon = ICON_BY_KEY[iconKey];
           const active = isBottomNavActive(id, activeTab);
           const hasBadge =

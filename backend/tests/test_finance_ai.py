@@ -1,6 +1,10 @@
 """Test Finanze: import estratti conto, auto-categorizzazione, regole e AI."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("features.finance", reason="OmniLocal Pro module required")
+
+
 import uuid
 
 import pytest

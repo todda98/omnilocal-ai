@@ -70,13 +70,15 @@ def test_smart_route_endpoint_empty_message_400(client, auth):
 # --- 5.4 RAG ----------------------------------------------------------------
 
 def test_chunk_text_short_returns_single():
-    import rag
+    import pytest
+    rag = pytest.importorskip("rag", reason="OmniLocal Pro module required")
 
     assert rag.chunk_text("testo breve") == ["testo breve"]
 
 
 def test_chunk_text_long_has_overlap_and_coverage():
-    import rag
+    import pytest
+    rag = pytest.importorskip("rag", reason="OmniLocal Pro module required")
 
     text = ". ".join(f"frase numero {i} con alcune parole di riempimento" for i in range(200))
     chunks = rag.chunk_text(text, chunk_size=500, overlap=50)
@@ -90,14 +92,16 @@ def test_chunk_text_long_has_overlap_and_coverage():
 
 
 def test_build_rag_context_empty():
-    import rag
+    import pytest
+    rag = pytest.importorskip("rag", reason="OmniLocal Pro module required")
 
     assert rag.build_rag_context_sync("", [("a.txt", "x")]) == ""
     assert rag.build_rag_context_sync("domanda", []) == ""
 
 
 def test_build_rag_context_small_includes_all():
-    import rag
+    import pytest
+    rag = pytest.importorskip("rag", reason="OmniLocal Pro module required")
 
     ctx = rag.build_rag_context_sync(
         "parla di gatti", [("notes.txt", "I gatti dormono molto. I gatti sono carnivori.")]
@@ -107,7 +111,8 @@ def test_build_rag_context_small_includes_all():
 
 
 def test_build_rag_context_large_selects_relevant(tmp_path=None):
-    import rag
+    import pytest
+    rag = pytest.importorskip("rag", reason="OmniLocal Pro module required")
 
     attachments = [
         ("doc.txt", "I gatti dormono 16 ore al giorno e sono animali domestici. " + " ".join(
@@ -148,6 +153,8 @@ def test_get_persona_prompt_known():
 # --- 5.3 Inpainting (validazione endpoint) ---------------------------------
 
 def test_generate_mask_without_input_rejected(client, auth):
+    import pytest
+    pytest.importorskip("routers.media", reason="OmniLocal Pro module required")
     r = client.post(
         "/api/media/generate",
         json={"prompt": "prova", "mask_image": "data:image/png;base64,AAA"},
@@ -157,5 +164,7 @@ def test_generate_mask_without_input_rejected(client, auth):
 
 
 def test_generate_empty_prompt_rejected(client, auth):
+    import pytest
+    pytest.importorskip("routers.media", reason="OmniLocal Pro module required")
     r = client.post("/api/media/generate", json={"prompt": "  "}, headers=auth)
     assert r.status_code == 400

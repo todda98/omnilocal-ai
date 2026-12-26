@@ -1,6 +1,10 @@
 """Test App Factory (app dinamiche sotto programs/) e training personale."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("features.apps", reason="OmniLocal Pro module required")
+
+
 import json
 import shutil
 import uuid

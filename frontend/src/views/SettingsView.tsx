@@ -347,14 +347,32 @@ export function SettingsView(props: SettingsViewProps) {
   }, [initialCategory]);
 
   const currentSubmenu = SUBMENUS.find(m => m.id === activeSubmenu) || SUBMENUS[0];
-  const scrollToSettingsSection = (sectionId: string) => {
+  const scrollToSettingsSection = React.useCallback((sectionId: string) => {
     const owner = SUBMENUS.find(m => m.sections.includes(sectionId));
     if (owner) setActiveSubmenu(owner.id);
     setSettingsQuery('');
     window.setTimeout(() => {
       document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 45);
-  };
+    }, 60);
+  }, []);
+
+  React.useEffect(() => {
+    const w = window as any;
+    const pending = w.__omniLocalPendingSettingsSection;
+    if (typeof pending === 'string' && pending) {
+      delete w.__omniLocalPendingSettingsSection;
+      scrollToSettingsSection(pending);
+    }
+    const onJump = (ev: Event) => {
+      const secId = (ev as CustomEvent)?.detail?.sectionId;
+      if (typeof secId === 'string' && secId) {
+        delete w.__omniLocalPendingSettingsSection;
+        scrollToSettingsSection(secId);
+      }
+    };
+    window.addEventListener('omnilocal-settings-section', onJump);
+    return () => window.removeEventListener('omnilocal-settings-section', onJump);
+  }, [scrollToSettingsSection]);
   const showSec = (secId: string) => currentSubmenu.sections.includes(secId);
   const groupedSubmenus: Array<{ group: SettingsSubmenuSpec['group']; items: SettingsSubmenuSpec[] }> = [
     { group: 'Generali', items: SUBMENUS.filter(m => m.group === 'Generali') },
@@ -825,7 +843,7 @@ export function SettingsView(props: SettingsViewProps) {
           )}
 
           {showSec('sec-connessioni') && (
-            <div className="space-y-4">
+            <div id="sec-connessioni" className="space-y-4 scroll-mt-6">
         {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
         <ConnectionsSection getApi={getApi} />
         {/* IMPOSTAZIONE MCP LAZY SCHEMAS */}

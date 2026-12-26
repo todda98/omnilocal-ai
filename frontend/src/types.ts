@@ -244,6 +244,10 @@ export interface ServerStatus {
     features: string[];
     tier: string;
   };
+  pro?: {
+    pro_available: boolean;
+    modules: Record<string, boolean>;
+  };
   llama_engine?: {
     installed: boolean;
     status: string;

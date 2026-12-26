@@ -1,6 +1,10 @@
 """Test import dispensa da foto/comando vocale: bozze senza scrittura, conferma esplicita."""
 from __future__ import annotations
 
+import pytest
+pytest.importorskip("features.pantry", reason="OmniLocal Pro module required")
+
+
 import uuid
 
 from features.pantry import ingest

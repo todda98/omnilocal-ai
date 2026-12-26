@@ -849,10 +849,39 @@ def run_desktop_app() -> int:
     tray_icon = pystray.Icon("OmniLocalAI", _load_tray_icon_image(), APP_NAME, menu)
     tray_ref["icon"] = tray_icon
 
+    def _start_backend_watchdog_thread():
+        def _loop():
+            consecutive_failures = 0
+            while not stop_event.is_set() and not quitting["flag"]:
+                if stop_event.wait(10.0):
+                    break
+                if quitting["flag"]:
+                    break
+                if is_server_alive(backend.base_url, timeout=2.5):
+                    consecutive_failures = 0
+                    continue
+                consecutive_failures += 1
+                if consecutive_failures < 2:
+                    continue
+                logger.warning("Server OmniLocal non raggiungibile su %s: riavvio automatico...", backend.base_url)
+                ok, msg = backend.ensure_running(wait_timeout_s=35.0)
+                if ok:
+                    consecutive_failures = 0
+                    logger.info("Server OmniLocal riavviato automaticamente: %s", msg)
+                    try:
+                        win.evaluate_js("window.dispatchEvent(new Event('online'));")
+                    except Exception:
+                        pass
+                else:
+                    logger.error("Riavvio automatico server fallito: %s", msg)
+                    consecutive_failures = 0
+        threading.Thread(target=_loop, daemon=True, name="omnilocal-backend-watchdog").start()
+
     def _on_webview_started():
         threading.Thread(target=_inject_token_and_load, daemon=True, name="omnilocal-boot").start()
         threading.Thread(target=tray_icon.run, daemon=True, name="omnilocal-tray").start()
         _start_global_hotkey_thread(toggle_window, stop_event)
+        _start_backend_watchdog_thread()
 
     try:
         storage_dir = str(_desktop_prefs_path().parent / "webview2_profile")

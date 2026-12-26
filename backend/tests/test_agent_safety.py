@@ -127,11 +127,13 @@ def test_session_approval_skips_future_prompts():
 # ------------------------------------------------------------- API endpoints
 
 def test_approve_endpoint_404_for_unknown(client, auth):
+    pytest.importorskip("routers.agent", reason="OmniLocal Pro module required")
     r = client.post("/api/agent/approve/apr_doesnotexist", json={"approve": True}, headers=auth)
     assert r.status_code == 404
 
 
 def test_pending_approvals_endpoint(client, auth):
+    pytest.importorskip("routers.agent", reason="OmniLocal Pro module required")
     r = client.get("/api/agent/approvals/pending", headers=auth)
     assert r.status_code == 200
     assert "pending" in r.json()

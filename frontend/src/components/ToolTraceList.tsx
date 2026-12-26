@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Eye, RefreshCw, Terminal } from 'lucide-react';
 import type { ToolEvent } from '../types';
+import { appendApiTokenQuery } from '../lib/token';
 
 interface ToolTraceListProps {
   events: ToolEvent[] | undefined;
@@ -41,7 +42,7 @@ export function ToolTraceList({
   onPreviewPath,
 }: ToolTraceListProps) {
   if (!events || events.length === 0) return null;
-  const resolveUrl = (p: string) => (getApi ? getApi(p) : p);
+  const resolveUrl = (p: string) => appendApiTokenQuery(getApi ? getApi(p) : p);
 
   return (
     <div className="mb-3 space-y-1.5">

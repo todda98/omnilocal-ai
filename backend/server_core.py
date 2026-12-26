@@ -14,11 +14,17 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import HTTPException
 
 import pc_agent
+import pro_bridge
 from config import load_config
 from database import get_settings
 from llama_manager import llama_manager
-from media_engine import evict_media_for_chat
 from qwen_omni_engine import qwen_omni_manager
+
+
+def _evict_media_if_available() -> None:
+    mod = pro_bridge.optional_import("media_engine")
+    if mod is not None and hasattr(mod, "evict_media_for_chat"):
+        mod.evict_media_for_chat()
 
 logger = logging.getLogger("omnilocal")
 
@@ -70,7 +76,8 @@ def _resolve_gguf_model_path(model_ref: Optional[str]) -> Optional[str]:
 
 def ensure_llama_server(model_path: Optional[str] = None) -> bool:
     """Verifica se il modello LLM è attivo su GPU; se necessario avvia il modello richiesto o flagship."""
-    from media_engine import current_job
+    _media_mod = pro_bridge.optional_import("media_engine")
+    current_job = getattr(_media_mod, "current_job", {}) if _media_mod is not None else {}
     if current_job.get("status") in ["swapping_vram", "downloading", "loading_model", "generating"]:
         return False
 
@@ -87,7 +94,7 @@ def ensure_llama_server(model_path: Optional[str] = None) -> bool:
             return True
 
     qwen_omni_manager.unload_if_active()
-    evict_media_for_chat()
+    _evict_media_if_available()
     if llama_manager.status != "loading" or resolved_target:
         configured_ctx = int(get_settings().get("context_window", 51200) or 51200)
         started = llama_manager.start_model(model_path=resolved_target, ctx_size=configured_ctx)

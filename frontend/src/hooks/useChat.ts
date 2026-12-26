@@ -13,7 +13,13 @@ import type {
 import { createStreamingTtsQueue, type StreamingTtsQueue, unlockSharedAudioSync } from '../lib/ttsPlayer';
 import { runWebLlmStream, type ClientHardwareInfo } from '../lib/webllm';
 import { resolveWebLlmUiAction } from '../lib/webllmStream';
-import { createConversationApi, openChatStreamApi, apiJson, type ApiUrlResolver } from '../lib/api';
+import {
+  createConversationApi,
+  injectConversationContextApi,
+  openChatStreamApi,
+  apiJson,
+  type ApiUrlResolver,
+} from '../lib/api';
 import {
   buildFinalizedAssistantMessage,
   createInitialStreamState,
@@ -96,6 +102,10 @@ export function useChat(deps: {
   // automatico, in ordine, appena il turno corrente finisce.
   const [queuedMessages, setQueuedMessages] = useState<
     Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>
+  >([]);
+  // Note aggiuntive iniettate al volo nel turno attualmente in esecuzione (stile Antigravity).
+  const [injectedNotes, setInjectedNotes] = useState<
+    Array<{ id: string; text: string; applied: boolean }>
   >([]);
   const drainLockRef = useRef(false);
 
@@ -536,16 +546,31 @@ export function useChat(deps: {
     const currentAttachments = attachmentsOverride ?? (textToSend ? [] : [...attachments]);
     if (!rawTyped && currentAttachments.length === 0) return;
     if (isStreaming) {
-      // Turno in corso: accoda invece di scartare il messaggio (l'utente puo'
-      // scrivere correzioni/integrazioni senza aspettare la fine).
-      setQueuedMessages(prev => [
-        ...prev,
-        { id: `q-${Date.now()}-${prev.length}`, text: rawTyped, attachments: currentAttachments },
-      ]);
+      // Turno in corso: se e' testo puro su una conversazione attiva, inietta al volo
+      // nel turno corrente (mid-turn steering stile Antigravity) cosi l'agente integra
+      // subito le info aggiuntive senza dover ricominciare; fallback in coda se il turno
+      // si e' appena chiuso o ci sono allegati.
       if (!textToSend) {
         setInputText('');
         setAttachments([]);
       }
+      if (activeConvId && rawTyped && currentAttachments.length === 0) {
+        const noteId = `inj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setInjectedNotes(prev => [...prev, { id: noteId, text: rawTyped, applied: false }]);
+        try {
+          const res = await injectConversationContextApi(getApi, activeConvId, rawTyped);
+          if (res?.injected) {
+            return;
+          }
+        } catch {
+          // fallback in coda se rete/endpoint fallisce
+        }
+        setInjectedNotes(prev => prev.filter(n => n.id !== noteId));
+      }
+      setQueuedMessages(prev => [
+        ...prev,
+        { id: `q-${Date.now()}-${prev.length}`, text: rawTyped, attachments: currentAttachments },
+      ]);
       return;
     }
     const text = rawTyped || 'Analizza questi allegati.';
@@ -896,6 +921,24 @@ export function useChat(deps: {
           }
         }
 
+        if (data.type === 'user_injected') {
+          const appliedNotes = Array.isArray(data.notes) ? data.notes : [];
+          const convIdForInject = targetConvId;
+          setInjectedNotes(prev => prev.map(n => ({ ...n, applied: true })));
+          if (appliedNotes.length > 0 && convIdForInject) {
+            setMessages(prev => [
+              ...prev,
+              ...appliedNotes.map((noteTxt, idx) => ({
+                id: `inj-msg-${Date.now()}-${idx}`,
+                conversation_id: convIdForInject,
+                role: 'user' as const,
+                content: `[Info aggiuntiva] ${noteTxt}`,
+                created_at: new Date().toISOString(),
+              })),
+            ]);
+          }
+        }
+
         if (data.type === 'done') {
           const { message: assistantMsg, ttsTail } = buildFinalizedAssistantMessage(streamState, {
             msgId: streamMsgId,
@@ -967,6 +1010,7 @@ export function useChat(deps: {
       }
     } finally {
       setIsStreaming(false);
+      setInjectedNotes([]);
       setWebSearchProgress('');
       abortControllerRef.current = null;
       fetchStatus();
@@ -1019,6 +1063,16 @@ export function useChat(deps: {
     const controller = new AbortController();
     btwAbortRef.current = controller;
     let finalContent = '';
+    // Snapshot compatto della chat principale attiva (ultimi messaggi + bozza in corso)
+    // cosi /btw risponde conoscendo davvero il contesto di cui stai parlando.
+    const recentMain = messages.slice(-6).map(m => {
+      const who = m.role === 'user' ? 'Utente' : 'Assistente';
+      return `${who}: ${(m.content || '').slice(0, 550)}`;
+    });
+    if (streamingContent.trim()) {
+      recentMain.push(`Assistente (in generazione ora): ${streamingContent.trim().slice(0, 700)}`);
+    }
+    const contextSnapshot = recentMain.join('\n\n').slice(0, 4000);
     try {
       const response = await openChatStreamApi(getApi, convId, {
         message: text,
@@ -1028,6 +1082,7 @@ export function useChat(deps: {
         agent_access_level: chatSettingsForActive.agent_access_level || 'full',
         reasoning_effort: chatSettingsForActive.reasoning_effort,
         voice_mode: false,
+        context_snapshot: contextSnapshot || undefined,
         attachments: [],
       }, controller.signal);
       if (!response.ok || !response.body) throw new Error(`Errore HTTP ${response.status}`);
@@ -1239,6 +1294,7 @@ export function useChat(deps: {
     removeAttachment,
     queuedMessages,
     removeQueuedMessage,
+    injectedNotes,
     btwOpen,
     setBtwOpen,
     btwMessages,

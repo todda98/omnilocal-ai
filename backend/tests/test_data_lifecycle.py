@@ -1,4 +1,8 @@
 """Test del ciclo di vita dei dati: backup, sicurezza, export memorie e DATA_DIR."""
+
+import pytest
+pytest.importorskip("memory_v2", reason="OmniLocal Pro module required")
+
 import io
 import json
 import os

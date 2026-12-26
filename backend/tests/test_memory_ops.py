@@ -1,4 +1,8 @@
 """Mem0-style: tassonomia, ciclo ADD/UPDATE/SUPERSEDE/NOOP, intento e schema."""
+
+import pytest
+pytest.importorskip("memory_manager", reason="OmniLocal Pro module required")
+
 import asyncio
 import json
 import sqlite3

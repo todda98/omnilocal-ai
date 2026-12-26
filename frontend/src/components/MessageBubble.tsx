@@ -7,6 +7,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { GlobalSettings, Message, VoiceStyleConfig } from '../types';
 import { withApiToken } from '../lib/server';
+import { appendApiTokenQuery } from '../lib/token';
 import { getPersonaColorTheme } from '../lib/personaColors';
 import { GeminiSparkle } from './GeminiSparkle';
 import { ToolTraceList } from './ToolTraceList';
@@ -302,7 +303,7 @@ export const MessageBubble = React.memo(function MessageBubble({
                     );
                   },
                   img({ src, alt }: any) {
-                    const url = resolveUrl(String(src || ''));
+                    const url = appendApiTokenQuery(resolveUrl(String(src || '')));
                     const rel = String(src || '').replace(/^\/api\/workspace\/raw\//, '');
                     return (
                       <img

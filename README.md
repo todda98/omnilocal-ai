@@ -1,11 +1,13 @@
 # OmniLocal AI
 
-AI locale e self-hosted per Windows, web e Android: chat con modelli locali o API per profilo, voce, immagini, agenti PC e App Factory.
-Il modello resta sul tuo computer quando usi un target locale; vedi [enforcement e limiti](docs/PRIVACY_ENFORCEMENT.md).
+AI locale e self-hosted per Windows, web e Android in modello **Open-Core (AGPL-3.0 + Commercial License)**:
+- **Open-Source Core** (questa repo, [AGPL-3.0](LICENSE)): chat locale, selezione modelli locali (llama.cpp / GGUF / Strata / Ollama / LM Studio) e provider API esterni, streaming SSE, voce (STT/TTS/Omni), gateway OpenAI-compatible (`/v1/chat/completions`), impostazioni e backup.
+- **OmniLocal Pro** (moduli privati opzionali in `omnilocal_pro/`, [Commercial License](LICENSE-COMMERCIAL.md)): generazione immagini & Media Studio, agenti di dominio & PC Computer-Use, Progetti multi-dispositivo, App Factory & micro-app interne (`programs/`), memoria semantica v2 / RAG, integrazioni esterne (Email, Google, Health, MCP, Device Bridge, Mesh).
 
 [![CI](https://github.com/todda98/omnilocal-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/todda98/omnilocal-ai/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/todda98/omnilocal-ai)](https://github.com/todda98/omnilocal-ai/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Commercial License](https://img.shields.io/badge/license-Commercial%20%2F%20Pro-amber.svg)](LICENSE-COMMERCIAL.md)
 
 ## Cosa fa
 
@@ -63,4 +65,4 @@ Demo registrate su un'installazione pulita con dati di esempio (provider compati
 - [Sicurezza](SECURITY.md) · [Modello di sicurezza](docs/SECURITY_MODEL.md) · [MCP](docs/MCP.md) · [App Factory](docs/APP_FACTORY_SECURITY.md)
 - [Installazione Windows](docs/INSTALL_WINDOWS.md) · [App desktop Windows](docs/DESKTOP.md) · [Docker](docs/DOCKER.md) · [Android](docs/ANDROID_BUILD.md)
 - [Versioning](docs/VERSIONING.md) · [Migrazioni](docs/MIGRATION.md) · [Release](docs/RELEASING.md)
-- [Test](docs/TESTING.md) · [Licenza](docs/LICENSING.md) · [CLA](CLA.md) · [Roadmap](docs/ROADMAP.md) · [Contributi](CONTRIBUTING.md)
+- [Test](docs/TESTING.md) · [Licenza AGPL-3.0](LICENSE) · [Licenza Commerciale / Pro](LICENSE-COMMERCIAL.md) · [Licenza (dettagli)](docs/LICENSING.md) · [CLA](CLA.md) · [Roadmap](docs/ROADMAP.md) · [Contributi](CONTRIBUTING.md)

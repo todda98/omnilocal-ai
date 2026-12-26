@@ -1,6 +1,10 @@
 """Test offline per i miglioramenti di computer_control:
 safety gate, fast-path L0 e streaming dei comandi compatti.
 Nessun test esegue mouse/tastiera reali ne' chiama modelli esterni."""
+
+import pytest
+pytest.importorskip("pc_action_gate", reason="OmniLocal Pro module required")
+
 import inspect
 import json
 

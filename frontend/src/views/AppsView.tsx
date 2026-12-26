@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AppWindow, ArrowLeft, Boxes, ChevronRight, HeartPulse, LayoutDashboard, LineChart, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppWindow, ArrowLeft, Boxes, ChevronRight, HeartPulse, LayoutDashboard, LineChart, Package, Pencil, Puzzle, Receipt, Settings, ShieldAlert, ShoppingBag, Sparkles, XCircle } from 'lucide-react';
 import type { AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
 import { getApiToken } from '../lib/token';
+import { attachIframeBackBridge, registerBackHandler } from '../lib/backNavigation';
 import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
 import { McpAppFrame } from '../components/McpAppFrame';
 import { AppFactoryConsentDialog } from '../components/AppFactoryConsentDialog';
@@ -30,6 +31,30 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
   const [pendingWebApp, setPendingWebApp] = useState<any>(null);
   const [allowAppFactory, setAllowAppFactory] = useAppFactoryConsent();
   const [notice, setNotice] = useState('');
+  const webAppIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (!activeWebApp) return;
+    return attachIframeBackBridge(
+      () => webAppIframeRef.current,
+      () => setActiveWebApp(null),
+    );
+  }, [activeWebApp]);
+
+  useEffect(() => {
+    if (!activeMcpApp && !pendingWebApp) return;
+    return registerBackHandler(95, () => {
+      if (pendingWebApp) {
+        setPendingWebApp(null);
+        return true;
+      }
+      if (activeMcpApp) {
+        setActiveMcpApp(null);
+        return true;
+      }
+      return false;
+    });
+  }, [activeMcpApp, pendingWebApp]);
 
   const buildWebAppUrl = useCallback(
     (targetUrl: string) => {
@@ -137,6 +162,20 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
           id: 'builtin-worldfin',
           name: 'WorldFin',
           target_url: '/worldfin/',
+        });
+      },
+    },
+    {
+      id: 'vinted-radar',
+      title: 'Vinted Radar',
+      desc: L('Dashboard Vinted Bot: feed live, affari e watchlist — il server si avvia da solo', 'Vinted Bot dashboard: live feed, deals and watchlist — server auto-starts'),
+      Icon: ShoppingBag,
+      onClick: () => {
+        setNotice('');
+        setActiveWebApp({
+          id: 'builtin-vinted-radar',
+          name: 'Vinted Radar',
+          target_url: '/vinted/',
         });
       },
     },
@@ -392,6 +431,7 @@ export function AppsView({ getApi, onOpenTab, autoOpenExpense, onAutoOpenConsume
           {/* sandbox senza isolamento d'origine: serve a window.OmniApp e allo stato via API.
               Non è un confine di sicurezza: vedi docs/APP_FACTORY_SECURITY.md. */}
           <iframe
+            ref={webAppIframeRef}
             src={buildWebAppUrl(activeWebApp.target_url)}
             title={activeWebApp.name}
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"

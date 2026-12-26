@@ -2,6 +2,8 @@ import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { detectClientHardware } from './lib/webllm';
 import { notifyCompletion } from './lib/notifications';
 import { canOpenModelPicker, getNavBackTarget, isAppTab, validateTabNavigation } from './lib/navigation';
+import { registerBackHandler, triggerAppBack } from './lib/backNavigation';
+import { useBackGesture } from './hooks/useBackGesture';
 import { VoiceLiveModal } from './components/VoiceLiveModal';
 import type { StreamingTtsQueue } from './lib/ttsPlayer';
 import type { AppTab, GlobalSettings } from './types';
@@ -257,6 +259,7 @@ export default function App() {
     handleSendMessage,
     queuedMessages,
     removeQueuedMessage,
+    injectedNotes,
     btwOpen,
     setBtwOpen,
     btwMessages,
@@ -795,56 +798,112 @@ export default function App() {
     return s;
   }, [conversations, activeConvId, convReadMap]);
 
+  useBackGesture({
+    onRootLeftEdgeSwipe: useCallback(() => {
+      setSidebarOpen(true);
+    }, []),
+  });
+
+  // Auto-aggiornamento UI su Desktop (.exe / WebView2) e Browser:
+  // rileva quando frontend/dist viene ricompilato (es. da Jarvis o da modifiche)
+  // e ricarica automaticamente la pagina appena non c'e' streaming attivo.
+  const isStreamingRef = useRef(false);
+  isStreamingRef.current = isStreaming;
   useEffect(() => {
-    const handleBack = (e?: Event) => {
+    const isNative = Boolean((window as any).Capacitor?.isNativePlatform?.());
+    if (isNative) return;
+    let initialHash: string | null = null;
+    let disposed = false;
+    const checkUiBuild = async () => {
+      if (disposed || isStreamingRef.current) return;
+      try {
+        const res = await fetch(getApi('/api/version'), { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        const h = typeof d?.ui_hash === 'string' ? d.ui_hash : '';
+        if (!h) return;
+        if (initialHash === null) {
+          initialHash = h;
+          return;
+        }
+        if (h !== initialHash && !isStreamingRef.current) {
+          try {
+            if ('serviceWorker' in navigator) {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map(r => r.unregister()));
+            }
+            if ('caches' in window) {
+              const keys = await caches.keys();
+              await Promise.all(keys.map(k => caches.delete(k)));
+            }
+          } catch {}
+          window.location.reload();
+        }
+      } catch {}
+    };
+    void checkUiBuild();
+    const timer = window.setInterval(checkUiBuild, 12000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [getApi]);
+
+  useEffect(() => {
+    const unregisterBase = registerBackHandler(20, () => {
+      if (searchPaletteOpen) {
+        setSearchPaletteOpen(false);
+        return true;
+      }
       if (modelSheetOpen) {
-        e?.preventDefault?.();
         setModelSheetOpen(false);
-        return;
+        return true;
       }
       if (settingsOpen) {
-        e?.preventDefault?.();
         setSettingsOpen(false);
-        return;
+        return true;
       }
       if (voiceLiveOpen) {
-        e?.preventDefault?.();
         setVoiceLiveOpen(false);
-        return;
+        return true;
       }
       if (sidebarOpen) {
-        e?.preventDefault?.();
         setSidebarOpen(false);
-        return;
+        return true;
       }
       const parent = getNavBackTarget(activeTabRef.current);
       if (parent) {
-        e?.preventDefault?.();
         setActiveTab(parent);
-      } else if (activeTabRef.current !== 'chat') {
-        e?.preventDefault?.();
-        setActiveTab('chat');
+        return true;
       }
-    };
+      if (activeTabRef.current !== 'chat') {
+        setActiveTab('chat');
+        return true;
+      }
+      return false;
+    });
+
     const onPopState = (ev: PopStateEvent) => {
       const next = (ev.state as any)?.tab;
+      if (triggerAppBack()) return;
       setModelSheetOpen(false);
       if (isAppTab(next)) {
         setActiveTab(next);
-      } else {
-        handleBack();
       }
     };
     const onBackButton = (ev: Event) => {
-      handleBack(ev);
+      if (triggerAppBack()) {
+        ev?.preventDefault?.();
+      }
     };
     window.addEventListener('popstate', onPopState);
     document.addEventListener('backbutton', onBackButton);
     return () => {
+      unregisterBase();
       window.removeEventListener('popstate', onPopState);
       document.removeEventListener('backbutton', onBackButton);
     };
-  }, [modelSheetOpen, settingsOpen, voiceLiveOpen, sidebarOpen, setSettingsOpen, setVoiceLiveOpen]);
+  }, [searchPaletteOpen, modelSheetOpen, settingsOpen, voiceLiveOpen, sidebarOpen, setSettingsOpen, setVoiceLiveOpen]);
 
   useEffect(() => {
     if (activeTab === 'media') {
@@ -909,6 +968,11 @@ export default function App() {
         onOpenSearch={() => {
           void fetchProjects(false);
           setSearchPaletteOpen(true);
+        }}
+        onAddProject={() => {
+          void fetchProjects(false);
+          navigateToTab('projects');
+          projectState.setConnectModalOpen(true);
         }}
         agentUnreadCount={agentUnreadCount}
         unreadConvIds={unreadConvIds}
@@ -1039,6 +1103,7 @@ export default function App() {
             onSendMessage={handleSendMessage}
             queuedMessages={queuedMessages}
             onRemoveQueuedMessage={removeQueuedMessage}
+            injectedNotes={injectedNotes}
             btwOpen={btwOpen}
             setBtwOpen={setBtwOpen}
             btwMessages={btwMessages}
@@ -1470,6 +1535,7 @@ export default function App() {
         setActiveTab={navigateToTab}
         agentUnreadCount={agentUnreadCount}
         chatUnreadCount={unreadConvIds.size}
+        proAvailable={status?.pro ? status.pro.pro_available : true}
       />
     </div>
   );

@@ -1,4 +1,8 @@
 """Fase E: doppia scrittura v1->v2, cancellazioni a specchio, API candidati/storia."""
+
+import pytest
+pytest.importorskip("memory_v2", reason="OmniLocal Pro module required")
+
 import sqlite3
 
 import database

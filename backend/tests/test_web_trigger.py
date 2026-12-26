@@ -53,7 +53,8 @@ def test_controllo_pc_non_dirottato_a_persona_ristretta():
 
 
 def test_stopwords_non_fanno_scattare_handoff_fitness():
-    import memory_manager
+    import pytest
+    memory_manager = pytest.importorskip("memory_manager", reason="OmniLocal Pro module required")
 
     q = "Usa il controllo del PC: apri Blocco note, scrivi 5 righe numerate di impegni di lavoro"
     memory = "L'utente ha la psoriasi e segue un'alimentazione che tenga conto del controllo dell'infiammazione"

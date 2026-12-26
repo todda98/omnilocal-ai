@@ -1,4 +1,8 @@
 """Unit test per pc_noca_layer (Semantic UI Tree, StepAssessor, Credential Isolation) e preset CLI NOCA."""
+
+import pytest
+pytest.importorskip("pc_noca_layer", reason="OmniLocal Pro module required")
+
 import sys
 from pathlib import Path
 

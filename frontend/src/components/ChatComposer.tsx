@@ -30,6 +30,7 @@ interface ChatComposerProps {
   onSendMessage: (textToSend?: string) => void;
   queuedMessages?: Array<{ id: string; text: string; attachments: ChatAttachmentItem[] }>;
   onRemoveQueuedMessage?: (id: string) => void;
+  injectedNotes?: Array<{ id: string; text: string; applied: boolean }>;
   btwOpen?: boolean;
   setBtwOpen?: (open: boolean) => void;
   btwMessages?: Message[];
@@ -79,6 +80,7 @@ export function ChatComposer({
   onSendMessage,
   queuedMessages = [],
   onRemoveQueuedMessage,
+  injectedNotes = [],
   btwOpen = false,
   setBtwOpen,
   btwMessages = [],
@@ -380,11 +382,18 @@ export function ChatComposer({
               {lastBtwAnswer && (
                 <button
                   type="button"
-                  onClick={() => setInputText(`${inputText.trim() ? `${inputText.trim()} ` : ''}[Da /btw: ${lastBtwAnswer.slice(0, 600)}] `)}
+                  onClick={() => {
+                    const snippet = `[Da /btw: ${lastBtwAnswer.slice(0, 600)}]`;
+                    if (isStreaming) {
+                      onSendMessage(snippet);
+                    } else {
+                      setInputText(`${inputText.trim() ? `${inputText.trim()} ` : ''}${snippet} `);
+                    }
+                  }}
                   className="rounded-full bg-white border border-[#ECE9E2] text-zinc-800 text-[10px] font-semibold px-2 py-0.5 hover:bg-[#F3F1EA] cursor-pointer"
-                  title="Inserisce l'ultima risposta a lato nel messaggio principale"
+                  title={isStreaming ? 'Inietta subito nel turno in corso' : "Inserisce l'ultima risposta a lato nel messaggio principale"}
                 >
-                  Porta nella chat principale
+                  {isStreaming ? 'Invia al turno in corso' : 'Porta nella chat principale'}
                 </button>
               )}
               {setBtwOpen && (
@@ -424,6 +433,25 @@ export function ChatComposer({
                 </div>
               )}
             </div>
+          </div>
+        )}
+        {injectedNotes.length > 0 && (
+          <div className="flex flex-col gap-1 pb-2 mb-1.5 border-b border-[#F3F1EA]">
+            <div className="text-[10px] font-semibold tracking-wide text-emerald-700">
+              INFO AGGIUNTIVE NEL TURNO IN CORSO
+            </div>
+            {injectedNotes.map(n => (
+              <div
+                key={n.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-950 max-w-full"
+              >
+                <span className="shrink-0 text-[10px] font-bold">{n.applied ? '✓' : '⚡'}</span>
+                <span className="truncate">{n.text}</span>
+                <span className="text-[10px] text-emerald-700/80 shrink-0">
+                  {n.applied ? 'integrata' : 'in invio...'}
+                </span>
+              </div>
+            ))}
           </div>
         )}
         {queuedMessages.length > 0 && (
@@ -611,7 +639,11 @@ export function ChatComposer({
               submitCurrent();
             }
           }}
-          placeholder={t('composerPlaceholder')}
+          placeholder={
+            isStreaming
+              ? 'Aggiungi info al turno in corso (o /btw per domanda a lato)...'
+              : t('composerPlaceholder')
+          }
           rows={1}
           className="w-full bg-transparent border-0 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none focus-visible:outline-none resize-none max-h-36 min-h-[28px] leading-6 select-text"
         />
@@ -680,6 +712,21 @@ export function ChatComposer({
                   >
                     <span className="inline-flex h-4 w-4 items-center justify-center font-mono font-bold text-[var(--ol-accent)]">@</span>
                     <span>Tagga un agente (@)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setBtwOpen?.(true);
+                      if (!inputText.trim().startsWith('/btw')) {
+                        setInputText(`/btw ${inputText}`.trimStart());
+                      }
+                      setTimeout(() => chatInputRef.current?.focus(), 20);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-800 hover:bg-[#F3F1EA] cursor-pointer text-left"
+                  >
+                    <span className="inline-flex h-4 w-4 items-center justify-center font-mono text-[10px] font-bold text-violet-600">btw</span>
+                    <span>Domanda a lato (/btw con contesto)</span>
                   </button>
                   {onExportChat && (
                     <button
@@ -924,8 +971,8 @@ export function ChatComposer({
                   type="submit"
                   disabled={!inputText.trim() && attachments.length === 0}
                   className="flex h-9 w-9 items-center justify-center rounded-full ol-btn-primary disabled:opacity-40 shrink-0 transition-all cursor-pointer shadow-2xs"
-                  title={queuedMessages.length > 0 ? 'Invia altro messaggio in coda' : 'Invia: parte appena finisce la risposta attuale'}
-                  aria-label="Invia messaggio in coda"
+                  title="Aggiungi info al turno in corso (integra subito nel contesto)"
+                  aria-label="Aggiungi info al turno in corso"
                 >
                   <Send className="h-4 w-4" />
                 </button>

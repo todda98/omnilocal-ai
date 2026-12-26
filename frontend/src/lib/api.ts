@@ -12,6 +12,7 @@ export interface ChatRequestPayload {
   reasoning_effort: string;
   voice_mode: boolean;
   persona?: string;
+  context_snapshot?: string;
   attachments?: Array<{
     name: string;
     kind: string;
@@ -83,4 +84,23 @@ export function openChatStreamApi(
     body: JSON.stringify(payload),
     signal,
   });
+}
+
+/**
+ * Inietta informazioni aggiuntive nel turno attivo di una conversazione (mid-turn steering / btw).
+ */
+export async function injectConversationContextApi(
+  getApi: ApiUrlResolver,
+  conversationId: string,
+  message: string,
+): Promise<{ ok: boolean; injected: boolean; pending?: number }> {
+  return apiJson<{ ok: boolean; injected: boolean; pending?: number }>(
+    getApi,
+    `/api/conversations/${conversationId}/inject`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    },
+  );
 }

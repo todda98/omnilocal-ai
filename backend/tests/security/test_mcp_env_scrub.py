@@ -1,4 +1,8 @@
 """I server MCP stdio non devono ereditare credenziali del processo."""
+
+import pytest
+pytest.importorskip("mcp_client", reason="OmniLocal Pro module required")
+
 import asyncio
 from contextlib import asynccontextmanager
 

@@ -1,4 +1,8 @@
 """Test di sicurezza e contratto per il Ponte MCP Telefono-Server (Fase 0-1)."""
+
+import pytest
+pytest.importorskip("device_bridge", reason="OmniLocal Pro module required")
+
 import time
 
 import pytest
