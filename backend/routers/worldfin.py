@@ -45,7 +45,7 @@ async def proxy_worldfin(request: Request, subpath: str = ""):
     }
 
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
             upstream = await client.request(
                 method=request.method,
                 url=target_url,
@@ -59,6 +59,9 @@ async def proxy_worldfin(request: Request, subpath: str = ""):
     ctype = (upstream.headers.get("content-type") or "").lower()
     if "text/html" in ctype:
         html_txt = upstream.text
+        html_txt = html_txt.replace('href="/', 'href="/worldfin/').replace("href='/", "href='/worldfin/")
+        html_txt = html_txt.replace('src="/', 'src="/worldfin/').replace("src='/", "src='/worldfin/")
+        html_txt = html_txt.replace('action="/', 'action="/worldfin/').replace("action='/", "action='/worldfin/")
         if "<head>" in html_txt:
             html_txt = html_txt.replace("<head>", f"<head>{_WORLDFIN_FETCH_SHIM}", 1)
         elif "<HEAD>" in html_txt:
@@ -72,5 +75,7 @@ async def proxy_worldfin(request: Request, subpath: str = ""):
         lk = k.lower()
         if lk in ("content-length", "content-encoding", "transfer-encoding", "connection", "x-frame-options"):
             continue
+        if lk == "location" and v.startswith("/") and not v.startswith("/worldfin/"):
+            v = f"/worldfin{v}"
         resp_headers[k] = v
     return Response(content=content, status_code=upstream.status_code, headers=resp_headers, media_type=upstream.headers.get("content-type"))
