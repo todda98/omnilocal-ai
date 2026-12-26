@@ -294,7 +294,108 @@ def api_update_memory(memory_id: str, req: MemoryUpdateRequest):
 
 
 _ACTIVE_CHAT_TASKS: Dict[str, asyncio.Task] = {}
+_ACTIVE_CHAT_STATE: Dict[str, Dict[str, Any]] = {}
 _LIVE_STEER_QUEUES: Dict[str, List[str]] = {}
+
+
+def _update_active_chat_state_from_chunk(conv_id: str, chunk: str) -> None:
+    """Aggiorna lo snapshot live di una generazione in corso da un evento SSE,
+    cosi' un client mobile/web che rientra dal background puo' riagganciarsi
+    senza perdere lo stato né mostrare falsi errori di rete."""
+    st = _ACTIVE_CHAT_STATE.get(conv_id)
+    if st is None or not isinstance(chunk, str):
+        return
+    for raw_line in chunk.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload_str = line[5:].strip()
+        if not payload_str or payload_str == "[DONE]":
+            continue
+        try:
+            ev = json.loads(payload_str)
+        except Exception:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        ev_type = ev.get("type")
+        st["updated_at"] = time.time()
+        if ev_type == "content":
+            st["content"] = str(st.get("content") or "") + str(ev.get("delta") or "")
+        elif ev_type == "reasoning":
+            st["reasoning"] = str(st.get("reasoning") or "") + str(ev.get("delta") or "")
+        elif ev_type == "status":
+            st["status_message"] = str(ev.get("message") or "")
+        elif ev_type == "agent_meta":
+            st["agent_meta"] = ev.get("agent_meta")
+        elif ev_type == "plan_steps" and isinstance(ev.get("steps"), list):
+            st["plan_steps"] = ev["steps"]
+        elif ev_type == "tool_start":
+            tools = list(st.get("tool_events") or [])
+            tools.append({
+                "id": str(ev.get("id") or f"tool-{len(tools)}"),
+                "step": ev.get("step"),
+                "name": str(ev.get("name") or ""),
+                "arguments": ev.get("arguments") or {},
+                "status": "running",
+            })
+            st["tool_events"] = tools
+        elif ev_type == "tool_result":
+            tools = list(st.get("tool_events") or [])
+            tid = str(ev.get("id") or "")
+            updated = False
+            for idx, item in enumerate(tools):
+                if item.get("id") == tid:
+                    tools[idx] = {
+                        **item,
+                        "ok": ev.get("ok"),
+                        "duration_ms": ev.get("duration_ms"),
+                        "result_preview": ev.get("result_preview") or "",
+                        "mcp_app": ev.get("mcp_app"),
+                        "status": "done" if ev.get("ok", True) else "error",
+                    }
+                    updated = True
+                    break
+            if not updated:
+                tools.append({
+                    "id": tid or f"tool-{len(tools)}",
+                    "step": ev.get("step"),
+                    "name": str(ev.get("name") or ""),
+                    "ok": ev.get("ok"),
+                    "duration_ms": ev.get("duration_ms"),
+                    "result_preview": ev.get("result_preview") or "",
+                    "status": "done" if ev.get("ok", True) else "error",
+                })
+            st["tool_events"] = tools
+        elif ev_type == "done":
+            if ev.get("content") is not None:
+                st["content"] = str(ev.get("content") or "")
+            if ev.get("reasoning") is not None:
+                st["reasoning"] = str(ev.get("reasoning") or "")
+            if isinstance(ev.get("tool_events"), list):
+                st["tool_events"] = ev["tool_events"]
+            if isinstance(ev.get("plan_steps"), list):
+                st["plan_steps"] = ev["plan_steps"]
+            st["status_message"] = ""
+
+
+@router.get("/api/conversations/{conv_id}/active")
+async def api_get_active_conversation_task(conv_id: str):
+    """Restituisce lo stato live dell'eventuale task/generazione in corso per questa chat."""
+    task = _ACTIVE_CHAT_TASKS.get(conv_id)
+    running = bool(task is not None and not task.done())
+    st = _ACTIVE_CHAT_STATE.get(conv_id) or {}
+    return {
+        "conversation_id": conv_id,
+        "running": running,
+        "content": str(st.get("content") or "") if running else "",
+        "reasoning": str(st.get("reasoning") or "") if running else "",
+        "tool_events": list(st.get("tool_events") or []) if running else [],
+        "plan_steps": list(st.get("plan_steps") or []) if running else [],
+        "status_message": str(st.get("status_message") or "") if running else "",
+        "agent_meta": st.get("agent_meta") if running else None,
+        "updated_at": st.get("updated_at") or 0.0,
+    }
 
 
 class SteerMessageRequest(BaseModel):
@@ -1885,12 +1986,14 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         async def _pump_events():
             try:
                 async for chunk in event_generator():
+                    _update_active_chat_state_from_chunk(conv_id, chunk)
                     await queue.put(chunk)
             except asyncio.CancelledError:
                 pass
             finally:
                 if _ACTIVE_CHAT_TASKS.get(conv_id) is gen_task:
                     _ACTIVE_CHAT_TASKS.pop(conv_id, None)
+                    _ACTIVE_CHAT_STATE.pop(conv_id, None)
                     _LIVE_STEER_QUEUES.pop(conv_id, None)
                 await queue.put(None)
 
@@ -1898,6 +2001,15 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
         if prev_task is not None and not prev_task.done():
             prev_task.cancel()
         _LIVE_STEER_QUEUES[conv_id] = []
+        _ACTIVE_CHAT_STATE[conv_id] = {
+            "content": "",
+            "reasoning": "",
+            "tool_events": [],
+            "plan_steps": [],
+            "status_message": "",
+            "agent_meta": None,
+            "updated_at": time.time(),
+        }
 
         gen_task = asyncio.create_task(_pump_events())
         _ACTIVE_CHAT_TASKS[conv_id] = gen_task

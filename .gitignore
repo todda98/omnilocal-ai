@@ -107,6 +107,7 @@ qwen3_serena_sample.wav
 
 # Desktop Windows (.exe) build artifacts
 OmniLocal.exe
+OmniLocal-Core.exe
 desktop/.venv-desktop/
 desktop/build/
 desktop/dist/

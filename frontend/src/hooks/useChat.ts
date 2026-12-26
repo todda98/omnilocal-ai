@@ -333,12 +333,138 @@ export function useChat(deps: {
           setSelectedModel(data.model);
         }
         setSidebarOpen(false);
+        // Se sul server questa chat ha ancora un task in corso (es. app chiusa/riaperta),
+        // riaggancia automaticamente lo stato live senza errori.
+        try {
+          const actRes = await fetch(getApi(`/api/conversations/${id}/active`));
+          if (actRes.ok) {
+            const actData = await actRes.json();
+            if (actData?.running && activeConvIdRef.current === id) {
+              const ctrl = new AbortController();
+              abortControllerRef.current = ctrl;
+              setIsStreaming(true);
+              void recoverActiveConversationTask(id, ctrl.signal).finally(() => {
+                if (abortControllerRef.current === ctrl) {
+                  abortControllerRef.current = null;
+                  setIsStreaming(false);
+                  setWebSearchProgress('');
+                }
+              });
+            }
+          }
+        } catch {
+          // endpoint opzionale
+        }
       }
     } catch (e) {
       console.error('Errore load conversazione:', e);
       // Feedback visibile: senza, il tap sembrava "non aprire niente".
       alert('Impossibile aprire la chat: connessione al server fallita. Controlla la connessione e riprova.');
     }
+  };
+
+  /** Attende il ritorno in foreground se la WebView/scheda e' sospesa in background. */
+  const waitUntilVisible = (signal: AbortSignal): Promise<void> =>
+    new Promise(resolve => {
+      if (signal.aborted || typeof document === 'undefined' || document.visibilityState === 'visible') {
+        resolve();
+        return;
+      }
+      const done = () => {
+        document.removeEventListener('visibilitychange', onVis);
+        window.removeEventListener('focus', done);
+        window.removeEventListener('online', done);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const onVis = () => {
+        if (document.visibilityState === 'visible') done();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      window.addEventListener('focus', done);
+      window.addEventListener('online', done);
+      signal.addEventListener('abort', done);
+    });
+
+  /**
+   * Riaggancia un task che continua sul server dopo che Android/iOS o la rete
+   * hanno sospeso la connessione SSE in background: aggiorna il progresso live
+   * tramite `/api/conversations/{id}/active` e, a fine task, ricarica il
+   * messaggio salvato dal DB senza mostrare falsi errori di rete.
+   */
+  const recoverActiveConversationTask = async (convId: string, signal: AbortSignal): Promise<boolean> => {
+    setWebSearchProgress('Riconnessione al task in corso sul server...');
+    let consecutiveNetErrors = 0;
+    const maxForegroundErrors = 12;
+
+    while (!signal.aborted && activeConvIdRef.current === convId) {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        await waitUntilVisible(signal);
+        if (signal.aborted || activeConvIdRef.current !== convId) return true;
+        // Dai ~350ms allo stack di rete Android/Tailscale per risvegliarsi al resume
+        await new Promise(r => window.setTimeout(r, 350));
+      }
+
+      try {
+        const actRes = await fetch(getApi(`/api/conversations/${convId}/active`), {
+          cache: 'no-store',
+          signal,
+        });
+        if (!actRes.ok) {
+          if (actRes.status === 404) return false;
+          throw new Error(`HTTP ${actRes.status}`);
+        }
+        consecutiveNetErrors = 0;
+        const act = await actRes.json();
+
+        if (act.running) {
+          if (typeof act.content === 'string') setStreamingContent(act.content);
+          if (typeof act.reasoning === 'string') setStreamingReasoning(act.reasoning);
+          if (Array.isArray(act.tool_events)) setStreamingTools(act.tool_events);
+          if (Array.isArray(act.plan_steps)) setStreamingPlanSteps(act.plan_steps);
+          if (act.agent_meta) setStreamingAgentMeta(act.agent_meta);
+          setWebSearchProgress(act.status_message || 'Task in esecuzione sul server...');
+          await new Promise(r => window.setTimeout(r, 1200));
+          continue;
+        }
+
+        // Il task sul server ha terminato (e salvato sul DB): ricarica la chat pulita!
+        const convRes = await fetch(getApi(`/api/conversations/${convId}`), {
+          cache: 'no-store',
+          signal,
+        });
+        if (convRes.ok && activeConvIdRef.current === convId) {
+          const convData = await convRes.json();
+          const serverMsgs: Message[] = Array.isArray(convData?.messages) ? convData.messages : [];
+          setMessages(serverMsgs);
+          const lastAsst = [...serverMsgs].reverse().find(m => m.role === 'assistant' && m.agent_meta);
+          if (lastAsst?.agent_meta) setLastTurnAgentMeta(lastAsst.agent_meta);
+        }
+        setStreamingContent('');
+        setStreamingReasoning('');
+        setStreamingTools([]);
+        setStreamingPlanSteps([]);
+        setStreamingStats(null);
+        setStreamingAgentMeta(null);
+        setWebSearchProgress('');
+        setPendingApprovals([]);
+        fetchConversations();
+        void fetchStatus();
+        return true;
+      } catch (e: any) {
+        if (signal.aborted || e?.name === 'AbortError') return true;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          continue;
+        }
+        consecutiveNetErrors += 1;
+        if (consecutiveNetErrors >= maxForegroundErrors) {
+          return false;
+        }
+        setWebSearchProgress('Riconnessione al server in corso...');
+        await new Promise(r => window.setTimeout(r, 1500));
+      }
+    }
+    return true;
   };
 
   const handleNewChat = async () => {
@@ -988,25 +1114,40 @@ export function useChat(deps: {
       }
     } catch (err: any) {
       if (err.name !== 'AbortError') {
-        console.error('Errore streaming:', err);
-        const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
-        setMessages(prev => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
-            conversation_id: targetConvId!,
-            role: 'assistant',
-            content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
-            model: effectiveChatModel,
-            created_at: new Date().toISOString(),
-          },
-        ]);
-        setStreamingContent('');
-        setStreamingReasoning('');
-        setStreamingTools([]);
-        setStreamingPlanSteps([]);
-        setStreamingStats(null);
-        setWebSearchProgress('');
+        const errMsg = String(err?.message || '');
+        const isLikelyBackgroundOrNetworkDrop =
+          (typeof document !== 'undefined' && document.visibilityState === 'hidden') ||
+          err instanceof TypeError ||
+          /network\s*error|failed to fetch|load failed|networkerror|err_network|socket|connection/i.test(errMsg);
+
+        let recovered = false;
+        if (isLikelyBackgroundOrNetworkDrop && targetConvId && !controller.signal.aborted) {
+          // Su Android/mobile l'app messa in background sospende lo stream HTTP/SSE,
+          // ma il server continua il task in background e salva il risultato su DB.
+          recovered = await recoverActiveConversationTask(targetConvId, controller.signal);
+        }
+
+        if (!recovered && !controller.signal.aborted) {
+          console.error('Errore streaming:', err);
+          const errText = err?.message ? String(err.message) : 'Connessione interrotta con il server GPU';
+          setMessages(prev => [
+            ...prev,
+            {
+              id: `err-${Date.now()}`,
+              conversation_id: targetConvId!,
+              role: 'assistant',
+              content: `⚠️ **Errore connessione server GPU:** ${errText}. Riprova tra qualche secondo (il modello potrebbe essere in ricaricamento in VRAM).`,
+              model: effectiveChatModel,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+          setStreamingContent('');
+          setStreamingReasoning('');
+          setStreamingTools([]);
+          setStreamingPlanSteps([]);
+          setStreamingStats(null);
+          setWebSearchProgress('');
+        }
       }
     } finally {
       setIsStreaming(false);

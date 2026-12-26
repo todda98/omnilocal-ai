@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { GlobalSettings, LocalEngineItem, ModelItem, ServerStatus, SlashCommandSpec } from '../types';
 import {
   WEBLLM_DEVICE_MODELS,
@@ -260,12 +260,36 @@ export function useModels(deps: {
         }
         refreshPhoneAccess();
       } else {
-        setServerOnline(false);
+        if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+          setServerOnline(false);
+        }
       }
     } catch {
-      setServerOnline(false);
+      // Su Android/mobile una fetch in background fallisce per sospensione OS:
+      // non mostrare il banner "Server non connesso" finche' l'app non e' visibile.
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        setServerOnline(false);
+      }
     }
   };
+
+  // Al rientro dal background o ritorno online, aggiorna subito lo stato server
+  // così il banner giallo sparisce istantaneamente senza attendere il polling.
+  useEffect(() => {
+    const onResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      window.setTimeout(() => { void fetchStatus(); }, 250);
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    window.addEventListener('online', onResume);
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+      window.removeEventListener('online', onResume);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [getApi]);
 
   const pickBestServerModelId = (list: ModelItem[]) => {
     const serverOnly = list.filter(m => m.type !== 'llm_mobile');
