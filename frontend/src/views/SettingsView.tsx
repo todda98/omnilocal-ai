@@ -71,6 +71,7 @@ import {
 } from '../lib/apkUpdate';
 import { MeshPanel } from '../MeshPanel';
 import { ModelDiscoverBar } from '../ModelDiscoverBar';
+import { ProSettingsCard } from '../components/ProFeatureGate';
 
 interface SettingsViewProps {
   initialCategory?: string;
@@ -285,6 +286,7 @@ export function SettingsView(props: SettingsViewProps) {
 
   // --- Sottomenu Impostazioni stile Unsloth (raggruppati per ambito, vista singola pulita) ---
   const { L } = useI18n();
+  const hasPro = (mod: string) => (status?.pro ? Boolean(status.pro.modules?.[mod]) : true);
   const [allowAppFactory, setAllowAppFactory] = useAppFactoryConsent();
   type SettingsSubmenuId =
     | 'aspetto'
@@ -843,6 +845,7 @@ export function SettingsView(props: SettingsViewProps) {
           )}
 
           {showSec('sec-connessioni') && (
+            hasPro('integrations') ? (
             <div id="sec-connessioni" className="space-y-4 scroll-mt-6">
         {/* CONNESSIONI: EMAIL IMAP/SMTP, SAMSUNG HEALTH & SERVER MCP */}
         <ConnectionsSection getApi={getApi} />
@@ -881,10 +884,41 @@ export function SettingsView(props: SettingsViewProps) {
           <MeshPanel getApi={getApi} />
         </div>
             </div>
+            ) : (
+              <div className="space-y-4">
+                <ProSettingsCard
+                  id="sec-connessioni"
+                  title={L('Hub Connessioni: Email, Google, Salute & MCP', 'Connections Hub: Email, Google, Health & MCP')}
+                  description={L(
+                    'Collega account IMAP/SMTP, Google Calendar/Gmail, Samsung Health / Health Connect e server MCP esterni.',
+                    'Connect IMAP/SMTP email, Google Calendar/Gmail, Samsung Health / Health Connect and external MCP servers.',
+                  )}
+                />
+                <ProSettingsCard
+                  id="sec-mesh"
+                  title={L('GPU Mesh & Worker Remoti', 'GPU Mesh & Remote Workers')}
+                  description={L(
+                    'Collega più nodi GPU sulla rete privata o community relay con bilancio risorse e identità Ed25519.',
+                    'Connect multiple GPU nodes over private network or community relay with Ed25519 identity.',
+                  )}
+                />
+              </div>
+            )
           )}
 
           {showSec('sec-extensions') && (
-            <ExtensionsPanel getApi={getApi} />
+            hasPro('extensions') ? (
+              <ExtensionsPanel getApi={getApi} />
+            ) : (
+              <ProSettingsCard
+                id="sec-extensions"
+                title={L('Plugin, Skills (SKILL.md), Regole AGENTS.md e Hooks', 'Plugins, Skills (SKILL.md), AGENTS.md Rules & Hooks')}
+                description={L(
+                  'Gestisci plugin modulari, skill riutilizzabili, regole workspace e hook pre/post tool.',
+                  'Manage modular plugins, reusable skills, workspace rules and pre/post tool hooks.',
+                )}
+              />
+            )
           )}
 
           {showSec('sec-apk') && (
@@ -2290,6 +2324,7 @@ export function SettingsView(props: SettingsViewProps) {
           )}
 
           {showSec('sec-media') && (
+            hasPro('media') ? (
             <div className="space-y-4">
         {/* CARD MOTORE MEDIA DIFFUSERS + PYTORCH CUDA */}
         <div id="sec-media" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
@@ -2335,6 +2370,16 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
         </div>
             </div>
+            ) : (
+              <ProSettingsCard
+                id="sec-media"
+                title={L('Motore Media Studio (Diffusers + PyTorch CUDA)', 'Media Studio Engine (Diffusers + PyTorch CUDA)')}
+                description={L(
+                  'Generazione immagini locale standalone con FLUX, Qwen-Image, LoRA e inpainting.',
+                  'Standalone local image generation with FLUX, Qwen-Image, LoRA and inpainting.',
+                )}
+              />
+            )
           )}
 
           {showSec('sec-voce') && (
@@ -2487,6 +2532,7 @@ export function SettingsView(props: SettingsViewProps) {
           )}
 
           {showSec('sec-memoria') && (
+            hasPro('memory') ? (
             <div className="space-y-4">
           {/* MEMORIA PERSISTENTE GLOBALE */}
           <div id="sec-memoria" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
@@ -2650,9 +2696,20 @@ export function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
             </div>
+            ) : (
+              <ProSettingsCard
+                id="sec-memoria"
+                title={L('Memoria Persistente Cross-Chat & Progetti (v2 + RAG)', 'Persistent Cross-Chat & Project Memory (v2 + RAG)')}
+                description={L(
+                  'Ricorda automaticamente fatti, preferenze e decisioni con ricerca semantica FTS5 + embeddings neurali ed export cifrato.',
+                  'Automatically remembers facts, preferences and decisions with FTS5 + neural embeddings search and encrypted export.',
+                )}
+              />
+            )
           )}
 
           {showSec('sec-agent') && (
+            hasPro('agents') ? (
             <div className="space-y-4">
           {/* SUPERVISIONE TASK AUTONOMI (/loop) */}
           <div id="sec-agent" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
@@ -2789,9 +2846,20 @@ export function SettingsView(props: SettingsViewProps) {
           </div>
           </div>
             </div>
+            ) : (
+              <ProSettingsCard
+                id="sec-agent"
+                title={L('Agenti Autonomi, Controllo PC & Loop (/loop)', 'Autonomous Agents, PC Control & /loop')}
+                description={L(
+                  'Supervisione task autonomi /loop, controllo mouse/tastiera desktop, permessi agente avanzati e scheduler.',
+                  'Autonomous /loop supervision, desktop mouse/keyboard control, advanced agent permissions and scheduler.',
+                )}
+              />
+            )
           )}
 
           {showSec('sec-appfactory') && (
+            hasPro('apps') ? (
             <div className="space-y-4">
               <div id="sec-appfactory" className="space-y-3 p-4 rounded-3xl bg-white border border-[#ECE9E2] shadow-[0_1px_2px_rgba(16,16,16,0.04)] scroll-mt-6">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
@@ -2835,6 +2903,16 @@ export function SettingsView(props: SettingsViewProps) {
                 </p>
               </div>
             </div>
+            ) : (
+              <ProSettingsCard
+                id="sec-appfactory"
+                title={L('App Factory — micro-app web interne', 'App Factory — internal web micro-apps')}
+                description={L(
+                  'Crea, modifica ed esegui micro-app web interne (Spese, Allenamento, Dispensa e app custom) con stato condiviso.',
+                  'Create, edit and run internal web micro-apps (Expenses, Workout, Pantry and custom apps) with shared state.',
+                )}
+              />
+            )
           )}
 
           {showSec('sec-backup') && (

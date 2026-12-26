@@ -36,6 +36,7 @@ import { PantryView } from './views/PantryView';
 import { HealthView } from './views/HealthView';
 import { DashboardView } from './views/DashboardView';
 import { ProgramsView } from './views/ProgramsView';
+import { ProFeatureGate } from './components/ProFeatureGate';
 import { useI18n } from './lib/i18n';
 
 export { DEFAULT_SLASH_COMMANDS };
@@ -1148,19 +1149,26 @@ export default function App() {
         )}
 
         {activeTab === 'apps' && (
-          <AppsView
-            getApi={getApi}
-            onOpenTab={navigateToTab}
-            autoOpenExpense={autoOpenExpense}
-            onAutoOpenConsumed={() => setAutoOpenExpense(false)}
-            autoOpenWebApp={autoOpenWebApp}
-            onAutoOpenWebAppConsumed={() => setAutoOpenWebApp(null)}
-            onEditWithJarvis={prog => { void handleEditProgramWithJarvis(prog); }}
-          />
+          status?.pro && !status.pro.modules?.apps ? (
+            <ProFeatureGate feature="apps" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <AppsView
+              getApi={getApi}
+              onOpenTab={navigateToTab}
+              autoOpenExpense={autoOpenExpense}
+              onAutoOpenConsumed={() => setAutoOpenExpense(false)}
+              autoOpenWebApp={autoOpenWebApp}
+              onAutoOpenWebAppConsumed={() => setAutoOpenWebApp(null)}
+              onEditWithJarvis={prog => { void handleEditProgramWithJarvis(prog); }}
+            />
+          )
         )}
 
         {activeTab === 'media' && (
-          <MediaStudioView
+          status?.pro && !status.pro.modules?.media ? (
+            <ProFeatureGate feature="media" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <MediaStudioView
             getApi={getApi}
             serverGpuName={serverGpuName}
             serverGpuVram={serverGpuVram}
@@ -1223,10 +1231,14 @@ export default function App() {
             onDismissRequestError={() => mediaState.setRequestError(null)}
             onDeleteGalleryItem={mediaState.handleDeleteGalleryItem}
           />
+          )
         )}
 
         {activeTab === 'projects' && (
-          <ProjectsView
+          status?.pro && !status.pro.modules?.projects ? (
+            <ProFeatureGate feature="projects" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <ProjectsView
             projects={projectState.projects}
             projectsLoading={projectState.projectsLoading}
             projectSearch={projectState.projectSearch}
@@ -1271,10 +1283,14 @@ export default function App() {
             onStartProjectChat={projectState.handleStartProjectChat}
             onDiscussFileWithAI={projectState.handleDiscussFileWithAI}
           />
+          )
         )}
 
         {activeTab === 'agents' && (
-          <AgentsView
+          status?.pro && !status.pro.modules?.agents ? (
+            <ProFeatureGate feature="agents" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <AgentsView
             getApi={getApi}
             personas={status?.personas}
             onRefreshPersonas={() => { void fetchStatus(); }}
@@ -1293,6 +1309,7 @@ export default function App() {
             apiProviderPreset={settings.api_provider_preset}
             onUnreadChange={() => { void pollAgentNotifications(); }}
           />
+          )
         )}
 
         {activeTab === 'hub' && (
@@ -1324,18 +1341,40 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'pantry' && <PantryView getApi={getApi} />}
+        {activeTab === 'pantry' && (
+          status?.pro && !status.pro.modules?.pantry ? (
+            <ProFeatureGate feature="apps" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <PantryView getApi={getApi} />
+          )
+        )}
 
-        {activeTab === 'health' && <HealthView getApi={getApi} />}
+        {activeTab === 'health' && (
+          status?.pro && !status.pro.modules?.integrations ? (
+            <ProFeatureGate feature="integrations" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <HealthView getApi={getApi} />
+          )
+        )}
 
-        {activeTab === 'dashboard' && <DashboardView getApi={getApi} />}
+        {activeTab === 'dashboard' && (
+          status?.pro && !status.pro.pro_available ? (
+            <ProFeatureGate feature="apps" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <DashboardView getApi={getApi} />
+          )
+        )}
 
         {activeTab === 'programs' && (
-          <ProgramsView
-            getApi={getApi}
-            onOpenTab={navigateToTab}
-            onEditWithJarvis={prog => { void handleEditProgramWithJarvis(prog); }}
-          />
+          status?.pro && !status.pro.modules?.programs ? (
+            <ProFeatureGate feature="apps" onBackToChat={() => navigateToTab('chat')} />
+          ) : (
+            <ProgramsView
+              getApi={getApi}
+              onOpenTab={navigateToTab}
+              onEditWithJarvis={prog => { void handleEditProgramWithJarvis(prog); }}
+            />
+          )
         )}
 
         {!isAppTab(activeTab) && (

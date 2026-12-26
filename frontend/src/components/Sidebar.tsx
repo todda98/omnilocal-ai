@@ -27,6 +27,7 @@ import type { ClientHardwareInfo } from '../lib/webllm';
 import { useI18n } from '../lib/i18n';
 import { NAV_ROUTES, resolveProgramNavigation } from '../lib/navigation';
 import { OmniLogo } from './OmniLogo';
+import { ProBadge } from './ProFeatureGate';
 
 type HouseProgram = { id: string; name: string; kind?: string; target_tab?: string; target_url?: string };
 const DEFAULT_HOUSE_PROGRAMS: HouseProgram[] = [
@@ -272,28 +273,27 @@ export function Sidebar({
             <MessageSquare className="h-4 w-4 shrink-0" />
             {t('navChat')}
           </button>
-          {hasPro('media') && (
+          <button
+            type="button"
+            onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
+            className={`${navItemCls(activeTab === 'media')} ${!hasPro('media') ? 'opacity-75' : ''}`}
+            aria-current={activeTab === 'media' ? 'page' : undefined}
+          >
+            <ImageIcon className="h-4 w-4 shrink-0" />
+            <span className="truncate">{t('navStudio')}</span>
+            {!hasPro('media') && <span className="ml-auto"><ProBadge /></span>}
+          </button>
+          <div className={`${navItemCls(activeTab === 'projects')} ${!hasPro('projects') ? 'opacity-75' : ''}`}>
             <button
               type="button"
-              onClick={() => { setActiveTab('media'); setSidebarOpen(false); }}
-              className={navItemCls(activeTab === 'media')}
-              aria-current={activeTab === 'media' ? 'page' : undefined}
+              onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
+              className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
+              aria-current={activeTab === 'projects' ? 'page' : undefined}
             >
-              <ImageIcon className="h-4 w-4 shrink-0" />
-              {t('navStudio')}
+              <FolderGit2 className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t('navProjects')}</span>
             </button>
-          )}
-          {hasPro('projects') && (
-            <div className={navItemCls(activeTab === 'projects')}>
-              <button
-                type="button"
-                onClick={() => { setActiveTab('projects'); setSidebarOpen(false); }}
-                className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
-                aria-current={activeTab === 'projects' ? 'page' : undefined}
-              >
-                <FolderGit2 className="h-4 w-4 shrink-0" />
-                {t('navProjects')}
-              </button>
+            {hasPro('projects') ? (
               <button
                 type="button"
                 aria-label={L('Aggiungi progetto', 'Add project')}
@@ -307,13 +307,14 @@ export function Sidebar({
               >
                 <Plus className="h-4 w-4" />
               </button>
-            </div>
-          )}
+            ) : (
+              <ProBadge />
+            )}
+          </div>
 
           {/* Agenti: voce principale + sottomenu con i profili (@tag) */}
-          {hasPro('agents') && (
           <div>
-            <div className={navItemCls(activeTab === 'agents')}>
+            <div className={`${navItemCls(activeTab === 'agents')} ${!hasPro('agents') ? 'opacity-75' : ''}`}>
               <button
                 type="button"
                 className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
@@ -322,7 +323,7 @@ export function Sidebar({
               >
                 <Bot className="h-4 w-4 shrink-0" />
                 <span className="truncate">{t('navAgents')}</span>
-                {agentUnreadCount > 0 && (
+                {hasPro('agents') && agentUnreadCount > 0 && (
                   <span
                     className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-semibold leading-none shrink-0"
                     title={L(`${agentUnreadCount} nuovi messaggi dagli agenti`, `${agentUnreadCount} unread agent messages`)}
@@ -332,16 +333,20 @@ export function Sidebar({
                   </span>
                 )}
               </button>
-              <button
-                type="button"
-                aria-label="Sottomenu agenti"
-                onClick={() => setAgentsMenuOpen(v => !v)}
-                className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
-              >
-                <ChevronDown className={`h-4 w-4 transition-transform ${agentsMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
+              {hasPro('agents') ? (
+                <button
+                  type="button"
+                  aria-label="Sottomenu agenti"
+                  onClick={() => setAgentsMenuOpen(v => !v)}
+                  className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
+                >
+                  <ChevronDown className={`h-4 w-4 transition-transform ${agentsMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+              ) : (
+                <ProBadge />
+              )}
             </div>
-            {agentsMenuOpen && (
+            {hasPro('agents') && agentsMenuOpen && (
               <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
                 {(status?.personas || []).filter(p => p.id !== 'default').map(p => (
                   <div key={p.id} className="flex items-center pr-1">
@@ -376,12 +381,10 @@ export function Sidebar({
               </div>
             )}
           </div>
-          )}
 
           {/* App: voce principale + sottomenu (Dashboard, Spese, Dispensa, Programmi) */}
-          {(hasPro('apps') || proAvailable) && (
           <div>
-            <div className={navItemCls(activeTab === 'apps' || activeTab === 'dashboard' || activeTab === 'pantry' || activeTab === 'health' || activeTab === 'programs')}>
+            <div className={`${navItemCls(activeTab === 'apps' || activeTab === 'dashboard' || activeTab === 'pantry' || activeTab === 'health' || activeTab === 'programs')} ${!(hasPro('apps') || proAvailable) ? 'opacity-75' : ''}`}>
               <button
                 type="button"
                 className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
@@ -391,16 +394,20 @@ export function Sidebar({
                 <LayoutGrid className="h-4 w-4 shrink-0" />
                 <span className="truncate">{t('navApps')}</span>
               </button>
-              <button
-                type="button"
-                aria-label="Sottomenu App"
-                onClick={() => setHomeMenuOpen(v => !v)}
-                className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
-              >
-                <ChevronDown className={`h-4 w-4 transition-transform ${homeMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
+              {hasPro('apps') || proAvailable ? (
+                <button
+                  type="button"
+                  aria-label="Sottomenu App"
+                  onClick={() => setHomeMenuOpen(v => !v)}
+                  className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
+                >
+                  <ChevronDown className={`h-4 w-4 transition-transform ${homeMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+              ) : (
+                <ProBadge />
+              )}
             </div>
-            {homeMenuOpen && (
+            {(hasPro('apps') || proAvailable) && homeMenuOpen && (
               <div className="mt-0.5 space-y-0.5 max-h-64 overflow-y-auto pr-0.5 pb-0.5">
                 <button type="button" className={subItemCls} onClick={() => { setActiveTab('dashboard'); setSidebarOpen(false); }}>
                   <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> {t('navDashboard')}
@@ -450,7 +457,6 @@ export function Sidebar({
               </div>
             )}
           </div>
-          )}
         </div>
 
         {/* CRONOLOGIA CHAT (raggruppata per progetto, stile Strata) */}
