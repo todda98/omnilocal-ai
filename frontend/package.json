@@ -13,7 +13,7 @@
   "dependencies": {
     "@capacitor/android": "^8.5.3",
     "@capacitor/core": "^8.5.3",
-    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/local-notifications": "^9.0.1",
     "@mlc-ai/web-llm": "^0.2.89",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.3.3",
