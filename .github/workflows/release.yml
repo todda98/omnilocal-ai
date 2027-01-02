@@ -125,6 +125,7 @@ jobs:
           robocopy .\backend (Join-Path $stage 'backend') /E /XD __pycache__ .venv venv tests media logs bin /XF config.json app_data.db *.db *.db-wal *.db-shm *.log *.key .vault.key /NFL /NDL /NJH /NJS /NP
           $rc = $LASTEXITCODE
           if ($rc -ge 8) { throw "robocopy backend fallito (exit $rc)" }
+          $global:LASTEXITCODE = 0
 
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'frontend') | Out-Null
           Copy-Item -Path .\frontend\dist -Destination (Join-Path $stage 'frontend\dist') -Recurse
