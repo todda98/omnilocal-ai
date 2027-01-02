@@ -526,6 +526,7 @@ export interface CustomAgent {
   schedule_day: number;
   enabled: number;
   access_level: 'sandbox' | 'standard' | 'full';
+  local_only?: boolean;
   voice?: string;
   runtime?: AgentRuntimeConfig;
   unread_count?: number;

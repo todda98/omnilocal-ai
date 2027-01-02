@@ -28,7 +28,8 @@ def test_persona_profiles_have_domain_and_whitelists():
     assert salute["unlocked"] is True
     assert salute["allowed_tools"] is not None
     assert "run_command" not in salute["allowed_tools"]
-    assert "write_file" not in salute["allowed_tools"]
+    assert "delete_path" not in salute["allowed_tools"]
+    assert "computer_control" not in salute["allowed_tools"]
 
     coach = personas.get_persona_profile("coach")
     assert coach["domain"] == "fitness"

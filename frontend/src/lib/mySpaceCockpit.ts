@@ -764,3 +764,196 @@ export function formatDecisionTracePlain(
 
   return { bullets: deduped, summary };
 }
+
+// ---------------------------------------------------------------------------
+// 7-Day Rhythm & Load SVG Series Builder (Proposal B -> B+)
+// ---------------------------------------------------------------------------
+
+export interface JournalSnapshotLike {
+  date?: string;
+  readiness_index?: number | null;
+  rhythm_index?: number | null;
+  load_index?: number | null;
+  craft_minutes?: number | null;
+  sleep_min?: number | null;
+}
+
+export interface RhythmDayPoint {
+  date: string;
+  dayLabel: string;
+  readiness: number;
+  load: number;
+  rhythm: number;
+  focusMinutes: number;
+  sleepHours: number | null;
+  hasData: boolean;
+  x: number;
+  readinessY: number;
+  loadY: number;
+}
+
+export interface SevenDayRhythmSeries {
+  days: RhythmDayPoint[];
+  readinessPolyline: string;
+  loadPolyline: string;
+  readinessAreaPath: string;
+  avgReadiness: number;
+  avgLoad: number;
+  totalFocusMinutes: number;
+  observedDays: number;
+}
+
+function clampPct(val: unknown, fallback = 50): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const parts = String(isoDate || '').slice(0, 10).split('-').map(Number);
+  const dt =
+    parts.length === 3 && parts.every(Number.isFinite)
+      ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays))
+      : new Date(Date.now() + deltaDays * 86_400_000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function shortWeekdayLabel(isoDate: string, lang: CockpitLang): string {
+  const parts = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const enDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const itDays = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
+  const idx = dt.getUTCDay();
+  return lang === 'it' ? itDays[idx] : enDays[idx];
+}
+
+export function buildSevenDayRhythmSeries(params: {
+  snapshots?: JournalSnapshotLike[] | null;
+  todayIndices?: { readiness_index?: number; rhythm_index?: number; load_index?: number } | null;
+  todaySignals?: { craft_minutes?: number | null; sleep_min?: number | null } | null;
+  todayIso: string;
+  lang: CockpitLang;
+  width?: number;
+  height?: number;
+}): SevenDayRhythmSeries {
+  const {
+    snapshots,
+    todayIndices,
+    todaySignals,
+    todayIso,
+    lang,
+    width = 280,
+    height = 88,
+  } = params;
+  const padX = 16;
+  const padTop = 10;
+  const padBottom = 10;
+  const plotW = Math.max(40, width - padX * 2);
+  const plotH = Math.max(24, height - padTop - padBottom);
+
+  const byDate = new Map<string, JournalSnapshotLike>();
+  for (const s of snapshots || []) {
+    const key = String(s?.date || '').slice(0, 10);
+    if (key) byDate.set(key, s);
+  }
+
+  const days: RhythmDayPoint[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const iso = shiftIsoDate(todayIso, i - 6);
+    const snap = byDate.get(iso);
+    const isToday = iso === todayIso;
+    const hasSnap = Boolean(
+      snap &&
+        (snap.readiness_index != null ||
+          snap.load_index != null ||
+          snap.rhythm_index != null ||
+          (snap.craft_minutes != null && Number(snap.craft_minutes) > 0)),
+    );
+    const hasTodayLive = Boolean(
+      isToday && todayIndices && (todayIndices.readiness_index != null || todayIndices.load_index != null),
+    );
+    const hasData = hasSnap || hasTodayLive;
+
+    const readiness = hasSnap
+      ? clampPct(snap?.readiness_index, 65)
+      : hasTodayLive
+        ? clampPct(todayIndices?.readiness_index, 65)
+        : 60;
+    const load = hasSnap
+      ? clampPct(snap?.load_index, 35)
+      : hasTodayLive
+        ? clampPct(todayIndices?.load_index, 35)
+        : 30;
+    const rhythm = hasSnap
+      ? clampPct(snap?.rhythm_index, readiness)
+      : hasTodayLive
+        ? clampPct(todayIndices?.rhythm_index, readiness)
+        : readiness;
+    const focusMinutes = Math.max(
+      0,
+      Math.round(
+        Number(
+          snap?.craft_minutes != null
+            ? snap.craft_minutes
+            : isToday
+              ? (todaySignals?.craft_minutes ?? 0)
+              : 0,
+        ) || 0,
+      ),
+    );
+    const rawSleep =
+      snap?.sleep_min != null ? snap.sleep_min : isToday ? todaySignals?.sleep_min : null;
+    const sleepHours =
+      rawSleep != null && Number.isFinite(Number(rawSleep)) && Number(rawSleep) > 0
+        ? Math.round((Number(rawSleep) / 60) * 10) / 10
+        : null;
+
+    const x = Number((padX + (plotW * i) / 6).toFixed(1));
+    const readinessY = Number((padTop + plotH * (1 - readiness / 100)).toFixed(1));
+    const loadY = Number((padTop + plotH * (1 - load / 100)).toFixed(1));
+
+    days.push({
+      date: iso,
+      dayLabel: shortWeekdayLabel(iso, lang),
+      readiness,
+      load,
+      rhythm,
+      focusMinutes,
+      sleepHours,
+      hasData,
+      x,
+      readinessY,
+      loadY,
+    });
+  }
+
+  const readinessPolyline = days.map(d => `${d.x},${d.readinessY}`).join(' ');
+  const loadPolyline = days.map(d => `${d.x},${d.loadY}`).join(' ');
+  const baseY = Number((padTop + plotH).toFixed(1));
+  const readinessAreaPath =
+    days.length > 0
+      ? `M ${days[0].x},${baseY} ` +
+        days.map(d => `L ${d.x},${d.readinessY}`).join(' ') +
+        ` L ${days[days.length - 1].x},${baseY} Z`
+      : '';
+
+  const activeDays = days.filter(d => d.hasData);
+  const pool = activeDays.length > 0 ? activeDays : days;
+  const avgReadiness = Math.round(pool.reduce((acc, d) => acc + d.readiness, 0) / pool.length);
+  const avgLoad = Math.round(pool.reduce((acc, d) => acc + d.load, 0) / pool.length);
+  const totalFocusMinutes = days.reduce((acc, d) => acc + d.focusMinutes, 0);
+
+  return {
+    days,
+    readinessPolyline,
+    loadPolyline,
+    readinessAreaPath,
+    avgReadiness,
+    avgLoad,
+    totalFocusMinutes,
+    observedDays: activeDays.length,
+  };
+}

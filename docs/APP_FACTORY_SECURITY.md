@@ -6,15 +6,34 @@ stato condiviso tramite `/api/apps/<slug>/state` e usare l'oggetto
 `window.OmniApp` in pagina. Le app Vite esistenti (per esempio
 `programs/expense-tracker/`) sono servite dalla loro cartella `dist/`.
 
-## Modello di fiducia
+## Modello di fiducia e Isolamento Sandbox
 
-Le app interne sono considerate **codice trusted same-origin**: girano nel
-browser sullo stesso dominio del backend e possono chiamare le API locali con
-le credenziali della sessione. Non sono un confine di sicurezza tra loro o
-rispetto al backend. Un'app generata da un LLM o importata da altri va
-controllata prima di essere aperta.
+Omniko distingue due categorie di app web servite sotto `/apps/<slug>/`:
 
-Misure presenti nel backend (`backend/main.py`, `backend/features/apps/`):
+1. **App generate da App Factory (`is_factory_generated(slug) == True`) — Sandbox con origine opaca:**
+   - Gira in un iframe **`sandbox="allow-scripts allow-forms allow-downloads"`**
+     **senza `allow-same-origin`** e senza `allow-popups` (`AppFactoryFrame.tsx`,
+     `appFactorySandbox.ts`).
+   - Il backend impone l'header HTTP `FACTORY_SANDBOX_HTML_CSP`:
+     `sandbox allow-scripts allow-forms allow-downloads; default-src 'self';
+     script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
+     img-src 'self' data: blob:; connect-src 'none'; frame-src 'none';
+     form-action 'none'; base-uri 'none'; object-src 'none';
+     frame-ancestors 'self'` + `X-Omniko-App-Isolation: opaque-sandbox-bridge`.
+     Anche aprendo direttamente `/apps/<slug>/` in un tab separato, il browser
+     forza un'origine opaca (`null`) senza `localStorage` e con `connect-src 'none'`.
+   - Il master token API (`omnilocal_api_token`) **non** viene mai passato nel
+     frammento URL né esposto in `localStorage`.
+   - `window.OmniApp` (`omnilocal.js`, servito dinamicamente dal backend per le
+     app generate) usa esclusivamente un bridge `postMessage` (`omniko-app-bridge`)
+     verso il componente host `AppFactoryFrame`, che inoltra **solo**
+     `GET`/`PUT /api/apps/<slug>/state` per lo slug esatto dell'iframe aperto.
+2. **App first-party bundled (`expense-tracker`, `allenamento-pro` in `dist/`) — Same-origin fidato:**
+   - Codice first-party compilato in bundle; mantiene `INTERNAL_APP_CSP`
+     (`connect-src 'self'`) e `allow-same-origin` per chiamare le proprie route
+     dedicate (`/api/apps/expense-tracker/*`).
+
+Misure comuni nel backend (`backend/main.py`, `omnilocal_pro/backend/features/apps/`):
 
 - validazione dello slug (`^[a-z0-9][a-z0-9-]{1,39}$`) e confinamento dei file
   risolti dentro `programs/<slug>/` (blocco del path traversal);
@@ -63,46 +82,24 @@ browser dell'utente può:
   quando `OMNILOCAL_API_TOKEN` è impostato. Senza token configurato l'intera
   istanza è aperta (avviso all'avvio in `backend/main.py`).
 
-## Cosa non è protetto
+## Cosa non è protetto (limiti residui)
 
 - `script-src 'self' 'unsafe-inline'` è ancora necessario per le app generate
-  con script inline: la CSP mitiga esfiltrazioni verso domini esterni ma non
-  un XSS presente nell'app.
-- Le app possono chiamare le API `/api/*` consentite dalla CSP (stesso origine).
-  Non esiste un token separato per singola app.
-- Il contenuto delle app non è isolato in un'iframe con origine distinta: app
-  malevole possono leggere dati accessibili dal browser.
-- `local_only` non si applica alle richieste del browser dell'utente verso il
-  backend né al contenuto dell'app.
-
-## Buone pratiche
-
-- Genera e apri app solo da fonti di cui ti fidi e lascia disattivato il
-  consenso App Factory se non ti servono app generate.
-- Evita di incollare segreti o token nel codice delle app.
-- Rivedi i file in `programs/<slug>/` prima di distribuirli.
-- Per un'esposizione in LAN/Tailscale usa token API e TLS (Tailscale/HTTPS),
-  valuta di disattivare App Factory e non condividere l'istanza con utenti non
-  fidati.
-- Tieni backup regolari (`Settings → Backup`) prima di installare app di terzi.
-
-## Evoluzione consigliata
-
-L'isolamento forte (origine separata per le app e token con scope limitato
-all'endpoint `/api/apps/<app>/state`, senza accesso al token principale) è il
-passo successivo e non fa parte di questo intervento.
-
-## Limiti attuali
-
-- Non c'è ancora una firma/allowlist delle app installate né un consenso
-  per-app lato backend.
-- Le app non sono eseguite in un browser separato o in un'origine isolata.
-- Vedi `docs/SECURITY_MODEL.md` per il quadro complessivo.
+  con script inline; grazie a `sandbox` senza `allow-same-origin` e
+  `connect-src 'none'`, un XSS dentro un'app generata resta comunque confinato
+  all'origine opaca dell'app stessa e non può leggere il token API né
+  contattare altri endpoint `/api/*`.
+- Le app first-party bundled (`expense-tracker`, `allenamento-pro`) restano
+  same-origin.
+- Non c'è ancora una firma crittografica/allowlist lato backend per app
+  importate da terzi; resta quindi attivo il consenso esplicito
+  (`AppFactoryConsentDialog`) prima della prima apertura.
 
 ## Test
 
-`backend/tests/test_app_factory_training.py`, `backend/tests/test_apps_sync.py`
-(validazione `owner_id`/`app_id` e isolamento tra owner con lo stesso token),
-`backend/tests/security/test_app_factory_headers.py`, i test collegati in
-`backend/tests/test_phase14_security.py` e
+`backend/tests/security/test_app_factory_isolation.py`,
+`backend/tests/security/test_app_factory_headers.py`,
+`backend/tests/test_app_factory_training.py`, `backend/tests/test_apps_sync.py`,
+`backend/tests/test_phase14_security.py`,
+`frontend/tests/appFactorySandbox.test.ts` e
 `frontend/tests/appFactoryConsent.test.ts`.

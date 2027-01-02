@@ -3,45 +3,45 @@ import whatsnewThemesImg from '../assets/whatsnew_themes.jpg';
 import whatsnewSetupImg from '../assets/whatsnew_setup.jpg';
 import whatsnewSettingsImg from '../assets/whatsnew_settings.jpg';
 
-export const APP_VERSION = '3.1.1';
+export const APP_VERSION = '3.2.0';
 export const WHATS_NEW_SEEN_KEY = 'omnilocal_last_seen_version';
 
 export const WHATS_NEW_DATA: WhatsNewPayload = {
   version: APP_VERSION,
   changesIt: [
-    'Nuovo Spazio Personale (Personal Command Cockpit): plancia operativa a 2 colonne senza tab all’ingresso con barra audio del Morning Briefing, Piano di Oggi + Outfit 1-click ("Indossa Oggi"), Checklist 72h spuntabile e Cattura Rapida nel Diario.',
-    'Energia, Abitudini & Ricorrenze ridisegnati in linguaggio naturale: 3 anelli SVG (Fisico, Focus Mentale, Creativo) con spiegazioni "Perché?", registrazione sessioni "+1" persistente su SQLite e "Altre idee regalo" in 1 click.',
-    'Pannello laterale "Personalizza Spazio & Privacy": Profilo di Vita, Routine settimanali, slider di priorità chiari e switch Local-Only Strict sempre a portata di mano.',
-    'Lettura vocale (TTS) del Morning Briefing migliorata (EN & IT): rimossi simboli markdown, underscore e separatori letti ad alta voce per una voce naturale e scorrevole.',
-    'Fix navigazione Indietro dal Diario (Spazio Personale → Diario → Indietro) su desktop, browser e Android senza loop, più feed unificato delle notifiche locali.',
+    'Omniko Relay (Pro) live su relay.omniko.space: URL HTTPS fisso per il tuo PC senza VPN/Tailscale, pairing QR, revoca 1-click e blocco automatico con Privacy Lock (local_only).',
+    'App Factory isolata in sandbox a origine opaca (senza allow-same-origin, connect-src none e bridge postMessage limitato allo stato della singola app).',
+    'Privacy Lock (local_only) chiuso al 100%: ora copre anche OpenAI Gateway (/v1/*), TTS lato server, estrazione memorie e Omniko Relay.',
+    'Spazio Personale B+ con grafico interattivo Ritmo & Carico 7 Giorni e Diagnostica Primo Avvio (GPU/VRAM, disco, LLM locale, voce e token API) nello Smart Setup.',
+    'Hardening Pro, R8/ProGuard su APK Android firmato, updater desktop atomico con rollback e patch delta ridotte di ~140 MB.',
   ],
   changesEn: [
-    'Redesigned My Space (Personal Command Cockpit): unified 2-column daily workspace with Morning Briefing audio strip, Today’s Plan + 1-click "Wear Today" outfit, checkable 72-hour Action Checklist, and inline Quick Capture to Journal.',
-    'Human-language Energy, Habits & Birthdays: 3 SVG rings (Physical, Mental Focus, Creative) with plain-language "Why?" popovers, persistent 1-tap "+1" habit logging in SQLite, and 1-click "Suggest more ideas" for upcoming birthdays.',
-    'Slide-over "Customize Space & Privacy" drawer: Focus Profile presets, weekly habits editor, plain-language priority sliders, and Local-Only Strict toggle without cluttering your daily workspace.',
-    'Natural Morning Briefing TTS playback (EN & IT): strips markdown symbols, enum underscores, and separators before synthesis for smooth voice delivery.',
-    'Fixed in-app Back navigation from Journal (My Space → Journal → Back) across desktop, browser, and Android with zero loops, plus unified local notification feed.',
+    'Omniko Relay (Pro) live on relay.omniko.space: fixed HTTPS URL for your PC without VPN/Tailscale, QR pairing, 1-click revocation, and automatic Privacy Lock (local_only) enforcement.',
+    'App Factory opaque-origin sandbox isolation (no allow-same-origin, connect-src none, and slug-scoped postMessage state bridge with zero master API token exposure).',
+    'Complete Privacy Lock (local_only) enforcement across OpenAI Gateway (/v1/*), server-side TTS, background memory extraction, and Omniko Relay.',
+    'My Space B+ interactive 7-Day Rhythm & Load SVG chart plus First-Run System Readiness diagnostics (GPU/VRAM, disk, local LLM, local voice, API token) in Smart Setup.',
+    'Hardened Pro licensing & Android R8/ProGuard signed release APK, atomic rollback desktop updater, and ~140 MB smaller incremental patches.',
   ],
   slides: [
     {
-      titleIt: 'Spazio Personale — Personal Command Cockpit',
-      titleEn: 'My Space — Personal Command Cockpit',
-      descIt: 'Apri Spazio Personale direttamente sulla tua giornata: briefing vocale, agenda e outfit con "Indossa Oggi", checklist delle prossime 72 ore e nota rapida nel Diario senza cambiare schermata.',
-      descEn: 'Open My Space straight into your day: voice briefing, timeline paired with 1-click "Wear Today" outfit, checkable 72-hour prep list, and inline Quick Capture to Journal.',
+      titleIt: 'Omniko Relay — URL HTTPS Fisso Senza VPN (Pro)',
+      titleEn: 'Omniko Relay — Fixed HTTPS URL Without VPN (Pro)',
+      descIt: 'Collega il telefono al tuo PC da ovunque tramite https://relay.omniko.space/r/<id> con QR 1-click, revoca istantanea e zero salvataggio dei tuoi prompt sul relay.',
+      descEn: 'Reach your PC from anywhere via https://relay.omniko.space/r/<id> with 1-click QR pairing, instant revocation, and zero prompt storage on the relay.',
       image: whatsnewThemesImg,
     },
     {
-      titleIt: 'Energia, Abitudini +1 & Spiegazioni Chiare',
-      titleEn: 'Energy Rings, +1 Habits & Plain-Language "Why?"',
-      descIt: 'Zero gergo tecnico: controlla Fisico, Focus Mentale e Creativo a colpo d’occhio, registra una sessione con "+1" e tocca "Perché?" per leggere le motivazioni reali in italiano o inglese.',
-      descEn: 'Zero technical jargon: glance at Physical, Mental Focus, and Creative rings, log habit sessions with "+1", and tap "Why?" for clear, human explanations.',
+      titleIt: 'Sandbox App Factory & Privacy Lock Completo',
+      titleEn: 'Sandboxed App Factory & Complete Privacy Lock',
+      descIt: 'Le app generate girano in origine isolata senza accesso al token API, mentre Privacy Lock ora protegge anche /v1/*, TTS lato server, memoria e relay remoto.',
+      descEn: 'Generated apps run in an isolated opaque origin with zero API token access, while Privacy Lock now covers /v1/*, server-side TTS, memory extraction, and remote relay.',
       image: whatsnewSetupImg,
     },
     {
-      titleIt: 'Personalizzazione, Privacy Locale & Voce Naturale',
-      titleEn: 'Customization, Local Privacy & Natural Voice',
-      descIt: 'Gestisci Profilo di Vita, routine, priorità e modalità Local-Only dal nuovo pannello laterale, e ascolta il Morning Briefing con lettura vocale pulita e navigazione Indietro sempre fluida.',
-      descEn: 'Tune Focus Profile, routines, priorities, and Local-Only privacy from the slide-over drawer, and listen to your Morning Briefing with clean voice formatting and seamless Back navigation.',
+      titleIt: 'Ritmo 7 Giorni, Diagnostica & Updater Atomico',
+      titleEn: '7-Day Rhythm, Readiness Checks & Atomic Updater',
+      descIt: 'Esplora l’andamento di Prontezza e Carico degli ultimi 7 giorni in Spazio Personale, verifica GPU/disco/voce al primo avvio e aggiorna Omniko Desktop con backup e rollback automatici.',
+      descEn: 'Track Readiness and Load across the last 7 days in My Space, verify GPU/disk/voice at first run, and update Omniko Desktop safely with automatic backup and rollback.',
       image: whatsnewSettingsImg,
     },
   ],

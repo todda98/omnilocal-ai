@@ -105,7 +105,8 @@ def list_capabilities() -> Dict[str, bool]:
             if st.get("mode") == "strict" and not st.get("license_valid"):
                 return {cap: False for cap in PRO_CAPABILITY_PROBES}
         except Exception:
-            pass
+            # Fail-closed in frozen binaries if license verification errors out
+            return {cap: False for cap in PRO_CAPABILITY_PROBES}
     caps: Dict[str, bool] = {cap: has_pro_module(probe) for cap, probe in PRO_CAPABILITY_PROBES.items()}
     for key in _CAPABILITY_REGISTRY:
         caps[key] = True
@@ -119,9 +120,20 @@ def is_pro_disabled() -> bool:
 
 def _module_file_exists(base_dir: Path, dotted_name: str) -> bool:
     parts = dotted_name.split(".")
-    as_file = base_dir.joinpath(*parts[:-1], f"{parts[-1]}.py")
-    as_pkg = base_dir.joinpath(*parts, "__init__.py")
-    return as_file.is_file() or as_pkg.is_file()
+    parent = base_dir.joinpath(*parts[:-1]) if len(parts) > 1 else base_dir
+    stem = parts[-1]
+    if (parent / f"{stem}.py").is_file():
+        return True
+    if (base_dir.joinpath(*parts, "__init__.py")).is_file():
+        return True
+    # Also recognize native compiled extensions (.pyd on Windows, .so on Linux/macOS)
+    if parent.is_dir():
+        for ext in (".pyd", ".so"):
+            if (parent / f"{stem}{ext}").is_file():
+                return True
+            if any(parent.glob(f"{stem}.*{ext}")):
+                return True
+    return False
 
 
 def _module_importable_when_frozen(dotted_name: str) -> bool:
@@ -155,7 +167,8 @@ def is_pro_available() -> bool:
             if st.get("mode") == "strict" and not st.get("license_valid"):
                 return False
         except Exception:
-            pass
+            # Fail-closed in frozen binaries
+            return False
         return any(_module_importable_when_frozen(probe) for probe in PRO_CAPABILITY_PROBES.values())
     if not PRO_BACKEND_DIR.is_dir():
         return False

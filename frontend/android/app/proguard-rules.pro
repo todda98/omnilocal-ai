@@ -1,21 +1,44 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Omniko Android R8 / ProGuard Hardening Rules
+# Keeps WebView @JavascriptInterface bridges, Capacitor plugins, WorkManager
+# background workers, Health Connect records, and LiteRT-LM native JNI classes
+# while shrinking and obfuscating app bytecode in release builds.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Strip verbose debug logs and source file line info if desired; keep annotations for bridges
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep WebView @JavascriptInterface methods and bridges
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class ai.omnilocal.phone.MainActivity$* {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Capacitor core and plugin entry points
+-keep class com.getcapacitor.** { *; }
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keepclassmembers class * {
+    @com.getcapacitor.PluginMethod <methods>;
+}
+
+# Keep WorkManager CoroutineWorker / Worker subclasses instantiated via reflection
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class ai.omnilocal.phone.HealthSyncWorker { *; }
+-keep class ai.omnilocal.phone.NotificationPollWorker { *; }
+
+# Keep Health Connect client & record types (reflection / Parcelable / IPC)
+-keep class androidx.health.connect.client.** { *; }
+-dontwarn androidx.health.connect.**
+
+# Keep Google AI Edge LiteRT-LM JNI bindings
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+
+# Keep Kotlin coroutines metadata & reflection hooks
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}

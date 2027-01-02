@@ -25,6 +25,7 @@ import type { ApiUrlResolver } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import {
   buildHeroLead,
+  buildSevenDayRhythmSeries,
   computeRingDash,
   extractGiftCards,
   extractHabitCadence,
@@ -40,6 +41,7 @@ import {
   loadCheckedPrepIds,
   saveCheckedPrepIds,
   toggleCheckedPrepId,
+  type JournalSnapshotLike,
 } from '../lib/mySpaceCockpit';
 import { formatBriefingForSpeech } from '../lib/ttsPlayer';
 import type {
@@ -191,6 +193,17 @@ export function ProfileStudioView({
   const [wearingBusy, setWearingBusy] = useState(false);
   const [acceptedLocalOverride, setAcceptedLocalOverride] = useState<string | null>(null);
   const [recentNotes, setRecentNotes] = useState<QuickNotePreview[]>([]);
+  const [rhythmSnapshots, setRhythmSnapshots] = useState<JournalSnapshotLike[]>([]);
+  const [todayJournalIndices, setTodayJournalIndices] = useState<{
+    readiness_index?: number;
+    rhythm_index?: number;
+    load_index?: number;
+  } | null>(null);
+  const [todayJournalSignals, setTodayJournalSignals] = useState<{
+    craft_minutes?: number | null;
+    sleep_min?: number | null;
+  } | null>(null);
+  const [selectedRhythmIdx, setSelectedRhythmIdx] = useState<number>(6);
   const [cockpitNotice, setCockpitNotice] = useState<string | null>(null);
 
   // Hero Briefing Audio & Reader controls
@@ -270,10 +283,10 @@ export function ProfileStudioView({
     const wParams = new URLSearchParams({ lang });
     if (cityParam) wParams.set('city', cityParam);
 
-    const [calRes, wardRes, notesRes, briefRes] = await Promise.all([
+    const [calRes, wardRes, journalRes, briefRes] = await Promise.all([
       fetch(getApi(`/api/calendar/overview?start=${todayIso}&end=${todayIso}&days=30`)).catch(() => null),
       fetch(getApi(`/api/wardrobe/overview?${wParams.toString()}`)).catch(() => null),
-      fetch(getApi('/api/journal/notes?limit=3')).catch(() => null),
+      fetch(getApi('/api/journal/overview?days=7')).catch(() => null),
       !briefing
         ? fetch(getApi(`/api/briefing/today?lang=${encodeURIComponent(lang)}`)).catch(() => null)
         : Promise.resolve(null),
@@ -294,11 +307,11 @@ export function ProfileStudioView({
         setRecentAcceptedOutfits(wData.recent_accepted_outfits);
       }
     }
-    if (notesRes && notesRes.ok) {
-      const nData = await notesRes.json().catch(() => null);
-      if (Array.isArray(nData?.notes)) {
+    if (journalRes && journalRes.ok) {
+      const jData = await journalRes.json().catch(() => null);
+      if (Array.isArray(jData?.notes)) {
         setRecentNotes(
-          nData.notes.slice(0, 3).map((n: any) => ({
+          jData.notes.slice(0, 3).map((n: any) => ({
             id: String(n.id),
             kind: String(n.kind || 'note'),
             content: String(n.content || n.title || ''),
@@ -306,6 +319,9 @@ export function ProfileStudioView({
           })),
         );
       }
+      if (Array.isArray(jData?.snapshots)) setRhythmSnapshots(jData.snapshots);
+      if (jData?.indices) setTodayJournalIndices(jData.indices);
+      if (jData?.today_signals) setTodayJournalSignals(jData.today_signals);
     }
     if (briefRes && briefRes.ok) {
       const bData = await briefRes.json().catch(() => null);
@@ -373,6 +389,18 @@ export function ProfileStudioView({
 
   const energy = insights?.energy_budget || briefing?.payload?.energy_budget || null;
   const overloadMsg = extractOverloadWarning(energy, cLang);
+  const rhythmSeries = useMemo(
+    () =>
+      buildSevenDayRhythmSeries({
+        snapshots: rhythmSnapshots,
+        todayIndices: todayJournalIndices,
+        todaySignals: todayJournalSignals,
+        todayIso,
+        lang: cLang,
+      }),
+    [rhythmSnapshots, todayJournalIndices, todayJournalSignals, todayIso, cLang],
+  );
+  const selectedRhythmDay = rhythmSeries.days[Math.max(0, Math.min(6, selectedRhythmIdx))] || rhythmSeries.days[6];
   const prepItems = useMemo(() => extractPrepChecklist(insights, cLang), [insights, cLang]);
   const prepRemaining = useMemo(
     () => prepItems.filter(item => !checkedPrep[item.id]).length,
@@ -1438,6 +1466,158 @@ export function ProfileStudioView({
                   )}
                 </div>
               )}
+            </section>
+
+            {/* CARD 4B: 7-DAY RHYTHM & LOAD INTERACTIVE SVG CHART (B+) */}
+            <section className={CARD}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-zinc-900">
+                    {L('Ritmo & Carico 7 Giorni', '7-Day Rhythm & Load')}
+                  </h2>
+                  <p className="text-[11.5px] text-zinc-500 mt-0.5">
+                    {L('Tocca un giorno per vedere prontezza, carico e focus', 'Select any day to inspect readiness, load & focus')}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-[10.5px] font-semibold text-zinc-500 shrink-0">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--ol-primary)' }} />
+                    {L('Prontezza', 'Readiness')}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    {L('Carico', 'Load')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#FBFAF7] border border-[#ECE9E2] p-3 space-y-2">
+                <svg
+                  viewBox="0 0 280 96"
+                  className="w-full h-24 overflow-visible"
+                  role="img"
+                  aria-label={L('Grafico ritmo e carico ultimi 7 giorni', '7-day rhythm and load chart')}
+                >
+                  {[22, 49, 76].map(y => (
+                    <line
+                      key={y}
+                      x1="12"
+                      y1={y}
+                      x2="268"
+                      y2={y}
+                      stroke="var(--ol-surface-2)"
+                      strokeWidth="1"
+                      strokeDasharray="3 3"
+                    />
+                  ))}
+                  {rhythmSeries.readinessAreaPath && (
+                    <path
+                      d={rhythmSeries.readinessAreaPath}
+                      fill="var(--ol-primary)"
+                      fillOpacity="0.11"
+                    />
+                  )}
+                  <polyline
+                    fill="none"
+                    stroke="#f59e0b"
+                    strokeWidth="2"
+                    strokeDasharray="4 3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={rhythmSeries.loadPolyline}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="var(--ol-primary)"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={rhythmSeries.readinessPolyline}
+                  />
+                  {rhythmSeries.days.map((day, idx) => {
+                    const active = idx === selectedRhythmIdx;
+                    return (
+                      <g
+                        key={day.date}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${day.dayLabel} ${day.date}: ${day.readiness}%`}
+                        aria-pressed={active}
+                        onClick={() => setSelectedRhythmIdx(idx)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedRhythmIdx(idx);
+                          }
+                        }}
+                        className="cursor-pointer outline-none"
+                      >
+                        <rect
+                          x={day.x - 16}
+                          y={4}
+                          width={32}
+                          height={88}
+                          rx={6}
+                          fill={active ? 'var(--ol-primary)' : 'transparent'}
+                          fillOpacity={active ? 0.08 : 0}
+                        />
+                        <circle
+                          cx={day.x}
+                          cy={day.loadY}
+                          r={active ? 3.6 : 2.5}
+                          fill="#f59e0b"
+                        />
+                        <circle
+                          cx={day.x}
+                          cy={day.readinessY}
+                          r={active ? 4.8 : 3.2}
+                          fill="var(--ol-primary)"
+                          stroke="var(--ol-surface)"
+                          strokeWidth="1.6"
+                        />
+                        <text
+                          x={day.x}
+                          y={94}
+                          textAnchor="middle"
+                          fontSize="9.5"
+                          fontWeight={active ? '700' : '500'}
+                          fill={active ? 'var(--ol-text)' : 'var(--ol-text-muted)'}
+                        >
+                          {day.dayLabel}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+
+                {selectedRhythmDay && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#ECE9E2] text-[11px] text-zinc-700">
+                    <span className="font-semibold text-zinc-900">
+                      {selectedRhythmDay.dayLabel} · {selectedRhythmDay.date.slice(5)}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
+                      <span>
+                        {L('Prontezza', 'Readiness')}{' '}
+                        <strong style={{ color: 'var(--ol-accent)' }}>{selectedRhythmDay.readiness}%</strong>
+                      </span>
+                      <span>
+                        {L('Carico', 'Load')}{' '}
+                        <strong className="text-amber-700">{selectedRhythmDay.load}%</strong>
+                      </span>
+                      {selectedRhythmDay.focusMinutes > 0 && (
+                        <span>
+                          {L('Focus', 'Focus')} <strong>{selectedRhythmDay.focusMinutes}m</strong>
+                        </span>
+                      )}
+                      {selectedRhythmDay.sleepHours !== null && (
+                        <span>
+                          {L('Sonno', 'Sleep')} <strong>{selectedRhythmDay.sleepHours}h</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </section>
 
             {/* CARD 5: WEEKLY HABITS & GOALS */}

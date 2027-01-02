@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -20,9 +21,18 @@ from config import DATA_DIR
 # Chiave pubblica Ed25519 ufficiale OmniLocal Pro (verifica offline delle licenze OMNI1.*)
 DEFAULT_PUBLIC_KEY_B64 = "sKFID7KEgl3E11A2iJGgyFBCn6LFZ_4FNB6Fdp6BYKM"
 LICENSE_FILE = DATA_DIR / "license.json"
+# Build-time constant stamped to True by build_pro_release.ps1 before native/binary packaging.
+_PRO_BUILD_STRICT = False
+
+
+def is_hardened_pro_runtime() -> bool:
+    """Return True inside frozen/compiled Pro builds where env bypasses are forbidden."""
+    return bool(_PRO_BUILD_STRICT or getattr(sys, "frozen", False))
 
 
 def get_license_mode() -> str:
+    if is_hardened_pro_runtime():
+        return "strict"
     mode = os.environ.get("OMNILOCAL_LICENSE_MODE", "dev").strip().lower()
     return "strict" if mode == "strict" else "dev"
 
@@ -74,7 +84,12 @@ def verify_offline_license_key(
     except Exception:
         return {"valid": False, "reason": "Payload licenza corrotto", "features": [], "tier": "free"}
 
-    pub_b64 = (public_key_b64 or os.environ.get("OMNILOCAL_LICENSE_PUBKEY", "") or DEFAULT_PUBLIC_KEY_B64).strip()
+    if is_hardened_pro_runtime():
+        # Pin strictly to the official Ed25519 public key in frozen/Pro binaries
+        # so OMNILOCAL_LICENSE_PUBKEY env overrides cannot forge licenses.
+        pub_b64 = DEFAULT_PUBLIC_KEY_B64
+    else:
+        pub_b64 = (public_key_b64 or os.environ.get("OMNILOCAL_LICENSE_PUBKEY", "") or DEFAULT_PUBLIC_KEY_B64).strip()
     if not pub_b64:
         return {"valid": False, "reason": "Public key Ed25519 non configurata", "features": [], "tier": "free"}
 

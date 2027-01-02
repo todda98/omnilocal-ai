@@ -594,3 +594,122 @@ def test_supervisor_loop_local_only_forza_inbox_e_worker_locale(monkeypatch, tmp
     assert worker_prefs == ["local"]
     assert captured["local_only"] is True
     assert captured["allow_web_search"] is False
+
+
+def test_v1_chat_completions_local_only_blocks_external_provider_without_network(client, auth, monkeypatch, isolated_db):
+    import routers.openai_gateway as gw
+
+    database.save_settings({
+        "llm_provider": "api",
+        "api_base_url": "https://openrouter.ai/api/v1",
+        "api_key": "sk-or-fake-test",
+        "api_model": "openai/gpt-4o-mini",
+    })
+    monkeypatch.setattr(gw.llama_manager, "check_health", lambda: False)
+    monkeypatch.setattr(gw.llm_providers, "detect_strata_instances", lambda: [])
+
+    http_calls = []
+
+    class ForbidAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url, **kwargs):
+            http_calls.append(("POST", url))
+            raise AssertionError(f"External HTTP call must be blocked: {url}")
+
+        def stream(self, method, url, **kwargs):
+            http_calls.append((method, url))
+            raise AssertionError(f"External HTTP stream must be blocked: {url}")
+
+    monkeypatch.setattr(httpx, "AsyncClient", ForbidAsyncClient)
+
+    r = client.post(
+        "/v1/chat/completions",
+        headers={**auth, "X-Omniko-Local-Only": "1"},
+        json={"messages": [{"role": "user", "content": "ciao"}]},
+    )
+    assert r.status_code == 403, r.text
+    err = r.json()["error"]
+    assert err["type"] == "privacy_error"
+    assert err["code"] == "local_only_blocked"
+    assert http_calls == []
+
+
+def test_v1_chat_completions_local_only_enforced_from_global_setting(client, auth, monkeypatch, isolated_db):
+    import routers.openai_gateway as gw
+
+    database.save_settings({
+        "llm_provider": "api",
+        "api_base_url": "https://openrouter.ai/api/v1",
+        "api_key": "sk-or-fake-test",
+        "api_model": "openai/gpt-4o-mini",
+        "local_only": "true",
+    })
+    monkeypatch.setattr(gw.llama_manager, "check_health", lambda: False)
+    monkeypatch.setattr(gw.llm_providers, "detect_strata_instances", lambda: [])
+
+    r = client.post(
+        "/v1/chat/completions",
+        headers=auth,
+        json={"messages": [{"role": "user", "content": "ciao"}]},
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["error"]["code"] == "local_only_blocked"
+
+
+def test_api_voice_tts_enforces_server_side_local_only_even_when_client_omits_flag(client, auth, isolated_db):
+    database.save_settings({"local_only": "true"})
+    edge_calls = []
+    with patch.object(voice_engine, "_synthesize_edge_tts_wav", side_effect=lambda *a, **k: edge_calls.append(a) or b"EDGE"):
+        r = client.post(
+            "/api/voice/tts",
+            headers=auth,
+            json={"text": "Ciao", "voice": "edge:it-IT-ElsaNeural", "language": "it", "local_only": False},
+        )
+    assert r.status_code == 500
+    assert "Privacy Lock" in r.text
+    assert edge_calls == []
+
+
+def test_memory_extraction_local_only_blocks_external_url(monkeypatch):
+    import memory_manager
+
+    http_calls = []
+
+    class ForbidAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url, **kwargs):
+            http_calls.append(url)
+            raise AssertionError(f"External memory extraction call must be blocked: {url}")
+
+    monkeypatch.setattr(httpx, "AsyncClient", ForbidAsyncClient)
+    asyncio.run(
+        memory_manager.extract_and_store_memories_async(
+            conv_id="conv-privacy-1",
+            conv_title="Privacy Test",
+            project_id=None,
+            project_name=None,
+            user_message="Il mio nome e' Matteo e vivo a Milano.",
+            assistant_message="Perfetto Matteo, me lo ricordero'.",
+            server_url="https://openrouter.ai/api/v1",
+            model_id="openai/gpt-4o-mini",
+            headers={"Authorization": "Bearer sk-fake"},
+            local_only=True,
+        )
+    )
+    assert http_calls == []

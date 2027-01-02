@@ -1193,6 +1193,7 @@ export function useChat(deps: {
           () => streamState.streamAgentMeta?.voice || activePersonaVoice || chatSettings.tts_voice || 'edge:it-IT-IsabellaNeural',
           () => chatSettings.voice_language || 'it',
           () => streamState.streamAgentMeta?.voice_style || activePersonaVoiceStyle,
+          () => Boolean(activePersonaObj?.local_only),
         );
       }
 

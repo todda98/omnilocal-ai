@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppWindow, ArrowLeft, BookOpen, Box, Calendar, ChevronRight, Dumbbell, HeartPulse, LineChart, Package, Pencil, Puzzle, ShieldAlert, Shirt, Sparkles, UserCog, XCircle } from 'lucide-react';
+import { AppWindow, BookOpen, Box, Calendar, ChevronRight, Dumbbell, HeartPulse, LineChart, Package, Pencil, Puzzle, ShieldAlert, Shirt, Sparkles, UserCog, XCircle } from 'lucide-react';
 import type { AdaptiveUiManifest, AppTab, McpAppMeta } from '../types';
 import { useI18n } from '../lib/i18n';
-import { getApiToken } from '../lib/token';
 import { attachIframeBackBridge, registerBackHandler } from '../lib/backNavigation';
 import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
 import { McpAppFrame } from '../components/McpAppFrame';
 import { AppFactoryConsentDialog } from '../components/AppFactoryConsentDialog';
+import { AppFactoryFrame } from '../components/AppFactoryFrame';
 
 interface Props {
   getApi: (path: string) => string;
@@ -69,19 +69,6 @@ export function AppsView({
       return false;
     });
   }, [activeMcpApp, pendingWebApp]);
-
-  const buildWebAppUrl = useCallback(
-    (targetUrl: string) => {
-      const resolved = /^https?:\/\//i.test(targetUrl) ? targetUrl : getApi(targetUrl);
-      const tok = getApiToken();
-      if (!tok) return resolved;
-      const [base, hash = ''] = resolved.split('#');
-      const hp = new URLSearchParams(hash);
-      hp.set('token', tok);
-      return `${base}#${hp.toString()}`;
-    },
-    [getApi],
-  );
 
   const customWebApps = programs.filter(
     p => p && p.kind === 'webapp' && p.target_url && p.id !== 'builtin-expense-tracker' && p.target_tab !== 'expense-tracker',
@@ -353,11 +340,11 @@ export function AppsView({
               <div className="flex items-start gap-2">
                 <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
                 <div>
-                  <div className="font-semibold">{L('App Factory: codice same-origin', 'App Factory: same-origin code')}</div>
+                  <div className="font-semibold">{L('App Factory: sandbox con origine isolata', 'App Factory: isolated-origin sandbox')}</div>
                   <p className="mt-0.5 text-[11px] text-amber-800">
                     {L(
-                      "Le app generate eseguono HTML/JS nel tuo browser con l'origine di Omniko e possono leggere il token API locale. Non sono un sandbox: aprile solo se ti fidi del codice. Dettagli in docs/APP_FACTORY_SECURITY.md.",
-                      "Generated apps run HTML/JS in your browser with Omniko's origin and can read the local API token. They are not a sandbox: open them only if you trust the code. Details in docs/APP_FACTORY_SECURITY.md.",
+                      "Le app generate girano in un iframe isolato senza allow-same-origin, senza accesso a localStorage o al token API Omniko, e con connect-src 'none'. Comunicano solo il proprio stato via postMessage. Aprile comunque solo se ti fidi del codice.",
+                      "Generated apps run in an isolated opaque-origin iframe without allow-same-origin, with no access to localStorage or the Omniko API token, and connect-src 'none'. They sync only their own state over postMessage. Still open them only if you trust the code.",
                     )}
                   </p>
                 </div>
@@ -476,27 +463,12 @@ export function AppsView({
       )}
 
       {activeWebApp && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#090D16]" role="dialog" aria-modal="true" aria-label={activeWebApp.name}>
-          <button
-            type="button"
-            className="fixed top-3 left-3 z-[60] inline-flex items-center gap-1.5 rounded-full px-3 h-9 text-xs font-semibold bg-zinc-950/75 text-white/90 border border-white/15 backdrop-blur-md shadow-lg hover:bg-zinc-900 hover:text-white transition-all cursor-pointer"
-            onClick={() => setActiveWebApp(null)}
-            title={L('Torna indietro', 'Go back')}
-            aria-label={L('Torna indietro', 'Go back')}
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">{L('Indietro', 'Back')}</span>
-          </button>
-          {/* sandbox senza isolamento d'origine: serve a window.OmniApp e allo stato via API.
-              Non è un confine di sicurezza: vedi docs/APP_FACTORY_SECURITY.md. */}
-          <iframe
-            ref={webAppIframeRef}
-            src={buildWebAppUrl(activeWebApp.target_url)}
-            title={activeWebApp.name}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-            className="flex-1 w-full h-full border-0 bg-[#090D16]"
-          />
-        </div>
+        <AppFactoryFrame
+          app={activeWebApp}
+          getApi={getApi}
+          iframeRef={webAppIframeRef}
+          onClose={() => setActiveWebApp(null)}
+        />
       )}
 
       {pendingWebApp && (

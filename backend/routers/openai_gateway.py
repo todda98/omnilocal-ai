@@ -28,6 +28,7 @@ from database import get_settings
 from llama_manager import llama_manager
 from media_tickets import create_media_ticket
 from server_core import get_configured_api_token
+from services.request_auth import resolve_active_owner_id
 
 media_engine = pro_bridge.optional_import("media_engine")
 MEDIA_DIR = getattr(media_engine, "MEDIA_DIR", None)
@@ -75,7 +76,7 @@ def _size_to_aspect(size: Optional[str]) -> str:
     return min(ratios, key=lambda k: abs(math.log(ratio / ratios[k])))
 
 
-def _err(status: int, message: str, err_type: str, code: Optional[int] = None) -> JSONResponse:
+def _err(status: int, message: str, err_type: str, code: Optional[Any] = None) -> JSONResponse:
     """Errore nel formato OpenAI: {"error": {message, type, code?}}."""
     if status < 400 or status > 599:
         status = 502
@@ -97,14 +98,41 @@ def _auth_error_or_none(request: Request) -> Optional[JSONResponse]:
     return None
 
 
+def _is_gateway_local_only(request: Request, settings: Dict[str, Any]) -> bool:
+    """Return True if local_only privacy lock is active via header, settings, or adaptive profile."""
+    hdr = request.headers.get("X-Omniko-Local-Only", "").strip().lower()
+    if hdr in ("1", "true", "yes", "on"):
+        return True
+    if str(settings.get("local_only") or "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    try:
+        owner_id = resolve_active_owner_id(request, None)
+        from features.profile import service as profile_service
+        prof = profile_service.get_adaptive_profile(owner_id).get("profile") or {}
+        if bool(prof.get("local_only")):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 @router.get("/v1/models")
 def api_v1_models(request: Request):
     err = _auth_error_or_none(request)
     if err:
         return err
     settings = get_settings()
-    target = llm_providers.resolve_active_llm_target(settings, llama_manager)
+    raw_target = llm_providers.resolve_active_llm_target(settings, llama_manager)
+    privacy = llm_providers.enforce_local_only_target(
+        raw_target,
+        settings,
+        llama_manager,
+        require_local_only=_is_gateway_local_only(request, settings),
+    )
+    target = privacy["target"]
     model_id = (target.get("model_id") or "omnilocal-local").strip()
+    if privacy.get("blocked"):
+        model_id = "omnilocal-local"
     return {
         "object": "list",
         "data": [
@@ -141,7 +169,22 @@ async def api_v1_chat_completions(request: Request):
         return _err(400, "Il campo 'messages' e' obbligatorio e non puo' essere vuoto", "invalid_request_error")
 
     settings = get_settings()
-    target = llm_providers.resolve_active_llm_target(settings, llama_manager, requested_model=req.model)
+    raw_target = llm_providers.resolve_active_llm_target(settings, llama_manager, requested_model=req.model)
+    privacy = llm_providers.enforce_local_only_target(
+        raw_target,
+        settings,
+        llama_manager,
+        require_local_only=_is_gateway_local_only(request, settings),
+    )
+    if privacy.get("blocked"):
+        return _err(
+            403,
+            privacy.get("reason")
+            or "Privacy Lock (local_only) active: external LLM providers are blocked on /v1/chat/completions.",
+            "privacy_error",
+            code="local_only_blocked",
+        )
+    target = privacy["target"]
     if target.get("is_local_llama") and not llama_manager.check_health():
         return _err(503, "Motore LLM locale non pronto (modello in caricamento?). Riprova tra poco.", "server_error")
     if not target.get("configured") or not str(target.get("v1_url") or "").strip():

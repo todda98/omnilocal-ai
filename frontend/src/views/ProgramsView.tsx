@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppWindow, ArrowLeft, Brain, CheckCircle2, ExternalLink, Pencil, Play, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
+import { AppWindow, Brain, CheckCircle2, ExternalLink, Pencil, Play, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Terminal, Trash2, XCircle } from 'lucide-react';
 import { resolveProgramNavigation } from '../lib/navigation';
-import { getApiToken } from '../lib/token';
 import { attachIframeBackBridge, registerBackHandler } from '../lib/backNavigation';
 import { useI18n } from '../lib/i18n';
 import { useAppFactoryConsent } from '../hooks/useAppFactoryConsent';
 import { AppFactoryConsentDialog } from '../components/AppFactoryConsentDialog';
+import { AppFactoryFrame } from '../components/AppFactoryFrame';
 import type { AppTab } from '../types';
 
 interface Props {
@@ -508,42 +508,14 @@ export function ProgramsView({ getApi, onOpenTab, onEditWithJarvis }: Props) {
         </div>
       </div>
 
-      {webApp && (() => {
-        const rawUrl = String(webApp.target_url || '');
-        const resolvedBase = /^https?:\/\//i.test(rawUrl) ? rawUrl : getApi(rawUrl);
-        const tok = getApiToken();
-        const resolvedUrl = tok
-          ? (() => {
-              const [base, hash = ''] = resolvedBase.split('#');
-              const hp = new URLSearchParams(hash);
-              hp.set('token', tok);
-              return `${base}#${hp.toString()}`;
-            })()
-          : resolvedBase;
-        return (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#090D16]">
-          <button
-            type="button"
-            className="fixed top-3 left-3 z-[60] inline-flex items-center gap-1.5 rounded-full px-3 h-9 text-xs font-semibold bg-zinc-950/75 text-white/90 border border-white/15 backdrop-blur-md shadow-lg hover:bg-zinc-900 hover:text-white transition-all cursor-pointer"
-            onClick={() => setWebApp(null)}
-            title={L('Torna indietro', 'Go back')}
-            aria-label={L('Torna indietro', 'Go back')}
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">{L('Indietro', 'Back')}</span>
-          </button>
-          {/* sandbox senza isolamento d'origine: serve a window.OmniApp e allo stato via API.
-              Non è un confine di sicurezza: vedi docs/APP_FACTORY_SECURITY.md. */}
-          <iframe
-            ref={webAppIframeRef}
-            title={webApp.name}
-            src={resolvedUrl}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-            className="flex-1 w-full h-full border-0 bg-[#090D16]"
-          />
-        </div>
-        );
-      })()}
+      {webApp && (
+        <AppFactoryFrame
+          app={webApp}
+          getApi={getApi}
+          iframeRef={webAppIframeRef}
+          onClose={() => setWebApp(null)}
+        />
+      )}
 
       {pendingWebApp && (
         <AppFactoryConsentDialog

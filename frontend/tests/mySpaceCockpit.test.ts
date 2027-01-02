@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildHeroLead,
+  buildSevenDayRhythmSeries,
   computeRingDash,
   extractGiftCards,
   extractHabitCadence,
@@ -313,4 +314,44 @@ test('Proposal B production audit: zero legacy jargon and all 1-click native act
   assert.ok(drawerSrc.includes('registerBackHandler'), 'Customize drawer must register back navigation handler');
   const whySrc = fs.readFileSync(path.resolve(here, '../src/components/WhyTipModal.tsx'), 'utf8');
   assert.ok(whySrc.includes('registerBackHandler'), 'Why modal must register back navigation handler');
+  assert.ok(cockpitSrc.includes('/api/journal/overview?days=7'), '7-Day Rhythm chart must fetch /api/journal/overview?days=7');
+});
+
+test('Proposal B+ 7-Day Rhythm & Load SVG series builder handles sparse snapshots and live today overlay', () => {
+  const series = buildSevenDayRhythmSeries({
+    snapshots: [
+      { date: '2026-12-29', readiness_index: 72, load_index: 40, craft_minutes: 45, sleep_min: 450 },
+      { date: '2027-01-01', readiness_index: 84, load_index: 55, craft_minutes: 60, sleep_min: 480 },
+    ],
+    todayIndices: { readiness_index: 79, load_index: 48, rhythm_index: 81 },
+    todaySignals: { craft_minutes: 30, sleep_min: 420 },
+    todayIso: '2027-01-02',
+    lang: 'en',
+  });
+
+  assert.equal(series.days.length, 7);
+  assert.equal(series.days[0].date, '2026-12-27');
+  assert.equal(series.days[6].date, '2027-01-02');
+  assert.equal(series.days[6].readiness, 79);
+  assert.equal(series.days[6].load, 48);
+  assert.equal(series.days[6].focusMinutes, 30);
+  assert.equal(series.days[6].sleepHours, 7);
+  assert.equal(series.observedDays, 3);
+  assert.equal(series.totalFocusMinutes, 135);
+  assert.ok(series.readinessPolyline.split(' ').length === 7);
+  assert.ok(series.loadPolyline.split(' ').length === 7);
+  assert.ok(series.readinessAreaPath.startsWith('M ') && series.readinessAreaPath.endsWith(' Z'));
+  for (const pt of series.days) {
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.readinessY) && Number.isFinite(pt.loadY));
+  }
+
+  const itSeries = buildSevenDayRhythmSeries({
+    snapshots: [],
+    todayIndices: null,
+    todaySignals: null,
+    todayIso: '2027-01-02',
+    lang: 'it',
+  });
+  assert.equal(itSeries.days.length, 7);
+  assert.equal(itSeries.days[6].dayLabel, 'Sab');
 });

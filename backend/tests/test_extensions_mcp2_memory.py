@@ -183,12 +183,12 @@ def test_memory_v2_saved_items_and_history_compaction():
     # Pulizia
     database.delete_memory(first["id"])
 
-    # Auto-compattazione su chat lunga (>24 messaggi)
+    # Auto-compattazione su chat lunga quando supera il budget token (o force=True)
     long_history = [
         {"role": "user" if i % 2 == 0 else "assistant", "content": f"Turno {i} su backend/main.py con dettagli estesi " + ("x" * 120)}
         for i in range(30)
     ]
-    compacted, info = compact_conversation_history(long_history, context_window=32768, keep_recent=10)
+    compacted, info = compact_conversation_history(long_history, context_window=2048, keep_recent=10, force=True)
     assert info is not None
     assert info["compacted_messages"] == 20
     assert info["kept_recent"] == 10

@@ -675,6 +675,7 @@ export function AgentsView({
           voice: personaForm.voice || undefined,
           speed: personaForm.voice_style.speed || 1.0,
           voice_style: personaForm.voice_style,
+          local_only: Boolean(personaForm.local_only),
         }),
       });
       if (!res.ok) {

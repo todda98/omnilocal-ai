@@ -285,6 +285,11 @@ def _is_loopback_v1_url(url: str) -> bool:
     )
 
 
+def is_local_v1_url(url: str) -> bool:
+    """Public helper returning True only for loopback / local HTTP endpoints."""
+    return _is_loopback_v1_url(url)
+
+
 def enforce_local_only_target(
     llm_target: Dict[str, Any],
     settings_dict: Dict[str, Any],

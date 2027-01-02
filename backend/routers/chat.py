@@ -2709,6 +2709,8 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                 and not is_worker_role()
             ):
                 aux_mem_target = llm_runtime.resolve_auxiliary_target(global_settings, llm_target, llama_manager)
+                if local_only_active and not llm_providers.is_local_v1_url(str(aux_mem_target.get("v1_url") or "")):
+                    aux_mem_target = llm_target
                 asyncio.create_task(
                     memory_manager.extract_and_store_memories_async(
                         conv_id=conv_id,
@@ -2722,6 +2724,7 @@ async def api_chat_stream(conv_id: str, req: ChatMessageRequest, request: Reques
                         model_id=aux_mem_target["model_id"],
                         owner_id=active_owner_id,
                         domain=active_domain,
+                        local_only=local_only_active,
                     )
                 )
 

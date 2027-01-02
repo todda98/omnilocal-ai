@@ -468,6 +468,7 @@ export function createStreamingTtsQueue(
   getVoice?: () => string,
   getLanguage?: () => string,
   getVoiceStyle?: () => VoiceStyleConfig | undefined,
+  getLocalOnly?: () => boolean,
 ): StreamingTtsQueue {
   const queue: Array<{ text: string; audioPromise: Promise<ArrayBuffer | null> }> = [];
   let running = false;
@@ -655,6 +656,7 @@ export function createStreamingTtsQueue(
             ...(voiceOverride ? { voice: voiceOverride } : getVoice?.() ? { voice: getVoice() } : {}),
             ...(getLanguage?.() ? { language: getLanguage() } : {}),
             ...(getVoiceStyle?.() ? { voice_style: getVoiceStyle() } : {}),
+            ...(getLocalOnly?.() ? { local_only: true } : {}),
           }),
           signal: c2.signal,
         });
@@ -674,9 +676,8 @@ export function createStreamingTtsQueue(
 
     const audioPromise = (async () => {
       let buf = await fetchTts();
-      if (!buf && !aborted) {
-        // Retry con voce Edge (cloud, sempre pronta) se il motore scelto
-        // (es. Qwen3 GPU) non risponde o e' in errore.
+      if (!buf && !aborted && !getLocalOnly?.()) {
+        // Retry con voce Edge (cloud, sempre pronta) solo se local_only NON e' attivo.
         const lang = (getLanguage?.() || 'en').toLowerCase();
         buf = await fetchTts(EDGE_FALLBACK_BY_LANG[lang] || EDGE_FALLBACK_BY_LANG.en);
       }

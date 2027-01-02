@@ -68,9 +68,8 @@ jobs:
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
-            programs/expense-tracker/package-lock.json
 
-      - name: Compila frontend e Expense Tracker
+      - name: Compila frontend (ed Expense Tracker se presente)
         shell: pwsh
         run: |
           Push-Location frontend
@@ -80,12 +79,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
-          Push-Location programs\expense-tracker
-          npm.cmd ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm.cmd run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Pop-Location
+          if (Test-Path programs\expense-tracker\package.json) {
+            Push-Location programs\expense-tracker
+            npm.cmd ci
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm.cmd run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+          }
 
       - name: Compila e firma OmniLocal.exe
         shell: pwsh
@@ -128,8 +129,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'frontend') | Out-Null
           Copy-Item -Path .\frontend\dist -Destination (Join-Path $stage 'frontend\dist') -Recurse
 
-          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'programs\expense-tracker') | Out-Null
-          Copy-Item -Path .\programs\expense-tracker\dist -Destination (Join-Path $stage 'programs\expense-tracker\dist') -Recurse
+          if (Test-Path .\programs\expense-tracker\dist) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $stage 'programs\expense-tracker') | Out-Null
+            Copy-Item -Path .\programs\expense-tracker\dist -Destination (Join-Path $stage 'programs\expense-tracker\dist') -Recurse
+          }
 
           $zip = Join-Path (Get-Location) "omnilocal-ai-$version-windows.zip"
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force

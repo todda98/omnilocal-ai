@@ -939,14 +939,23 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
 
     try {
       const arrayBuf = await audioBlob.arrayBuffer();
-      const sttRes = await fetch(
-        apiBase(`/api/voice/stt?language=${encodeURIComponent(voiceLanguageRef.current)}&mime=${encodeURIComponent(mime)}`),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': mime || 'audio/webm' },
-          body: arrayBuf,
-        },
-      );
+      const sttController = new AbortController();
+      chatAbortRef.current = sttController;
+      const sttTimer = window.setTimeout(() => sttController.abort(), 45_000);
+      let sttRes: Response;
+      try {
+        sttRes = await fetch(
+          apiBase(`/api/voice/stt?language=${encodeURIComponent(voiceLanguageRef.current)}&mime=${encodeURIComponent(mime)}`),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': mime || 'audio/webm' },
+            body: arrayBuf,
+            signal: sttController.signal,
+          },
+        );
+      } finally {
+        window.clearTimeout(sttTimer);
+      }
 
       if (!sttRes.ok) {
         const errJson = await sttRes.json().catch(() => ({}));
@@ -1197,6 +1206,29 @@ export function useVoiceLiveSession(params: UseVoiceLiveSessionParams) {
       wsStreamedRef.current = false;
     };
   }, [open]);
+
+  // Watchdog di resilienza: evita che Live Voice resti bloccato in `transcribing` o `thinking`
+  // dopo cadute di rete o stalli del motore locale, ripristinando automaticamente l'ascolto.
+  useEffect(() => {
+    if (!open || (phase !== 'transcribing' && phase !== 'thinking')) return;
+    const timeoutMs = phase === 'transcribing' ? 45_000 : 90_000;
+    const timer = window.setTimeout(() => {
+      if (closedRef.current || (phaseRef.current !== 'transcribing' && phaseRef.current !== 'thinking')) return;
+      stopSpeechAndLlm();
+      setStatusNote(
+        pickLang(
+          'Turno vocale scaduto — pronto ad ascoltare di nuovo.',
+          'Voice turn timed out — ready to listen again.',
+        ),
+      );
+      if (mutedRef.current) {
+        updatePhase('muted');
+      } else {
+        openMicAndListen();
+      }
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [open, phase]);
 
   const handleOrbTap = () => {
     unlockSharedAudioSync();

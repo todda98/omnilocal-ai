@@ -203,3 +203,25 @@ test('OL-11: vero errore WebGPU (non stop) attiva fallback solo in Ibrido con se
   assert.equal(switchedUi.action, 'discard_stale_chat');
   assert.equal(switchedUi.shouldFallbackToServer, false);
 });
+
+test('WebGPU device-lost / OOM invokes onDeviceLost recovery hook and returns user-friendly error', async () => {
+  let resetCalls = 0;
+  const outcome = await executeWebLlmStreamWithEngine(
+    {
+      messages: [{ role: 'user', content: 'hello' }],
+      onProgress: () => {},
+      onDelta: () => {},
+      onDeviceLost: () => {
+        resetCalls += 1;
+      },
+    },
+    async () => {
+      throw new Error('GPUDevice was lost (out of memory)');
+    },
+  );
+  assert.equal(resetCalls, 1);
+  assert.equal(outcome.status, 'error');
+  if (outcome.status === 'error') {
+    assert.ok(outcome.message.toLowerCase().includes('webgpu'));
+  }
+});

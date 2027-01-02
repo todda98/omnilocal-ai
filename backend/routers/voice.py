@@ -360,10 +360,24 @@ def api_delete_custom_voice(voice_id: str):
 
 
 @router.post("/api/voice/tts")
-async def api_voice_tts(req: TtsRequest):
+async def api_voice_tts(req: TtsRequest, request: Request):
     if not (req.text or "").strip():
         raise HTTPException(status_code=400, detail="Testo vuoto")
     cfg = get_settings()
+    effective_local_only = bool(req.local_only) or (
+        str(cfg.get("local_only") or "").strip().lower() in ("1", "true", "yes", "on")
+    )
+    if not effective_local_only:
+        try:
+            from features.profile import service as profile_service
+            from services.request_auth import resolve_active_owner_id
+
+            owner_id = resolve_active_owner_id(request, None)
+            prof = profile_service.get_adaptive_profile(owner_id).get("profile") or {}
+            if bool(prof.get("local_only")):
+                effective_local_only = True
+        except Exception:
+            pass
     lang = voice_engine.normalize_language_code(req.language or cfg.get("voice_language", "it"))
     chosen_voice = (req.voice or cfg.get("tts_voice") or voice_engine.get_default_voice_for_language(lang)).strip()
     try:
@@ -375,7 +389,7 @@ async def api_voice_tts(req: TtsRequest):
             lang,
             req.instruct,
             req.voice_style,
-            local_only=req.local_only,
+            local_only=effective_local_only,
         )
         return Response(content=wav_bytes, media_type="audio/wav", headers={"Cache-Control": "no-store"})
     except Exception as e:

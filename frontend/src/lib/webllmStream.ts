@@ -38,7 +38,30 @@ export interface WebLlmRunParams {
   maxTokens?: number;
   onProgress: (msg: string) => void;
   onDelta: (delta: string) => void;
+  onDeviceLost?: () => void;
   signal?: AbortSignal;
+}
+
+const WEBGPU_FAULT_RE = /(device\s*(was\s*)?lost|out\s*of\s*memory|oom|allocation\s*failed|shader-f16|gpu\s*context|vk::|webgpu\s*not\s*available)/i;
+
+export function isWebGpuRecoverableFault(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '');
+  return WEBGPU_FAULT_RE.test(msg);
+}
+
+export function formatWebGpuError(err: unknown, fallbackStage: 'init' | 'exec'): string {
+  const isIt = typeof localStorage !== 'undefined' && localStorage.getItem('omnilocal-lang') === 'it';
+  const raw = String((err as any)?.message || '').trim();
+  if (WEBGPU_FAULT_RE.test(raw)) {
+    return isIt
+      ? 'Memoria GPU WebGPU esaurita o contesto perso. Motore azzerato: riprova con un modello piu leggero o passa al server PC.'
+      : 'WebGPU memory exhausted or GPU device lost. Engine reset: retry with a smaller model or switch to the PC server.';
+  }
+  if (raw) return raw;
+  if (fallbackStage === 'init') {
+    return isIt ? 'Errore inizializzazione WebGPU locale.' : 'Local WebGPU initialization error.';
+  }
+  return isIt ? 'Errore esecuzione WebGPU locale.' : 'Local WebGPU execution error.';
 }
 
 export async function executeWebLlmStreamWithEngine(
@@ -61,9 +84,12 @@ export async function executeWebLlmStreamWithEngine(
     if (signal?.aborted) {
       return { status: 'aborted', partialText: '', stage: 'during_init' };
     }
+    if (isWebGpuRecoverableFault(err)) {
+      try { opts.onDeviceLost?.(); } catch {}
+    }
     return {
       status: 'error',
-      message: err?.message || (typeof localStorage !== 'undefined' && localStorage.getItem('omnilocal-lang') === 'it' ? 'Errore inizializzazione WebGPU locale.' : 'Local WebGPU initialization error.'),
+      message: formatWebGpuError(err, 'init'),
       partialText: '',
     };
   }
@@ -138,9 +164,12 @@ export async function executeWebLlmStreamWithEngine(
     if (signal?.aborted) {
       return { status: 'aborted', partialText: full, stage: 'streaming' };
     }
+    if (isWebGpuRecoverableFault(err)) {
+      try { opts.onDeviceLost?.(); } catch {}
+    }
     return {
       status: 'error',
-      message: err?.message || (typeof localStorage !== 'undefined' && localStorage.getItem('omnilocal-lang') === 'it' ? 'Errore esecuzione WebGPU locale.' : 'Local WebGPU execution error.'),
+      message: formatWebGpuError(err, 'exec'),
       partialText: full,
     };
   } finally {

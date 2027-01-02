@@ -221,6 +221,11 @@ export async function detectClientHardware(): Promise<ClientHardwareInfo> {
 let _cachedEngine: any = null;
 let _cachedWebLlmId: string | null = null;
 
+export function resetWebLlmEngine(): void {
+  _cachedEngine = null;
+  _cachedWebLlmId = null;
+}
+
 export function resolveWebLlmSpec(selectedModelId: string): WebLlmModelSpec {
   return WEBLLM_DEVICE_MODELS.find(m => m.id === selectedModelId) || WEBLLM_DEVICE_MODELS[0];
 }
@@ -235,7 +240,14 @@ export async function runWebLlmStream(opts: {
   signal?: AbortSignal;
 }): Promise<WebLlmStreamOutcome> {
   const spec = resolveWebLlmSpec(opts.selectedModelId);
-  return executeWebLlmStreamWithEngine(opts, async onProgress => {
+  return executeWebLlmStreamWithEngine(
+    {
+      ...opts,
+      onDeviceLost: () => {
+        resetWebLlmEngine();
+      },
+    },
+    async onProgress => {
     if (typeof navigator === 'undefined' || !(navigator as any).gpu) {
       throw new Error(
         typeof window !== 'undefined' && !window.isSecureContext

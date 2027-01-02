@@ -2,6 +2,17 @@
 
 import json
 import httpx
+import pytest
+
+import database
+
+
+@pytest.fixture(autouse=True)
+def _isolated_sse_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "chat_sse_contract.db"
+    monkeypatch.setattr(database, "DB_PATH", db_file)
+    database.init_db()
+    return db_file
 
 
 class _FakeSSEResponse:

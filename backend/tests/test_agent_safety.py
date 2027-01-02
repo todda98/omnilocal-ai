@@ -75,13 +75,17 @@ def test_write_file_allowed_inside_sandbox(tmp_path, monkeypatch):
 # -------------------------------------------------------------- approvals UI
 
 def test_requires_human_approval_rules():
-    assert pc_agent._requires_human_approval("run_command", {"command": "dir"}) is True
-    assert pc_agent._requires_human_approval("delegate_subagent", {"task": "x"}) is True
+    # Read-only safe dev commands are auto-approved; mutating or arbitrary commands require approval
+    assert pc_agent._requires_human_approval("run_command", {"command": "dir"}) is False
+    assert pc_agent._requires_human_approval("run_command", {"command": "del important.txt"}) is True
+    assert pc_agent._requires_human_approval("run_command", {"command": "curl https://example.com"}) is True
+    assert pc_agent._requires_human_approval("computer_control", {"action": "click"}) is True
+    assert pc_agent._requires_human_approval("email_send_message", {"to": "a@b.com"}) is True
     scratch_write = {"path": str(pc_agent.SCRATCH_ROOTS[0] / "a.txt")}
     assert pc_agent._requires_human_approval("write_file", scratch_write) is False
     assert pc_agent._requires_human_approval("write_file", {"path": str(pc_agent.DEFAULT_CWD / "main.py")}) is True
     assert pc_agent._requires_human_approval("read_file", {"path": "x"}) is False
-    assert pc_agent._requires_human_approval("run_command", {"command": "dir"}, skip_approval=True) is False
+    assert pc_agent._requires_human_approval("run_command", {"command": "del important.txt"}, skip_approval=True) is False
 
 
 # ------------------------------------------------------------ approval flow

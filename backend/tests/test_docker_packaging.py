@@ -27,6 +27,7 @@ def test_app_root_for_dist_and_unavailable_vite_profile(tmp_path, monkeypatch):
     from features.programs import service as programs_service
 
     monkeypatch.setattr(factory, "PROGRAMS_ROOT", tmp_path)
+    monkeypatch.setattr(factory, "USER_PROGRAMS_ROOT", tmp_path)
 
     # App Vite con package.json ma SENZA dist -> non servire /src/index.html grezzo
     et_dir = tmp_path / "expense-tracker"

@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Check, Cpu, Image as ImageIcon, Mic, MessageSquare, Sparkles, User, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Cpu, Image as ImageIcon, Mic, MessageSquare, Sparkles, User, X, XCircle } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { getDisplayName, setDisplayName } from '../lib/theme';
+
+interface OnboardingCheckItem {
+  id: string;
+  status: 'ok' | 'warn' | 'missing';
+  title_it: string;
+  title_en: string;
+  detail_it: string;
+  detail_en: string;
+  action_it: string;
+  action_en: string;
+}
 
 export type SetupProfile = 'text' | 'text_images' | 'text_voice' | 'full';
 
@@ -83,6 +94,7 @@ export function SmartSetupWizard({ open, onClose, getApi, onDone }: Props) {
   const [gpuName, setGpuName] = useState('');
   const [vramGb, setVramGb] = useState(0);
   const [detectedEngines, setDetectedEngines] = useState<string[]>([]);
+  const [onboardingChecks, setOnboardingChecks] = useState<OnboardingCheckItem[]>([]);
   const [scanning, setScanning] = useState(false);
   const [nameDraft, setNameDraft] = useState<string>(() => getDisplayName());
 
@@ -93,9 +105,10 @@ export function SmartSetupWizard({ open, onClose, getApi, onDone }: Props) {
     setScanning(true);
     const run = async () => {
       try {
-        const [stRes, prRes] = await Promise.all([
+        const [stRes, prRes, diagRes] = await Promise.all([
           fetch(getApi('/api/status')),
           fetch(getApi('/api/providers/status')),
+          fetch(getApi('/api/system/onboarding-check')),
         ]);
         if (stRes.ok) {
           const st = await stRes.json();
@@ -110,6 +123,12 @@ export function SmartSetupWizard({ open, onClose, getApi, onDone }: Props) {
             if (e?.online && e?.name) engines.push(String(e.name));
           }
           setDetectedEngines(engines);
+        }
+        if (diagRes.ok) {
+          const diag = await diagRes.json();
+          if (Array.isArray(diag?.checks)) {
+            setOnboardingChecks(diag.checks);
+          }
         }
       } catch {
         /* offline */
@@ -276,6 +295,34 @@ export function SmartSetupWizard({ open, onClose, getApi, onDone }: Props) {
                   </div>
                 )}
               </div>
+
+              {onboardingChecks.length > 0 && (
+                <div className="rounded-xl border border-[#ECE9E2] bg-[#FBFAF7] p-3.5 space-y-2 text-xs">
+                  <div className="font-semibold text-zinc-900">
+                    {L('Diagnostica di sistema', 'System readiness checks')}
+                  </div>
+                  <div className="space-y-1.5">
+                    {onboardingChecks.map(item => (
+                      <div key={item.id} className="flex items-start gap-2 rounded-lg bg-white border border-[#ECE9E2] px-2.5 py-2">
+                        {item.status === 'ok' ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : item.status === 'warn' ? (
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-rose-600 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-zinc-900">{L(item.title_it, item.title_en)}</span>
+                            <span className="text-[10px] text-zinc-500 truncate">{L(item.action_it, item.action_en)}</span>
+                          </div>
+                          <div className="text-[11px] text-zinc-600">{L(item.detail_it, item.detail_en)}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

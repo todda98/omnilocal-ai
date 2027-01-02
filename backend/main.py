@@ -417,7 +417,7 @@ _apps_factory_mod = pro_bridge.optional_import("features.apps.factory")
 _gesture_shim_mod = pro_bridge.optional_import("gesture_shim")
 
 
-def _serve_internal_app_file(file_path: Path):
+def _serve_internal_app_file(file_path: Path, *, is_factory: bool = False):
     ext = file_path.suffix.lower()
     if ext in (".html", ".htm") and _gesture_shim_mod is not None:
         try:
@@ -425,16 +425,14 @@ def _serve_internal_app_file(file_path: Path):
             return FastApiResponse(
                 content=_gesture_shim_mod.inject_gesture_shim(html_txt),
                 media_type="text/html; charset=utf-8",
-                headers=_internal_app_headers(ext),
+                headers=_internal_app_headers(ext, is_factory=is_factory),
             )
         except Exception:
             pass
-    return FileResponse(str(file_path), headers=_internal_app_headers(ext))
+    return FileResponse(str(file_path), headers=_internal_app_headers(ext, is_factory=is_factory))
 
 
-# Mitigazione dei rischi same-origin delle app generate (vedi docs/SECURITY_MODEL.md).
-# Non impedisce le chiamate alle API locali, ma blocca fetch/XHR verso domini esterni,
-# frame e form; 'unsafe-inline' resta finché le app generate usano script inline.
+# CSP per app first-party bundled (es. expense-tracker) che usano same-origin /api/apps/*.
 INTERNAL_APP_CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline'; "
@@ -447,10 +445,37 @@ INTERNAL_APP_CSP = (
     "object-src 'none'"
 )
 
+# CSP forte per app generate da App Factory: origine opaca + connect-src 'none'
+# (tutta la persistenza passa esclusivamente dal bridge postMessage parent-scoped).
+FACTORY_SANDBOX_APP_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'none'; "
+    "frame-src 'none'; "
+    "form-action 'none'; "
+    "base-uri 'none'; "
+    "object-src 'none'; "
+    "frame-ancestors 'self'"
+)
 
-def _internal_app_headers(ext: str = "") -> dict[str, str]:
-    headers = {"Content-Security-Policy": INTERNAL_APP_CSP}
-    if ext.lower() in (".html", ".json", ".js", ".css", ".mjs"):
+FACTORY_SANDBOX_HTML_CSP = (
+    "sandbox allow-scripts allow-forms allow-downloads; " + FACTORY_SANDBOX_APP_CSP
+)
+
+
+def _internal_app_headers(ext: str = "", *, is_factory: bool = False) -> dict[str, str]:
+    low = ext.lower()
+    if is_factory:
+        csp = FACTORY_SANDBOX_HTML_CSP if low in (".html", ".htm") else FACTORY_SANDBOX_APP_CSP
+        headers = {
+            "Content-Security-Policy": csp,
+            "X-Omniko-App-Isolation": "opaque-sandbox-bridge",
+        }
+    else:
+        headers = {"Content-Security-Policy": INTERNAL_APP_CSP}
+    if low in (".html", ".json", ".js", ".css", ".mjs"):
         headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return headers
 
@@ -463,7 +488,14 @@ async def serve_internal_app(slug: str, subpath: str = ""):
     root = _apps_factory_mod.app_root_for(slug)
     if not root:
         raise HTTPException(status_code=404, detail="App non trovata.")
+    is_factory = bool(getattr(_apps_factory_mod, "is_factory_generated", lambda _s: False)(slug))
     clean = (subpath or "").lstrip("/")
+    if is_factory and clean.lower() == "omnilocal.js" and hasattr(_apps_factory_mod, "get_bridge_omnilocal_js"):
+        return FastApiResponse(
+            content=_apps_factory_mod.get_bridge_omnilocal_js(),
+            media_type="application/javascript; charset=utf-8",
+            headers=_internal_app_headers(".js", is_factory=True),
+        )
     root_resolved = root.resolve()
     if clean:
         target = (root_resolved / clean).resolve()
@@ -472,14 +504,14 @@ async def serve_internal_app(slug: str, subpath: str = ""):
         except ValueError:
             raise HTTPException(status_code=404, detail="File non trovato.")
         if target.is_file():
-            return _serve_internal_app_file(target)
+            return _serve_internal_app_file(target, is_factory=is_factory)
         if target.is_dir():
             index = target / "index.html"
             if index.is_file():
-                return _serve_internal_app_file(index)
+                return _serve_internal_app_file(index, is_factory=is_factory)
     index_file = root_resolved / "index.html"
     if index_file.is_file():
-        return _serve_internal_app_file(index_file)
+        return _serve_internal_app_file(index_file, is_factory=is_factory)
     raise HTTPException(status_code=404, detail="File non trovato.")
 
 if FRONTEND_DIST.exists():

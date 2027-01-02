@@ -122,7 +122,11 @@ export function useAgents(getApi: ApiUrlResolver, onUnreadChange?: () => void) {
         const res = await fetch(getApi('/api/voice/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text.slice(0, 2500), voice: voice || undefined }),
+          body: JSON.stringify({
+            text: text.slice(0, 2500),
+            voice: voice || undefined,
+            local_only: Boolean(agent?.local_only),
+          }),
         });
         if (!res.ok) {
           setError(pickLang('Sintesi vocale non disponibile', 'Text-to-speech unavailable'));

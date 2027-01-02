@@ -64,6 +64,198 @@ def api_get_local_token(request: Request):
 async def api_get_gpu_telemetry():
     return llama_manager.get_gpu_telemetry()
 
+
+@router.get("/api/system/onboarding-check")
+async def api_onboarding_check():
+    """Fast hardware, storage, runtime, voice & security preflight for first-run setup."""
+    import shutil
+
+    gpu = await asyncio.to_thread(get_gpu_status)
+    vram_total_mb = float(gpu.get("memory_total_mb") or 0)
+    vram_used_mb = float(gpu.get("memory_used_mb") or 0)
+    vram_total_gb = round(vram_total_mb / 1024.0, 1) if vram_total_mb > 0 else 0.0
+    vram_free_gb = round(max(0.0, vram_total_mb - vram_used_mb) / 1024.0, 1) if vram_total_mb > 0 else 0.0
+    gpu_name = str(gpu.get("name") or "").strip()
+    gpu_detected = bool(gpu_name and vram_total_gb > 0)
+
+    # Disk space around data directory
+    disk_path = database.DB_PATH.parent
+    disk_free_gb = 0.0
+    disk_total_gb = 0.0
+    try:
+        usage = shutil.disk_usage(disk_path)
+        disk_free_gb = round(usage.free / (1024 ** 3), 1)
+        disk_total_gb = round(usage.total / (1024 ** 3), 1)
+    except OSError:
+        pass
+
+    # Local LLM engine & GGUF models
+    llama_status: Dict[str, Any] = {}
+    try:
+        llama_status = await asyncio.to_thread(get_llama_engine_status)
+    except Exception:
+        llama_status = {}
+    llama_installed = bool(llama_status.get("installed") or llama_status.get("binary_path"))
+    llama_healthy = False
+    try:
+        llama_healthy = bool(await asyncio.to_thread(llama_manager.check_health))
+    except Exception:
+        llama_healthy = False
+    discovered_models = []
+    try:
+        discovered_models = await asyncio.to_thread(scan_discovered_models)
+    except Exception:
+        discovered_models = []
+
+    # Voice / TTS local readiness (important when local_only is enabled)
+    whisper_ready = False
+    piper_ready = False
+    qwen3_ready = False
+    luxtts_ready = False
+    try:
+        import voice_engine
+        v_list = voice_engine.list_available_voices(include_hidden=False) or []
+        piper_ready = any(str(v.get("id") or "").startswith("piper:") for v in v_list)
+        whisper_ready = bool(getattr(voice_engine, "is_stt_ready", lambda: True)())
+    except Exception:
+        pass
+    try:
+        from qwen3_tts_engine import qwen3_tts_manager
+        q3 = qwen3_tts_manager.get_status() or {}
+        qwen3_ready = bool(q3.get("installed") or q3.get("ready"))
+    except Exception:
+        pass
+    try:
+        from lux_tts_engine import luxtts_manager
+        luxtts_ready = bool(luxtts_manager.is_installed())
+    except Exception:
+        pass
+
+    # Media engine readiness
+    media_status: Dict[str, Any] = {}
+    try:
+        media_status = await asyncio.to_thread(get_media_engine_status)
+    except Exception:
+        media_status = {}
+    media_ready = bool(media_status.get("ready") or media_status.get("installed"))
+
+    cfg = get_settings()
+    token_configured = bool(get_configured_api_token())
+    local_only_default = str(cfg.get("local_only") or "").strip().lower() in ("1", "true", "yes", "on")
+
+    recommended_tier = (
+        "high" if vram_total_gb >= 24 else "mid" if vram_total_gb >= 10 else "entry" if vram_total_gb >= 6 else "cpu"
+    )
+
+    checks = [
+        {
+            "id": "gpu",
+            "status": "ok" if gpu_detected else "warn",
+            "title_it": "GPU & VRAM",
+            "title_en": "GPU & VRAM",
+            "detail_it": f"{gpu_name} ({vram_total_gb:.1f} GB VRAM)" if gpu_detected else "Nessuna GPU CUDA rilevata — modalita' CPU o API remota",
+            "detail_en": f"{gpu_name} ({vram_total_gb:.1f} GB VRAM)" if gpu_detected else "No CUDA GPU detected — CPU or remote API mode",
+            "action_it": "Pronto per modelli locali" if gpu_detected else "Usa un modello 3B leggero o collega un provider API/Strata",
+            "action_en": "Ready for local models" if gpu_detected else "Use a fast 3B model or connect an API/Strata provider",
+        },
+        {
+            "id": "disk",
+            "status": "ok" if disk_free_gb >= 12 else ("warn" if disk_free_gb >= 4 else "missing"),
+            "title_it": "Spazio su disco",
+            "title_en": "Free disk space",
+            "detail_it": f"{disk_free_gb:.1f} GB liberi su {disk_total_gb:.1f} GB",
+            "detail_en": f"{disk_free_gb:.1f} GB free of {disk_total_gb:.1f} GB",
+            "action_it": "Sufficiente per modelli GGUF" if disk_free_gb >= 12 else "Libera almeno 12 GB per scaricare modelli 7B–14B",
+            "action_en": "Enough space for GGUF models" if disk_free_gb >= 12 else "Free at least 12 GB before downloading 7B–14B models",
+        },
+        {
+            "id": "llm",
+            "status": "ok" if (llama_installed and len(discovered_models) > 0) else ("warn" if llama_installed else "missing"),
+            "title_it": "Motore LLM locale",
+            "title_en": "Local LLM engine",
+            "detail_it": (
+                f"llama-server pronto · {len(discovered_models)} modelli GGUF trovati"
+                if llama_installed
+                else "Motore llama-server non ancora installato"
+            ),
+            "detail_en": (
+                f"llama-server ready · {len(discovered_models)} GGUF models found"
+                if llama_installed
+                else "llama-server runtime not installed yet"
+            ),
+            "action_it": (
+                "Motore online" if llama_healthy else ("Apri Modelli per scaricare il primo GGUF" if not discovered_models else "Carica un modello dalla barra in alto")
+            ),
+            "action_en": (
+                "Engine online" if llama_healthy else ("Open Models to download your first GGUF" if not discovered_models else "Load a model from the top bar")
+            ),
+        },
+        {
+            "id": "voice",
+            "status": "ok" if (piper_ready or qwen3_ready or luxtts_ready) else "warn",
+            "title_it": "Voce & TTS locale",
+            "title_en": "Local Voice & TTS",
+            "detail_it": (
+                "TTS locale pronto (compatibile Privacy Lock)"
+                if (piper_ready or qwen3_ready or luxtts_ready)
+                else "Solo Edge TTS cloud rilevato — installa Piper/Qwen3 per Privacy Lock"
+            ),
+            "detail_en": (
+                "Local TTS ready (Privacy Lock compatible)"
+                if (piper_ready or qwen3_ready or luxtts_ready)
+                else "Only cloud Edge TTS detected — install Piper/Qwen3 for Privacy Lock"
+            ),
+            "action_it": "Voce offline attiva" if (piper_ready or qwen3_ready or luxtts_ready) else "Gestisci voci in Impostazioni → Voce",
+            "action_en": "Offline voice ready" if (piper_ready or qwen3_ready or luxtts_ready) else "Manage voices in Settings → Voice",
+        },
+        {
+            "id": "security",
+            "status": "ok" if token_configured else "warn",
+            "title_it": "Token API & Accesso",
+            "title_en": "API Token & Access",
+            "detail_it": "Token API attivo" if token_configured else "Nessun token API configurato (accesso aperto in LAN)",
+            "detail_en": "API token active" if token_configured else "No API token set (open LAN access)",
+            "action_it": "Protetto" if token_configured else "Imposta un token prima di usare accesso remoto o LAN",
+            "action_en": "Protected" if token_configured else "Configure an API token before enabling remote or LAN access",
+        },
+    ]
+
+    return {
+        "ok": True,
+        "recommended_tier": recommended_tier,
+        "gpu": {
+            "name": gpu_name,
+            "vram_total_gb": vram_total_gb,
+            "vram_free_gb": vram_free_gb,
+            "detected": gpu_detected,
+        },
+        "disk": {
+            "free_gb": disk_free_gb,
+            "total_gb": disk_total_gb,
+            "sufficient_for_7b": disk_free_gb >= 8.0,
+            "sufficient_for_30b": disk_free_gb >= 24.0,
+        },
+        "llama_engine": {
+            "installed": llama_installed,
+            "healthy": llama_healthy,
+            "models_found": len(discovered_models),
+        },
+        "voice_engines": {
+            "whisper_ready": whisper_ready,
+            "piper_ready": piper_ready,
+            "qwen3_ready": qwen3_ready,
+            "luxtts_ready": luxtts_ready,
+        },
+        "media_engine": {
+            "ready": media_ready,
+        },
+        "security": {
+            "api_token_configured": token_configured,
+            "local_only_default": local_only_default,
+        },
+        "checks": checks,
+    }
+
 class PersonaUpdateRequest(BaseModel):
     label: Optional[str] = Field(None, min_length=1, max_length=60)
     description: Optional[str] = Field(None, max_length=400)
@@ -788,6 +980,70 @@ def api_stop_tunnel():
     import tunnel_manager
 
     return tunnel_manager.stop_tunnel()
+
+
+# --- OMNIKO RELAY (PRO FIXED-URL HTTPS REVERSE TUNNEL) ---
+
+@router.get("/api/system/relay/status")
+def api_relay_status():
+    """Stato di Omniko Relay (URL fisso Pro senza VPN/Tailscale)."""
+    relay_mod = pro_bridge.optional_import("relay_client")
+    if relay_mod is None:
+        return {
+            "available": False,
+            "running": False,
+            "connected": False,
+            "url": "",
+            "token_configured": bool(get_configured_api_token()),
+            "local_only_blocked": str((get_settings() or {}).get("local_only") or "").strip().lower() in ("1", "true", "yes", "on"),
+            "error": "Omniko Relay (fixed HTTPS URL) requires Omniko Pro.",
+        }
+    return relay_mod.get_relay_status()
+
+
+@router.post("/api/system/relay/start")
+def api_relay_start(body: Optional[Dict[str, Any]] = None):
+    """Avvia Omniko Relay Pro verso il proprio URL HTTPS fisso."""
+    relay_mod = pro_bridge.optional_import("relay_client")
+    if relay_mod is None:
+        raise HTTPException(status_code=402, detail="Omniko Relay richiede Omniko Pro.")
+    port = 8000
+    relay_domain = None
+    if isinstance(body, dict):
+        if "port" in body:
+            try:
+                port = int(body["port"])
+            except Exception:
+                port = 8000
+        if body.get("relay_domain"):
+            relay_domain = str(body["relay_domain"]).strip()
+    try:
+        return relay_mod.start_relay(port=port, relay_domain=relay_domain)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/api/system/relay/stop")
+def api_relay_stop():
+    """Disconnette Omniko Relay Pro."""
+    relay_mod = pro_bridge.optional_import("relay_client")
+    if relay_mod is None:
+        raise HTTPException(status_code=402, detail="Omniko Relay richiede Omniko Pro.")
+    return relay_mod.stop_relay()
+
+
+@router.post("/api/system/relay/revoke")
+def api_relay_revoke(body: Optional[Dict[str, Any]] = None):
+    """Revoca e ruota immediatamente URL fisso e segreto di Omniko Relay."""
+    relay_mod = pro_bridge.optional_import("relay_client")
+    if relay_mod is None:
+        raise HTTPException(status_code=402, detail="Omniko Relay richiede Omniko Pro.")
+    notify_remote = True
+    if isinstance(body, dict) and "notify_remote" in body:
+        notify_remote = bool(body["notify_remote"])
+    return relay_mod.revoke_and_rotate_relay(notify_remote=notify_remote)
 
 # --- SEZIONE COMMUNITY MESH RELAY, WORKER ISOLATO & COMPUTE POINTS (PHASE 6 STEP 1) ---
 
