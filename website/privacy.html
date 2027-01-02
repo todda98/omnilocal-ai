@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; base-uri 'self';">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#070c1a">
+  <title>Privacy Policy — Omniko</title>
+  <meta name="description" content="Omniko Privacy Policy: 100% local personal assistant with zero telemetry, zero analytics, and offline Ed25519 licensing.">
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon.png">
+  <link rel="stylesheet" href="/styles.css?v=3.2.0">
+</head>
+<body>
+  <div class="cosmos-backdrop" aria-hidden="true">
+    <div class="glow glow-cyan"></div>
+    <div class="glow glow-forest"></div>
+    <div class="vignette"></div>
+  </div>
+  <main class="policy-wrap">
+    <a class="policy-back" href="/">← Back to omniko.space</a>
+    <article class="policy-card">
+      <h1>Omniko Privacy Policy</h1>
+      <p class="policy-meta">Effective date: January 2, 2027 · Applies to Omniko Desktop (Windows / Microsoft Store MSIX / Linux), Omniko Android, and omniko.space</p>
+
+      <h2>1. Local-First by Design (Zero Telemetry)</h2>
+      <p>Omniko is a 100% local personal assistant. By default, your conversations, memories, journal entries, calendar events, wardrobe, pantry, health metrics, documents, and configuration are stored exclusively on your own device in local SQLite databases. Omniko does not collect analytics, usage telemetry, crash dumps, or advertising identifiers.</p>
+
+      <h2>2. Privacy Lock (<code>local_only</code>)</h2>
+      <p>When Privacy Lock (<code>local_only</code>) is enabled globally or on a profile/agent (such as <code>@health</code>), Omniko enforces backend guards that block external LLM providers (including <code>/v1/*</code>), cloud TTS fallbacks, web search, weather lookups, MCP servers, external CLI agents, background memory extraction to non-local endpoints, and remote relay connections. Only explicit user-initiated model/runtime downloads or software updates use the network.</p>
+
+      <h2>3. Optional User-Configured Network Features</h2>
+      <ul>
+        <li><strong>External AI APIs / Weather / Web Search:</strong> Used only when explicitly configured and enabled by the user. Requests go directly from your device to the provider you selected under that provider's privacy terms.</li>
+        <li><strong>Omniko Relay (Pro, opt-in):</strong> If you manually enable Omniko Relay (<code>relay.omniko.space</code>), encrypted HTTPS/WSS traffic passes strictly through edge memory to your PC. The relay stores zero prompts, responses, or files; only a SHA-256 hash of your random relay secret is kept to authenticate reconnects, and it is deleted immediately upon revocation.</li>
+        <li><strong>Offline Pro Licensing:</strong> Pro keys (<code>OMNI1.*</code>) are verified offline using embedded Ed25519 cryptography with zero phone-home checks. If you request a free Community Beta key on <code>omniko.space</code>, your email address is used solely to deliver the signed key.</li>
+      </ul>
+
+      <h2>4. Data Control &amp; Deletion</h2>
+      <p>Because your data stays on your device, you hold full ownership at all times. You can export full backups, delete individual conversations/entries, or remove all local data directly from Settings or by deleting <code>%LOCALAPPDATA%\OmniLocal Pro\data</code>.</p>
+
+      <h2>5. Contact</h2>
+      <p>For privacy or security questions, contact <a class="policy-link" href="mailto:hello@omniko.space">hello@omniko.space</a> or review the public technical enforcement matrix in <a class="policy-link" href="https://github.com/todda98/omniko/blob/main/docs/PRIVACY_ENFORCEMENT.md" target="_blank" rel="noopener noreferrer">PRIVACY_ENFORCEMENT.md</a>.</p>
+
+      <hr class="policy-divider">
+
+      <h2>Informativa Privacy (Italiano)</h2>
+      <p>Omniko è un assistente personale 100% locale senza telemetria né tracciamento. Conversazioni, memorie, calendario, diario, guardaroba, dispensa e dati salute restano esclusivamente sul tuo dispositivo in SQLite locale. Con <strong>Privacy Lock (<code>local_only</code>)</strong> attivo vengono bloccati API esterne (incluso <code>/v1/*</code>), TTS cloud, ricerca web, meteo, MCP, estrazione memoria verso server esterni e Omniko Relay. Il relay opzionale Pro (<code>relay.omniko.space</code>) inoltra il traffico solo in memoria senza salvare prompt o file e consente revoca immediata. Per richieste: <a class="policy-link" href="mailto:hello@omniko.space">hello@omniko.space</a>.</p>
+    </article>
+  </main>
+</body>
+</html>

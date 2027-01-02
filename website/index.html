@@ -37,7 +37,7 @@
     "image": "https://omniko.space/assets/cosmos-home.webp",
     "applicationCategory": "ProductivityApplication",
     "operatingSystem": "Windows, Linux, Android",
-    "softwareVersion": "3.0",
+    "softwareVersion": "3.2.0",
     "description": "A 100% local personal assistant workspace that unifies local models (llama.cpp, Strata, Ollama, LM Studio, vLLM) with live voice, vision, built-in apps, and domain-isolated agents with zero telemetry.",
     "offers": {
       "@type": "Offer",
@@ -94,7 +94,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192.png">
   <link rel="apple-touch-icon" href="assets/favicon-192.png">
-  <link rel="stylesheet" href="styles.css?v=3.0.4">
+  <link rel="stylesheet" href="styles.css?v=3.2.0">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="a11y.skip">Skip to content</a>
@@ -148,7 +148,7 @@
       <a class="brand" href="#top" aria-label="Omniko home">
         <img src="assets/logo-circle.png" alt="Omniko logo" width="32" height="32" class="brand-logo">
         <span class="brand-name">Omniko</span>
-        <span class="brand-version">v3.0</span>
+        <span class="brand-version">v3.2</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -210,7 +210,7 @@
       <div class="container hero-inner">
         <div class="hero-badge hero-enter hero-d1">
           <span class="pulse-dot" aria-hidden="true"></span>
-          <span data-i18n="hero.badge">v3.0 Beta · omniko.space · 100% Local · Zero telemetry</span>
+          <span data-i18n="hero.badge">v3.2 · omniko.space · 100% Local · Zero telemetry</span>
         </div>
 
         <h1 class="display-title hero-title hero-enter hero-d2" data-i18n-html="hero.title">
@@ -240,10 +240,14 @@
             </svg>
             <span class="btn-text">
               <strong data-i18n="cta.android">Download Android (.apk)</strong>
-              <small data-i18n="cta.androidMeta">LiteRT-LM offline &amp; Tailscale</small>
+              <small data-i18n="cta.androidMeta">Signed Release R8 · LiteRT-LM &amp; Relay</small>
             </span>
           </a>
         </div>
+
+        <p class="store-note hero-enter hero-d4" data-i18n-html="cta.storeNote">
+          <strong>Microsoft Store (MSIX — Microsoft-signed, zero SmartScreen) coming soon.</strong> On direct <code>.exe</code> installs, if Windows SmartScreen appears click <em>More info → Run anyway</em>.
+        </p>
 
         <ul class="hero-meta hero-enter hero-d5" aria-label="Highlights">
           <li>
@@ -362,8 +366,8 @@
               <button type="button" class="journey-step-card is-active" role="tab" aria-selected="true" data-step="0">
                 <span class="step-index">01</span>
                 <span class="step-body">
-                  <strong class="step-title" data-i18n="j.s1.title">Smart Setup in two steps.</strong>
-                  <span class="step-desc" data-i18n="j.s1.desc">Pick what you need, text, images, voice, or full multimodal, and let Omniko scan your local GPU and engines automatically, with zero jargon.</span>
+                  <strong class="step-title" data-i18n="j.s1.title">Smart Setup &amp; System Readiness.</strong>
+                  <span class="step-desc" data-i18n="j.s1.desc">Pick text, voice, images, or full multimodal — Omniko automatically checks GPU/VRAM, free disk, local LLM, offline voice, and API token security.</span>
                 </span>
                 <span class="step-timer-bar" aria-hidden="true"><span></span></span>
               </button>
@@ -371,8 +375,8 @@
               <button type="button" class="journey-step-card" role="tab" aria-selected="false" data-step="1">
                 <span class="step-index">02</span>
                 <span class="step-body">
-                  <strong class="step-title" data-i18n="j.s2.title">Enter Cosmos.</strong>
-                  <span class="step-desc" data-i18n="j.s2.desc">A calm midnight workspace with personal greeting, quick agent shortcuts, live voice, and instant switching between all your local models.</span>
+                  <strong class="step-title" data-i18n="j.s2.title">My Space — Personal Command Cockpit.</strong>
+                  <span class="step-desc" data-i18n="j.s2.desc">Your daily command center: Morning Briefing audio, Today's Plan + 1-click Wear Today outfit, 72-hour Action Checklist, Energy rings, and 7-Day Rhythm chart.</span>
                 </span>
                 <span class="step-timer-bar" aria-hidden="true"><span></span></span>
               </button>
@@ -380,8 +384,8 @@
               <button type="button" class="journey-step-card" role="tab" aria-selected="false" data-step="2">
                 <span class="step-index">03</span>
                 <span class="step-body">
-                  <strong class="step-title" data-i18n="j.s3.title">Simple &amp; Advanced Settings.</strong>
-                  <span class="step-desc" data-i18n="j.s3.desc">Manage engine, models, language, and five atmospheric themes including Cosmos and Linear Aurora in five clean cards, or open Advanced anytime.</span>
+                  <strong class="step-title" data-i18n="j.s3.title">Omniko Relay — Fixed HTTPS URL (No VPN).</strong>
+                  <span class="step-desc" data-i18n="j.s3.desc">Reach your PC anywhere via https://relay.omniko.space/r/&lt;id&gt; with 1-click QR pairing, instant revocation, zero prompt storage, and automatic Privacy Lock protection.</span>
                 </span>
                 <span class="step-timer-bar" aria-hidden="true"><span></span></span>
               </button>
@@ -389,8 +393,8 @@
               <button type="button" class="journey-step-card" role="tab" aria-selected="false" data-step="3">
                 <span class="step-index">04</span>
                 <span class="step-body">
-                  <strong class="step-title" data-i18n="j.s4.title">Compartmentalize your life.</strong>
-                  <span class="step-desc" data-i18n="j.s4.desc">Run @health, @coach, @home, and @mail as isolated domain agents with separate prompts, voices, runtimes, and memory stores.</span>
+                  <strong class="step-title" data-i18n="j.s4.title">Built-in Apps &amp; Sandboxed App Factory.</strong>
+                  <span class="step-desc" data-i18n="j.s4.desc">Wardrobe, Journal, Calendar, Health, Pantry, Workout Pro, and CAD/PCB — plus custom mini-apps running inside an isolated opaque-origin sandbox.</span>
                 </span>
                 <span class="step-timer-bar" aria-hidden="true"><span></span></span>
               </button>
@@ -398,8 +402,8 @@
               <button type="button" class="journey-step-card" role="tab" aria-selected="false" data-step="4">
                 <span class="step-index">05</span>
                 <span class="step-body">
-                  <strong class="step-title" data-i18n="j.s5.title">Local Accounts &amp; Teams.</strong>
-                  <span class="step-desc" data-i18n="j.s5.desc">Create isolated profiles with optional PINs and shared LAN or Tailscale team channels, while keeping personal @health data strictly private.</span>
+                  <strong class="step-title" data-i18n="j.s5.title">Five Atmospheric Themes &amp; Full Control.</strong>
+                  <span class="step-desc" data-i18n="j.s5.desc">Switch effortlessly between Dark Forest, Light Forest, Dark Ocean, Cosmos, and Linear Aurora with instant EN/IT parity and Simple/Advanced settings.</span>
                 </span>
                 <span class="step-timer-bar" aria-hidden="true"><span></span></span>
               </button>
@@ -407,8 +411,8 @@
               <button type="button" class="journey-step-card" role="tab" aria-selected="false" data-step="5">
                 <span class="step-index">06</span>
                 <span class="step-body">
-                  <strong class="step-title" data-i18n="j.s6.title">Shift effortlessly to Light Forest.</strong>
-                  <span class="step-desc" data-i18n="j.s6.desc">Switch to Light Forest anytime, keeping clean typography, crisp contrast, and zero visual noise for daytime work.</span>
+                  <strong class="step-title" data-i18n="j.s6.title">Light Forest &amp; Morning Briefing.</strong>
+                  <span class="step-desc" data-i18n="j.s6.desc">Start every morning with a clean daylight palette, spoken local briefing, weather-matched outfit, agenda summary, and zero cloud tracking.</span>
                 </span>
                 <span class="step-timer-bar" aria-hidden="true"><span></span></span>
               </button>
@@ -439,22 +443,22 @@
               </div>
               <div class="holo-viewport" id="holoViewport" role="button" tabindex="0" aria-label="Open full-size screenshot">
                 <figure class="holo-screen is-active" data-step="0">
-                  <img src="assets/smart-setup.webp" alt="Omniko Smart Setup Wizard" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.smartSetup.alt">
+                  <img src="assets/smart-setup.webp" alt="Omniko Smart Setup System Readiness Diagnostics" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.smartSetup.alt">
                 </figure>
                 <figure class="holo-screen is-next" data-step="1">
-                  <img src="assets/cosmos-home.webp" alt="Omniko Cosmos home workspace" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.cosmosHome.alt">
+                  <img src="assets/my-space-cockpit.webp" alt="Omniko My Space Personal Command Cockpit and 7-Day Rhythm chart" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.mySpace.alt">
                 </figure>
                 <figure class="holo-screen is-next" data-step="2">
-                  <img src="assets/settings-simple.webp" alt="Omniko Simple Settings with atmospheric themes" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.settingsSimple.alt">
+                  <img src="assets/omniko-relay.webp" alt="Omniko Relay fixed HTTPS URL without VPN" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.omnikoRelay.alt">
                 </figure>
                 <figure class="holo-screen is-next" data-step="3">
-                  <img src="assets/agents-studio-v3.webp" alt="Omniko Agents Studio isolated domains" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.agents.alt">
+                  <img src="assets/apps-hub-v32.webp" alt="Omniko Apps Hub with Wardrobe, Journal, Calendar, Health, CAD and Sandboxed App Factory" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.appsHub.alt">
                 </figure>
                 <figure class="holo-screen is-next" data-step="4">
-                  <img src="assets/team-workspace.webp" alt="Omniko Local Accounts and Teams workspace" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.teamWorkspace.alt">
+                  <img src="assets/dark-forest-themes.webp" alt="Omniko Dark Forest atmospheric themes and appearance settings" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.darkThemes.alt">
                 </figure>
                 <figure class="holo-screen is-next" data-step="5">
-                  <img src="assets/light-forest-v3.webp" alt="Omniko Light Forest daylight theme" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.lightForest.alt">
+                  <img src="assets/light-forest-v3.webp" alt="Omniko Light Forest daylight theme with Morning Briefing" width="2160" height="1350" decoding="sync" data-i18n-alt="shot.lightForest.alt">
                 </figure>
               </div>
             </div>
@@ -728,10 +732,14 @@
             </svg>
             <span class="btn-text">
               <strong data-i18n="cta.android">Download Android (.apk)</strong>
-              <small data-i18n="cta.androidMeta">LiteRT-LM offline &amp; Tailscale</small>
+              <small data-i18n="cta.androidMeta">Signed Release R8 · LiteRT-LM &amp; Relay</small>
             </span>
           </a>
         </div>
+
+        <p class="store-note hero-enter hero-d4" data-i18n-html="cta.storeNote">
+          <strong>Microsoft Store (MSIX — Microsoft-signed, zero SmartScreen) coming soon.</strong> On direct <code>.exe</code> installs, if Windows SmartScreen appears click <em>More info → Run anyway</em>.
+        </p>
       </div>
     </section>
   </main>
@@ -766,6 +774,7 @@
 
         <div class="footer-col">
           <h4 data-i18n="footer.colDocs">Docs &amp; Legal</h4>
+          <a href="/privacy" data-i18n="footer.privacyPolicy">Privacy Policy</a>
           <a href="https://github.com/todda98/omniko/blob/main/docs/PRIVACY_ENFORCEMENT.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.privacyDoc">Privacy Model</a>
           <a href="https://github.com/todda98/omniko/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.security">Security</a>
           <a href="https://github.com/todda98/omniko/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 (Core)</a>
@@ -777,7 +786,7 @@
         <p data-i18n="footer.disclaimer">
           Omniko Open-Source Core is licensed under GNU AGPL-3.0. Optional Omniko Pro modules require a separate commercial license or signed offline beta key. This site (omniko.space) loads zero external scripts, fonts, or cookies.
         </p>
-        <p class="footer-copy">© 2026 Matteo Todaro (todda98)</p>
+        <p class="footer-copy">© 2027 Matteo Todaro (todda98)</p>
       </div>
     </div>
   </footer>
@@ -803,6 +812,6 @@
     </div>
   </dialog>
 
-  <script src="app.js?v=3.0.4" defer></script>
+  <script src="app.js?v=3.2.0" defer></script>
 </body>
 </html>

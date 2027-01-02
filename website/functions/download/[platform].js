@@ -6,13 +6,13 @@
  * cached at Cloudflare edge for 5 minutes, and auto-updates on every release.
  */
 
-const REPO = "todda98/omnilocal-ai";
+const REPO = "todda98/omniko";
 const FALLBACK_RELEASES = `https://github.com/${REPO}/releases/latest`;
 
 async function fetchReleases() {
   const headers = {
     Accept: "application/vnd.github+json",
-    "User-Agent": "omniko-space-downloader/3.0",
+    "User-Agent": "omniko-space-downloader/3.2",
   };
   const cfCache = { cacheTtl: 300, cacheEverything: true };
 
@@ -56,6 +56,9 @@ export function pickAssetUrl(releases, platform) {
     } else if (p === "android" || p === "apk") {
       const apk = assets.find((a) => String(a?.name || "").toLowerCase().endsWith(".apk"));
       if (apk?.browser_download_url) return apk.browser_download_url;
+    } else if (p === "msix" || p === "store") {
+      const msix = assets.find((a) => String(a?.name || "").toLowerCase().endsWith(".msix"));
+      if (msix?.browser_download_url) return msix.browser_download_url;
     }
   }
   return null;
@@ -63,8 +66,8 @@ export function pickAssetUrl(releases, platform) {
 
 export async function onRequestGet(context) {
   const platform = String(context.params?.platform || "").toLowerCase();
-  if (!["windows", "win", "exe", "android", "apk"].includes(platform)) {
-    return new Response("Unknown platform. Use /download/windows or /download/android.", { status: 404 });
+  if (!["windows", "win", "exe", "android", "apk", "msix", "store"].includes(platform)) {
+    return new Response("Unknown platform. Use /download/windows, /download/android, or /download/msix.", { status: 404 });
   }
 
   try {

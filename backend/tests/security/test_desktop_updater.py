@@ -117,3 +117,26 @@ def test_updater_atomic_rollback_preserves_install_on_copy_error(tmp_path, monke
     assert (base / "frontend" / "a.js").read_text(encoding="utf-8") == "v2-a"
     assert (base / "frontend" / "c.js").read_text(encoding="utf-8") == "v2-c"
     assert (base / "version.txt").read_text(encoding="utf-8").strip() == "3.1.1"
+
+
+def test_msix_packaged_install_disables_self_patching(tmp_path, monkeypatch):
+    launcher = _load_script_module("test_pro_launcher_msix_mod", "pro_launcher.py")
+    monkeypatch.delenv("OMNILOCAL_DISABLE_AUTO_UPDATE", raising=False)
+    monkeypatch.delenv("OMNIKO_DISABLE_AUTO_UPDATE", raising=False)
+    monkeypatch.delenv("OMNIKO_MSIX_PACKAGED", raising=False)
+
+    regular_dir = tmp_path / "regular_install"
+    regular_dir.mkdir()
+    assert launcher.is_msix_packaged(regular_dir) is False
+    assert launcher.is_auto_update_disabled(regular_dir) is False
+
+    # Presence of AppxManifest.xml or WindowsApps path disables internal self-updater
+    msix_dir = tmp_path / "msix_install"
+    msix_dir.mkdir()
+    (msix_dir / "AppxManifest.xml").write_text("<Package/>", encoding="utf-8")
+    assert launcher.is_msix_packaged(msix_dir) is True
+    assert launcher.is_auto_update_disabled(msix_dir) is True
+
+    monkeypatch.setenv("OMNIKO_MSIX_PACKAGED", "1")
+    assert launcher.is_msix_packaged(regular_dir) is True
+    assert launcher.is_auto_update_disabled(regular_dir) is True
